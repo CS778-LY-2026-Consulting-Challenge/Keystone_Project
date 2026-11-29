@@ -1,0 +1,17 @@
+# macOS, Windows and editors
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+
+# Godot 4 cache (rebuilt on each machine)
+.godot/
+
+# Node.js
+node_modules/
+npm-debug.log*
+
+# Secrets and local settings
+.env
+.env.*
+!.env.example

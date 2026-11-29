@@ -1,0 +1,16 @@
+# Keystone Project
+
+A browser bomb-battle game for up to 99 players. Three friends can join one match from the same link, play it to the end, and keep helping their team as ghosts after they are knocked out.
+
+## Repository layout
+
+| Folder | What goes there |
+|---|---|
+| [`client/`](client/) | Godot game client, exported to the web |
+| [`server/`](server/) | Node.js game server |
+| [`shared/`](shared/) | What the client and the server must agree on, such as the message format |
+| [`loadtest/`](loadtest/) | Fake players and load-test scripts |
+
+## Contributing
+
+Read [CONTRIBUTING.md](CONTRIBUTING.md) before you create your first branch. It covers branch names, pull requests and reviews.
