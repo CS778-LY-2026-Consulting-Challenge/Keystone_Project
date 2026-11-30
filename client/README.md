@@ -2,4 +2,69 @@
 
 The Godot game client, exported to the web.
 
-The Godot project goes in this folder. Its folder layout and scene owners are set up in issue #90.
+## Getting started
+
+1. Install [Godot 4.7](https://godotengine.org/download/) (the standard version, not the .NET one). Everyone on the team uses 4.7, because a different version can rewrite many project files when it opens them.
+2. In the Godot Project Manager, choose **Import** and pick `client/project.godot`.
+
+## Folder layout
+
+Each part of the game has its own folder. The folder holds the part's scenes (`.tscn`), scripts (`.gd`) and anything that only this part uses.
+
+| Folder | What goes there |
+|---|---|
+| `main/` | The first scene that runs when the game starts. Its script switches between the screens. |
+| `network/` | The connection to the server (#96) and reading its messages (#103). Scripts only, no scenes. They run as autoloads, so they keep running when the screen changes. |
+| `screens/home/`, `screens/lobby/` | Creating or joining a squad, and the lobby (#100) |
+| `screens/results/` | The results screen (#109) |
+| `match/` | The match view, which holds the parts below (#97), and the keyboard controls (#98) |
+| `match/map/` | The tiles (#97), and the flash before a tile collapses (#108) |
+| `match/player/` | One player, used for you and for everyone else (#97, #104) |
+| `match/bomb/` | Bombs, fuses and blasts (#105) |
+| `match/hud/` | Hearts, the match timer and the final stage notice (#106) |
+| `match/knockout/` | The message that tells you how you were knocked out (#109) |
+| `match/ghost/` | Ghosts and the ghost bomb cooldown (#112) |
+| `assets/` | Art, fonts and sounds (#83). Log every file in the asset register (#120). |
+| `sandbox/` | Practice scenes (#95) and experiments. Put yours in `sandbox/<your-github-name>/`, in lowercase, for example `sandbox/huiyugao26/`. This folder is not part of the game, so the web build should leave it out (#92). |
+
+If your work needs a folder that is not listed here, add the folder and a row in this table in the same PR.
+
+## Scene owners
+
+Git cannot merge Godot scene files (`.tscn`) well. So each scene has one owner, and only the owner edits it.
+
+| Scene | Issue | Owner |
+|---|---|---|
+| `main/main.tscn` | #90 | HuiyuGao26 |
+| `screens/home/home.tscn` | #100 | — |
+| `screens/lobby/lobby.tscn` | #100 | — |
+| `screens/results/results.tscn` | #109 | — |
+| `match/match.tscn` | #97 | — |
+| `match/map/map.tscn` | #97 | — |
+| `match/map/collapse_warning.tscn` | #108 | — |
+| `match/player/player.tscn` | #97 | — |
+| `match/bomb/bomb.tscn` | #105 | — |
+| `match/bomb/explosion.tscn` | #105 | — |
+| `match/hud/hud.tscn` | #106 | — |
+| `match/knockout/knockout.tscn` | #109 | — |
+| `match/ghost/ghost.tscn` | #112 | — |
+| `match/ghost/ghost_cooldown.tscn` | #112 | — |
+
+- **Taking a scene.** When you assign yourself an issue, you own the scenes it makes. Put your GitHub name in the Owner column in your PR for that issue. Until that PR is merged, the column still shows "—", so before you start on a scene, also check who is assigned to its issue. If two people share an issue, each puts their name on the scenes they make.
+- **Adding a scene.** Add its row in the same PR that adds the scene. The scenes above are a plan, so rename or split them if your issue needs something different.
+- **Putting your scene inside another scene.** Do not drag it into someone else's scene in the editor. Add it from that scene's script instead, for example with `add_child(preload("res://match/hud/hud.tscn").instantiate())` in `match.gd`.
+- **Changing someone else's scene.** Ask the owner first. They can make the change for you, or hand the scene over to you. To hand it over, change the Owner column in your PR and ask the old owner to review it.
+- **Changing art.** Scenes use art from `assets/`. To change a picture, replace its file in `assets/` and keep the file name. Every scene that uses it updates, and no scene needs editing (#121).
+- **Resource files (`.tres`)**, such as a TileSet or a Theme, are as hard to merge as scenes. If more than one scene uses one, give it a row in this table too.
+- **Files without an owner.** Scripts (`.gd`) are plain text and merge well, so they have no owner. Scenes in your own `sandbox/` folder need no row.
+- **`project.godot`** holds settings that many issues need, such as the input keys (#98). Anyone can change it. Use **Project > Project Settings**, change only what your issue needs, and check the diff before you commit.
+
+## Working with Godot
+
+- **Check what you commit.** Godot sometimes rewrites a scene or `project.godot` when you only open it. Before each commit, run `git status` and undo changes you did not mean to make with `git restore <file>`.
+- **Move, rename and delete files in Godot's FileSystem panel**, not in Finder, Explorer or your code editor. Godot then fixes the links to the file and moves the `.uid` and `.import` files that go with it.
+- **Commit the `.uid` and `.import` files** that Godot makes next to your files. They hold each file's ID and import settings, so links and imported art stay the same on every machine. The `.godot/` folder is a cache and is already ignored.
+- **Name files and folders in snake_case**, for example `ghost_bomb.tscn`. The web build treats `Player.tscn` and `player.tscn` as different files, but Windows and macOS do not. A wrong capital letter can work on your machine and break online.
+- **Try your own scene with Run Current Scene** (F6, or Cmd+R on macOS). Do not change the main scene in Project Settings just to try a scene.
+- **Keep scenes small.** Make each part its own scene. Add things there are many of, such as players and bombs, from a script. Then fewer people need to edit the same scene.
+- **Screen size.** The game is laid out at 1920×1080 and scales to fit the browser window, with the same view for every player. Build screens and the HUD at that size.
