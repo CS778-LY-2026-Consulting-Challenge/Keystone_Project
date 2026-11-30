@@ -20,10 +20,10 @@ WebSocket connect
   client: client_ready
   server: match_start
   client: input (on key change / bomb press)
-  server: snapshot (20 Hz; includes last processed input sequence)
+  server: snapshot (20 Hz; includes all players and last processed input sequence)
 ```
 
-For the walking skeleton, the server can start when two connected clients are ready. Production countdown and bot-fill rules belong to #99 (3.1). Send `match_start` before the first snapshot. Later gameplay features must keep snapshots sufficient to rebuild the current state.
+For the walking skeleton, the server can start when two connected clients are ready. Production countdown and bot-fill rules belong to #99 (3.1). Send `match_start` before the first snapshot. Clients keep its static map for the match. Later gameplay features must keep snapshots sufficient to rebuild the *dynamic* state without replaying past events.
 
 ## Client → server
 
@@ -36,7 +36,7 @@ For the walking skeleton, the server can start when two connected clients are re
 
 `requestId` starts at 1 and is unique within a connection. A failed create or join echoes it in `error`. `seq` starts at 1 on each connection and increases for every input; no wraparound. The server ignores repeated or older sequences. It processes accepted input at the next tick and puts the latest processed sequence in that client's `snapshot.ackSeq`. A blocked move is still processed and acknowledged. Missing sequences need no wait. `ackSeq: 0` means no input has been processed yet. This lets the scripted client time input confirmation using its own monotonic clock.
 
-Send movement changes and key releases (`move: "none"`). Send `placeBomb: true` once per Space press, not once per held frame. Cardinal movement only; the client chooses one direction when several keys are held. The server holds the last direction until a newer input, and clears it when the connection closes. The server determines how fast a held direction moves a player. Input rate, idle timeout and movement speed require agreement before implementation; 20 Hz is the snapshot frequency, not one tile per tick.
+Send movement changes and key releases (`move: "none"`). Also send `move: "none"` when the browser loses focus. While a direction is held, resend it at least once per second; the server clears it if no valid input arrives for two seconds or the connection closes. Send `placeBomb: true` once per Space press, not once per held frame. Cardinal movement only; the client chooses one direction when several keys are held. The server holds the last direction until a newer input or the timeout. The server determines how fast a held direction moves a player. Movement speed requires agreement before implementation; 20 Hz is the snapshot frequency, not one tile per tick.
 
 ## Server → client
 
@@ -45,12 +45,12 @@ Send movement changes and key releases (`move: "none"`). Send `placeBomb: true` 
 | `joined` | `requestId: number`, `roomId: string`, `inviteCode: string`, `playerId: number`, `squadId: number`, `tickRateHz: 20` | Confirms identity and the room/squad link. Reconnect tokens are added by #96. |
 | `lobby_state` | `roomId: string`, `phase: "lobby"`, `seatCount: number`, `maxSeats: 99`, `squadId: number`, `squadMembers: {playerId: number, displayName: string, ready: boolean}[]` | Replaces the visible lobby state whenever it changes. Countdown fields are added by #99. |
 | `match_start` | `matchId: string`, `tick: number`, `map: {width: number, height: number, tiles: Tile[]}`, `roster: {playerId: number, squadId: number, displayName: string}[]` | Static map and names/squads. Match configuration fields are added by the gameplay issues. |
-| `snapshot` | `matchId: string`, `tick: number`, `ackSeq: number`, `elapsedMs: number`, `players: Player[]`, `tiles: Tile[]` | Full current grid and player state, sent to each client. |
-| `error` | `code: string`, `message: string`, `fatal: boolean` | Validation or action error. Optional `requestId` links a failed create/join. Clients branch on `code`, not text. |
+| `snapshot` | `matchId: string`, `tick: number`, `ackSeq: number`, `elapsedMs: number`, `players: Player[]` | Full current player state, sent to each client. The static grid comes from `match_start`. |
+| `error` | `code: string`, `message: string`, `fatal: boolean`, optional `requestId: number` | Validation or action error. `requestId` links a failed create/join. Clients branch on `code`, not text. |
 
-`Tile` is `{x: number, y: number, kind: "floor" | "solid_wall" | "breakable_wall"}`. `Player` is `{playerId: number, squadId: number, x: number, y: number, facing: "up" | "down" | "left" | "right"}`. `map.tiles` and `snapshot.tiles` cover every coordinate once. `roster` maps IDs to names and squads. Neither `roster` nor `lobby_state` identifies bots to players.
+`Tile` is `{x: number, y: number, kind: "floor" | "solid_wall" | "breakable_wall"}`. Both wall kinds block movement in v0. `Player` is `{playerId: number, squadId: number, x: number, y: number, facing: "up" | "down" | "left" | "right"}`. `map.tiles` covers every coordinate once. `roster` maps IDs to names and squads. Neither `roster` nor `lobby_state` identifies bots to players.
 
-The arrays include the *whole* current state, including every tile. Clients replace old arrays rather than append. A new `matchId` resets the snapshot tick comparison; within one match, ignore snapshots whose tick is not newer. Combat and collapse issues will extend `Player`, `Tile` and the snapshot with their state.
+Each snapshot's `players` array contains every player and replaces the previous array. A new `matchId` resets the snapshot tick comparison; within one match, ignore snapshots whose tick is not newer. Combat and collapse issues will extend `Player` and the snapshot with their dynamic state. If tiles can change, that work must specify a complete tile-override list for each snapshot: the client applies it over the initial map, replacing the previous override list rather than accumulating changes.
 
 The later gameplay issues (#99, #101, #107 and #111) define any match-frozen `config` fields before using them. The walking skeleton does not send `config`.
 
@@ -103,5 +103,5 @@ Client A presses Right:
 The next snapshot to A shows the server-processed move and acknowledges its input:
 
 ```json
-{"v":0,"type":"snapshot","matchId":"match-1","tick":1,"ackSeq":1,"elapsedMs":50,"players":[{"playerId":12,"squadId":4,"x":1,"y":0,"facing":"right"},{"playerId":13,"squadId":4,"x":2,"y":0,"facing":"left"}],"tiles":[{"x":0,"y":0,"kind":"floor"},{"x":1,"y":0,"kind":"floor"},{"x":2,"y":0,"kind":"floor"}]}
+{"v":0,"type":"snapshot","matchId":"match-1","tick":1,"ackSeq":1,"elapsedMs":50,"players":[{"playerId":12,"squadId":4,"x":1,"y":0,"facing":"right"},{"playerId":13,"squadId":4,"x":2,"y":0,"facing":"left"}]}
 ```
