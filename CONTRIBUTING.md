@@ -61,4 +61,4 @@ Examples: `feat: move players on the server grid`, `fix: stop chain explosions s
 
 ## Godot scenes
 
-Godot scene files (`.tscn`) are hard to merge. Only edit scenes you own. The scene owner list is set up in issue #90.
+Godot scene files (`.tscn`) are hard to merge. Only edit scenes you own. The owner list, and how to take over a scene, are in [client/README.md](client/README.md#scene-owners).

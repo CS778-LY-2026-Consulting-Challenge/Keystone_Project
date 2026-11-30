@@ -13,7 +13,7 @@ Instructions for AI coding agents working in this repo. CONTRIBUTING.md applies 
 
 - Do not commit, push or open a PR until the person you are working with has reviewed the changes.
 - Never push to `main`. Follow the branch and PR rules in CONTRIBUTING.md.
-- Do not edit a Godot scene (`.tscn`) that someone else owns.
+- Do not edit a Godot scene (`.tscn`) that someone else owns. Owners are listed in `client/README.md`.
 - Do not add AI attribution to commits, PRs or issues: no `Co-Authored-By` lines and no "Generated with" notes.
 
 Add rules here as the team agrees on them.
