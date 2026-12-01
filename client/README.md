@@ -24,7 +24,7 @@ Each part of the game has its own folder. The folder holds the part's scenes (`.
 | `match/hud/` | Hearts, the match timer and the final stage notice (#106) |
 | `match/knockout/` | The message that tells you how you were knocked out (#109) |
 | `match/ghost/` | Ghosts and the ghost bomb cooldown (#112) |
-| `assets/` | Art, fonts and sounds (#83). Log every file in the asset register (#120). |
+| `assets/` | Art, fonts and sounds (#83). Log every file in the [asset register](assets/README.md) (#120). |
 | `sandbox/` | Practice scenes (#95) and experiments. Put yours in `sandbox/<your-github-name>/`, in lowercase, for example `sandbox/huiyugao26/`. This folder is not part of the game, so the web build should leave it out (#92). |
 
 If your work needs a folder that is not listed here, add the folder and a row in this table in the same PR.
@@ -41,6 +41,7 @@ Git cannot merge Godot scene files (`.tscn`) well. So each scene has one owner, 
 | `screens/results/results.tscn` | #109 | — |
 | `match/match.tscn` | #97 | chenjunxi424 |
 | `match/map/map.tscn` | #97 | chenjunxi424 |
+| `match/map/map_tiles.tres` | #97 | chenjunxi424 |
 | `match/map/collapse_warning.tscn` | #108 | — |
 | `match/player/player.tscn` | #97 | chenjunxi424 |
 | `match/bomb/bomb.tscn` | #105 | — |
@@ -71,6 +72,14 @@ Git cannot merge Godot scene files (`.tscn`) well. So each scene has one owner, 
 
 ## Match view (#97)
 
-Open [`match_preview.tscn`](sandbox/chenjunxi424/match_preview.tscn) and press F6 for a local smoke test. The preview plays timed simulated snapshots for three players on a small map. Keyboard controls are tracked in #98. Check that the three tile types are distinct, the green player stays centered while moving, and the other players move relative to the camera.
+Open [`match_preview.tscn`](sandbox/chenjunxi424/match_preview.tscn) and press F6 for a local smoke test. The preview plays timed simulated snapshots for three players on a small map. Keyboard controls are tracked in #98. Check that the three tile types are distinct, the green player stays centered while moving, and the other players move relative to the camera. To check frame time at real sizes, select the `MatchPreview` node, turn on **Large Map** in the Inspector, and run it again. It builds a 100×100 map with 40 players and shows the frame rate in the window title.
 
 To integrate the view, add an instance of [`match.tscn`](match/match.tscn) to the tree. Pass the validated `match_start` dictionary and `joined.playerId` to `start_match(match_start, local_player_id)`, then call `apply_snapshot(snapshot)` with each validated full snapshot. The map reads `map.tiles` in row-major order using the [Protocol v0](../shared/protocol-v0.md) characters `.` for floor, `#` for solid walls and `+` for breakable walls. Each snapshot updates player positions and facing.
+
+The map is a `TileMapLayer` that uses [`map_tiles.tres`](match/map/map_tiles.tres), and each player is a `Sprite2D`. The art is placeholder art in `assets/`. To replace it, keep each file's name, size and frame order:
+
+| File | Size | Frames, left to right |
+|---|---|---|
+| `assets/map/map_tiles.png` | 384×96, four 96×96 tiles | floor, floor (alternate shade), solid wall, breakable wall |
+| `assets/player/player_local.png` | 288×72, four 72×72 frames | facing down, left, right, up |
+| `assets/player/player_remote.png` | 288×72, four 72×72 frames | facing down, left, right, up |
