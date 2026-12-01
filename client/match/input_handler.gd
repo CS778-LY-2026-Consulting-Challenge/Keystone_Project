@@ -61,9 +61,11 @@ func _unhandled_input(event: InputEvent) -> void:
 		if event.is_action(action):
 			var dir := _action_to_move(action)
 			if event.pressed:
-				if dir not in _dir_stack:
-					_dir_stack.append(dir)
-					changed = true
+				# Move to top even if already in the stack (last-pressed-wins).
+				if dir in _dir_stack:
+					_dir_stack.erase(dir)
+				_dir_stack.append(dir)
+				changed = true
 			else:
 				# Only remove when no other key still holds this action.
 				if dir in _dir_stack and not Input.is_action_pressed(action):
