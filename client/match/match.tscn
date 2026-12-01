@@ -1,0 +1,25 @@
+[gd_scene format=3 uid="uid://b7k3w6eo1a58o"]
+
+[ext_resource type="Script" uid="uid://85ks5wt7dii5" path="res://match/match.gd" id="1_match"]
+[ext_resource type="PackedScene" uid="uid://bxpehtr1wnuds" path="res://match/map/map.tscn" id="2_map"]
+
+[node name="Match" type="Node2D"]
+script = ExtResource("1_match")
+
+[node name="Background" type="CanvasLayer" parent="."]
+layer = -1
+
+[node name="Fill" type="ColorRect" parent="Background"]
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+color = Color(0.051, 0.09, 0.106, 1)
+
+[node name="Map" parent="." instance=ExtResource("2_map")]
+
+[node name="Players" type="Node2D" parent="."]
+
+[node name="Camera2D" type="Camera2D" parent="."]

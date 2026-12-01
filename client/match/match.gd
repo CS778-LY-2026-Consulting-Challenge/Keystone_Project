@@ -1,0 +1,85 @@
+class_name MatchView
+extends Node2D
+
+const MapView = preload("res://match/map/map.gd")
+const PlayerView = preload("res://match/player/player.gd")
+const PLAYER_SCENE := preload("res://match/player/player.tscn")
+
+var _match_id := ""
+var _local_player_id := 0
+var _last_snapshot_tick := -1
+var _display_names: Dictionary[int, String] = {}
+var _player_views: Dictionary[int, PlayerView] = {}
+
+@onready var _map: MapView = $Map
+@onready var _players: Node2D = $Players
+@onready var _camera: Camera2D = $Camera2D
+
+
+func _ready() -> void:
+	_camera.make_current()
+
+
+## Call after adding the scene to the tree, with the validated match_start and joined.playerId.
+func start_match(match_start: Dictionary, local_player_id: int) -> void:
+	if not is_node_ready():
+		push_error("MatchView.start_match() must be called after the node enters the scene tree.")
+		return
+
+	var match_id := str(match_start.get("matchId", ""))
+	if match_id.is_empty():
+		push_error("MatchView.start_match() requires a non-empty matchId.")
+		return
+
+	if match_id == _match_id:
+		return
+
+	_match_id = match_id
+	_local_player_id = local_player_id
+	_last_snapshot_tick = -1
+	for player: PlayerView in _player_views.values():
+		_players.remove_child(player)
+		player.queue_free()
+	_player_views.clear()
+	_display_names.clear()
+	for member: Dictionary in match_start.roster:
+		_display_names[int(member.playerId)] = member.displayName
+
+	_map.set_layout(match_start.map)
+	_camera.make_current()
+	_camera.global_position = _map.to_global(_map.center())
+
+
+## Apply a validated full snapshot from the current match.
+func apply_snapshot(snapshot: Dictionary) -> void:
+	if not is_node_ready():
+		push_error("MatchView.apply_snapshot() must be called after the node enters the scene tree.")
+		return
+
+	var tick := int(snapshot.tick)
+	if _match_id.is_empty() or snapshot.matchId != _match_id or tick <= _last_snapshot_tick:
+		return
+
+	_last_snapshot_tick = tick
+	var present_players: Dictionary[int, bool] = {}
+	for state: Dictionary in snapshot.players:
+		var player_id := int(state.playerId)
+		present_players[player_id] = true
+		var player: PlayerView = _player_views.get(player_id)
+		if player == null:
+			player = PLAYER_SCENE.instantiate() as PlayerView
+			_players.add_child(player)
+			player.configure(_display_names.get(player_id, ""), player_id == _local_player_id)
+			_player_views[player_id] = player
+
+		player.position = _map.tile_center(Vector2i(int(state.x), int(state.y)))
+		player.set_facing(state.facing)
+		if player_id == _local_player_id:
+			_camera.global_position = player.global_position
+
+	for player_id: int in _player_views.keys():
+		if not present_players.has(player_id):
+			var player := _player_views[player_id]
+			_players.remove_child(player)
+			player.queue_free()
+			_player_views.erase(player_id)

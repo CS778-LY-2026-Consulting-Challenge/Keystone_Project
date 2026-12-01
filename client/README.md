@@ -39,10 +39,10 @@ Git cannot merge Godot scene files (`.tscn`) well. So each scene has one owner, 
 | `screens/home/home.tscn` | #100 | — |
 | `screens/lobby/lobby.tscn` | #100 | — |
 | `screens/results/results.tscn` | #109 | — |
-| `match/match.tscn` | #97 | — |
-| `match/map/map.tscn` | #97 | — |
+| `match/match.tscn` | #97 | chenjunxi424 |
+| `match/map/map.tscn` | #97 | chenjunxi424 |
 | `match/map/collapse_warning.tscn` | #108 | — |
-| `match/player/player.tscn` | #97 | — |
+| `match/player/player.tscn` | #97 | chenjunxi424 |
 | `match/bomb/bomb.tscn` | #105 | — |
 | `match/bomb/explosion.tscn` | #105 | — |
 | `match/hud/hud.tscn` | #106 | — |
@@ -68,3 +68,9 @@ Git cannot merge Godot scene files (`.tscn`) well. So each scene has one owner, 
 - **Try your own scene with Run Current Scene** (F6, or Cmd+R on macOS). Do not change the main scene in Project Settings just to try a scene.
 - **Keep scenes small.** Make each part its own scene. Add things there are many of, such as players and bombs, from a script. Then fewer people need to edit the same scene.
 - **Screen size.** The game is laid out at 1920×1080 and scales to fit the browser window, with the same view for every player. Build screens and the HUD at that size.
+
+## Match view (#97)
+
+Open [`match_preview.tscn`](sandbox/chenjunxi424/match_preview.tscn) and press F6 for a local smoke test. The preview plays timed simulated snapshots for three players on a small map. Keyboard controls are tracked in #98. Check that the three tile types are distinct, the green player stays centered while moving, and the other players move relative to the camera.
+
+To integrate the view, add an instance of [`match.tscn`](match/match.tscn) to the tree. Pass the validated `match_start` dictionary and `joined.playerId` to `start_match(match_start, local_player_id)`, then call `apply_snapshot(snapshot)` with each validated full snapshot. The map reads `map.tiles` in row-major order using the [Protocol v0](../shared/protocol-v0.md) characters `.` for floor, `#` for solid walls and `+` for breakable walls. Each snapshot updates player positions and facing.
