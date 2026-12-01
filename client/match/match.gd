@@ -108,10 +108,18 @@ func _read_roster(roster: Variant) -> Dictionary[int, String]:
 	for member: Variant in roster:
 		if (
 			not (member is Dictionary)
-			or not (member.get("playerId") is int or member.get("playerId") is float)
+			or not _is_positive_int(member.get("playerId"))
 			or not (member.get("displayName") is String)
 		):
 			display_names.clear()
 			return display_names
 		display_names[int(member.playerId)] = member.displayName
 	return display_names
+
+
+func _is_positive_int(value: Variant) -> bool:
+	if value is int:
+		return value >= 1
+	if value is float:
+		return is_finite(value) and value >= 1.0 and value == floor(value)
+	return false

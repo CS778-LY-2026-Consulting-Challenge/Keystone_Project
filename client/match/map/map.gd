@@ -20,22 +20,18 @@ func set_layout(layout: Dictionary) -> bool:
 	var raw_width: Variant = layout.get("width")
 	var raw_height: Variant = layout.get("height")
 	var tiles: Variant = layout.get("tiles", null)
-	if (
-		not (raw_width is int or raw_width is float)
-		or not (raw_height is int or raw_height is float)
-	):
-		push_error("Map.set_layout() requires positive dimensions and one tile character (., #, or +) per cell.")
+	if not _is_positive_int(raw_width) or not _is_positive_int(raw_height):
+		push_error("Map.set_layout() requires positive integer dimensions and one tile character (., #, or +) per cell.")
 		return false
 
 	var width := int(raw_width)
 	var height := int(raw_height)
 	if (
-		width <= 0 or height <= 0
-		or not (tiles is String)
+		not (tiles is String)
 		or tiles.length() != width * height
 		or tiles.count(".") + tiles.count("#") + tiles.count("+") != tiles.length()
 	):
-		push_error("Map.set_layout() requires positive dimensions and one tile character (., #, or +) per cell.")
+		push_error("Map.set_layout() requires positive integer dimensions and one tile character (., #, or +) per cell.")
 		return false
 
 	_tiles.clear()
@@ -64,4 +60,12 @@ func _draw() -> void:
 	if _size == Vector2i.ZERO:
 		return
 	var board := Rect2(_tiles.position, Vector2(_size * _tiles.tile_set.tile_size))
-	draw_rect(board.grow(FRAME_WIDTH), FRAME_COLOR)
+	draw_rect(board.grow(FRAME_WIDTH / 2.0), FRAME_COLOR, false, FRAME_WIDTH)
+
+
+func _is_positive_int(value: Variant) -> bool:
+	if value is int:
+		return value >= 1
+	if value is float:
+		return is_finite(value) and value >= 1.0 and value == floor(value)
+	return false

@@ -72,7 +72,7 @@ Git cannot merge Godot scene files (`.tscn`) well. So each scene has one owner, 
 
 ## Match view (#97)
 
-Open [`match_preview.tscn`](sandbox/chenjunxi424/match_preview.tscn) and press F6 for a local smoke test. The preview plays timed simulated snapshots for three players on a small map. Keyboard controls are tracked in #98. Check that the three tile types are distinct, the green player stays centered while moving, and the other players move relative to the camera. To check frame time at real sizes, select the `MatchPreview` node, turn on **Large Map** in the Inspector, and run it again. It builds a 100×100 map with 40 players and shows the frame rate in the window title.
+Open [`match_preview.tscn`](sandbox/chenjunxi424/match_preview.tscn) and press F6 for a local smoke test. The preview plays timed simulated snapshots for three players on a small map. Keyboard controls are tracked in #98. Check that the three tile types are distinct, the green player stays centered while moving, and the other players move relative to the camera. To check frame time at real sizes without editing the scene, press **L** while the preview is running (or pass `-- --large-map` on the command line) to toggle a 100×100 map with 40 players and an on-screen FPS overlay.
 
 To integrate the view, add an instance of [`match.tscn`](match/match.tscn) to the tree. Pass the validated `match_start` dictionary and `joined.playerId` to `start_match(match_start, local_player_id)`, then call `apply_snapshot(snapshot)` with each validated full snapshot. The map reads `map.tiles` in row-major order using the [Protocol v0](../shared/protocol-v0.md) characters `.` for floor, `#` for solid walls and `+` for breakable walls. Each snapshot updates player positions and facing.
 
