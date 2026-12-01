@@ -15,3 +15,6 @@ npm-debug.log*
 .env
 .env.*
 !.env.example
+
+# Web build exported from Godot (the Web preset in client/export_presets.cfg)
+/build/

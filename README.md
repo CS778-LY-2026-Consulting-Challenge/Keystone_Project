@@ -2,6 +2,8 @@
 
 A browser bomb-battle game for up to 99 players. Three friends can join one match from the same link, play it to the end, and keep helping their team as ghosts after they are knocked out.
 
+Play the latest version at https://cs778.gaoharry.com/dev/. It updates a few minutes after each merge to `main`. The demo build is at https://cs778.gaoharry.com/play/.
+
 ## Repository layout
 
 | Folder | What goes there |
