@@ -1,0 +1,63 @@
+# How the game server runs on the VPS. The deploy workflow
+# (.github/workflows/deploy-server.yml) copies this folder to /srv/keystone and
+# runs `docker compose up` there. For local development, use `npm start`
+# instead (see README.md).
+#
+# It follows the conventions of the other services on the VPS: no published
+# ports, membership of the shared "edge" network, a memory limit and rotated
+# logs. Caddy reaches the server by its container name.
+
+# A fixed project name, so the container keeps its name wherever this file is.
+name: keystone
+
+services:
+  server:
+    build:
+      context: .
+      args:
+        GIT_SHA: ${GIT_SHA:-unknown}
+    image: keystone-server
+    container_name: keystone-server
+
+    # Comes back by itself if the process crashes, and after a reboot.
+    restart: unless-stopped
+
+    # A small init process as PID 1, so `docker compose stop` reaches Node and
+    # the container stops at once instead of after a 10-second timeout.
+    init: true
+
+    environment:
+      # Listen on every address inside the container. The server's default,
+      # 127.0.0.1, accepts connections only from inside this container, so
+      # Caddy, which connects from its own container, would get a 502.
+      HOST: 0.0.0.0
+      PORT: '3000'
+
+    # `docker compose up --wait` waits until this passes.
+    healthcheck:
+      test: ['CMD', 'wget', '-qO-', 'http://127.0.0.1:3000/health']
+      interval: 30s
+      timeout: 3s
+      retries: 3
+      start_period: 10s
+      start_interval: 1s
+
+    # Deliberately no "ports". 3000 is reachable only from inside the edge
+    # network, so the internet always goes through Caddy and TLS.
+    networks:
+      - edge
+
+    # The machine has 955 MB in total. A limit means a leak here is killed with
+    # a message naming this container, instead of the kernel picking a
+    # neighbour.
+    mem_limit: 256m
+
+    logging:
+      driver: json-file
+      options:
+        max-size: '10m'
+        max-file: '3'
+
+networks:
+  edge:
+    external: true
