@@ -21,17 +21,30 @@ func _ready() -> void:
 
 
 ## Call after adding the scene to the tree, with the validated match_start and joined.playerId.
+## Nothing changes unless the whole match_start is usable.
 func start_match(match_start: Dictionary, local_player_id: int) -> void:
-	if not is_node_ready():
-		push_error("MatchView.start_match() must be called after the node enters the scene tree.")
+	if not is_inside_tree() or not is_node_ready():
+		push_error("MatchView.start_match() must be called while the node is ready in the scene tree.")
 		return
 
-	var match_id := str(match_start.get("matchId", ""))
-	if match_id.is_empty():
-		push_error("MatchView.start_match() requires a non-empty matchId.")
+	var match_id: Variant = match_start.get("matchId")
+	if not (match_id is String) or match_id.is_empty():
+		push_error("MatchView.start_match() requires a non-empty string matchId.")
 		return
 
 	if match_id == _match_id:
+		return
+
+	var display_names := _read_roster(match_start.get("roster"))
+	if display_names.is_empty():
+		push_error("MatchView.start_match() requires a roster of {playerId, displayName} entries.")
+		return
+
+	var layout: Variant = match_start.get("map")
+	if not (layout is Dictionary):
+		push_error("MatchView.start_match() requires a map dictionary.")
+		return
+	if not _map.set_layout(layout):
 		return
 
 	_match_id = match_id
@@ -41,23 +54,24 @@ func start_match(match_start: Dictionary, local_player_id: int) -> void:
 		_players.remove_child(player)
 		player.queue_free()
 	_player_views.clear()
-	_display_names.clear()
-	for member: Dictionary in match_start.roster:
-		_display_names[int(member.playerId)] = member.displayName
+	_display_names = display_names
 
-	_map.set_layout(match_start.map)
 	_camera.make_current()
 	_camera.global_position = _map.to_global(_map.center())
 
 
 ## Apply a validated full snapshot from the current match.
 func apply_snapshot(snapshot: Dictionary) -> void:
-	if not is_node_ready():
-		push_error("MatchView.apply_snapshot() must be called after the node enters the scene tree.")
+	if not is_inside_tree() or not is_node_ready():
+		push_error("MatchView.apply_snapshot() must be called while the node is ready in the scene tree.")
+		return
+
+	var match_id: Variant = snapshot.get("matchId")
+	if _match_id.is_empty() or not (match_id is String) or match_id != _match_id:
 		return
 
 	var tick := int(snapshot.tick)
-	if _match_id.is_empty() or snapshot.matchId != _match_id or tick <= _last_snapshot_tick:
+	if tick <= _last_snapshot_tick:
 		return
 
 	_last_snapshot_tick = tick
@@ -83,3 +97,29 @@ func apply_snapshot(snapshot: Dictionary) -> void:
 			_players.remove_child(player)
 			player.queue_free()
 			_player_views.erase(player_id)
+
+
+## Returns playerId -> displayName, or an empty dictionary if the roster is unusable.
+func _read_roster(roster: Variant) -> Dictionary[int, String]:
+	var display_names: Dictionary[int, String] = {}
+	if not (roster is Array):
+		return display_names
+
+	for member: Variant in roster:
+		if (
+			not (member is Dictionary)
+			or not _is_positive_int(member.get("playerId"))
+			or not (member.get("displayName") is String)
+		):
+			display_names.clear()
+			return display_names
+		display_names[int(member.playerId)] = member.displayName
+	return display_names
+
+
+func _is_positive_int(value: Variant) -> bool:
+	if value is int:
+		return value >= 1
+	if value is float:
+		return is_finite(value) and value >= 1.0 and value == floor(value)
+	return false

@@ -1,6 +1,10 @@
 [gd_scene format=3 uid="uid://bxpehtr1wnuds"]
 
 [ext_resource type="Script" uid="uid://3umw4p6a60ho" path="res://match/map/map.gd" id="1_map"]
+[ext_resource type="TileSet" uid="uid://dnerr6yacp78s" path="res://match/map/map_tiles.tres" id="2_tiles"]
 
 [node name="Map" type="Node2D"]
 script = ExtResource("1_map")
+
+[node name="Tiles" type="TileMapLayer" parent="."]
+tile_set = ExtResource("2_tiles")
