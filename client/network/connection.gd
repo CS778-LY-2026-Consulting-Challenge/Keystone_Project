@@ -38,7 +38,8 @@ const NO_RETRY_CLOSE_CODES := [1007, 1008, 1009]
 ## Reconnect delays are 1, 2, 4 and 8 seconds, then 10 seconds, each varied by ±25%.
 const RETRY_BASE_SEC := 1.0
 const RETRY_MAX_SEC := 10.0
-const CONNECT_TIMEOUT_MSEC := 10000
+## Each attempt must get `joined` within this time. Otherwise the client closes it and tries again.
+const ATTEMPT_TIMEOUT_MSEC := 10000
 ## The server sends 20 snapshots a second during a match, so this much silence means the connection is dead.
 const MATCH_SILENCE_LIMIT_MSEC := 10000
 
@@ -55,6 +56,8 @@ var invite_code := ""
 var _socket: WebSocketPeer
 var _socket_opened_msec := 0
 var _request_sent := false
+var _joined_on_socket := false
+var _create_new_room := false
 var _display_name := ""
 var _in_room := false
 var _in_match := false
@@ -73,17 +76,18 @@ func _ready() -> void:
 
 ## Opens the connection and creates a room. The reply arrives as `joined` or `error`.
 func create_room(display_name: String) -> void:
-	_start(display_name, "")
+	_start(display_name, "", true)
 
 
 ## Opens the connection and joins the room with this invite code.
 func join_room(code: String, display_name: String) -> void:
-	_start(display_name, code)
+	_start(display_name, code, false)
 
 
 ## Closes the connection and stops reconnecting.
 func leave() -> void:
-	_stop(StopReason.LEFT)
+	if status != Status.OFFLINE:
+		_stop(StopReason.LEFT)
 
 
 ## Sends one message and adds `v`. Returns false if the connection is not open.
@@ -109,36 +113,43 @@ func _process(_delta: float) -> void:
 	if _socket == null:
 		return
 
-	_socket.poll()
-	match _socket.get_ready_state():
-		WebSocketPeer.STATE_CONNECTING:
-			if Time.get_ticks_msec() - _socket_opened_msec > CONNECT_TIMEOUT_MSEC:
-				_close_socket()
-				_on_closed(-1)
-		WebSocketPeer.STATE_OPEN:
-			if not _request_sent:
-				_send_room_request()
-			while _socket != null and _socket.get_available_packet_count() > 0:
-				var packet := _socket.get_packet()
-				if _socket.was_string_packet():
-					_handle_text(packet.get_string_from_utf8())
-				else:
-					push_warning("Connection: ignored a binary message.")
-			if _socket != null and _in_match and Time.get_ticks_msec() - _last_message_msec > MATCH_SILENCE_LIMIT_MSEC:
-				_stop(StopReason.LOST_IN_MATCH)
-		WebSocketPeer.STATE_CLOSED:
-			var code := _socket.get_close_code()
-			_socket = null
-			_on_closed(code)
+	var socket := _socket
+	socket.poll()
+	# Read packets in every state: an error and the close after it can arrive in the same poll.
+	# The web build keeps those packets after the close. The desktop build drops them (Godot 4.7).
+	while _socket == socket and socket.get_available_packet_count() > 0:
+		var packet := socket.get_packet()
+		if socket.was_string_packet():
+			_handle_text(packet.get_string_from_utf8())
+		else:
+			push_warning("Connection: ignored a binary message.")
+	if _socket != socket:
+		return # A message stopped or replaced the connection.
+
+	var state := socket.get_ready_state()
+	var now := Time.get_ticks_msec()
+	if state == WebSocketPeer.STATE_CLOSED:
+		_socket = null
+		_on_closed(socket.get_close_code())
+	elif not _joined_on_socket and now - _socket_opened_msec > ATTEMPT_TIMEOUT_MSEC:
+		# No `joined` yet: the server or the network is not answering.
+		_close_socket()
+		_on_closed(-1)
+	elif state == WebSocketPeer.STATE_OPEN:
+		if not _request_sent:
+			_send_room_request()
+		elif _in_match and now - _last_message_msec > MATCH_SILENCE_LIMIT_MSEC:
+			_stop(StopReason.LOST_IN_MATCH)
 
 
-func _start(display_name: String, code: String) -> void:
+func _start(display_name: String, code: String, create_new_room: bool) -> void:
 	if status == Status.ONLINE or status == Status.RECONNECTING:
 		push_error("Connection: already in a room. Call leave() first.")
 		return
 	_close_socket()
 	_display_name = display_name
 	invite_code = code
+	_create_new_room = create_new_room
 	player_id = 0
 	error_code = ""
 	stop_reason = StopReason.NONE
@@ -152,6 +163,7 @@ func _start(display_name: String, code: String) -> void:
 func _open_socket() -> void:
 	_retry_at_msec = -1
 	_request_sent = false
+	_joined_on_socket = false
 	_pending_request_id = 0
 	_input_seq = 0
 	_socket = WebSocketPeer.new()
@@ -163,13 +175,13 @@ func _open_socket() -> void:
 		_schedule_retry()
 
 
-## Creates a room, or joins one. After a reconnect, invite_code is set, so this rejoins.
+## Creates a room or joins one. After the first `joined` it always joins, so a reconnect goes back to the same room.
 func _send_room_request() -> void:
 	_request_sent = true
 	_pending_request_id = _next_request_id
 	_next_request_id += 1
 	var message := {"requestId": _pending_request_id, "displayName": _display_name}
-	if invite_code.is_empty():
+	if _create_new_room:
 		message["type"] = "create_room"
 	else:
 		message["type"] = "join_room"
@@ -209,6 +221,8 @@ func _on_joined(message: Dictionary) -> void:
 	_pending_request_id = 0
 	player_id = int(message.get("playerId", 0))
 	invite_code = str(message.get("inviteCode", invite_code))
+	_joined_on_socket = true
+	_create_new_room = false
 	_in_room = true
 	_retry_count = 0
 	_set_status(Status.ONLINE)
@@ -271,6 +285,7 @@ func _set_status(new_status: Status) -> void:
 
 func _server_url_from_command_line() -> String:
 	for arg in OS.get_cmdline_user_args() + OS.get_cmdline_args():
-		if arg.begins_with("--server-url="):
-			return arg.trim_prefix("--server-url=")
+		var url := arg.trim_prefix("--server-url=")
+		if arg.begins_with("--server-url=") and not url.is_empty():
+			return url
 	return LIVE_URL
