@@ -72,7 +72,7 @@ Git cannot merge Godot scene files (`.tscn`) well. So each scene has one owner, 
 
 ## Match view (#97)
 
-Open [`match_preview.tscn`](sandbox/chenjunxi424/match_preview.tscn) and press F6 for a local smoke test. The preview plays timed simulated snapshots for three players on a small map. Keyboard controls are tracked in #98. Check that the three tile types are distinct, the green player stays centered while moving, and the other players move relative to the camera. To check frame time at real sizes without editing the scene, press **L** while the preview is running (or pass `-- --large-map` on the command line) to toggle a 100×100 map with 40 players and an on-screen FPS overlay.
+Open [`match_preview.tscn`](sandbox/chenjunxi424/match_preview.tscn) and press F6 for a local smoke test. The preview plays timed simulated snapshots for three players on a small map. The preview does not read the keyboard; see [Keyboard controls (#98)](#keyboard-controls-98) for match input. Check that the three tile types are distinct, the green player stays centered while moving, and the other players move relative to the camera. To check frame time at real sizes without editing the scene, press **L** while the preview is running (or pass `-- --large-map` on the command line) to toggle a 100×100 map with 40 players and an on-screen FPS overlay.
 
 To integrate the view, add an instance of [`match.tscn`](match/match.tscn) to the tree. Pass the validated `match_start` dictionary and `joined.playerId` to `start_match(match_start, local_player_id)`, then call `apply_snapshot(snapshot)` with each validated full snapshot. The map reads `map.tiles` in row-major order using the [Protocol v0](../shared/protocol-v0.md) characters `.` for floor, `#` for solid walls and `+` for breakable walls. Each snapshot updates player positions and facing.
 
@@ -104,6 +104,8 @@ If the connection drops:
 
 Until #100 adds the home and lobby screens, `main` shows a temporary join screen ([`main/temp_join_screen.gd`](main/temp_join_screen.gd)). Delete it when #100 is merged.
 
+**Using a local server.** The client connects to `wss://cs778.gaoharry.com/ws`. To use a server on your own machine, start it as described in [server/README.md](../server/README.md) and pass `--server-url=ws://localhost:3000/ws`. In the editor, open **Debug > Customize Run Instances...**, turn on **Enable Multiple Instances**, and put the argument under **Launch Arguments** for each instance. With two instances you can play both sides of a room. Do not use **Main Run Args**, because it is saved in `project.godot`.
+
 ## Keyboard controls (#98)
 
 [`match/input_handler.gd`](match/input_handler.gd) reads keyboard input during a match and sends it to the server via `Connection.send_input()`.
@@ -118,6 +120,6 @@ Until #100 adds the home and lobby screens, `main` shows a temporary join screen
 
 The input actions are defined in `project.godot` using `physical_keycode` for keyboard layout independence.
 
-`InputHandler` is created as a child of `MatchView` in `match.gd`. Call `start()` after processing `match_start` to begin accepting input, and `stop()` when the match ends but `MatchView` has not been freed yet (e.g. a results screen). If `MatchView` is freed directly, the handler is freed with it.
+When several direction keys are held, the last one pressed that is still held wins. While a direction is held, it is resent every second so the server does not time it out. When the window loses focus, the held keys are cleared and `"none"` is sent.
 
-**Using a local server.** The client connects to `wss://cs778.gaoharry.com/ws`. To use a server on your own machine, start it as described in [server/README.md](../server/README.md) and pass `--server-url=ws://localhost:3000/ws`. In the editor, open **Debug > Customize Run Instances...**, turn on **Enable Multiple Instances**, and put the argument under **Launch Arguments** for each instance. With two instances you can play both sides of a room. Do not use **Main Run Args**, because it is saved in `project.godot`.
+`InputHandler` is created as a child of `MatchView` in `match.gd`, and `MatchView.start_match()` calls its `start()`, so other code does not need to. Call `stop()` when the match ends but `MatchView` stays on screen, for example behind the results screen (#109). If `MatchView` is freed, the handler is freed with it.
