@@ -1,0 +1,84 @@
+# Deploys the game server to the VPS whenever server changes reach main.
+#
+# - Deploy by hand: Actions → Deploy server → Run workflow.
+# - Roll back: re-run the last good run of this workflow, or revert the PR.
+# - Every deploy restarts the server, which ends any match in progress.
+#
+# The VPS side: the `deploy` user owns /srv/keystone, and each run replaces that
+# folder with the repo's server/ folder, so do not edit files there by hand.
+#
+# Secrets (Settings → Secrets and variables → Actions):
+#   DEPLOY_HOST         the VPS IP address (the domain goes through Cloudflare)
+#   DEPLOY_SSH_KEY      private key of the `deploy` user on the VPS
+#   DEPLOY_KNOWN_HOSTS  output of `ssh-keyscan <VPS IP>`, so the runner can
+#                       check it is talking to our VPS
+
+name: Deploy server
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'server/**'
+      - '.github/workflows/deploy-server.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# One deploy at a time. A second merge waits for the first deploy to finish.
+concurrency:
+  group: deploy-server
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '26'
+          cache: npm
+          cache-dependency-path: server/package-lock.json
+
+      - name: Run the server tests
+        working-directory: server
+        run: |
+          npm ci
+          npm test
+
+      - name: Set up SSH to the VPS
+        env:
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          DEPLOY_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+        run: |
+          install -d -m 700 ~/.ssh
+          printf '%s\n' "$DEPLOY_SSH_KEY" > ~/.ssh/id_ed25519
+          chmod 600 ~/.ssh/id_ed25519
+          printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          printf 'Host vps\n  HostName %s\n  User deploy\n  IdentityFile ~/.ssh/id_ed25519\n' "$DEPLOY_HOST" > ~/.ssh/config
+
+      - name: Copy server/ to the VPS
+        run: rsync -rlt --delete --exclude node_modules server/ vps:/srv/keystone/
+
+      - name: Rebuild and restart the server
+        env:
+          GIT_SHA: ${{ github.sha }}
+        run: |
+          # Builds the new image first, so a failed build leaves the old server
+          # running. --wait fails if the new server does not pass its health
+          # check; the server's last log lines then show why.
+          if ! ssh vps "cd /srv/keystone && GIT_SHA=$GIT_SHA docker compose up -d --build --wait --wait-timeout 60"; then
+            ssh vps 'docker logs --tail 50 keystone-server'
+            exit 1
+          fi
+          ssh vps 'docker image prune -f'
+
+      - name: Check the server through Caddy
+        # Runs on the VPS, so Cloudflare cannot get in the way. It still goes
+        # through Caddy and the edge network, as players' connections do.
+        run: ssh vps 'curl -fsS --retry 5 --retry-delay 2 --retry-all-errors --resolve cs778.gaoharry.com:443:127.0.0.1 https://cs778.gaoharry.com/health'
