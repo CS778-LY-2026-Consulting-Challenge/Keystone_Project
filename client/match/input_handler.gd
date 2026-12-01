@@ -24,12 +24,29 @@ func _ready() -> void:
 	add_child(_heartbeat)
 
 
-## Call once the match_start message has been processed. Sends the current held
-## direction immediately (or "none" if nothing is held / window is unfocused).
+## Call once the match_start message has been processed. Defers key sampling
+## to the next idle frame so the join screen has already lost focus.
 func start() -> void:
 	_dir_stack.clear()
 	_in_match = true
-	Connection.send_input("none", false)
+	_sample_held_keys.call_deferred()
+
+
+## Reads already-held direction keys and sends the initial input to the server.
+## Runs one idle frame after start(), after the join screen is hidden.
+func _sample_held_keys() -> void:
+	if not _in_match:
+		return
+	for action in ACTIONS:
+		if Input.is_action_pressed(action):
+			var dir := _action_to_move(action)
+			if dir not in _dir_stack:
+				_dir_stack.append(dir)
+	Connection.send_input(_current_move(), false)
+	if _dir_stack.is_empty():
+		_heartbeat.stop()
+	else:
+		_heartbeat.start()
 
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -48,7 +65,8 @@ func _unhandled_input(event: InputEvent) -> void:
 					_dir_stack.append(dir)
 					changed = true
 			else:
-				if dir in _dir_stack:
+				# Only remove when no other key still holds this action.
+				if dir in _dir_stack and not Input.is_action_pressed(action):
 					_dir_stack.erase(dir)
 					changed = true
 
