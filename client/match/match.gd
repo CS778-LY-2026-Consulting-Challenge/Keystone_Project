@@ -11,7 +11,7 @@ var _local_player_id := 0
 var _last_snapshot_tick := -1
 var _display_names: Dictionary[int, String] = {}
 var _player_views: Dictionary[int, PlayerView] = {}
-var _input_handler: Node
+var _input_handler: InputHandler
 
 @onready var _map: MapView = $Map
 @onready var _players: Node2D = $Players

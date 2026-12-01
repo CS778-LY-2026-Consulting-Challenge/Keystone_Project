@@ -5,15 +5,20 @@ extends Node
 ## begins and stop() when it ends. The node is freed automatically when
 ## MatchView is freed.
 ##
-## Multi-key priority: last-pressed-wins using an ordered stack (_dir_stack).
+## Multi-key priority: the last pressed key that is still held wins. Each
+## physical key is tracked on its own (_held_keys), so W and ↑ both count as
+## "up" but keep their own place in the press order.
 ## Heartbeat: resends the held direction every second so the server does not
 ## clear it (the server times out after 2 seconds of no new accepted input).
 
 const HEARTBEAT_SEC := 1.0
 const ACTIONS: Array[String] = ["move_up", "move_down", "move_left", "move_right"]
 
-var _dir_stack: Array[String] = []
+## Held direction keys: physical keycode -> direction, oldest press first.
+## Dictionaries keep insertion order, so the last entry is the newest press.
+var _held_keys: Dictionary[int, String] = {}
 var _in_match := false
+var _pending_start := false
 var _heartbeat: Timer
 
 
@@ -28,82 +33,76 @@ func _ready() -> void:
 ## Call once the match_start message has been processed. Defers key sampling
 ## to the next idle frame so the join screen has already lost focus.
 func start() -> void:
-	_dir_stack.clear()
+	_held_keys.clear()
+	_pending_start = true
 	_sample_held_keys.call_deferred()
 
 
 ## Stops accepting input and cancels the heartbeat. Call when the match ends
 ## but MatchView has not been freed yet (e.g. a results screen is shown).
+## Also cancels a start() whose deferred sampling has not run yet.
 func stop() -> void:
+	_pending_start = false
 	_in_match = false
-	_dir_stack.clear()
+	_held_keys.clear()
 	_heartbeat.stop()
 
 
 ## Reads already-held direction keys and sends the initial input to the server.
 ## Runs one idle frame after start(), after the join screen is hidden.
 ## Sets _in_match here (not in start()) to avoid a race where keys pressed
-## between start() and this callback corrupt the stack order.
+## between start() and this callback corrupt the press order.
 func _sample_held_keys() -> void:
+	if not _pending_start:
+		return
+	_pending_start = false
 	_in_match = true
-	for action in ACTIONS:
-		if Input.is_action_pressed(action):
+	# Protocol: if the window is unfocused at match start, send "none". Godot may
+	# have missed the release of a key held when focus left, so do not trust it.
+	if get_window().has_focus():
+		for action in ACTIONS:
 			var dir := _action_to_move(action)
-			if dir not in _dir_stack:
-				_dir_stack.append(dir)
-	Connection.send_input(_current_move(), false)
-	if _dir_stack.is_empty():
-		_heartbeat.stop()
-	else:
-		_heartbeat.start()
+			for event in InputMap.action_get_events(action):
+				var key := event as InputEventKey
+				if key != null and Input.is_physical_key_pressed(key.physical_keycode):
+					_held_keys[key.physical_keycode] = dir
+	_send_current(false)
 
 
 func _unhandled_input(event: InputEvent) -> void:
 	if not _in_match:
 		return
-	if not (event is InputEventKey) or event.echo:
+	var key := event as InputEventKey
+	if key == null or key.echo:
 		return
 	# Ignore key presses with modifiers (Ctrl+W, Cmd+A, Alt+arrows, etc.).
 	# Always handle releases, so a direction released while a modifier is
-	# held does not stay stuck in the stack.
-	if event.pressed and (event.ctrl_pressed or event.alt_pressed or event.meta_pressed):
+	# held does not stay stuck.
+	if key.pressed and (key.ctrl_pressed or key.alt_pressed or key.meta_pressed):
 		return
 
 	var changed := false
 
 	for action in ACTIONS:
-		if event.is_action(action):
-			var dir := _action_to_move(action)
-			if event.pressed:
-				# Move to top even if already in the stack (last-pressed-wins).
-				if dir in _dir_stack:
-					_dir_stack.erase(dir)
-				_dir_stack.append(dir)
+		if key.is_action(action):
+			var code := key.physical_keycode
+			if key.pressed:
+				# Re-insert so this key becomes the newest press.
+				_held_keys.erase(code)
+				_held_keys[code] = _action_to_move(action)
 				changed = true
-			else:
-				# Only remove when no other key still holds this action.
-				if dir in _dir_stack and not Input.is_action_pressed(action):
-					_dir_stack.erase(dir)
-					changed = true
+			elif _held_keys.erase(code):
+				changed = true
 
-	var bomb_pressed := false
-	if event.is_action("place_bomb") and event.pressed:
-		bomb_pressed = true
-		changed = true
-
-	if changed:
-		Connection.send_input(_current_move(), bomb_pressed)
-		if _dir_stack.is_empty():
-			_heartbeat.stop()
-		else:
-			_heartbeat.start()
+	var bomb_pressed := key.pressed and key.is_action("place_bomb")
+	if changed or bomb_pressed:
+		_send_current(bomb_pressed)
 
 
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_APPLICATION_FOCUS_OUT and _in_match:
-		_dir_stack.clear()
-		_heartbeat.stop()
-		Connection.send_input("none", false)
+		_held_keys.clear()
+		_send_current(false)
 
 
 func _on_heartbeat() -> void:
@@ -111,10 +110,19 @@ func _on_heartbeat() -> void:
 		Connection.send_input(_current_move(), false)
 
 
+## Sends the current direction and starts or stops the heartbeat to match.
+func _send_current(place_bomb: bool) -> void:
+	Connection.send_input(_current_move(), place_bomb)
+	if _held_keys.is_empty():
+		_heartbeat.stop()
+	else:
+		_heartbeat.start()
+
+
 func _current_move() -> String:
-	if _dir_stack.is_empty():
+	if _held_keys.is_empty():
 		return "none"
-	return _dir_stack.back()
+	return _held_keys.values().back()
 
 
 static func _action_to_move(action: String) -> String:
