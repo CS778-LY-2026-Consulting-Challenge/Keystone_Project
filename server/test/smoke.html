@@ -1,0 +1,80 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Keystone server smoke test</title>
+<style>
+body{font:16px system-ui;background:#17212b;color:#eef3f7;max-width:850px;margin:30px auto}input,button{font:inherit;padding:6px;margin:4px}canvas{background:#273746;display:block;margin-top:15px}pre{white-space:pre-wrap}
+</style>
+<h1>Room and movement smoke test</h1>
+<p>Open in two browser windows. Create a room in one and join its code in the other. Both become ready automatically. Use arrow keys or WASD; click outside or switch tabs to stop.</p>
+<label>URL <input id="url" value="ws://localhost:3000/ws" size="32"></label>
+<label>Name <input id="name" value="Player" maxlength="24"></label><br>
+<label>Code <input id="code" maxlength="6" size="8"></label>
+<button id="create">Create</button><button id="join">Join</button>
+<pre id="status">Disconnected</pre><canvas id="board" width="640" height="480"></canvas>
+<script>
+let socket, map, ownId, playing=false, seq=0, keys=[];
+const $=id=>document.getElementById(id), ctx=$('board').getContext('2d');
+const dirs={ArrowUp:'up',w:'up',ArrowDown:'down',s:'down',ArrowLeft:'left',a:'left',ArrowRight:'right',d:'right'};
+function send(m){if(socket?.readyState===WebSocket.OPEN)socket.send(JSON.stringify({v:0,...m}));}
+function input(){if(playing)send({type:'input',seq:++seq,move:keys.at(-1)?.direction??'none',placeBomb:false});}
+function reset(){keys=[];input();}
+function drawPlayers(players,size){
+ const tiles=new Map();
+ for(const player of players){
+  const key=`${player.x},${player.y}`;
+  if(!tiles.has(key))tiles.set(key,[]);
+  tiles.get(key).push(player);
+ }
+ ctx.save();
+ ctx.textAlign='center';ctx.textBaseline='middle';
+ for(const occupants of tiles.values()){
+  // Keep every marker inside its tile, with stable slots in both browser views.
+  occupants.sort((a,b)=>a.playerId-b.playerId);
+  const columns=Math.ceil(Math.sqrt(occupants.length)), rows=Math.ceil(occupants.length/columns);
+  const width=(size-8)/columns, height=(size-8)/rows;
+  occupants.forEach((p,i)=>{
+   const x=p.x*size+4+i%columns*width, y=p.y*size+4+Math.floor(i/columns)*height;
+   ctx.fillStyle=p.playerId===ownId?'#7ce0a8':'#f8c66b';
+   ctx.fillRect(x+1,y+1,width-2,height-2);
+   ctx.fillStyle='#17212b';
+   ctx.fillText(p.playerId,x+width/2,y+height/2,Math.max(1,width-4));
+  });
+ }
+ ctx.restore();
+}
+function connect(create){
+ if(socket&&socket.readyState!==WebSocket.CLOSED)return;
+ playing=false;seq=0;keys=[];map=null;
+ socket=new WebSocket($('url').value);
+ socket.onopen=()=>send({type:create?'create_room':'join_room',requestId:1,displayName:$('name').value,...(create?{}:{inviteCode:$('code').value})});
+ socket.onmessage=event=>{
+  const m=JSON.parse(event.data);
+  if(m.type==='joined'){ownId=m.playerId;$('code').value=m.inviteCode;send({type:'client_ready',ready:true});}
+  if(m.type==='match_start'){map=m.map;playing=true;input();}
+  if(m.type==='snapshot'){
+   if(!map)return;const size=Math.min(640/map.width,480/map.height);ctx.clearRect(0,0,640,480);
+   [...map.tiles].forEach((tile,i)=>{ctx.fillStyle=tile==='#'?'#708090':tile==='+'?'#ad773e':'#273746';ctx.fillRect(i%map.width*size,Math.floor(i/map.width)*size,size-1,size-1);});
+   drawPlayers(m.players,size);
+   $('status').textContent=`Room ${$('code').value} | tick ${m.tick} | ack ${m.ackSeq} | you: ${ownId}`;
+  }else $('status').textContent=JSON.stringify(m,null,2);
+  if(m.type==='error'&&m.fatal)socket.close();
+ };
+ socket.onclose=e=>{playing=false;keys=[];$('status').textContent=`Closed (${e.code}); reconnect only with Create/Join. Existing matches do not allow rejoin.`;};
+ socket.onerror=()=>{$('status').textContent='Connection failed. Check the URL and local server.';};
+}
+$('create').onclick=()=>connect(true);$('join').onclick=()=>connect(false);
+function movementKey(e){return e.key.length===1?e.key.toLowerCase():e.key;}
+addEventListener('keydown',e=>{
+ const key=movementKey(e);
+ if(e.target.tagName==='INPUT'||!Object.hasOwn(dirs,key))return;
+ e.preventDefault();
+ if(!e.repeat){keys=keys.filter(k=>k.key!==key);keys.push({key,direction:dirs[key]});input();}
+});
+addEventListener('keyup',e=>{
+ const key=movementKey(e);
+ if(!Object.hasOwn(dirs,key))return;
+ keys=keys.filter(k=>k.key!==key);input();
+});
+addEventListener('blur',reset);document.addEventListener('visibilitychange',()=>{if(document.hidden)reset();});
+setInterval(()=>{if(keys.length)input();},1000);
+</script>

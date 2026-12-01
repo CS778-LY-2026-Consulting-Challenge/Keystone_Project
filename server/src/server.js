@@ -1,0 +1,77 @@
+import { createServer } from 'node:http';
+import { WebSocket, WebSocketServer } from 'ws';
+import { Game } from './game.js';
+import { decode } from './protocol.js';
+
+export function createGameServer({ movementSpeed = 5, admissionMs = 30000, pingMs = 30000,
+  burst = 240, rate = 60, maxPayload = 4096, maxBuffered = 262144, onError = (error) => console.error('Server error:', error) } = {}) {
+  const game = new Game({ movementSpeed });
+  const http = createServer((req, res) => {
+    res.writeHead(req.url === '/health' ? 200 : 404, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify(req.url === '/health' ? { status: 'ok' } : { error: 'not found' }));
+  });
+  const wss = new WebSocketServer({ server: http, path: '/ws', maxPayload, perMessageDeflate: false });
+  // ws forwards HTTP errors; report each error once and retain both listeners.
+  const reported = new WeakSet();
+  const reportError = (error) => {
+    if (reported.has(error)) return;
+    reported.add(error); onError(error);
+  };
+  http.on('error', reportError);
+  wss.on('error', reportError);
+  const timers = new Set();
+  wss.on('connection', (socket) => {
+    let stopping = false;
+    const close = (code) => {
+      if (stopping) return;
+      stopping = true;
+      // Remove the seat immediately; lobby notifications are coalesced by Game.
+      game.disconnect(client);
+      socket.close(code);
+      const timer = setTimeout(() => { timers.delete(timer); socket.terminate(); }, 1000);
+      timers.add(timer); timer.unref();
+    };
+    const client = game.connect((type, fields) => {
+      if (stopping || socket.readyState !== WebSocket.OPEN) return;
+      if (socket.bufferedAmount > maxBuffered) { close(1008); return; }
+      socket.send(JSON.stringify({ v: 0, type, ...fields }));
+    });
+    let tokens = burst, last = performance.now(), alive = true;
+    const admission = setTimeout(() => { if (!client.room) close(1008); }, admissionMs);
+    const heartbeat = setInterval(() => {
+      if (!alive) { game.disconnect(client); socket.terminate(); return; }
+      alive = false; if (socket.readyState === WebSocket.OPEN) socket.ping();
+    }, pingMs);
+    socket.on('pong', () => { alive = true; });
+    socket.on('message', (data, binary) => {
+      if (stopping) return;
+      const now = performance.now();
+      tokens = Math.min(burst, tokens + (now - last) * rate / 1000); last = now;
+      if (tokens < 1) { close(1008); return; } tokens--;
+      const result = decode(data, binary);
+      if (result.error) {
+        client.send('error', { ...result.error, message: result.error.code.replaceAll('_', ' ').toLowerCase() });
+        if (result.error.fatal) close(1008);
+        return;
+      }
+      game.handle(client, result.message);
+      if (client.room) clearTimeout(admission);
+    });
+    // ws closes invalid UTF-8 with 1007 and oversized messages with 1009.
+    socket.on('error', () => { game.disconnect(client); });
+    socket.on('close', () => { stopping = true; clearTimeout(admission); clearInterval(heartbeat); game.disconnect(client); });
+  });
+  const tick = setInterval(() => game.tick(), 50);
+  return { http, game,
+    listen(port = 3000, host = '127.0.0.1') { return new Promise((resolve, reject) => {
+      http.once('error', reject); http.listen(port, host, () => { http.off('error', reject); resolve(http.address()); });
+    }); },
+    async close() {
+      clearInterval(tick);
+      for (const timer of timers) clearTimeout(timer);
+      for (const socket of wss.clients) socket.terminate();
+      await new Promise((resolve) => wss.close(resolve));
+      if (http.listening) await new Promise((resolve, reject) => http.close((error) => error ? reject(error) : resolve()));
+    }
+  };
+}
