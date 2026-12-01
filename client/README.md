@@ -25,7 +25,8 @@ Each part of the game has its own folder. The folder holds the part's scenes (`.
 | `match/knockout/` | The message that tells you how you were knocked out (#109) |
 | `match/ghost/` | Ghosts and the ghost bomb cooldown (#112) |
 | `assets/` | Art, fonts and sounds (#83). Log every file in the [asset register](assets/README.md) (#120). |
-| `sandbox/` | Practice scenes (#95) and experiments. Put yours in `sandbox/<your-github-name>/`, in lowercase, for example `sandbox/huiyugao26/`. This folder is not part of the game, so the web build should leave it out (#92). |
+| `sandbox/` | Practice scenes (#95) and experiments. Put yours in `sandbox/<your-github-name>/`, in lowercase, for example `sandbox/huiyugao26/`. This folder is not part of the game, so the web build leaves it out. |
+| `web/` | The page around the web build, with the loading screen (#92). See [Web build](#web-build-92). |
 
 If your work needs a folder that is not listed here, add the folder and a row in this table in the same PR.
 
@@ -69,6 +70,20 @@ Git cannot merge Godot scene files (`.tscn`) well. So each scene has one owner, 
 - **Try your own scene with Run Current Scene** (F6, or Cmd+R on macOS). Do not change the main scene in Project Settings just to try a scene.
 - **Keep scenes small.** Make each part its own scene. Add things there are many of, such as players and bombs, from a script. Then fewer people need to edit the same scene.
 - **Screen size.** The game is laid out at 1920×1080 and scales to fit the browser window, with the same view for every player. Build screens and the HUD at that size.
+
+## Web build (#92)
+
+| Address | What runs there | When it changes |
+|---|---|---|
+| https://cs778.gaoharry.com/dev/ | The latest `main` | A few minutes after each merge that changes `client/` |
+| https://cs778.gaoharry.com/play/ | The demo build | Only when someone publishes it by hand |
+
+- **Which version is live.** `/dev/version.txt` and `/play/version.txt` name the commit each one was built from. Each build is a run of Actions → Deploy web.
+- **Publishing the demo.** Open Actions → Deploy web → Run workflow. Under "Use workflow from", pick the branch or tag to build, then choose `play`.
+- **Trying it yourself.** Click **Run in Browser** at the top right of the editor. Or export with **Project > Export > Web**: the files go to `build/web/` at the repo root, which git ignores. A browser cannot run them from disk, so serve the folder, for example with `python3 -m http.server -d build/web`.
+- **The loading page** is [`web/loading_page.html`](web/loading_page.html). It shows the game's name and how much has downloaded. Godot fills in its `$GODOT_...` placeholders when it exports.
+- **Caching.** Browsers keep the files and ask the server whether each one changed before using it, so a second visit downloads only what changed. The engine (`index.wasm`, about 7 MB compressed) changes only when we move to a new Godot version, so after a merge players usually download just the game data.
+- **Export settings** are in `export_presets.cfg`. Change them in **Project > Export** and check the diff. The build has thread support turned off, so it needs no special server headers and runs in every current browser.
 
 ## Match view (#97)
 
