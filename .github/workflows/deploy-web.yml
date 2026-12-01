@@ -88,7 +88,14 @@ jobs:
         # Caddy sends these files instead of compressing the 40 MB engine again
         # for every player. -n leaves the time out of the .gz files, so a file
         # that did not change compresses to the same bytes.
-        run: find build/web -type f \( -name '*.html' -o -name '*.js' -o -name '*.wasm' -o -name '*.pck' \) -exec gzip -9 -k -n {} \; -exec brotli -k {} \;
+        run: |
+          while IFS= read -r -d '' file; do
+            gzip -9 -k -n "$file"
+            brotli -k "$file"
+          done < <(find build/web -type f \( -name '*.html' -o -name '*.js' -o -name '*.wasm' -o -name '*.pck' \) -print0)
+          for file in build/web/index.wasm.br build/web/index.wasm.gz build/web/index.pck.br build/web/index.pck.gz; do
+            test -s "$file"
+          done
 
       - name: Set up SSH to the VPS
         env:
