@@ -12,9 +12,18 @@ npm start --prefix server
 npm test --prefix server
 ```
 
-The server listens on `127.0.0.1:3000`: WebSocket at `/ws`, HTTP health check at `/health`. `HOST` and `PORT` configure the listener; an empty `HOST` uses `127.0.0.1`. Caddy handles TLS for the deployed URL `wss://cs778.gaoharry.com/ws`; this change does not deploy or replace the existing VPS process.
+The server listens on `127.0.0.1:3000`: WebSocket at `/ws`, HTTP health check at `/health`. `HOST` and `PORT` configure the listener; an empty `HOST` uses `127.0.0.1`. Caddy handles TLS for the deployed URL `wss://cs778.gaoharry.com/ws`.
 
 `MOVEMENT_SPEED=5` is the **agreed local integration default; the production value still needs team agreement**, in tiles/second (allowed values: 1, 2, 4, 5, 10, 20; each gives a whole-tick movement interval). Snapshot rate remains 20 Hz. Movement uses a cooldown shared by all directions, so changing directions, tapping/releasing keys or sending bursts cannot increase speed. The 16×12 test arena has boundary walls and one breakable wall that blocks movement; production map design and combat belong to #101. Players can overlap in this skeleton; player collision rules are not defined by v0.
+
+## Deployment
+
+Every merge to `main` that changes `server/` runs the [Deploy server](../.github/workflows/deploy-server.yml) workflow. It runs the tests, copies this folder to `/srv/keystone` on the VPS and rebuilds the container from `Dockerfile` and `compose.yaml`. The deployed server uses the default `MOVEMENT_SPEED`.
+
+- To deploy by hand, open Actions → Deploy server → Run workflow.
+- To roll back, re-run the last good run of that workflow, or revert the PR.
+- Each deploy restarts the server, which ends any match in progress.
+- Do not edit files in `/srv/keystone` by hand. The next deploy replaces them.
 
 ## Two-browser smoke check
 
