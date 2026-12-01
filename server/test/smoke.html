@@ -18,6 +18,30 @@ const dirs={ArrowUp:'up',w:'up',ArrowDown:'down',s:'down',ArrowLeft:'left',a:'le
 function send(m){if(socket?.readyState===WebSocket.OPEN)socket.send(JSON.stringify({v:0,...m}));}
 function input(){if(playing)send({type:'input',seq:++seq,move:keys.at(-1)?.direction??'none',placeBomb:false});}
 function reset(){keys=[];input();}
+function drawPlayers(players,size){
+ const tiles=new Map();
+ for(const player of players){
+  const key=`${player.x},${player.y}`;
+  if(!tiles.has(key))tiles.set(key,[]);
+  tiles.get(key).push(player);
+ }
+ ctx.save();
+ ctx.textAlign='center';ctx.textBaseline='middle';
+ for(const occupants of tiles.values()){
+  // Keep every marker inside its tile, with stable slots in both browser views.
+  occupants.sort((a,b)=>a.playerId-b.playerId);
+  const columns=Math.ceil(Math.sqrt(occupants.length)), rows=Math.ceil(occupants.length/columns);
+  const width=(size-8)/columns, height=(size-8)/rows;
+  occupants.forEach((p,i)=>{
+   const x=p.x*size+4+i%columns*width, y=p.y*size+4+Math.floor(i/columns)*height;
+   ctx.fillStyle=p.playerId===ownId?'#7ce0a8':'#f8c66b';
+   ctx.fillRect(x+1,y+1,width-2,height-2);
+   ctx.fillStyle='#17212b';
+   ctx.fillText(p.playerId,x+width/2,y+height/2,Math.max(1,width-4));
+  });
+ }
+ ctx.restore();
+}
 function connect(create){
  if(socket&&socket.readyState!==WebSocket.CLOSED)return;
  playing=false;seq=0;keys=[];map=null;
@@ -30,7 +54,7 @@ function connect(create){
   if(m.type==='snapshot'){
    if(!map)return;const size=Math.min(640/map.width,480/map.height);ctx.clearRect(0,0,640,480);
    [...map.tiles].forEach((tile,i)=>{ctx.fillStyle=tile==='#'?'#708090':tile==='+'?'#ad773e':'#273746';ctx.fillRect(i%map.width*size,Math.floor(i/map.width)*size,size-1,size-1);});
-   for(const p of m.players){ctx.fillStyle=p.playerId===ownId?'#7ce0a8':'#f8c66b';ctx.fillRect(p.x*size+5,p.y*size+5,size-10,size-10);ctx.fillStyle='#17212b';ctx.fillText(p.playerId,p.x*size+12,p.y*size+25);}
+   drawPlayers(m.players,size);
    $('status').textContent=`Room ${$('code').value} | tick ${m.tick} | ack ${m.ackSeq} | you: ${ownId}`;
   }else $('status').textContent=JSON.stringify(m,null,2);
   if(m.type==='error'&&m.fatal)socket.close();
