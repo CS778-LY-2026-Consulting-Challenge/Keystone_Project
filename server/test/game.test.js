@@ -9,7 +9,7 @@ function setup() {
   const clients = [0, 1].map(() => { const messages = []; const client = game.connect((type, data) => messages.push({ type, ...structuredClone(data) })); return { client, messages }; });
   game.handle(clients[0].client, { type: 'create_room', requestId: 1, displayName: 'A' });
   game.handle(clients[1].client, { type: 'join_room', requestId: 1, inviteCode: clients[0].client.room.inviteCode, displayName: 'B' });
-  return { game, clients, advance(ms) { now += ms; }, start() { for (const { client } of clients) game.handle(client, { type: 'client_ready', ready: true }); } };
+  return { game, clients, advance(ms) { now += ms; }, start() { game.tick(); for (const { client } of clients) game.handle(client, { type: 'client_ready', ready: true }); } };
 }
 test('validation order, Unicode names and field types', () => {
   const parse = (m) => decode(Buffer.from(JSON.stringify(m)));
@@ -190,6 +190,7 @@ test('supported movement speeds have constant whole-tick step intervals', () => 
     const a = game.connect(() => {}), b = game.connect(() => {});
     game.handle(a, { type: 'create_room', requestId: 1, displayName: 'A' });
     game.handle(b, { type: 'join_room', requestId: 1, displayName: 'B', inviteCode: a.room.inviteCode });
+    game.tick();
     for (const c of [a, b]) game.handle(c, { type: 'client_ready', ready: true });
     game.handle(a, { type: 'input', seq: 1, move: 'right', placeBomb: false });
     const steps = [];
@@ -198,5 +199,37 @@ test('supported movement speeds have constant whole-tick step intervals', () => 
       if (a.player.x !== x) steps.push(tick);
     }
     assert.deepEqual(steps.slice(1).map((tick, i) => tick - steps[i]), Array(3).fill(20 / movementSpeed));
+  }
+});
+
+test('quick join broadcasts the initial membership before match start', () => {
+  const { game, clients } = setup();
+  for (const { client } of clients) game.handle(client, { type: 'client_ready', ready: true });
+  game.tick();
+
+  for (const { messages } of clients) {
+    assert.deepEqual(messages.map(m => m.type), ['joined', 'lobby_state', 'match_start', 'snapshot']);
+    assert.equal(messages[1].seatCount, 2);
+    assert.deepEqual(messages[1].squadMembers.map(p => p.displayName), ['A', 'B']);
+    assert.equal(messages[3].tick, 0);
+  }
+});
+
+test('departure broadcasts the remaining membership before match start', () => {
+  const { game, clients } = setup();
+  const third = game.connect(() => {});
+  game.handle(third, { type: 'join_room', requestId: 1, displayName: 'C', inviteCode: clients[0].client.room.inviteCode });
+  for (const { client } of clients) game.handle(client, { type: 'client_ready', ready: true });
+  game.tick();
+  for (const { messages } of clients) assert.equal(messages.at(-1).seatCount, 3);
+
+  game.disconnect(third);
+  game.tick();
+  for (const { messages } of clients) {
+    assert.deepEqual(messages.slice(2).map(m => m.type), ['lobby_state', 'match_start', 'snapshot']);
+    assert.equal(messages[2].seatCount, 2);
+    assert.deepEqual(messages[2].squadMembers.map(p => p.displayName), ['A', 'B']);
+    assert.deepEqual(messages[3].roster.map(p => p.displayName), ['A', 'B']);
+    assert.equal(messages[4].tick, 0);
   }
 });

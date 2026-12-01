@@ -41,7 +41,9 @@ export class Game {
       if (client.room?.phase !== 'lobby') return this.error(client, 'INVALID_ACTION');
       if (client.ready === message.ready) return;
       client.ready = message.ready;
-      if (!this.startIfReady(client.room)) client.room.lobbyDirty = true;
+      const room = client.room;
+      if (room.pendingLobbyUpdate === 'members') return;
+      if (!this.startIfReady(room)) room.pendingLobbyUpdate = 'ready';
       return;
     }
     if (client.room) return this.error(client, 'INVALID_ACTION', requestId);
@@ -62,7 +64,7 @@ export class Game {
     room.members.add(client);
     client.send('joined', { requestId, roomId: room.roomId, inviteCode: room.inviteCode,
       playerId: client.player.playerId, squadId: room.squadId, tickRateHz: TICK_RATE });
-    room.lobbyDirty = true;
+    room.pendingLobbyUpdate = 'members';
   }
   lobby(room) {
     const state = { roomId: room.roomId, phase: 'lobby', seatCount: room.members.size, maxSeats: MAX_SEATS,
@@ -76,7 +78,7 @@ export class Game {
     return true;
   }
   start(room) {
-    room.lobbyDirty = false;
+    room.pendingLobbyUpdate = null;
     room.phase = 'playing'; room.matchId = randomUUID();
     const floor = Array.from(MAP.tiles).flatMap((tile, i) => tile === '.' ? [i] : []);
     const roster = [...room.members].map((c) => ({ ...c.player }));
@@ -95,9 +97,11 @@ export class Game {
   tick() {
     for (const room of this.rooms.values()) {
       if (room.phase === 'lobby') {
-        if (room.lobbyDirty) {
-          room.lobbyDirty = false;
-          if (!this.startIfReady(room)) this.lobby(room);
+        if (room.pendingLobbyUpdate) {
+          room.pendingLobbyUpdate = null;
+          this.lobby(room);
+          // A send can disconnect a member. Publish that change next tick before starting.
+          if (!room.pendingLobbyUpdate) this.startIfReady(room);
         }
         continue;
       }
@@ -129,7 +133,7 @@ export class Game {
     if (room.phase === 'lobby') {
       room.members.delete(client);
       client.room = null;
-      room.lobbyDirty = true;
+      room.pendingLobbyUpdate = 'members';
       // Readiness and broadcasts are reconsidered on the next tick. Removal
       // itself is synchronous, even when disconnect happens during a send.
     }
