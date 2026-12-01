@@ -12,9 +12,9 @@ npm start --prefix server
 npm test --prefix server
 ```
 
-The server listens on `127.0.0.1:3000`: WebSocket at `/ws`, HTTP health check at `/health`. `HOST` and `PORT` configure the listener. Caddy handles TLS for the deployed URL `wss://cs778.gaoharry.com/ws`; this change does not deploy or replace the existing VPS process.
+The server listens on `127.0.0.1:3000`: WebSocket at `/ws`, HTTP health check at `/health`. `HOST` and `PORT` configure the listener; an empty `HOST` uses `127.0.0.1`. Caddy handles TLS for the deployed URL `wss://cs778.gaoharry.com/ws`; this change does not deploy or replace the existing VPS process.
 
-`MOVEMENT_SPEED=5` is the **agreed local integration default; the production value still needs team agreement**, in tiles/second (range > 0 to 20). Snapshot rate remains 20 Hz. Movement uses a cooldown shared by all directions, so changing directions, tapping/releasing keys or sending bursts cannot increase speed. The 16×12 test arena has boundary walls and one breakable wall that blocks movement; production map design and combat belong to #101. Players can overlap in this skeleton; player collision rules are not defined by v0.
+`MOVEMENT_SPEED=5` is the **agreed local integration default; the production value still needs team agreement**, in tiles/second (allowed values: 1, 2, 4, 5, 10, 20; each gives a whole-tick movement interval). Snapshot rate remains 20 Hz. Movement uses a cooldown shared by all directions, so changing directions, tapping/releasing keys or sending bursts cannot increase speed. The 16×12 test arena has boundary walls and one breakable wall that blocks movement; production map design and combat belong to #101. Players can overlap in this skeleton; player collision rules are not defined by v0.
 
 ## Two-browser smoke check
 
@@ -35,10 +35,12 @@ The page never automatically reconnects. Reload it for another attempt after a n
 - Slow receivers exceeding 256 KiB of queued outgoing data close with 1008. These local-test limits need measurement before 99-player deployment; they are not load-test results.
 - Disconnected match participants remain stationary in the roster until the room is discarded. No gameplay knockout or reconnect token is invented here.
 
-The 26 automated tests use Node's test runner, deterministic simulation steps and actual loopback WebSockets. They cover two-player readiness, spawn ordering, authoritative movement, 20 Hz delivery, burst folding, stale sequences, timeout, walls, lobby cleanup, version/type errors, retrying on the same connection, admission/rate/size limits, invalid UTF-8, missing pongs in both lobby and match phases, readiness withdrawal, empty/control-character names, version-error precedence, idempotent disconnect cleanup and mixed-case keyboard releases. They do not establish Godot Web compatibility, live deployment or 99-player performance; those require integration and load tests.
+The automated tests use Node's test runner, deterministic simulation steps and actual loopback WebSockets. They cover two-player readiness, spawn ordering, authoritative movement, 20 Hz delivery, burst folding, stale sequences, timeout, walls, lobby cleanup, version/type errors, retrying on the same connection, admission/rate/size limits, invalid UTF-8, missing pongs in both lobby and match phases, readiness withdrawal, empty/control-character names, version-error precedence, idempotent disconnect cleanup and mixed-case keyboard releases. They do not establish Godot Web compatibility, live deployment or 99-player performance; those require integration and load tests.
 
 Backpressure regression tests inject the server socket's reported `bufferedAmount` while retaining real WebSocket sends/closes. They cover the threshold, close code 1008, deferred lobby cleanup ordering and stopping a match player; they do not reproduce a genuinely slow TCP receiver.
 
 The diagnostic page was rechecked in two isolated Chrome instances after the case-handling fix. Eleven browser checks passed, including lowercase keydown followed by uppercase keyup and uppercase WASD; no page/console/WebSocket errors were observed. This is not a Godot Web or VPS test.
 
 The 50 ms scheduler targets 20 Hz with `setInterval`; timer delivery is approximate. `elapsedMs` is tick-derived simulation time as specified by v0, not wall-clock time. Long-run drift and behavior under load still need measurement before any scheduler/catch-up policy change.
+
+Lobby changes are coalesced to at most one `lobby_state` broadcast per room per tick; unchanged readiness is ignored. Departing lobby members release their seats immediately, and the next tick rechecks readiness. An immediate match start may skip the final lobby update. HTTP/WebSocket server errors are logged without an unhandled error event; a failed bind still rejects `listen()`.

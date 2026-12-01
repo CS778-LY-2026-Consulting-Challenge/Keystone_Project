@@ -61,7 +61,7 @@ test('walls block movement but update facing; lobby and match cleanup', () => {
   assert.equal(a.player.y,1);assert.equal(a.player.facing,'up');assert.equal(a.ackSeq,1);
   s.game.disconnect(a);assert.equal(a.move,'none');assert.equal(a.room.members.size,2);
   s.game.disconnect(s.clients[1].client);assert.equal(s.game.rooms.size,0);
-  const lobby=setup();lobby.game.disconnect(lobby.clients[0].client);
+  const lobby=setup();lobby.game.disconnect(lobby.clients[0].client);lobby.game.tick();
   assert.equal(lobby.clients[1].messages.at(-1).seatCount,1);
 });
 
@@ -105,6 +105,7 @@ test('disconnect cleanup is idempotent and removes readiness blockers', () => {
   s.start();
   assert.equal(extra.room.phase, 'lobby', 'third member has not readied');
   s.game.disconnect(extra);
+  s.game.tick();
   assert.equal(s.clients[0].client.room.phase, 'playing', 'two remaining ready clients can start');
   const messages = s.clients[0].messages.length;
   s.game.disconnect(extra);
@@ -130,6 +131,7 @@ test('withdrawing lobby readiness updates peers and prevents start until ready a
   const s = setup(), [a, b] = s.clients.map(c => c.client);
   s.game.handle(a, { type: 'client_ready', ready: true });
   s.game.handle(a, { type: 'client_ready', ready: false });
+  s.game.tick();
   const lobby = s.clients[1].messages.at(-1);
   assert.deepEqual(lobby.squadMembers[0], { playerId: a.player.playerId, displayName: 'A', ready: false });
   assert.equal(lobby.squadId, a.player.squadId);
@@ -148,5 +150,53 @@ test('version errors take precedence while preserving valid request correlation'
       const correlated = ['create_room', 'join_room'].includes(type) && requestId === 1;
       assert.equal(Object.hasOwn(result.error, 'requestId'), correlated);
     }
+  }
+});
+
+test('lobby bursts coalesce and unchanged readiness produces no broadcast', () => {
+  const s = setup(), [a, b] = s.clients.map(c => c.client);
+  s.game.tick();
+  const before = s.clients[1].messages.length;
+  for (let i = 0; i < 240; i++) s.game.handle(a, { type: 'client_ready', ready: i % 2 === 0 });
+  assert.equal(s.clients[1].messages.length, before);
+  s.game.tick();
+  assert.equal(s.clients[1].messages.length, before + 1);
+  assert.equal(s.clients[1].messages.at(-1).squadMembers[0].ready, false);
+  s.game.handle(a, { type: 'client_ready', ready: false });
+  s.game.tick();
+  assert.equal(s.clients[1].messages.length, before + 1);
+  assert.equal(b.room.phase, 'lobby');
+});
+
+test('a departing seat is reusable before the next tick', () => {
+  const game = new Game(), owner = game.connect(() => {});
+  game.handle(owner, { type: 'create_room', requestId: 1, displayName: 'A' });
+  const room = owner.room;
+  for (let i = 1; i < 99; i++) game.handle(game.connect(() => {}),
+    { type: 'join_room', requestId: 1, displayName: 'B', inviteCode: room.inviteCode });
+  game.disconnect(owner);
+  assert.equal(owner.connected, false);
+  const replacement = game.connect(() => {});
+  game.handle(replacement, { type: 'join_room', requestId: 1, displayName: 'C', inviteCode: room.inviteCode });
+  assert.equal(replacement.room, room);
+  assert.equal(room.members.size, 99);
+});
+
+test('supported movement speeds have constant whole-tick step intervals', () => {
+  for (const movementSpeed of [0, -1, 0.5, 6, 13, 21, NaN, Infinity])
+    assert.throws(() => new Game({ movementSpeed }), /Movement speed/);
+  for (const movementSpeed of [1, 2, 4, 5, 10, 20]) {
+    const game = new Game({ movementSpeed, now: () => 0 });
+    const a = game.connect(() => {}), b = game.connect(() => {});
+    game.handle(a, { type: 'create_room', requestId: 1, displayName: 'A' });
+    game.handle(b, { type: 'join_room', requestId: 1, displayName: 'B', inviteCode: a.room.inviteCode });
+    for (const c of [a, b]) game.handle(c, { type: 'client_ready', ready: true });
+    game.handle(a, { type: 'input', seq: 1, move: 'right', placeBomb: false });
+    const steps = [];
+    for (let tick = 1; steps.length < 4; tick++) {
+      const x = a.player.x; game.tick();
+      if (a.player.x !== x) steps.push(tick);
+    }
+    assert.deepEqual(steps.slice(1).map((tick, i) => tick - steps[i]), Array(3).fill(20 / movementSpeed));
   }
 });

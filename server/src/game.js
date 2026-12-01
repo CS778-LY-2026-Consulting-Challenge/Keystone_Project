@@ -12,7 +12,7 @@ const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
 
 export class Game {
   constructor({ movementSpeed = 5, now = () => performance.now() } = {}) {
-    if (!Number.isFinite(movementSpeed) || movementSpeed <= 0 || movementSpeed > TICK_RATE) throw new Error('Movement speed must be > 0 and <= 20');
+    if (![1, 2, 4, 5, 10, 20].includes(movementSpeed)) throw new Error('Movement speed must be one of 1, 2, 4, 5, 10, 20');
     this.movementSpeed = movementSpeed;
     this.now = now;
     this.rooms = new Map();
@@ -39,8 +39,9 @@ export class Game {
     }
     if (type === 'client_ready') {
       if (client.room?.phase !== 'lobby') return this.error(client, 'INVALID_ACTION');
+      if (client.ready === message.ready) return;
       client.ready = message.ready;
-      if (!this.startIfReady(client.room)) this.lobby(client.room);
+      if (!this.startIfReady(client.room)) client.room.lobbyDirty = true;
       return;
     }
     if (client.room) return this.error(client, 'INVALID_ACTION', requestId);
@@ -61,7 +62,7 @@ export class Game {
     room.members.add(client);
     client.send('joined', { requestId, roomId: room.roomId, inviteCode: room.inviteCode,
       playerId: client.player.playerId, squadId: room.squadId, tickRateHz: TICK_RATE });
-    this.lobby(room);
+    room.lobbyDirty = true;
   }
   lobby(room) {
     const state = { roomId: room.roomId, phase: 'lobby', seatCount: room.members.size, maxSeats: MAX_SEATS,
@@ -75,6 +76,7 @@ export class Game {
     return true;
   }
   start(room) {
+    room.lobbyDirty = false;
     room.phase = 'playing'; room.matchId = randomUUID();
     const floor = Array.from(MAP.tiles).flatMap((tile, i) => tile === '.' ? [i] : []);
     const roster = [...room.members].map((c) => ({ ...c.player }));
@@ -92,7 +94,13 @@ export class Game {
   }
   tick() {
     for (const room of this.rooms.values()) {
-      if (room.phase !== 'playing') continue;
+      if (room.phase === 'lobby') {
+        if (room.lobbyDirty) {
+          room.lobbyDirty = false;
+          if (!this.startIfReady(room)) this.lobby(room);
+        }
+        continue;
+      }
       room.tick++;
       for (const client of room.members) {
         if (client.pending) {
@@ -121,8 +129,9 @@ export class Game {
     if (room.phase === 'lobby') {
       room.members.delete(client);
       client.room = null;
-      this.lobby(room);
-      this.startIfReady(room);
+      room.lobbyDirty = true;
+      // Readiness and broadcasts are reconsidered on the next tick. Removal
+      // itself is synchronous, even when disconnect happens during a send.
     }
     // Preserve a disconnected match participant in snapshots; knockout/reconnect are later issues.
     if (![...room.members].some((c) => c.connected)) this.rooms.delete(room.inviteCode);

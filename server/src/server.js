@@ -4,22 +4,29 @@ import { Game } from './game.js';
 import { decode } from './protocol.js';
 
 export function createGameServer({ movementSpeed = 5, admissionMs = 30000, pingMs = 30000,
-  burst = 240, rate = 60, maxPayload = 4096, maxBuffered = 262144 } = {}) {
+  burst = 240, rate = 60, maxPayload = 4096, maxBuffered = 262144, onError = (error) => console.error('Server error:', error) } = {}) {
   const game = new Game({ movementSpeed });
   const http = createServer((req, res) => {
     res.writeHead(req.url === '/health' ? 200 : 404, { 'Content-Type': 'application/json' });
     res.end(JSON.stringify(req.url === '/health' ? { status: 'ok' } : { error: 'not found' }));
   });
   const wss = new WebSocketServer({ server: http, path: '/ws', maxPayload, perMessageDeflate: false });
+  // ws forwards HTTP errors; report each error once and retain both listeners.
+  const reported = new WeakSet();
+  const reportError = (error) => {
+    if (reported.has(error)) return;
+    reported.add(error); onError(error);
+  };
+  http.on('error', reportError);
+  wss.on('error', reportError);
   const timers = new Set();
   wss.on('connection', (socket) => {
     let stopping = false;
     const close = (code) => {
       if (stopping) return;
       stopping = true;
-      // Sending a broadcast can encounter backpressure. Defer removal so that
-      // its lobby update cannot be overwritten by the in-progress broadcast.
-      queueMicrotask(() => game.disconnect(client));
+      // Remove the seat immediately; lobby notifications are coalesced by Game.
+      game.disconnect(client);
       socket.close(code);
       const timer = setTimeout(() => { timers.delete(timer); socket.terminate(); }, 1000);
       timers.add(timer); timer.unref();

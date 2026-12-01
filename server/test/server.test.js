@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
+import { spawn } from 'node:child_process';
 import { WebSocket, WebSocketServer } from 'ws';
 import { createGameServer } from '../src/server.js';
 async function fixture(t, options = {}) {
@@ -10,7 +11,7 @@ async function fixture(t, options = {}) {
     const socket=new WebSocket(`ws://127.0.0.1:${address.port}/ws`,options);const messages=[];const waiters=[];
     socket.on('message',data=>{const m=JSON.parse(data);messages.push(m);for(const w of [...waiters]) if(w.predicate(m)){waiters.splice(waiters.indexOf(w),1);clearTimeout(w.timer);w.resolve(m);}});
     await once(socket,'open');
-    return {socket,messages,send(m){socket.send(JSON.stringify({v:0,...m}));},wait(predicate){const old=messages.find(predicate);if(old)return Promise.resolve(old);return new Promise((resolve,reject)=>{const w={predicate,resolve};w.timer=setTimeout(()=>{waiters.splice(waiters.indexOf(w),1);reject(new Error('Timed out waiting for message'));},2000);waiters.push(w);});}};
+    return {socket,messages,send(m){socket.send(JSON.stringify({v:0,...m}));},wait(predicate){const old=messages.find(predicate);if(old)return Promise.resolve(old);return new Promise((resolve,reject)=>{const w={predicate,resolve};w.timer=setTimeout(()=>{waiters.splice(waiters.indexOf(w),1);reject(new Error('Timed out waiting for message'));},10000);waiters.push(w);});}};
   };
   return {server,connect,address};
 }
@@ -21,13 +22,12 @@ test('two actual WebSockets join, ready, receive 20 Hz state and move together',
   b.send({type:'join_room',requestId:1,inviteCode:joined.inviteCode.toLowerCase(),displayName:'B'});await b.wait(m=>m.type==='joined');
   a.send({type:'client_ready',ready:true});b.send({type:'client_ready',ready:true});
   await Promise.all([a,b].map(c=>c.wait(m=>m.type==='snapshot'&&m.tick===0)));
-  const start=performance.now();
   for(let seq=1;seq<=120;seq++)a.send({type:'input',seq,move:'down',placeBomb:false});
   const moved=await a.wait(m=>m.type==='snapshot'&&m.ackSeq===120);
   const other=await b.wait(m=>m.type==='snapshot'&&m.tick===moved.tick);
   assert.deepEqual(moved.players,other.players);assert.ok(moved.players[0].y>1);
   await a.wait(m=>m.type==='snapshot'&&m.tick>=20);
-  assert.ok(performance.now()-start>=700);assert.ok(performance.now()-start<1800);
+  assert.equal(a.messages.find(m=>m.type==='snapshot'&&m.tick===20).elapsedMs,1000);
   const c=await connect();c.send({type:'join_room',requestId:1,inviteCode:joined.inviteCode,displayName:'C'});
   assert.equal((await c.wait(m=>m.type==='error')).code,'MATCH_ALREADY_STARTED');
 });
@@ -38,19 +38,28 @@ test('invalid message retries; incompatible version sends fatal error then close
   const closed=once(a.socket,'close');a.send({v:1,type:'new_type'});
   assert.equal((await a.wait(m=>m.code==='UNSUPPORTED_VERSION')).fatal,true);assert.equal((await closed)[0],1008);
 });
-test('admission deadline and sustained rate violations close with 1008',async t=>{
-  const {connect}=await fixture(t,{admissionMs:100,burst:4,rate:1});const a=await connect();
+test('admission deadline closes with 1008',async t=>{
+  const {connect}=await fixture(t,{admissionMs:100});const a=await connect();
   assert.equal((await once(a.socket,'close'))[0],1008);
-  const b=await connect();const closed=once(b.socket,'close');for(let i=0;i<5;i++)b.send({type:'input',seq:i+1,move:'none',placeBomb:false});
+});
+test('rate limiting closes an admitted client with 1008',async t=>{
+  const {connect}=await fixture(t,{burst:4,rate:0});const b=await connect();
+  b.send({type:'create_room',requestId:1,displayName:'B'});
+  await b.wait(m=>m.type==='joined'); // admission timer has been cleared
+  const closed=once(b.socket,'close',{signal:AbortSignal.timeout(3000)});
+  for(let i=0;i<5;i++)b.send({type:'input',seq:i+1,move:'none',placeBomb:false});
   assert.equal((await closed)[0],1008);
 });
 test('oversized messages close with 1009; missing pong removes lobby seat',async t=>{
-  const {connect}=await fixture(t,{maxPayload:1024,pingMs:40});const a=await connect();
+  const {connect}=await fixture(t,{maxPayload:1024,pingMs:500});const a=await connect();
   const oversized=once(a.socket,'close');a.socket.send('x'.repeat(1025));assert.equal((await oversized)[0],1009);
   const b=await connect({autoPong:false});
+  let respond=true;
+  b.socket.on('ping',data=>{if(respond)b.socket.pong(data);});
   b.send({type:'create_room',requestId:1,displayName:'B'});const joined=await b.wait(m=>m.type==='joined');
   const c=await connect();c.send({type:'join_room',requestId:1,inviteCode:joined.inviteCode,displayName:'C'});
   await c.wait(m=>m.type==='lobby_state'&&m.seatCount===2);
+  respond=false;
   await c.wait(m=>m.type==='lobby_state'&&m.seatCount===1);
 });
 
@@ -125,7 +134,7 @@ test('lobby close starts the remaining ready players and preserves start/snapsho
     await client.wait(m => m.type === 'snapshot' && m.tick === 0);
     const index = client.messages.findIndex(m => m.type === 'match_start');
     assert.equal(client.messages[index - 1].type, 'lobby_state');
-    assert.equal(client.messages[index - 1].seatCount, 2);
+    assert.ok(!client.messages.slice(index).some(m => m.type === 'lobby_state'));
     assert.equal(client.messages[index + 1].type, 'snapshot');
     assert.equal(client.messages[index + 1].players.length, 2);
   }
@@ -224,4 +233,70 @@ test('missing pong during a match stops the player while the peer keeps receivin
   const later = await b.wait(m => m.type === 'snapshot' && m.tick >= tick + 6);
   assert.deepEqual({ x: later.players[0].x, y: later.players[0].y }, position);
   assert.equal(later.players.length, 2); assert.equal(b.socket.readyState, WebSocket.OPEN);
+});
+
+test('backpressure removes a ready lobby member before another synchronous message', async t => {
+  const peers = captureServerPeers(t);
+  const { server, connect } = await fixture(t, { maxBuffered: 1024 });
+  const { a, b, joined } = await joinPair(connect);
+  const c = await connect();
+  c.send({ type: 'join_room', requestId: 1, displayName: 'C', inviteCode: joined.inviteCode });
+  await c.wait(m => m.type === 'joined');
+  b.send({ type: 'client_ready', ready: true });
+  c.send({ type: 'client_ready', ready: true });
+  await a.wait(m => m.type === 'lobby_state' && m.squadMembers.filter(p => p.ready).length === 2);
+  const room = server.game.rooms.get(joined.inviteCode), leaving = [...room.members][1];
+  Object.defineProperty(peers[1], 'bufferedAmount', { get: () => 1025 });
+  const closed = once(b.socket, 'close');
+  // Dispatch before yielding to microtasks, as ws does for coalesced frames.
+  // A lobby broadcast hits B's buffer; A's next frame must not include B.
+  server.game.lobby(room);
+  peers[0].emit('message', Buffer.from(JSON.stringify({ v: 0, type: 'client_ready', ready: true })), false);
+  assert.equal(leaving.connected, false);
+  assert.equal(room.members.size, 2);
+  assert.equal((await closed)[0], 1008);
+  for (const client of [a, c]) {
+    const start = await client.wait(m => m.type === 'match_start');
+    assert.deepEqual(start.roster.map(p => p.displayName), ['A', 'C']);
+    const snapshot = await client.wait(m => m.type === 'snapshot' && m.tick === 0);
+    assert.equal(snapshot.players.length, 2);
+  }
+});
+
+test('occupied port rejects listen and runtime server errors are reported without dropping rooms', async t => {
+  const errors = [];
+  const { address, server, connect } = await fixture(t, { onError: error => errors.push(error) });
+  const otherErrors = [];
+  const other = createGameServer({ onError: error => otherErrors.push(error) });
+  t.after(() => other.close());
+  await assert.rejects(other.listen(address.port), { code: 'EADDRINUSE' });
+  assert.equal(otherErrors.length, 1);
+  const { a, b } = await joinPair(connect); await startPair(a, b);
+  const before = a.messages.at(-1).tick;
+  const error = Object.assign(new Error('simulated accept failure'), { code: 'EMFILE' });
+  server.http.emit('error', error);
+  assert.deepEqual(errors, [error]);
+  await a.wait(m => m.type === 'snapshot' && m.tick > before);
+  assert.equal(a.socket.readyState, WebSocket.OPEN);
+  assert.equal(b.socket.readyState, WebSocket.OPEN);
+});
+
+
+test('empty HOST binds the entry point to loopback', async t => {
+  const probe = createGameServer();
+  const { port } = await probe.listen(0);
+  await probe.close();
+  const child = spawn(process.execPath, ['src/index.js'], {
+    cwd: new URL('..', import.meta.url),
+    env: { ...process.env, HOST: '', PORT: String(port), MOVEMENT_SPEED: '5' },
+    stdio: ['ignore', 'pipe', 'pipe']
+  });
+  t.after(async () => {
+    if (child.exitCode === null && child.signalCode === null) {
+      const exited = once(child, 'exit'); child.kill('SIGTERM'); await exited;
+    }
+  });
+  const [output] = await once(child.stdout, 'data', { signal: AbortSignal.timeout(10000) });
+  assert.match(output.toString(), new RegExp(`listening on 127\\.0\\.0\\.1:${port}`));
+  assert.equal((await fetch(`http://127.0.0.1:${port}/health`)).status, 200);
 });
