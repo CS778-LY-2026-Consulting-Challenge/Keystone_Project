@@ -2,7 +2,8 @@ extends Node
 ## Reads keyboard input during a match and sends it to the server (#98).
 ##
 ## Added as a child of MatchView from match.gd. Call start() when the match
-## begins; the node is freed automatically when MatchView is freed.
+## begins and stop() when it ends. The node is freed automatically when
+## MatchView is freed.
 ##
 ## Multi-key priority: last-pressed-wins using an ordered stack (_dir_stack).
 ## Heartbeat: resends the held direction every second so the server does not
@@ -28,15 +29,23 @@ func _ready() -> void:
 ## to the next idle frame so the join screen has already lost focus.
 func start() -> void:
 	_dir_stack.clear()
-	_in_match = true
 	_sample_held_keys.call_deferred()
+
+
+## Stops accepting input and cancels the heartbeat. Call when the match ends
+## but MatchView has not been freed yet (e.g. a results screen is shown).
+func stop() -> void:
+	_in_match = false
+	_dir_stack.clear()
+	_heartbeat.stop()
 
 
 ## Reads already-held direction keys and sends the initial input to the server.
 ## Runs one idle frame after start(), after the join screen is hidden.
+## Sets _in_match here (not in start()) to avoid a race where keys pressed
+## between start() and this callback corrupt the stack order.
 func _sample_held_keys() -> void:
-	if not _in_match:
-		return
+	_in_match = true
 	for action in ACTIONS:
 		if Input.is_action_pressed(action):
 			var dir := _action_to_move(action)
@@ -53,6 +62,9 @@ func _unhandled_input(event: InputEvent) -> void:
 	if not _in_match:
 		return
 	if not (event is InputEventKey) or event.echo:
+		return
+	# Ignore key combos with modifiers (Ctrl+W, Cmd+A, Alt+arrows, etc.).
+	if event.ctrl_pressed or event.alt_pressed or event.meta_pressed:
 		return
 
 	var changed := false

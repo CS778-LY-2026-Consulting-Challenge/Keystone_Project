@@ -3,6 +3,7 @@ extends Node2D
 
 const MapView = preload("res://match/map/map.gd")
 const PlayerView = preload("res://match/player/player.gd")
+const InputHandler = preload("res://match/input_handler.gd")
 const PLAYER_SCENE := preload("res://match/player/player.tscn")
 
 var _match_id := ""
@@ -19,12 +20,8 @@ var _input_handler: Node
 
 func _ready() -> void:
 	_camera.make_current()
-	var handler_script = load("res://match/input_handler.gd")
-	if handler_script:
-		_input_handler = handler_script.new()
-		add_child(_input_handler)
-	else:
-		push_error("MatchView: failed to load input_handler.gd")
+	_input_handler = InputHandler.new()
+	add_child(_input_handler)
 
 
 ## Call after adding the scene to the tree, with the validated match_start and joined.playerId.
