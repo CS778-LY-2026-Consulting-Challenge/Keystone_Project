@@ -63,8 +63,10 @@ func _unhandled_input(event: InputEvent) -> void:
 		return
 	if not (event is InputEventKey) or event.echo:
 		return
-	# Ignore key combos with modifiers (Ctrl+W, Cmd+A, Alt+arrows, etc.).
-	if event.ctrl_pressed or event.alt_pressed or event.meta_pressed:
+	# Ignore key presses with modifiers (Ctrl+W, Cmd+A, Alt+arrows, etc.).
+	# Always handle releases, so a direction released while a modifier is
+	# held does not stay stuck in the stack.
+	if event.pressed and (event.ctrl_pressed or event.alt_pressed or event.meta_pressed):
 		return
 
 	var changed := false
