@@ -74,3 +74,25 @@ Git cannot merge Godot scene files (`.tscn`) well. So each scene has one owner, 
 Open [`match_preview.tscn`](sandbox/chenjunxi424/match_preview.tscn) and press F6 for a local smoke test. The preview plays timed simulated snapshots for three players on a small map. Keyboard controls are tracked in #98. Check that the three tile types are distinct, the green player stays centered while moving, and the other players move relative to the camera.
 
 To integrate the view, add an instance of [`match.tscn`](match/match.tscn) to the tree. Pass the validated `match_start` dictionary and `joined.playerId` to `start_match(match_start, local_player_id)`, then call `apply_snapshot(snapshot)` with each validated full snapshot. The map reads `map.tiles` in row-major order using the [Protocol v0](../shared/protocol-v0.md) characters `.` for floor, `#` for solid walls and `+` for breakable walls. Each snapshot updates player positions and facing.
+
+## Server connection (#96)
+
+[`network/connection.gd`](network/connection.gd) runs as the autoload `Connection`. It is the only code that talks to the server.
+
+- **Joining.** When the player enters the lobby, call `Connection.create_room(name)` or `Connection.join_room(code, name)`. This opens the connection and sends the request. Do not connect earlier: the server closes a connection that has not joined a room within 30 seconds.
+- **Receiving.** Each server message arrives through the `message_received(message)` signal as a Dictionary. Checking its fields belongs to #103.
+- **Sending.** `Connection.send(message)` adds `v` and sends the message. For keys, use `Connection.send_input(move, place_bomb)`, which numbers `seq` for you (#98).
+- **Status.** The `status_changed(status)` signal reports `CONNECTING`, `ONLINE`, `RECONNECTING` and `OFFLINE`. When the status becomes `OFFLINE`, `Connection.stop_reason` says why, and `Connection.error_code` holds the server's error code if there was one.
+- `Connection.player_id` and `Connection.invite_code` come from the latest `joined` message.
+
+If the connection drops:
+
+| When | What the client does |
+|---|---|
+| In the lobby | Reconnects after 1, 2, 4 and 8 seconds, then every 10 seconds, and joins the same room again. The player gets a new `playerId`. If the room no longer exists, for example because the server restarted or nobody else was in it, the client stops with `REJOIN_FAILED`. |
+| During a match | Stops with `LOST_IN_MATCH`, because protocol v0 has no way back into a running match. The client also stops if no message arrives for 10 seconds. |
+| The server closes with code 1007, 1008 or 1009, or sends a fatal error | Stops and waits for the player to try again, as protocol v0 requires. |
+
+Until #100 adds the home and lobby screens, `main` shows a temporary join screen ([`main/temp_join_screen.gd`](main/temp_join_screen.gd)). Delete it when #100 is merged.
+
+**Using a local server.** The client connects to `wss://cs778.gaoharry.com/ws`. To use a server on your own machine, start it as described in [server/README.md](../server/README.md) and pass `--server-url=ws://localhost:3000/ws`. In the editor, open **Debug > Customize Run Instances...**, turn on **Enable Multiple Instances**, and put the argument under **Launch Arguments** for each instance. With two instances you can play both sides of a room. Do not use **Main Run Args**, because it is saved in `project.godot`.
