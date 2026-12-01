@@ -1,0 +1,15 @@
+[gd_scene format=3 uid="uid://b756i3xosfcvj"]
+
+[ext_resource type="Script" uid="uid://clxcyu41cb7u3" path="res://sandbox/chenjunxi424/match_preview.gd" id="1_preview"]
+[ext_resource type="PackedScene" uid="uid://b7k3w6eo1a58o" path="res://match/match.tscn" id="2_match"]
+
+[node name="MatchPreview" type="Node"]
+script = ExtResource("1_preview")
+
+[node name="Match" parent="." instance=ExtResource("2_match")]
+
+[node name="SnapshotTimer" type="Timer" parent="."]
+wait_time = 0.45
+autostart = true
+
+[connection signal="timeout" from="SnapshotTimer" to="." method="_on_timer_timeout"]
