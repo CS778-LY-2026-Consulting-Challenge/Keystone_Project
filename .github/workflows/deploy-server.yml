@@ -60,7 +60,9 @@ jobs:
           printf '%s\n' "$DEPLOY_SSH_KEY" > ~/.ssh/id_ed25519
           chmod 600 ~/.ssh/id_ed25519
           printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > ~/.ssh/known_hosts
-          printf 'Host vps\n  HostName %s\n  User deploy\n  IdentityFile ~/.ssh/id_ed25519\n' "$DEPLOY_HOST" > ~/.ssh/config
+          # StrictHostKeyChecking yes: refuse any host whose key is not in
+          # known_hosts, instead of relying on the runner having no terminal.
+          printf 'Host vps\n  HostName %s\n  User deploy\n  IdentityFile ~/.ssh/id_ed25519\n  StrictHostKeyChecking yes\n' "$DEPLOY_HOST" > ~/.ssh/config
 
       - name: Copy server/ to the VPS
         run: rsync -rlt --delete --exclude node_modules server/ vps:/srv/keystone/
