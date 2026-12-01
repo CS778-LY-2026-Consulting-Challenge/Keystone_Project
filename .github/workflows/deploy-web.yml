@@ -1,0 +1,130 @@
+# Exports the Godot client for the web and publishes it on the VPS (#92).
+#
+# - Every merge to main that changes client/ publishes to
+#   https://cs778.gaoharry.com/dev/.
+# - The demo build at https://cs778.gaoharry.com/play/ is published by hand:
+#   Actions → Deploy web → Run workflow, pick the branch or tag, choose "play".
+# - Roll back: re-run the last good run of this workflow, or revert the PR.
+# - /dev/version.txt and /play/version.txt name the commit each one runs.
+#
+# The VPS side: Caddy serves /srv/keystone-web/dev and /srv/keystone-web/play,
+# which the `deploy` user owns. Each run replaces one of those folders, so do
+# not edit files there by hand. Caddy sends `Cache-Control: no-cache`: browsers
+# keep the files, but ask the server whether each one changed before using it.
+#
+# Secrets: the same three as deploy-server.yml.
+
+name: Deploy web
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'client/**'
+      - '.github/workflows/deploy-web.yml'
+  workflow_dispatch:
+    inputs:
+      target:
+        description: Where to publish the build
+        type: choice
+        options: [dev, play]
+        default: dev
+
+permissions:
+  contents: read
+
+# One deploy per folder at a time. A second merge waits for the first to finish.
+concurrency:
+  group: deploy-web-${{ inputs.target || 'dev' }}
+  cancel-in-progress: false
+
+env:
+  # The newest Godot 4.7, the version client/README.md asks everyone to use.
+  GODOT_VERSION: 4.7.2-stable
+  # A merge has no inputs, so it publishes to dev.
+  TARGET: ${{ inputs.target || 'dev' }}
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Restore Godot from the cache
+        id: godot-cache
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/godot
+            ~/.local/share/godot/export_templates
+          key: godot-${{ env.GODOT_VERSION }}-web
+
+      - name: Download Godot
+        if: steps.godot-cache.outputs.cache-hit != 'true'
+        run: |
+          base="https://github.com/godotengine/godot-builds/releases/download/$GODOT_VERSION"
+          templates=~/.local/share/godot/export_templates/${GODOT_VERSION/-/.}
+          mkdir -p ~/godot "$templates"
+          cd ~/godot
+          curl -fsSLO "$base/Godot_v${GODOT_VERSION}_linux.x86_64.zip"
+          curl -fsSLO "$base/Godot_v${GODOT_VERSION}_export_templates.tpz"
+          unzip -q "Godot_v${GODOT_VERSION}_linux.x86_64.zip"
+          mv "Godot_v${GODOT_VERSION}_linux.x86_64" godot
+          # The templates for every platform come to 1.3 GB. Keep only the one
+          # the Web preset uses, so the cache stays small.
+          unzip -q -j "Godot_v${GODOT_VERSION}_export_templates.tpz" templates/web_nothreads_release.zip -d "$templates"
+          rm ./*.zip ./*.tpz
+
+      - name: Export the web build
+        run: |
+          mkdir -p build/web
+          # A fresh checkout has no .godot/ cache, so import the project first.
+          ~/godot/godot --headless --path client --import
+          ~/godot/godot --headless --path client --export-release Web ../build/web/index.html
+          echo "$GITHUB_SHA" > build/web/version.txt
+
+      - name: Compress the build
+        # Caddy sends these files instead of compressing the 40 MB engine again
+        # for every player. -n leaves the time out of the .gz files, so a file
+        # that did not change compresses to the same bytes.
+        run: |
+          while IFS= read -r -d '' file; do
+            gzip -9 -k -n "$file"
+            brotli -k "$file"
+          done < <(find build/web -type f \( -name '*.html' -o -name '*.js' -o -name '*.wasm' -o -name '*.pck' \) -print0)
+          for file in build/web/index.wasm.br build/web/index.wasm.gz build/web/index.pck.br build/web/index.pck.gz; do
+            test -s "$file"
+          done
+
+      - name: Set up SSH to the VPS
+        env:
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          DEPLOY_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+        run: |
+          install -d -m 700 ~/.ssh
+          printf '%s\n' "$DEPLOY_SSH_KEY" > ~/.ssh/id_ed25519
+          chmod 600 ~/.ssh/id_ed25519
+          printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          # StrictHostKeyChecking yes: refuse any host whose key is not in
+          # known_hosts, instead of relying on the runner having no terminal.
+          printf 'Host vps\n  HostName %s\n  User deploy\n  IdentityFile ~/.ssh/id_ed25519\n  StrictHostKeyChecking yes\n' "$DEPLOY_HOST" > ~/.ssh/config
+
+      - name: Copy the build to the VPS
+        # -c compares contents and, without -t, leaves files that did not change
+        # alone. They keep their date, and so the ETag that browsers check, so
+        # after a merge players download only what changed. Usually that is not
+        # the engine (index.wasm), which is the same in every build.
+        # --delay-updates puts the new files in place together at the end, so a
+        # player who opens the page during the copy does not get a mix of builds.
+        run: rsync -rlc --delete-delay --delay-updates build/web/ "vps:/srv/keystone-web/$TARGET/"
+
+      - name: Check the build through Caddy
+        # Runs on the VPS, so Cloudflare cannot get in the way.
+        run: |
+          live=$(ssh vps "curl -fsS --resolve cs778.gaoharry.com:443:127.0.0.1 https://cs778.gaoharry.com/$TARGET/version.txt")
+          if [ "$live" != "$GITHUB_SHA" ]; then
+            echo "/$TARGET/version.txt shows $live, expected $GITHUB_SHA"
+            exit 1
+          fi
