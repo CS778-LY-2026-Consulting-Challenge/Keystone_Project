@@ -3,6 +3,7 @@ extends Node2D
 
 const MapView = preload("res://match/map/map.gd")
 const PlayerView = preload("res://match/player/player.gd")
+const InputHandler = preload("res://match/input_handler.gd")
 const PLAYER_SCENE := preload("res://match/player/player.tscn")
 
 var _match_id := ""
@@ -10,6 +11,7 @@ var _local_player_id := 0
 var _last_snapshot_tick := -1
 var _display_names: Dictionary[int, String] = {}
 var _player_views: Dictionary[int, PlayerView] = {}
+var _input_handler: InputHandler
 
 @onready var _map: MapView = $Map
 @onready var _players: Node2D = $Players
@@ -18,6 +20,8 @@ var _player_views: Dictionary[int, PlayerView] = {}
 
 func _ready() -> void:
 	_camera.make_current()
+	_input_handler = InputHandler.new()
+	add_child(_input_handler)
 
 
 ## Call after adding the scene to the tree, with the validated match_start and joined.playerId.
@@ -58,6 +62,7 @@ func start_match(match_start: Dictionary, local_player_id: int) -> void:
 
 	_camera.make_current()
 	_camera.global_position = _map.to_global(_map.center())
+	_input_handler.start()
 
 
 ## Apply a validated full snapshot from the current match.

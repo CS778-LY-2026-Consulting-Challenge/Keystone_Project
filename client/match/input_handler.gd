@@ -1,0 +1,137 @@
+extends Node
+## Reads keyboard input during a match and sends it to the server (#98).
+##
+## Added as a child of MatchView from match.gd. Call start() when the match
+## begins and stop() when it ends. The node is freed automatically when
+## MatchView is freed.
+##
+## Multi-key priority: the last pressed key that is still held wins. Each
+## physical key is tracked on its own (_held_keys), so W and ↑ both count as
+## "up" but keep their own place in the press order.
+## Heartbeat: resends the held direction every second so the server does not
+## clear it (the server times out after 2 seconds of no new accepted input).
+
+const HEARTBEAT_SEC := 1.0
+const ACTIONS: Array[String] = ["move_up", "move_down", "move_left", "move_right"]
+
+## Held direction keys: physical keycode -> direction, oldest press first.
+## Dictionaries keep insertion order, so the last entry is the newest press.
+var _held_keys: Dictionary[int, String] = {}
+var _in_match := false
+var _pending_start := false
+var _heartbeat: Timer
+
+
+func _ready() -> void:
+	_heartbeat = Timer.new()
+	_heartbeat.wait_time = HEARTBEAT_SEC
+	_heartbeat.one_shot = false
+	_heartbeat.timeout.connect(_on_heartbeat)
+	add_child(_heartbeat)
+
+
+## Call once the match_start message has been processed. Defers key sampling
+## to the next idle frame so the join screen has already lost focus.
+func start() -> void:
+	_held_keys.clear()
+	_pending_start = true
+	_sample_held_keys.call_deferred()
+
+
+## Stops accepting input and cancels the heartbeat. Call when the match ends
+## but MatchView has not been freed yet (e.g. a results screen is shown).
+## Also cancels a start() whose deferred sampling has not run yet.
+func stop() -> void:
+	_pending_start = false
+	_in_match = false
+	_held_keys.clear()
+	_heartbeat.stop()
+
+
+## Reads already-held direction keys and sends the initial input to the server.
+## Runs one idle frame after start(), after the join screen is hidden.
+## Sets _in_match here (not in start()) to avoid a race where keys pressed
+## between start() and this callback corrupt the press order.
+func _sample_held_keys() -> void:
+	if not _pending_start:
+		return
+	_pending_start = false
+	_in_match = true
+	# On desktop, skip sampling if the window lost focus (keys may be stale).
+	# On web, has_focus() always returns true (Godot does not track page focus
+	# in its Input state), so a key held when focus left during the lobby may
+	# still read as pressed here. That is rare and pressing the key again fixes
+	# it, so this is acceptable for now.
+	if get_window().has_focus():
+		for action in ACTIONS:
+			var dir := _action_to_move(action)
+			for event in InputMap.action_get_events(action):
+				var key := event as InputEventKey
+				if key != null and Input.is_physical_key_pressed(key.physical_keycode):
+					_held_keys[key.physical_keycode] = dir
+	_send_current(false)
+
+
+func _unhandled_input(event: InputEvent) -> void:
+	if not _in_match:
+		return
+	var key := event as InputEventKey
+	if key == null or key.echo:
+		return
+	# Ignore key presses with modifiers (Ctrl+W, Cmd+A, Alt+arrows, etc.).
+	# Always handle releases, so a direction released while a modifier is
+	# held does not stay stuck.
+	if key.pressed and (key.ctrl_pressed or key.alt_pressed or key.meta_pressed):
+		return
+
+	var changed := false
+
+	for action in ACTIONS:
+		if key.is_action(action):
+			var code := key.physical_keycode
+			if key.pressed:
+				# Re-insert so this key becomes the newest press.
+				_held_keys.erase(code)
+				_held_keys[code] = _action_to_move(action)
+				changed = true
+			elif _held_keys.erase(code):
+				changed = true
+
+	var bomb_pressed := key.pressed and key.is_action("place_bomb")
+	if changed or bomb_pressed:
+		_send_current(bomb_pressed)
+
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_WM_WINDOW_FOCUS_OUT and _in_match:
+		_held_keys.clear()
+		_send_current(false)
+
+
+func _on_heartbeat() -> void:
+	if _in_match:
+		Connection.send_input(_current_move(), false)
+
+
+## Sends the current direction and starts or stops the heartbeat to match.
+func _send_current(place_bomb: bool) -> void:
+	Connection.send_input(_current_move(), place_bomb)
+	if _held_keys.is_empty():
+		_heartbeat.stop()
+	else:
+		_heartbeat.start()
+
+
+func _current_move() -> String:
+	if _held_keys.is_empty():
+		return "none"
+	return _held_keys.values().back()
+
+
+static func _action_to_move(action: String) -> String:
+	match action:
+		"move_up": return "up"
+		"move_down": return "down"
+		"move_left": return "left"
+		"move_right": return "right"
+	return "none"
