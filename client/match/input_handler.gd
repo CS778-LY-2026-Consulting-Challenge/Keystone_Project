@@ -57,8 +57,11 @@ func _sample_held_keys() -> void:
 		return
 	_pending_start = false
 	_in_match = true
-	# Protocol: if the window is unfocused at match start, send "none". Godot may
-	# have missed the release of a key held when focus left, so do not trust it.
+	# On desktop, skip sampling if the window lost focus (keys may be stale).
+	# On web, has_focus() always returns true (Godot does not track page focus
+	# in its Input state), so a key held when focus left during the lobby may
+	# still read as pressed here. That is rare and pressing the key again fixes
+	# it, so this is acceptable for now.
 	if get_window().has_focus():
 		for action in ACTIONS:
 			var dir := _action_to_move(action)
@@ -100,7 +103,7 @@ func _unhandled_input(event: InputEvent) -> void:
 
 
 func _notification(what: int) -> void:
-	if what == NOTIFICATION_APPLICATION_FOCUS_OUT and _in_match:
+	if what == NOTIFICATION_WM_WINDOW_FOCUS_OUT and _in_match:
 		_held_keys.clear()
 		_send_current(false)
 

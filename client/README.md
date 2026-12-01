@@ -104,4 +104,20 @@ If the connection drops:
 
 Until #100 adds the home and lobby screens, `main` shows a temporary join screen ([`main/temp_join_screen.gd`](main/temp_join_screen.gd)). Delete it when #100 is merged.
 
+## Keyboard controls (#98)
+
+[`match/input_handler.gd`](match/input_handler.gd) reads keyboard input during a match and sends it to the server via `Connection.send_input()`.
+
+| Action | Keys | Input Map action |
+|---|---|---|
+| Move up | W / ↑ | `move_up` |
+| Move down | S / ↓ | `move_down` |
+| Move left | A / ← | `move_left` |
+| Move right | D / → | `move_right` |
+| Place bomb | Space | `place_bomb` |
+
+The input actions are defined in `project.godot` using `physical_keycode` for keyboard layout independence.
+
+`InputHandler` is created as a child of `MatchView` in `match.gd`. Call `start()` after processing `match_start` to begin accepting input, and `stop()` when the match ends but `MatchView` has not been freed yet (e.g. a results screen). If `MatchView` is freed directly, the handler is freed with it.
+
 **Using a local server.** The client connects to `wss://cs778.gaoharry.com/ws`. To use a server on your own machine, start it as described in [server/README.md](../server/README.md) and pass `--server-url=ws://localhost:3000/ws`. In the editor, open **Debug > Customize Run Instances...**, turn on **Enable Multiple Instances**, and put the argument under **Launch Arguments** for each instance. With two instances you can play both sides of a room. Do not use **Main Run Args**, because it is saved in `project.godot`.
