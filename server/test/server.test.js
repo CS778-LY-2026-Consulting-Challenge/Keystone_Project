@@ -1,0 +1,227 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { once } from 'node:events';
+import { WebSocket, WebSocketServer } from 'ws';
+import { createGameServer } from '../src/server.js';
+async function fixture(t, options = {}) {
+  const server=createGameServer(options); const address=await server.listen(0);
+  t.after(()=>server.close());
+  const connect=async(options={})=>{
+    const socket=new WebSocket(`ws://127.0.0.1:${address.port}/ws`,options);const messages=[];const waiters=[];
+    socket.on('message',data=>{const m=JSON.parse(data);messages.push(m);for(const w of [...waiters]) if(w.predicate(m)){waiters.splice(waiters.indexOf(w),1);clearTimeout(w.timer);w.resolve(m);}});
+    await once(socket,'open');
+    return {socket,messages,send(m){socket.send(JSON.stringify({v:0,...m}));},wait(predicate){const old=messages.find(predicate);if(old)return Promise.resolve(old);return new Promise((resolve,reject)=>{const w={predicate,resolve};w.timer=setTimeout(()=>{waiters.splice(waiters.indexOf(w),1);reject(new Error('Timed out waiting for message'));},2000);waiters.push(w);});}};
+  };
+  return {server,connect,address};
+}
+test('two actual WebSockets join, ready, receive 20 Hz state and move together',async t=>{
+  const {connect,address}=await fixture(t);const a=await connect(),b=await connect();
+  assert.equal((await fetch(`http://127.0.0.1:${address.port}/health`)).status,200);
+  a.send({type:'create_room',requestId:1,displayName:'A'});const joined=await a.wait(m=>m.type==='joined');
+  b.send({type:'join_room',requestId:1,inviteCode:joined.inviteCode.toLowerCase(),displayName:'B'});await b.wait(m=>m.type==='joined');
+  a.send({type:'client_ready',ready:true});b.send({type:'client_ready',ready:true});
+  await Promise.all([a,b].map(c=>c.wait(m=>m.type==='snapshot'&&m.tick===0)));
+  const start=performance.now();
+  for(let seq=1;seq<=120;seq++)a.send({type:'input',seq,move:'down',placeBomb:false});
+  const moved=await a.wait(m=>m.type==='snapshot'&&m.ackSeq===120);
+  const other=await b.wait(m=>m.type==='snapshot'&&m.tick===moved.tick);
+  assert.deepEqual(moved.players,other.players);assert.ok(moved.players[0].y>1);
+  await a.wait(m=>m.type==='snapshot'&&m.tick>=20);
+  assert.ok(performance.now()-start>=700);assert.ok(performance.now()-start<1800);
+  const c=await connect();c.send({type:'join_room',requestId:1,inviteCode:joined.inviteCode,displayName:'C'});
+  assert.equal((await c.wait(m=>m.type==='error')).code,'MATCH_ALREADY_STARTED');
+});
+test('invalid message retries; incompatible version sends fatal error then closes',async t=>{
+  const {connect}=await fixture(t);const a=await connect();
+  a.send({type:'join_room',requestId:1,displayName:123,inviteCode:'ABC123'});
+  assert.equal((await a.wait(m=>m.type==='error')).code,'INVALID_MESSAGE');
+  const closed=once(a.socket,'close');a.send({v:1,type:'new_type'});
+  assert.equal((await a.wait(m=>m.code==='UNSUPPORTED_VERSION')).fatal,true);assert.equal((await closed)[0],1008);
+});
+test('admission deadline and sustained rate violations close with 1008',async t=>{
+  const {connect}=await fixture(t,{admissionMs:100,burst:4,rate:1});const a=await connect();
+  assert.equal((await once(a.socket,'close'))[0],1008);
+  const b=await connect();const closed=once(b.socket,'close');for(let i=0;i<5;i++)b.send({type:'input',seq:i+1,move:'none',placeBomb:false});
+  assert.equal((await closed)[0],1008);
+});
+test('oversized messages close with 1009; missing pong removes lobby seat',async t=>{
+  const {connect}=await fixture(t,{maxPayload:1024,pingMs:40});const a=await connect();
+  const oversized=once(a.socket,'close');a.socket.send('x'.repeat(1025));assert.equal((await oversized)[0],1009);
+  const b=await connect({autoPong:false});
+  b.send({type:'create_room',requestId:1,displayName:'B'});const joined=await b.wait(m=>m.type==='joined');
+  const c=await connect();c.send({type:'join_room',requestId:1,inviteCode:joined.inviteCode,displayName:'C'});
+  await c.wait(m=>m.type==='lobby_state'&&m.seatCount===2);
+  await c.wait(m=>m.type==='lobby_state'&&m.seatCount===1);
+});
+
+test('non-fatal errors retry on the same connection; a connection cannot occupy two rooms', async t => {
+  const { connect } = await fixture(t);
+  const a = await connect();
+  a.send({ type: 'join_room', requestId: 1, inviteCode: '!!!!!!', displayName: 'A' });
+  const missing = await a.wait(m => m.requestId === 1 && m.type === 'error');
+  assert.equal(missing.code, 'ROOM_NOT_FOUND'); assert.equal(missing.fatal, false);
+  a.send({ type: 'create_room', requestId: 2, displayName: ' A ' });
+  const joined = await a.wait(m => m.type === 'joined');
+  assert.equal(joined.requestId, 2);
+  assert.equal((await a.wait(m => m.type === 'lobby_state')).squadMembers[0].displayName, 'A');
+  a.send({ type: 'create_room', requestId: 3, displayName: 'A' });
+  assert.equal((await a.wait(m => m.requestId === 3 && m.type === 'error')).code, 'INVALID_ACTION');
+  assert.equal(a.socket.readyState, WebSocket.OPEN);
+});
+
+test('binary application data is non-fatal, invalid UTF-8 closes with 1007', async t => {
+  const { connect } = await fixture(t);
+  const a = await connect();
+  a.socket.send(Buffer.from('{}'));
+  const invalid = await a.wait(m => m.type === 'error');
+  assert.equal(invalid.code, 'INVALID_MESSAGE'); assert.equal(invalid.fatal, false);
+  a.send({ type: 'create_room', requestId: 1, displayName: 'A' });
+  await a.wait(m => m.type === 'joined');
+  const closed = once(a.socket, 'close');
+  a.socket.send(Buffer.from([0xc3, 0x28]), { binary: false });
+  assert.equal((await closed)[0], 1007);
+});
+
+test('both clients move; valid pre-match input is ignored and post-start phase errors are non-fatal', async t => {
+  const { connect } = await fixture(t);
+  const a = await connect(), b = await connect();
+  a.send({ type: 'client_ready', ready: true });
+  assert.equal((await a.wait(m => m.code === 'INVALID_ACTION')).fatal, false);
+  a.send({ type: 'input', seq: 900, move: 'right', placeBomb: false });
+  a.send({ type: 'create_room', requestId: 1, displayName: 'A' });
+  const joined = await a.wait(m => m.type === 'joined');
+  b.send({ type: 'join_room', requestId: 1, displayName: 'B', inviteCode: joined.inviteCode });
+  await b.wait(m => m.type === 'joined');
+  a.send({ type: 'client_ready', ready: true }); b.send({ type: 'client_ready', ready: true });
+  await Promise.all([a, b].map(c => c.wait(m => m.type === 'snapshot' && m.tick === 0)));
+  const spawn = a.messages.find(m => m.type === 'snapshot' && m.tick === 0);
+  assert.equal(spawn.ackSeq, 0);
+  a.send({ type: 'input', seq: 901, move: 'right', placeBomb: false, x: -123 });
+  b.send({ type: 'input', seq: 1, move: 'down', placeBomb: false });
+  const state = await a.wait(m => m.type === 'snapshot' && m.ackSeq === 901 &&
+    m.players[0].x > spawn.players[0].x && m.players[1].y > spawn.players[1].y);
+  const other = await b.wait(m => m.type === 'snapshot' && m.tick === state.tick);
+  assert.deepEqual(state.players, other.players); assert.equal(other.ackSeq, 1);
+  const errors = b.messages.filter(m => m.type === 'error').length;
+  b.send({ type: 'client_ready', ready: false });
+  await b.wait(m => m.type === 'error' && m.code === 'INVALID_ACTION');
+  assert.equal(b.messages.filter(m => m.type === 'error').length, errors + 1);
+  assert.equal(b.socket.readyState, WebSocket.OPEN);
+});
+
+test('lobby close starts the remaining ready players and preserves start/snapshot order', async t => {
+  const { connect } = await fixture(t);
+  const a = await connect(), b = await connect(), c = await connect();
+  a.send({ type: 'create_room', requestId: 1, displayName: 'A' });
+  const joined = await a.wait(m => m.type === 'joined');
+  for (const [client, name] of [[b, 'B'], [c, 'C']]) {
+    client.send({ type: 'join_room', requestId: 1, displayName: name, inviteCode: joined.inviteCode });
+    await client.wait(m => m.type === 'joined');
+  }
+  a.send({ type: 'client_ready', ready: true }); b.send({ type: 'client_ready', ready: true });
+  await a.wait(m => m.type === 'lobby_state' && m.squadMembers.filter(p => p.ready).length === 2);
+  c.socket.close();
+  for (const client of [a, b]) {
+    await client.wait(m => m.type === 'snapshot' && m.tick === 0);
+    const index = client.messages.findIndex(m => m.type === 'match_start');
+    assert.equal(client.messages[index - 1].type, 'lobby_state');
+    assert.equal(client.messages[index - 1].seatCount, 2);
+    assert.equal(client.messages[index + 1].type, 'snapshot');
+    assert.equal(client.messages[index + 1].players.length, 2);
+  }
+});
+
+
+// Capture the real server-side sockets without adding a test hook to production.
+// The queue size alone is injected: TCP on loopback otherwise drains too quickly
+// for a deterministic backpressure test. Transport sends/closes remain real.
+function captureServerPeers(t) {
+  const peers = [];
+  const emit = WebSocketServer.prototype.emit;
+  t.mock.method(WebSocketServer.prototype, 'emit', function (event, ...args) {
+    if (event === 'connection') peers.push(args[0]);
+    return emit.call(this, event, ...args);
+  });
+  return peers;
+}
+
+async function joinPair(connect) {
+  const a = await connect(), b = await connect();
+  a.send({ type: 'create_room', requestId: 1, displayName: 'A' });
+  const joined = await a.wait(m => m.type === 'joined');
+  b.send({ type: 'join_room', requestId: 1, displayName: 'B', inviteCode: joined.inviteCode });
+  await b.wait(m => m.type === 'joined');
+  await a.wait(m => m.type === 'lobby_state' && m.seatCount === 2);
+  return { a, b, joined };
+}
+
+async function startPair(a, b) {
+  a.send({ type: 'client_ready', ready: true }); b.send({ type: 'client_ready', ready: true });
+  await Promise.all([a, b].map(c => c.wait(m => m.type === 'snapshot' && m.tick === 0)));
+}
+
+test('backpressure closes with 1008 and its deferred lobby update is not overwritten', async t => {
+  const peers = captureServerPeers(t);
+  const { server, connect } = await fixture(t, { maxBuffered: 1024 });
+  const { a, b, joined } = await joinPair(connect);
+  const room = server.game.rooms.get(joined.inviteCode);
+  let queued = 1024;
+  Object.defineProperty(peers[0], 'bufferedAmount', { get: () => queued });
+  // At the boundary it remains open. An error provides a deterministic round trip.
+  a.send({ type: 'create_room', requestId: 2, displayName: 'A' });
+  await a.wait(m => m.code === 'INVALID_ACTION');
+  assert.equal(a.socket.readyState, WebSocket.OPEN);
+  const start = b.messages.length, closed = once(a.socket, 'close');
+  queued++;
+  // Broadcasting to A hits the limit while B is still awaiting this same broadcast.
+  b.send({ type: 'client_ready', ready: true });
+  assert.equal((await closed)[0], 1008);
+  await b.wait(m => m.type === 'lobby_state' && m.seatCount === 1);
+  b.send({ type: 'create_room', requestId: 2, displayName: 'B' });
+  await b.wait(m => m.code === 'INVALID_ACTION');
+  assert.deepEqual(b.messages.slice(start).filter(m => m.type === 'lobby_state').map(m => m.seatCount), [2, 1]);
+  assert.equal(room.members.size, 1); assert.equal(b.socket.readyState, WebSocket.OPEN);
+  assert.equal(b.messages.filter(m => m.type === 'lobby_state').at(-1).squadMembers[0].displayName, 'B');
+});
+
+test('backpressure in a match clears pending input and stops the player', async t => {
+  const peers = captureServerPeers(t);
+  const { server, connect } = await fixture(t, { maxBuffered: 1024 });
+  const { a, b, joined } = await joinPair(connect); await startPair(a, b);
+  const room = server.game.rooms.get(joined.inviteCode);
+  const player = [...room.members][0];
+  a.send({ type: 'input', seq: 1, move: 'down', placeBomb: false });
+  await a.wait(m => m.type === 'snapshot' && m.players[0].y > 1);
+  const closed = once(a.socket, 'close');
+  Object.defineProperty(peers[0], 'bufferedAmount', { get: () => 1025 });
+  // Queue another input then trigger an immediate reply/close before the next tick.
+  a.send({ type: 'input', seq: 2, move: 'right', placeBomb: false });
+  a.send({ type: 'client_ready', ready: false });
+  assert.equal((await closed)[0], 1008);
+  assert.equal(player.pending, null); assert.equal(player.move, 'none'); assert.equal(player.connected, false);
+  const position = { x: player.player.x, y: player.player.y }, tick = room.tick;
+  const later = await b.wait(m => m.type === 'snapshot' && m.tick >= tick + 6);
+  assert.deepEqual({ x: later.players[0].x, y: later.players[0].y }, position);
+  assert.equal(b.socket.readyState, WebSocket.OPEN);
+});
+
+test('missing pong during a match stops the player while the peer keeps receiving state', async t => {
+  const { server, connect } = await fixture(t, { pingMs: 200 });
+  const a = await connect({ autoPong: false }), b = await connect();
+  let respond = true;
+  a.socket.on('ping', data => { if (respond) a.socket.pong(data); });
+  a.send({ type: 'create_room', requestId: 1, displayName: 'A' });
+  const joined = await a.wait(m => m.type === 'joined');
+  b.send({ type: 'join_room', requestId: 1, displayName: 'B', inviteCode: joined.inviteCode });
+  await b.wait(m => m.type === 'joined'); await startPair(a, b);
+  const room = server.game.rooms.get(joined.inviteCode), player = [...room.members][0];
+  a.send({ type: 'input', seq: 1, move: 'down', placeBomb: false });
+  await a.wait(m => m.type === 'snapshot' && m.players[0].y > 1);
+  const closed = once(a.socket, 'close'); respond = false;
+  assert.equal((await closed)[0], 1006, 'missing pong terminates the unresponsive transport');
+  assert.equal(player.move, 'none'); assert.equal(player.pending, null); assert.equal(player.connected, false);
+  const position = { x: player.player.x, y: player.player.y }, tick = room.tick;
+  const later = await b.wait(m => m.type === 'snapshot' && m.tick >= tick + 6);
+  assert.deepEqual({ x: later.players[0].x, y: later.players[0].y }, position);
+  assert.equal(later.players.length, 2); assert.equal(b.socket.readyState, WebSocket.OPEN);
+});
