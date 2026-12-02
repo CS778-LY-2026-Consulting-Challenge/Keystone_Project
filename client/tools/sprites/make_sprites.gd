@@ -22,9 +22,8 @@ const CHARACTER_COLUMNS: Array[int] = [0, 2, 3, 1]
 ## The first rows of a Ninja Adventure character sheet are its walk cycle. Row 0 is also the standing pose.
 const WALK_FRAMES := 4
 ## Characters used for the players. Players keep their sprite colours; the ring shows the side (#117).
-## The other players are a white and grey skeleton, so no body matches a ring colour (yellow, blue or red) or the grey-green walls.
 const LOCAL_CHARACTER := "NinjaGreen"
-const REMOTE_CHARACTER := "Skeleton"
+const REMOTE_CHARACTER := "NinjaBlue"
 
 var _here := ""
 var _palette: Array[Color] = []
