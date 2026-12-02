@@ -84,6 +84,7 @@ Git cannot merge Godot scene files (`.tscn`) well. So each scene has one owner, 
 - **The loading page** is [`web/loading_page.html`](web/loading_page.html). It shows the game's name and how much has downloaded. Godot fills in its `$GODOT_...` placeholders when it exports.
 - **Caching.** Browsers keep the files and ask the server whether each one changed before using it, so a second visit downloads only what changed. The engine (`index.wasm`, about 7 MB compressed) changes only when we move to a new Godot version, so after a merge players usually download just the game data.
 - **Export settings** are in `export_presets.cfg`. Change them in **Project > Export** and check the diff. The build has thread support turned off, so it needs no special server headers and runs in every current browser.
+- **Rolling back, and what to do when a deploy fails,** are in the [deployment guide](../DEPLOYMENT.md).
 
 ## Match view (#97)
 

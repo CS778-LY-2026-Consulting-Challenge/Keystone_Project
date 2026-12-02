@@ -25,6 +25,8 @@ Every merge to `main` that changes `server/` runs the [Deploy server](../.github
 - Each deploy restarts the server, which ends any match in progress.
 - Do not edit files in `/srv/keystone` by hand. The next deploy replaces them.
 
+What to do when a deploy fails is in the [deployment guide](../DEPLOYMENT.md).
+
 ## Two-browser smoke check
 
 1. Start the local server, then open `server/test/smoke.html` from disk in two browser windows. This standalone diagnostic page is not part of the Godot client or deployed website.
