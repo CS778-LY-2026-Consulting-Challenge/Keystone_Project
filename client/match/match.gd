@@ -4,12 +4,15 @@ extends Node2D
 const MapView = preload("res://match/map/map.gd")
 const PlayerView = preload("res://match/player/player.gd")
 const InputHandler = preload("res://match/input_handler.gd")
+const ArtStyle = preload("res://match/art_style.gd")
 const PLAYER_SCENE := preload("res://match/player/player.tscn")
 
 var _match_id := ""
 var _local_player_id := 0
 var _last_snapshot_tick := -1
 var _display_names: Dictionary[int, String] = {}
+## playerId -> squadId from the roster. 0 means the roster gave no squad.
+var _squad_ids: Dictionary[int, int] = {}
 var _player_views: Dictionary[int, PlayerView] = {}
 var _input_handler: InputHandler
 
@@ -59,7 +62,9 @@ func start_match(match_start: Dictionary, local_player_id: int) -> void:
 		player.queue_free()
 	_player_views.clear()
 	_display_names = display_names
+	_squad_ids = _read_squads(match_start.get("roster"))
 
+	_camera.zoom = Vector2.ONE * _camera_zoom()
 	_camera.make_current()
 	_camera.global_position = _map.to_global(_map.center())
 	_input_handler.start()
@@ -89,6 +94,7 @@ func apply_snapshot(snapshot: Dictionary) -> void:
 			player = PLAYER_SCENE.instantiate() as PlayerView
 			_players.add_child(player)
 			player.configure(_display_names.get(player_id, ""), player_id == _local_player_id)
+			player.set_side(_side_of(player_id), float(_map.tile_size().y), _camera.zoom.y)
 			_player_views[player_id] = player
 
 		player.position = _map.tile_center(Vector2i(int(state.x), int(state.y)))
@@ -120,6 +126,30 @@ func _read_roster(roster: Variant) -> Dictionary[int, String]:
 			return display_names
 		display_names[int(member.playerId)] = member.displayName
 	return display_names
+
+
+## Returns playerId -> squadId. A member without a valid squadId gets 0, so its ring shows as another squad.
+## The roster is already checked by _read_roster().
+func _read_squads(roster: Variant) -> Dictionary[int, int]:
+	var squad_ids: Dictionary[int, int] = {}
+	for member: Dictionary in roster:
+		var squad_id: Variant = member.get("squadId")
+		squad_ids[int(member.playerId)] = int(squad_id) if _is_positive_int(squad_id) else 0
+	return squad_ids
+
+
+## Zoom that shows one tile at ArtStyle.SCREEN_TILE_SIZE, whatever size the current TileSet uses (#117).
+func _camera_zoom() -> float:
+	return float(ArtStyle.SCREEN_TILE_SIZE) / float(_map.tile_size().y)
+
+
+func _side_of(player_id: int) -> int:
+	if player_id == _local_player_id:
+		return ArtStyle.Side.SELF
+	var local_squad: int = _squad_ids.get(_local_player_id, 0)
+	if local_squad != 0 and _squad_ids.get(player_id, 0) == local_squad:
+		return ArtStyle.Side.SQUAD
+	return ArtStyle.Side.OTHER_SQUAD
 
 
 func _is_positive_int(value: Variant) -> bool:

@@ -17,7 +17,7 @@ Each part of the game has its own folder. The folder holds the part's scenes (`.
 | `network/` | The connection to the server (#96) and reading its messages (#103). Scripts only, no scenes. They run as autoloads, so they keep running when the screen changes. |
 | `screens/home/`, `screens/lobby/` | Creating or joining a squad, and the lobby (#100) |
 | `screens/results/` | The results screen (#109) |
-| `match/` | The match view, which holds the parts below (#97), and the keyboard controls (#98) |
+| `match/` | The match view, which holds the parts below (#97), the keyboard controls (#98) and the art style values (#117) |
 | `match/map/` | The tiles (#97), and the flash before a tile collapses (#108) |
 | `match/player/` | One player, used for you and for everyone else (#97, #104) |
 | `match/bomb/` | Bombs, fuses and blasts (#105) |
@@ -103,6 +103,27 @@ The map is a `TileMapLayer` that uses [`map_tiles.tres`](match/map/map_tiles.tre
 | `assets/player/player_remote.png` | 288×72, four 72×72 frames | facing down, left, right, up |
 
 The map tiles are 16 px art scaled up 6 times with no smoothing, so they fit the 96 px TileSet. To change one, edit it at 16 px and scale it up 6 times again, so every art pixel stays a 6×6 block.
+
+## Art style (#117)
+
+Our art base is the [Ninja Adventure](https://pixel-boy.itch.io/ninja-adventure-asset-pack) pack by pixel-boy (CC0), so the values below fit its 16 px art. They live in [`match/art_style.gd`](match/art_style.gd). Change a value there, not in a scene.
+
+- **Tile size** is 16 px. The camera zooms by a whole number, 4, so one tile shows as 64 px at 1920×1080. Only whole-number zoom keeps every pixel the same size. Playtests can try 3 or 5 by changing `CAMERA_ZOOM`, with no new art.
+- **The camera works out its zoom from the TileSet**, so a tile always shows at 64 px. The map tiles are 16 px art scaled up 6 times to fit the 96 px TileSet (#118), and at this zoom each art pixel shows as exactly 4×4 screen pixels, the same as 16 px tiles at zoom 4.
+- **Pixels stay sharp.** The project uses Nearest texture filtering and snaps 2D transforms to whole pixels.
+- **Your side is shown by a ring under the feet.** Players keep their own sprite colours.
+
+| Who | Ring colour | Extra |
+|---|---|---|
+| You | `#FFD84A` yellow | An arrow above your head |
+| Your squad | `#2E9BFF` blue | |
+| Every other squad | `#F0426B` red | |
+
+There are 33 squads, too many to tell apart by colour, so every other squad shares one colour. The ring and arrow have a 1 px `#1B1826` outline, so they stay readable on light and dark floors. The squads come from `roster[].squadId` in `match_start`.
+
+- **Ghosts (#112)** get no ring. They use a `#E9E4FF` tint at 65% opacity, so they never look like a squad. The values are in `art_style.gd`, ready for #112.
+
+**Swapping in the 16 px art (#121).** Scale 16 px art up 6 times with no smoothing and replace the files in the table above, as the map tiles do (#118). Map tiles keep their sizes. A 16 px player frame becomes 96×96, so the player sheets grow to 384×96; a `Sprite2D` reads its size from the file, so that is fine. No scene or TileSet needs to change. Changing the TileSet tile size in `map_tiles.tres` to 16×16 and using unscaled files also works, but it is optional, and the owner of `map_tiles.tres` has to make that change. Either way, the camera zoom, rings and names adjust on their own. The ring and arrow sizes in [`player.gd`](match/player/player.gd) are in pixels of 16 px art and scale with the tile size. Ninja Adventure character sheets put the facings in the order down, up, left, right, so reorder the columns to down, left, right, up, or change `FACING_FRAMES`.
 
 ## Server connection (#96)
 
