@@ -17,3 +17,7 @@ Instructions for AI coding agents working in this repo. CONTRIBUTING.md applies 
 - Do not add AI attribution to commits, PRs or issues: no `Co-Authored-By` lines and no "Generated with" notes.
 
 Add rules here as the team agrees on them.
+
+## Review guidelines
+
+When you review a pull request, follow [REVIEW.md](REVIEW.md): give each finding a level from P0 to P3 and a category, and start the review with the verdict.

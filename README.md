@@ -15,4 +15,4 @@ Play the latest version at https://cs778.gaoharry.com/dev/. It updates a few min
 
 ## Contributing
 
-Read [CONTRIBUTING.md](CONTRIBUTING.md) before you create your first branch. It covers branch names, pull requests and reviews.
+Read [CONTRIBUTING.md](CONTRIBUTING.md) before you create your first branch. It covers branch names, pull requests and reviews. When you review a PR, follow [REVIEW.md](REVIEW.md).
