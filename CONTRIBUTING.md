@@ -56,8 +56,21 @@ Examples: `feat: move players on the server grid`, `fix: stop chain explosions s
 - Fill in the PR template. The `Closes #<issue>` line links the PR to its issue, and GitHub closes the issue when the PR is merged.
 - Keep each PR to one issue. Small PRs are reviewed faster and conflict less.
 - Before you ask for a review, merge the latest `main` into your branch and fix any conflicts.
+- Pick a reviewer in the PR's **Reviewers** box, for example someone who knows that part of the code and doesn't have many reviews waiting. You can still post the link in the group chat as a reminder.
 - `main` needs one approving review before a PR can be merged.
-- If you push new commits after an approval, the approval is dismissed, so the reviewer always approves the final version.
+
+### Reviewing
+
+Follow [REVIEW.md](REVIEW.md). It sets the levels P0 to P3, how to write each finding and the summary, and when to approve. In short, the reviewer chooses **Request changes** while any P0 or P1 is unresolved, and **Approve** once only P2, P3 and questions are left.
+
+### Answering a review
+
+- Reply to every finding. Fix it and give the commit, or say why you won't.
+- **P2 and P3:** you can decide not to change it. Reply with your reason, then resolve the conversation.
+- **P0 and P1:** fix it, or show the reviewer that it isn't a problem. The reviewer resolves these conversations.
+- After you fix P0 or P1 findings, request a review again.
+- An approval stays when you push new commits. After an approval, push only changes that answer the review and merges of the latest `main`. For any other change, request a review again.
+- If you and the reviewer still disagree after two rounds, ask a third teammate to decide.
 
 ## Godot scenes
 
