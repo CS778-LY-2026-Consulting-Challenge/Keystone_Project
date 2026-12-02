@@ -191,6 +191,8 @@ func _ensure_pool() -> void:
 		var player := AudioStreamPlayer.new()
 		player.name = "SfxPlayer_%d" % i
 		player.bus = SFX_BUS_NAME
+		# Web exports default to Sample playback, which bypasses audio bus effects.
+		player.playback_type = AudioServer.PLAYBACK_TYPE_STREAM
 		add_child(player)
 		_players.append(player)
 		_player_sounds.append(Sound.BOMB_PLACE)
