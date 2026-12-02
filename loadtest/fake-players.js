@@ -5,7 +5,8 @@
 // and then presses the bomb key. Message format: shared/protocol-v0.md.
 //
 // Usage: node loadtest/fake-players.js [--url ws://localhost:3000/ws] [--players 10]
-//        [--duration 60] [--squad-size 3] [--ramp-ms 100] [--setup-timeout 60] [--report-every 5]
+//        [--duration 60] [--squad-size 3] [--ramp-ms 100] [--setup-timeout 60]
+//        [--silence-timeout 10] [--report-every 5]
 // Needs Node.js 22 or newer (built-in WebSocket); no npm install.
 
 import { parseArgs } from 'node:util';
@@ -20,11 +21,12 @@ const { values: opts } = parseArgs({ options: {
   'squad-size': { type: 'string', default: '3' },
   'ramp-ms': { type: 'string', default: '100' },
   'setup-timeout': { type: 'string', default: '60' },
+  'silence-timeout': { type: 'string', default: '10' },
   'report-every': { type: 'string', default: '5' },
   help: { type: 'boolean', short: 'h', default: false }
 } });
 if (opts.help) {
-  console.log('node loadtest/fake-players.js [--url URL] [--players N] [--duration SECONDS] [--squad-size 1-3] [--ramp-ms MS] [--setup-timeout SECONDS] [--report-every SECONDS]');
+  console.log('node loadtest/fake-players.js [--url URL] [--players N] [--duration SECONDS] [--squad-size 1-3] [--ramp-ms MS] [--setup-timeout SECONDS] [--silence-timeout SECONDS] [--report-every SECONDS]');
   process.exit(0);
 }
 const int = (name, min, max) => {
@@ -34,6 +36,7 @@ const int = (name, min, max) => {
 };
 const config = { url: opts.url, players: int('players', 1, 1000), durationMs: int('duration', 1, 86400) * 1000,
   squadSize: int('squad-size', 1, 3), rampMs: int('ramp-ms', 0, 60000), setupMs: int('setup-timeout', 1, 3600) * 1000,
+  silenceMs: int('silence-timeout', 1, 3600) * 1000,
   reportMs: int('report-every', 0, 3600) * 1000 };
 if (typeof WebSocket !== 'function') { console.error('Node.js 22 or newer is needed (global WebSocket).'); process.exit(2); }
 
@@ -97,6 +100,15 @@ class FakePlayer {
     this.onChange();
   }
 
+  // Like the Godot client (MATCH_SILENCE_LIMIT_MSEC): an open socket with no fresh
+  // snapshots for this long counts as a dead connection.
+  checkSilence(now) {
+    if (this.state !== 'playing' || now - this.lastSnapshotAt <= config.silenceMs) return;
+    this.stopping = true; // Closing it here is part of the failure, not a second one.
+    this.giveUp(`no snapshot for ${config.silenceMs / 1000} s`);
+    if (this.ws.readyState <= WebSocket.OPEN) this.ws.close(1000);
+  }
+
   receive(message) {
     switch (message.type) {
       case 'joined':
@@ -120,6 +132,7 @@ class FakePlayer {
         this.map = message.map;
         this.lastTick = -1;
         this.startedAt = performance.now();
+        this.lastSnapshotAt = this.startedAt;
         this.sendInput(false); // Protocol: send the current held state on match_start.
         this.schedule(() => this.decide(), random(200, 800));
         this.onChange();
@@ -141,6 +154,7 @@ class FakePlayer {
     this.lastTick = snapshot.tick;
     this.stats.snapshots++;
     const now = performance.now();
+    this.lastSnapshotAt = now;
     for (const [seq, at] of this.sentAt) {
       if (seq > snapshot.ackSeq) break;
       this.stats.acks.push(now - at);
@@ -297,11 +311,15 @@ const setupTimer = setTimeout(() => {
   console.log(`Setup did not finish within ${config.setupMs / 1000}s.`);
   finish();
 }, config.setupMs);
+const watchdog = setInterval(() => { const now = performance.now(); for (const p of players) p.checkSilence(now); }, 1000);
 const reporter = config.reportMs ? setInterval(() => report(players), config.reportMs) : null;
 async function finish() {
   if (stopping) return;
   stopping = true;
   clearInterval(reporter);
+  clearInterval(watchdog);
+  const now = performance.now();
+  for (const p of players) p.checkSilence(now);
   clearTimeout(setupTimer);
   clearTimeout(deadline);
   report(players, true);
