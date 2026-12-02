@@ -49,6 +49,8 @@ Every message in both tables also requires the common fields `v: 0` and `type: s
 
 Before `match_start`, the server ignores structurally valid `input` without folding it into pending state, updating its sequence tracking or refreshing the hold timeout. On receiving `match_start`, the client sends its current held direction with a fresh `seq` and `placeBomb: false` (use `move: "none"` if unfocused).
 
+During a match, the server continues to consume and acknowledge valid newer inputs from a player who is already knocked out. `ackSeq` advances as usual. The player's position and `facing` stay fixed, and the server skips bomb placement.
+
 Send movement changes and key releases (`move: "none"`). On browser focus loss or a hidden tab, clear the locally held keys and send `move: "none"`, `placeBomb: false` with a fresh `seq`. Do not resume stale held keys on focus return. While a direction is held, resend it at least once per second with a fresh increasing `seq` and `placeBomb: false`; the server clears it if no newly accepted input arrives for two seconds (duplicates and stale sequences do not refresh this timeout). Send `placeBomb: true` once per Space press, not once per held frame. Cardinal movement only; the client chooses one direction when several keys are held. The server holds the last direction until a newer input or the timeout. The server determines how fast a held direction moves a player. Movement speed requires agreement before implementation; 20 Hz is the snapshot frequency, not one tile per tick.
 
 ## Server → client
@@ -69,23 +71,27 @@ Each snapshot's `players` array contains every player and replaces the previous 
 
 ### Combat fields (#101)
 
-Servers with combat enabled include all three snapshot arrays and both player fields from tick 0. Clients treat absent `bombs` and `explosions` as empty and absent `tileChanges` as no change, so they can still connect to servers that only implement movement.
+Servers with combat enabled include all three snapshot arrays and both player fields from tick 0. For movement-only servers, clients default absent `hp` to `3` and absent `invulnerableUntilMs` to `0`. They use empty arrays for absent `bombs`, `explosions` and `tileChanges`.
 
 | Location | Added fields | Meaning |
 |---|---|---|
 | `Player` | `hp: integer 0–3`, `invulnerableUntilMs: integer >= 0` | A player starts with 3 hearts. A living player is invulnerable while `elapsedMs < invulnerableUntilMs`. |
 | `Player` | Optional `knockout: Knockout` | Present once `hp` reaches 0 and kept in subsequent snapshots. Knocked-out players can no longer move or place bombs. |
 | `snapshot` | `bombs: Bomb[]`, `explosions: Explosion[]` | Full current sets of bombs and visible explosions. Each array is empty when there are no entries of that kind. |
-| `snapshot` | `tileChanges: {x, y, tile: "."}[]` | Breakable walls destroyed this tick, empty on other ticks. |
+| `snapshot` | `tileChanges: {x, y, tile: "."}[]` | Each breakable wall destroyed this tick appears once, even if multiple blasts hit it. The array is empty on other ticks. |
 
 | Type | Fields |
 |---|---|
 | `Bomb` | `bombId: integer >= 1`, `x`, `y`, `fuseRemainingMs: integer >= 1`, `fuseDurationMs: integer >= 1`, `blastCells: Cell[]` |
 | `Explosion` | `explosionId: integer >= 1`, `x`, `y`, `remainingMs: integer >= 1`, `durationMs: integer >= 1`, `cells: Cell[]` |
-| `Cell` | `{x: integer, y: integer}`, in bounds of the `match_start` map |
+| `Cell` | `{x: integer >= 0, y: integer >= 0}`, in bounds of the `match_start` map |
 | `Knockout` | `cause: "bomb"`, `tick: integer >= 0`, `bombId: integer >= 1`, `ownerPlayerId: integer >= 1`, `ownerSquadId: integer >= 1` |
 
-Bomb IDs are unique within a match. An explosion uses the originating `bombId` as its `explosionId`. For both objects `x` and `y` identify the blast origin. The server sends the complete projected cells as `bombs[].blastCells` and the actual detonation cells as `explosions[].cells`, including the origin in both arrays. The client draws those lists directly. Each remaining time is in simulation milliseconds and is at most the corresponding duration. Apply `tileChanges` from every received snapshot to the initial map before discarding intermediate render states. Client acknowledgements, replay and full-map recovery are tracked in #113.
+The `Cell` bounds apply to `x` and `y` on bombs, explosions and tile changes. An explosion uses the detonated bomb's `bombId` as its `explosionId`. For bombs and explosions, `x` and `y` identify the blast origin.
+
+The server computes `bombs[].blastCells` from that bomb's projected cardinal blast alone. For bombs that are still active after a wall is destroyed, the preview uses the updated grid in the same snapshot that carries the wall change. `explosions[].cells` contains the actual detonation cells for that explosion. Both lists include the origin and the client draws them directly. Each remaining time is in simulation milliseconds and is at most the corresponding duration.
+
+Apply `tileChanges` from every received snapshot to the initial map before discarding intermediate render states. Client acknowledgements, replay and full-map recovery are tracked in #113.
 
 #### Values and resolution
 
@@ -99,10 +105,11 @@ Bomb IDs are unique within a match. An explosion uses the originating `bombId` a
 | Invulnerability after surviving a hit | 1000 ms (20 ticks) |
 | Explosion display | 650 ms (13 ticks) |
 
-- Each tick resolves movement and bomb placement before detonations. A floor tile can hold one active bomb. If multiple players request the same tile in the same tick, the earliest lobby member gets it. Players can move through bombs. A bomb releases its owner's slot when it detonates.
+- Each tick resolves movement and bomb placement before detonations. Process placement attempts in ascending `playerId` order for both humans and bots. A floor tile can hold one active bomb, so the eligible player with the lowest `playerId` gets the tile. Assign increasing `bombId` values within the match as placements succeed. Players can move through bombs. A bomb releases its owner's slot when it detonates.
+- A bomb placed on tick `T` starts with `fuseRemainingMs: 3000` and counts down by 50 ms per tick. Unless a chain triggers it earlier, the last bomb snapshot is on `T + 59` with 50 ms left, and it detonates on `T + 60`. A bomb that detonates on its placement tick appears only as an explosion. An explosion starts with `remainingMs: 650` on detonation tick `D`, has 50 ms left on `D + 12` and is absent from `D + 13` onward.
 - A solid wall stops a blast before its tile. A breakable wall is included in the blast and stops it there. Any bomb reached detonates immediately in the same tick. All blasts in that tick use the same pre-detonation walls. Destroyed walls become floor before the next tick.
-- Damage happens on the detonation tick. A bomb can damage its owner and opponents. Other squadmates are immune. A living player can take damage again when `elapsedMs >= invulnerableUntilMs`. A disconnected player can still be hit, and already placed bombs still detonate.
-- Everyone who reaches 0 hearts on the same tick is knocked out together. If several eligible bombs hit one player, the lowest `bombId` provides the knockout cause. Credit follows that bomb's owner through a chain reaction.
+- Damage happens on the detonation tick. Each bomb keeps the player who placed it as its owner, including when triggered by another bomb. Each blast can damage its own bomb's owner and opponents. Other members of that owner's squad are immune. A living player can take damage again when `elapsedMs >= invulnerableUntilMs`. A disconnected player can still be hit, and already placed bombs still detonate.
+- Everyone who reaches 0 hearts on the same tick is knocked out together. If several bombs can damage a player that tick, the lowest `bombId` among them supplies the cause. Record that bomb's ID, placer's player ID and placer's squad ID in `knockout.bombId`, `knockout.ownerPlayerId` and `knockout.ownerSquadId`. For example, if A's Bomb 1 triggers B's Bomb 2 and only Bomb 2 hits C, check C's immunity against B's squad. If that blast knocks C out, record Bomb 2 and B's player and squad IDs.
 
 ### Errors
 
