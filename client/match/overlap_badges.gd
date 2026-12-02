@@ -1,5 +1,5 @@
 extends Node2D
-## Draws orbiting mini side markers and corner count badges on tiles with overlapping players.
+## Draws orbiting mini side markers and a compact vertical corner count badge on tiles with overlapping players.
 ## All shapes and colours follow ArtStyle (#117) and scale automatically with tile size and camera zoom.
 
 const ArtStyle = preload("res://match/art_style.gd")
@@ -8,23 +8,25 @@ const BG_COLOR := Color(0.07, 0.13, 0.16, 0.92)
 const BORDER_COLOR := Color(0.25, 0.38, 0.42, 0.95)
 const TEXT_COLOR := Color("e8f2ff")
 
-## Flank orbital slots in 16 px art pixels around the tile centre, clear of the top badge and bottom NameLabel.
+## Orbital slots in 16 px art pixels around the tile centre (tile spans [-8, +8]).
+## Placed along the left arc (plus bottom-right) so they never collide with the top-right vertical count badge
+## or the bottom NameLabel, while staying strictly inside the tile bounds.
 const ORBIT_SLOTS: Array[Vector2] = [
-	Vector2(-6.4, 0.2),
-	Vector2(6.4, 0.2),
-	Vector2(-5.8, -2.8),
-	Vector2(5.8, -2.8),
-	Vector2(-5.6, 3.2),
-	Vector2(5.6, 3.2),
+	Vector2(-6.5, 0.0),
+	Vector2(-6.2, -3.0),
+	Vector2(-6.2, 3.0),
+	Vector2(-5.2, -5.8),
+	Vector2(-5.2, 5.8),
+	Vector2(5.8, 5.8),
 ]
-## Marker radii and arrow dimensions in 16 px art pixels.
-const ORBIT_OUTLINE_RADIUS := 1.4
-const ORBIT_FILL_RADIUS := 1.1
-const ORBIT_ARROW_TIP := 0.72
-const ORBIT_ARROW_BACK := 0.42
-const ORBIT_ARROW_HALF_WIDTH := 0.48
-## Top-right corner anchor in 16 px art pixels (tile spans [-8, +8]).
-const CORNER_ANCHOR := Vector2(7.6, -7.6)
+## Marker radii and arrow dimensions in 16 px art pixels (6.5 + 1.25 = 7.75 < 8.0 tile half-width).
+const ORBIT_OUTLINE_RADIUS := 1.25
+const ORBIT_FILL_RADIUS := 1.0
+const ORBIT_ARROW_TIP := 0.65
+const ORBIT_ARROW_BACK := 0.38
+const ORBIT_ARROW_HALF_WIDTH := 0.44
+## Top-right corner anchor in 16 px art pixels (inside [-8, +8] tile bounds).
+const CORNER_ANCHOR := Vector2(7.75, -7.75)
 const FACING_VECTORS := {
 	"up": Vector2.UP,
 	"down": Vector2.DOWN,
@@ -32,14 +34,17 @@ const FACING_VECTORS := {
 	"right": Vector2.RIGHT,
 }
 
-## Count pill dimensions in 1920x1080 screen pixels (inverse-scaled by camera_zoom).
-const FONT_SIZE := 12
-const DOT_RADIUS := 4.0
-const DOT_TEXT_GAP := 3.5
-const ITEM_GAP := 7.0
-const PADDING_X := 5.0
-const PADDING_Y := 2.5
-const CORNER_RADIUS := 5
+## Vertical count pill dimensions in 1920x1080 screen pixels (inverse-scaled by camera_zoom).
+const FONT_SIZE := 10
+const DOT_RADIUS := 2.8
+const DOT_TEXT_GAP := 2.5
+const ROW_GAP := 1.0
+const PADDING_X := 3.5
+const PADDING_Y := 2.0
+const CORNER_RADIUS := 4
+## Maximum pill width/height in screen pixels (leaves margin inside ArtStyle.SCREEN_TILE_SIZE = 64 px).
+const MAX_PILL_WIDTH := 28.0
+const MAX_PILL_HEIGHT := 44.0
 
 var _art_scale := 1.0
 var _camera_zoom := 1.0
@@ -77,6 +82,21 @@ func set_badges(badges: Array[Dictionary]) -> void:
 	queue_redraw()
 
 
+## Computes the pill's screen-space Rect2 relative to the tile centre (in 1920x1080 screen px).
+## Useful both for drawing and for verifying the pill stays inside tile bounds.
+func measure_pill_screen_rect(badge: Dictionary, font: Font = ThemeDB.fallback_font) -> Rect2:
+	if font == null:
+		return Rect2()
+	var items := _pill_items(badge)
+	if items.is_empty():
+		return Rect2()
+	var raw_size := _measure_raw_pill_size(items, font)
+	var fit_scale := minf(1.0, minf(MAX_PILL_WIDTH / raw_size.x, MAX_PILL_HEIGHT / raw_size.y))
+	var screen_size := raw_size * fit_scale
+	var anchor_screen := CORNER_ANCHOR * float(ArtStyle.CAMERA_ZOOM)
+	return Rect2(Vector2(anchor_screen.x - screen_size.x, anchor_screen.y), screen_size)
+
+
 func _draw() -> void:
 	var font := ThemeDB.fallback_font
 	var line_height := font.get_height(FONT_SIZE) if font != null else 0.0
@@ -111,6 +131,33 @@ func _draw_orbiters(center: Vector2, orbiters: Array) -> void:
 
 
 func _draw_count_pill(center: Vector2, badge: Dictionary, font: Font, line_height: float, ascent: float) -> void:
+	var items := _pill_items(badge)
+	if items.is_empty():
+		return
+
+	var raw_size := _measure_raw_pill_size(items, font)
+	var fit_scale := minf(1.0, minf(MAX_PILL_WIDTH / raw_size.x, MAX_PILL_HEIGHT / raw_size.y))
+	var row_height := maxf(line_height, DOT_RADIUS * 2.0)
+
+	var anchor := center + CORNER_ANCHOR * _art_scale
+	# Draw in screen-pixel space (clamped by fit_scale) so the badge never leaves the tile bounds.
+	draw_set_transform(anchor, 0.0, Vector2.ONE * (fit_scale / _camera_zoom))
+	var rect := Rect2(Vector2(-raw_size.x, 0.0), raw_size)
+	draw_style_box(_pill_style, rect)
+
+	var cursor_y := PADDING_Y
+	for item: Dictionary in items:
+		var center_y := cursor_y + row_height * 0.5
+		var baseline_y := center_y - line_height * 0.5 + ascent
+		var dot_x := rect.position.x + PADDING_X + DOT_RADIUS
+		draw_circle(Vector2(dot_x, center_y), DOT_RADIUS, item["color"], true, -1.0, true)
+		var text_x := dot_x + DOT_RADIUS + DOT_TEXT_GAP
+		draw_string(font, Vector2(text_x, baseline_y), item["text"], HORIZONTAL_ALIGNMENT_LEFT, -1, FONT_SIZE, TEXT_COLOR)
+		cursor_y += row_height + ROW_GAP
+	draw_set_transform(Vector2.ZERO)
+
+
+func _pill_items(badge: Dictionary) -> Array[Dictionary]:
 	var items: Array[Dictionary] = []
 	var self_count := int(badge.get("self", 0))
 	var squad_count := int(badge.get("squad", 0))
@@ -121,32 +168,15 @@ func _draw_count_pill(center: Vector2, badge: Dictionary, font: Font, line_heigh
 		items.append({"color": ArtStyle.SQUAD_COLOR, "text": str(squad_count)})
 	if other_count > 0:
 		items.append({"color": ArtStyle.OTHER_SQUAD_COLOR, "text": str(other_count)})
-	if items.is_empty():
-		return
+	return items
 
-	var content_width := 0.0
-	var text_widths: Array[float] = []
-	for i in range(items.size()):
-		var w := font.get_string_size(items[i]["text"], HORIZONTAL_ALIGNMENT_LEFT, -1, FONT_SIZE).x
-		text_widths.append(w)
-		content_width += DOT_RADIUS * 2.0 + DOT_TEXT_GAP + w
-		if i > 0:
-			content_width += ITEM_GAP
 
-	var size := Vector2(content_width + PADDING_X * 2.0, maxf(line_height, DOT_RADIUS * 2.0) + PADDING_Y * 2.0)
-	var anchor := center + CORNER_ANCHOR * _art_scale
-	# Draw in screen-pixel space so text and dots keep a constant crisp size at any TileSet / zoom.
-	draw_set_transform(anchor, 0.0, Vector2.ONE / _camera_zoom)
-	var rect := Rect2(Vector2(-size.x, 0.0), size)
-	draw_style_box(_pill_style, rect)
-
-	var cursor_x := rect.position.x + PADDING_X
-	var center_y := rect.position.y + size.y * 0.5
-	var baseline_y := center_y - line_height * 0.5 + ascent
-	for i in range(items.size()):
-		var item := items[i]
-		draw_circle(Vector2(cursor_x + DOT_RADIUS, center_y), DOT_RADIUS, item["color"], true, -1.0, true)
-		cursor_x += DOT_RADIUS * 2.0 + DOT_TEXT_GAP
-		draw_string(font, Vector2(cursor_x, baseline_y), item["text"], HORIZONTAL_ALIGNMENT_LEFT, -1, FONT_SIZE, TEXT_COLOR)
-		cursor_x += text_widths[i] + ITEM_GAP
-	draw_set_transform(Vector2.ZERO)
+func _measure_raw_pill_size(items: Array[Dictionary], font: Font) -> Vector2:
+	var row_height := maxf(font.get_height(FONT_SIZE), DOT_RADIUS * 2.0)
+	var max_text_width := 0.0
+	for item: Dictionary in items:
+		var w := font.get_string_size(item["text"], HORIZONTAL_ALIGNMENT_LEFT, -1, FONT_SIZE).x
+		max_text_width = maxf(max_text_width, w)
+	var width := PADDING_X * 2.0 + DOT_RADIUS * 2.0 + DOT_TEXT_GAP + max_text_width
+	var height := PADDING_Y * 2.0 + row_height * float(items.size()) + ROW_GAP * float(maxi(0, items.size() - 1))
+	return Vector2(width, height)

@@ -1,8 +1,6 @@
 extends Node2D
 
 const ArtStyle = preload("res://match/art_style.gd")
-const LOCAL_NAME_COLOR := Color("a5f5cf")
-const REMOTE_NAME_COLOR := Color(0.91, 0.95, 1, 1)
 ## Frame order in the player sprite sheets. Keep this order when replacing them.
 const FACING_FRAMES := {
 	"down": 0,
@@ -43,8 +41,6 @@ var _art_scale := 1.0
 func configure(display_name: String, is_local: bool) -> void:
 	_body.texture = local_texture if is_local else remote_texture
 	_name_label.text = display_name
-	z_index = 1 if is_local else 0
-	_name_label.add_theme_color_override("font_color", LOCAL_NAME_COLOR if is_local else REMOTE_NAME_COLOR)
 
 
 ## Shows which side this player is on (#117). tile_size is the TileSet tile height in pixels and
