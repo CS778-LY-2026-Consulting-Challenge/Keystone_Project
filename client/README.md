@@ -26,6 +26,7 @@ Each part of the game has its own folder. The folder holds the part's scenes (`.
 | `match/ghost/` | Ghosts and the ghost bomb cooldown (#112) |
 | `assets/` | Art, fonts and sounds (#83). Log every file in the [asset register](assets/README.md) (#120). |
 | `sandbox/` | Practice scenes (#95) and experiments. Put yours in `sandbox/<your-github-name>/`, in lowercase, for example `sandbox/huiyugao26/`. This folder is not part of the game, so the web build leaves it out. |
+| `tools/` | Scripts that build files for the game, run by hand. `tools/map_tiles/` builds the map tiles (#118). Each tool folder has a `.gdignore`, so Godot doesn't import it and the web build leaves it out. |
 | `web/` | The page around the web build, with the loading screen (#92). See [Web build](#web-build-92). |
 
 If your work needs a folder that is not listed here, add the folder and a row in this table in the same PR.
@@ -102,7 +103,7 @@ The map is a `TileMapLayer` that uses [`map_tiles.tres`](match/map/map_tiles.tre
 | `assets/player/player_local.png` | 288×72, four 72×72 frames | facing down, left, right, up |
 | `assets/player/player_remote.png` | 288×72, four 72×72 frames | facing down, left, right, up |
 
-The map tiles are 16 px art scaled up 6 times with no smoothing, so they fit the 96 px TileSet. To change one, edit it at 16 px and scale it up 6 times again, so every art pixel stays a 6×6 block.
+The map tiles are 16 px art scaled up 6 times with no smoothing, so they fit the 96 px TileSet. Don't edit them in `assets/`. Change [`tools/map_tiles/make_tiles.gd`](tools/map_tiles/make_tiles.gd) and run it again, as its [README](tools/map_tiles/README.md) explains.
 
 ## Art style (#117)
 
