@@ -120,12 +120,15 @@ func _draw() -> void:
 		draw_rect(outer_rect, outer_color, true)
 		draw_rect(outer_rect, border_color, false, BORDER_WIDTH * s)
 
-	# Pass 2: inner mid-flame and connected hot core across adjacent blast tiles.
+	# Pass 2: inner mid-flame for every hit tile.
 	for cell in _blast_cells:
 		var offset := Vector2(cell - _origin_cell) * _tile_size
 		var mid_rect := Rect2(offset - half_tile + Vector2.ONE * mid_inset, mid_size)
 		draw_rect(mid_rect, mid_color, true)
 
+	# Pass 3: connected hot core drawn after all mid-flames so down/right bridges stay unobstructed.
+	for cell in _blast_cells:
+		var offset := Vector2(cell - _origin_cell) * _tile_size
 		var core_rect := Rect2(offset - half_tile + Vector2.ONE * core_inset, core_size)
 		draw_rect(core_rect, core_color, true)
 

@@ -39,6 +39,7 @@ func _ready() -> void:
 
 	_explosions = Node2D.new()
 	_explosions.name = "Explosions"
+	_explosions.z_index = 4
 	add_child(_explosions)
 	move_child(_explosions, _players.get_index() + 1)
 
@@ -130,10 +131,8 @@ func apply_snapshot(snapshot: Dictionary) -> void:
 			player.queue_free()
 			_player_views.erase(player_id)
 
-	if snapshot.has("bombs"):
-		apply_bombs(snapshot.get("bombs"))
-	if snapshot.has("explosions"):
-		apply_explosions(snapshot.get("explosions"))
+	apply_bombs(snapshot.get("bombs", []))
+	apply_explosions(snapshot.get("explosions", []))
 
 
 ## Replaces the visible bombs for the active match (#105).

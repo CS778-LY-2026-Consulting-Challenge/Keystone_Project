@@ -1,34 +1,40 @@
 class_name BombView
 extends Node2D
 ## Simple, readable display of a planted bomb, its fuse countdown, and its blast preview (#105).
+##
+## Layering via child z_index (relative to the Bombs layer placed below Players):
+## - BlastPreview (z_index = 0): below players and below all bomb bodies/countdowns.
+## - Body (z_index = 2): above remote (0) and local (1) players so newly planted bombs stay visible.
+## - CountdownOverlay (z_index = 3): above players and bomb bodies, positioned in the upper part of the tile
+##   so it stays clear of the player's squad ring (+3..+9) and name label (+9.5..+14) as well as the self arrow (-15.5..-10.5).
 
 const ArtStyle = preload("res://match/art_style.gd")
 
 ## Shapes are authored in 16 px art units and scaled by _art_scale so they match any TileSet size (#117).
 const BLAST_INSET := 0.75
 const BLAST_BORDER_WIDTH := 0.75
-const BODY_CENTER_Y := -1.6
-const BODY_OUTLINE_RADIUS := 4.5
-const BODY_RADIUS := 3.7
-const HIGHLIGHT_OFFSET := Vector2(-1.3, -1.4)
-const HIGHLIGHT_RADIUS := 1.05
-const SHADOW_CENTER := Vector2(0.0, 2.3)
-const SHADOW_RADIUS := 3.6
+const BODY_CENTER_Y := 0.0
+const BODY_OUTLINE_RADIUS := 3.5
+const BODY_RADIUS := 2.8
+const HIGHLIGHT_OFFSET := Vector2(-1.0, -1.0)
+const HIGHLIGHT_RADIUS := 0.85
+const SHADOW_CENTER := Vector2(0.0, 2.9)
+const SHADOW_RADIUS := 3.1
 const SHADOW_SQUASH := 0.35
-const CAP_SIZE := Vector2(2.6, 1.3)
-const CAP_TOP_Y := -5.6
-const WICK_START := Vector2(0.0, -5.5)
-const WICK_MID := Vector2(1.4, -6.9)
-const WICK_END := Vector2(2.8, -6.5)
-const WICK_WIDTH := 0.75
-const SPARK_RADIUS := 1.05
+const CAP_SIZE := Vector2(2.2, 1.0)
+const CAP_TOP_Y := -3.6
+const WICK_START := Vector2(1.0, -3.1)
+const WICK_MID := Vector2(3.0, -3.2)
+const WICK_END := Vector2(4.4, -2.1)
+const WICK_WIDTH := 0.7
+const SPARK_RADIUS := 1.0
 const BADGE_WIDTH := 13.6
-const BADGE_HEIGHT := 4.9
-const BADGE_TOP := 2.8
+const BADGE_HEIGHT := 4.8
+const BADGE_TOP := -8.2
 const BADGE_BAR_HEIGHT := 0.9
 const BADGE_BORDER_WIDTH := 0.45
 const LABEL_SIZE := Vector2(54.0, 16.0)
-const LABEL_AREA_HEIGHT := 4.0
+const LABEL_AREA_HEIGHT := 3.9
 
 const URGENT_THRESHOLD_MS := 1000.0
 const WARNING_THRESHOLD_MS := 1500.0
@@ -45,7 +51,7 @@ const COLOR_WICK := Color("d9b372")
 const COLOR_SPARK_OUTER := Color("ff9e2c")
 const COLOR_SPARK_INNER := Color("fff6c4")
 const COLOR_BADGE_BG := Color(0.08, 0.07, 0.12, 0.92)
-const COLOR_BADGE_BORDER := Color(0.85, 0.82, 0.92, 0.7)
+const COLOR_BADGE_BORDER := Color(0.85, 0.82, 0.92, 0.75)
 const COLOR_BADGE_BORDER_URGENT := Color("ff6b57")
 const COLOR_BAR_TRACK := Color(0.2, 0.19, 0.28, 0.95)
 const COLOR_BAR_NORMAL := Color("ffd84a")
@@ -67,15 +73,23 @@ var _pulse_time := 0.0
 var _last_label_text := ""
 var _last_urgency_tier := -1
 
-@onready var _fuse_label: Label = $FuseLabel
+@onready var _blast_preview: Node2D = $BlastPreview
+@onready var _body: Node2D = $Body
+@onready var _countdown_overlay: Node2D = $CountdownOverlay
+@onready var _fuse_label: Label = $CountdownOverlay/FuseLabel
 
 
 func _ready() -> void:
+	_blast_preview.draw.connect(_draw_blast_preview)
+	_body.draw.connect(_draw_bomb_body)
+	_countdown_overlay.draw.connect(_draw_countdown_badge)
+
 	set_process(_configured)
 	if _configured:
 		_fuse_label.visible = true
 		_update_label_layout()
 		_update_label_text(true)
+		_queue_redraw_layers()
 	else:
 		_fuse_label.visible = false
 
@@ -94,7 +108,7 @@ func configure(
 		set_process(false)
 		if is_node_ready():
 			_fuse_label.visible = false
-		queue_redraw()
+			_queue_redraw_layers()
 		push_error("BombView.configure() requires positive finite tile_size and camera_zoom.")
 		return
 
@@ -113,7 +127,7 @@ func configure(
 		_fuse_label.visible = true
 		_update_label_layout()
 		_update_label_text(true)
-	queue_redraw()
+		_queue_redraw_layers()
 
 
 ## Updates the bomb's authoritative remaining fuse and blast preview cells from a newer snapshot.
@@ -134,7 +148,7 @@ func update_state(
 
 	if is_node_ready():
 		_update_label_text(false)
-	queue_redraw()
+		_queue_redraw_layers()
 
 
 func set_fuse_remaining_ms(remaining_ms: float) -> void:
@@ -145,7 +159,7 @@ func set_fuse_remaining_ms(remaining_ms: float) -> void:
 		_fuse_duration_ms = _fuse_remaining_ms
 	if is_node_ready():
 		_update_label_text(false)
-	queue_redraw()
+		_queue_redraw_layers()
 
 
 func get_cell() -> Vector2i:
@@ -169,24 +183,34 @@ func _process(delta: float) -> void:
 	if _fuse_remaining_ms > 0.0:
 		_fuse_remaining_ms = maxf(_fuse_remaining_ms - delta * 1000.0, 0.0)
 		_update_label_text(false)
-	queue_redraw()
+	_queue_redraw_layers()
 
 
-func _draw() -> void:
+func _queue_redraw_layers() -> void:
+	_blast_preview.queue_redraw()
+	_body.queue_redraw()
+	_countdown_overlay.queue_redraw()
+
+
+func _is_urgent() -> bool:
+	return _fuse_remaining_ms <= URGENT_THRESHOLD_MS
+
+
+func _pulse_value(is_urgent: bool) -> float:
+	return 0.5 + 0.5 * sin(_pulse_time * (18.0 if is_urgent else 8.0))
+
+
+func _fuse_ratio() -> float:
+	return clampf(_fuse_remaining_ms / _fuse_duration_ms, 0.0, 1.0)
+
+
+func _draw_blast_preview() -> void:
 	if not _configured:
 		return
 
 	var s := _art_scale
-	var is_urgent := _fuse_remaining_ms <= URGENT_THRESHOLD_MS
-	var pulse := 0.5 + 0.5 * sin(_pulse_time * (18.0 if is_urgent else 8.0))
-	var fuse_ratio := clampf(_fuse_remaining_ms / _fuse_duration_ms, 0.0, 1.0)
-
-	_draw_blast_preview(s, is_urgent, pulse)
-	_draw_bomb_body(s, is_urgent, pulse, fuse_ratio)
-	_draw_countdown_badge(s, is_urgent, fuse_ratio)
-
-
-func _draw_blast_preview(s: float, is_urgent: bool, pulse: float) -> void:
+	var is_urgent := _is_urgent()
+	var pulse := _pulse_value(is_urgent)
 	var fill := COLOR_BLAST_FILL
 	if is_urgent:
 		fill.a = lerpf(0.24, 0.42, pulse)
@@ -198,27 +222,35 @@ func _draw_blast_preview(s: float, is_urgent: bool, pulse: float) -> void:
 	for blast_cell in _blast_cells:
 		var offset := Vector2(blast_cell - _cell) * _tile_size
 		var tile_rect := Rect2(offset - half_tile + Vector2.ONE * inset, inner_size)
-		draw_rect(tile_rect, fill, true)
-		draw_rect(tile_rect, border, false, BLAST_BORDER_WIDTH * s)
+		_blast_preview.draw_rect(tile_rect, fill, true)
+		_blast_preview.draw_rect(tile_rect, border, false, BLAST_BORDER_WIDTH * s)
 
 
-func _draw_bomb_body(s: float, is_urgent: bool, pulse: float, fuse_ratio: float) -> void:
-	draw_set_transform(SHADOW_CENTER * s, 0.0, Vector2(1.0, SHADOW_SQUASH))
-	draw_circle(Vector2.ZERO, SHADOW_RADIUS * s, COLOR_SHADOW)
-	draw_set_transform(Vector2.ZERO)
+func _draw_bomb_body() -> void:
+	if not _configured:
+		return
+
+	var s := _art_scale
+	var is_urgent := _is_urgent()
+	var pulse := _pulse_value(is_urgent)
+	var fuse_ratio := _fuse_ratio()
+
+	_body.draw_set_transform(SHADOW_CENTER * s, 0.0, Vector2(1.0, SHADOW_SQUASH))
+	_body.draw_circle(Vector2.ZERO, SHADOW_RADIUS * s, COLOR_SHADOW)
+	_body.draw_set_transform(Vector2.ZERO)
 
 	var body_center := Vector2(0.0, BODY_CENTER_Y * s)
 	var body_color := COLOR_BODY.lerp(COLOR_BODY_URGENT, pulse) if is_urgent else COLOR_BODY
-	draw_circle(body_center, BODY_OUTLINE_RADIUS * s, ArtStyle.MARKER_OUTLINE_COLOR)
-	draw_circle(body_center, BODY_RADIUS * s, body_color)
-	draw_circle(body_center + HIGHLIGHT_OFFSET * s, HIGHLIGHT_RADIUS * s, COLOR_HIGHLIGHT)
+	_body.draw_circle(body_center, BODY_OUTLINE_RADIUS * s, ArtStyle.MARKER_OUTLINE_COLOR)
+	_body.draw_circle(body_center, BODY_RADIUS * s, body_color)
+	_body.draw_circle(body_center + HIGHLIGHT_OFFSET * s, HIGHLIGHT_RADIUS * s, COLOR_HIGHLIGHT)
 
 	var cap_rect := Rect2(
 		Vector2(-CAP_SIZE.x * 0.5, CAP_TOP_Y) * s,
 		CAP_SIZE * s
 	)
-	draw_rect(cap_rect.grow(0.45 * s), ArtStyle.MARKER_OUTLINE_COLOR, true)
-	draw_rect(cap_rect, COLOR_CAP, true)
+	_body.draw_rect(cap_rect.grow(0.4 * s), ArtStyle.MARKER_OUTLINE_COLOR, true)
+	_body.draw_rect(cap_rect, COLOR_CAP, true)
 
 	# Burn the wick down slightly as the fuse approaches zero.
 	var wick_tip := WICK_START.lerp(WICK_MID, clampf(fuse_ratio * 2.0, 0.15, 1.0))
@@ -228,22 +260,29 @@ func _draw_bomb_body(s: float, is_urgent: bool, pulse: float, fuse_ratio: float)
 	if fuse_ratio > 0.5:
 		wick_points.append(WICK_MID * s)
 	wick_points.append(wick_tip * s)
-	draw_polyline(wick_points, ArtStyle.MARKER_OUTLINE_COLOR, (WICK_WIDTH + 0.65) * s)
-	draw_polyline(wick_points, COLOR_WICK, WICK_WIDTH * s)
+	_body.draw_polyline(wick_points, ArtStyle.MARKER_OUTLINE_COLOR, (WICK_WIDTH + 0.6) * s)
+	_body.draw_polyline(wick_points, COLOR_WICK, WICK_WIDTH * s)
 
 	var spark_scale := lerpf(0.8, 1.25, pulse)
 	var spark_pos := wick_tip * s
-	draw_circle(spark_pos, SPARK_RADIUS * spark_scale * s, COLOR_SPARK_OUTER)
-	draw_circle(spark_pos, SPARK_RADIUS * 0.5 * spark_scale * s, COLOR_SPARK_INNER)
+	_body.draw_circle(spark_pos, SPARK_RADIUS * spark_scale * s, COLOR_SPARK_OUTER)
+	_body.draw_circle(spark_pos, SPARK_RADIUS * 0.5 * spark_scale * s, COLOR_SPARK_INNER)
 
 
-func _draw_countdown_badge(s: float, is_urgent: bool, fuse_ratio: float) -> void:
+func _draw_countdown_badge() -> void:
+	if not _configured:
+		return
+
+	var s := _art_scale
+	var is_urgent := _is_urgent()
+	var fuse_ratio := _fuse_ratio()
+
 	var badge_rect := Rect2(
 		Vector2(-BADGE_WIDTH * 0.5, BADGE_TOP) * s,
 		Vector2(BADGE_WIDTH, BADGE_HEIGHT) * s
 	)
-	draw_rect(badge_rect, COLOR_BADGE_BG, true)
-	draw_rect(
+	_countdown_overlay.draw_rect(badge_rect, COLOR_BADGE_BG, true)
+	_countdown_overlay.draw_rect(
 		badge_rect,
 		COLOR_BADGE_BORDER_URGENT if is_urgent else COLOR_BADGE_BORDER,
 		false,
@@ -257,7 +296,7 @@ func _draw_countdown_badge(s: float, is_urgent: bool, fuse_ratio: float) -> void
 		Vector2(badge_rect.position.x + bar_margin, bar_y),
 		Vector2(bar_full_width, BADGE_BAR_HEIGHT * s)
 	)
-	draw_rect(track_rect, COLOR_BAR_TRACK, true)
+	_countdown_overlay.draw_rect(track_rect, COLOR_BAR_TRACK, true)
 
 	if fuse_ratio > 0.0:
 		var bar_color := COLOR_BAR_NORMAL
@@ -269,7 +308,7 @@ func _draw_countdown_badge(s: float, is_urgent: bool, fuse_ratio: float) -> void
 			track_rect.position,
 			Vector2(bar_full_width * fuse_ratio, track_rect.size.y)
 		)
-		draw_rect(fill_rect, bar_color, true)
+		_countdown_overlay.draw_rect(fill_rect, bar_color, true)
 
 
 func _update_label_layout() -> void:

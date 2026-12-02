@@ -24,11 +24,13 @@ const MAP_ROWS: Array[String] = [
 	"#################",
 ]
 
+const CUSTOM_ID_START := 1000
+
 var _run_id := 1
 var _match_id := "bomb-preview-1"
 var _tick := 0
 var _paused := false
-var _next_custom_id := 100
+var _next_custom_id := CUSTOM_ID_START
 var _custom_bombs: Array[Dictionary] = []
 var _custom_explosions: Array[Dictionary] = []
 var _status_label: Label
