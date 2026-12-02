@@ -169,11 +169,21 @@ func apply_snapshot(snapshot: Dictionary) -> void:
 
 
 func _compare_tile_players(a: int, b: int) -> bool:
-	var side_a := _player_views[a].get_side()
-	var side_b := _player_views[b].get_side()
-	if side_a != side_b:
-		return side_a < side_b
+	var priority_a := _side_priority(_player_views[a].get_side())
+	var priority_b := _side_priority(_player_views[b].get_side())
+	if priority_a != priority_b:
+		return priority_a < priority_b
 	return a < b
+
+
+func _side_priority(side: int) -> int:
+	match side:
+		ArtStyle.Side.SELF:
+			return 0
+		ArtStyle.Side.SQUAD:
+			return 1
+		_:
+			return 2
 
 
 ## Returns playerId -> displayName, or an empty dictionary if the roster is unusable.

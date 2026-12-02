@@ -93,7 +93,7 @@ func measure_pill_screen_rect(badge: Dictionary, font: Font = ThemeDB.fallback_f
 	var raw_size := _measure_raw_pill_size(items, font)
 	var fit_scale := minf(1.0, minf(MAX_PILL_WIDTH / raw_size.x, MAX_PILL_HEIGHT / raw_size.y))
 	var screen_size := raw_size * fit_scale
-	var anchor_screen := CORNER_ANCHOR * float(ArtStyle.CAMERA_ZOOM)
+	var anchor_screen := CORNER_ANCHOR * _art_scale * _camera_zoom
 	return Rect2(Vector2(anchor_screen.x - screen_size.x, anchor_screen.y), screen_size)
 
 
