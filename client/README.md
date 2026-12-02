@@ -15,6 +15,7 @@ Each part of the game has its own folder. The folder holds the part's scenes (`.
 |---|---|
 | `main/` | The first scene that runs when the game starts. Its script switches between the screens. |
 | `network/` | The connection to the server (#96) and reading its messages (#103). Scripts only, no scenes. They run as autoloads, so they keep running when the screen changes. |
+| `audio/` | Sound effects player (#143). Scripts only, no scenes; runs as an autoload so any screen or match part can trigger sounds. |
 | `screens/home/`, `screens/lobby/` | Creating or joining a squad, and the lobby (#100) |
 | `screens/results/` | The results screen (#109) |
 | `match/` | The match view, which holds the parts below (#97), and the keyboard controls (#98) |
@@ -139,3 +140,13 @@ The input actions are defined in `project.godot` using `physical_keycode` for ke
 When several direction keys are held, the last one pressed that is still held wins. While a direction is held, it is resent every second so the server does not time it out. When the window loses focus, the held keys are cleared and `"none"` is sent.
 
 `InputHandler` is created as a child of `MatchView` in `match.gd`, and `MatchView.start_match()` calls its `start()`, so other code does not need to. Call `stop()` when the match ends but `MatchView` stays on screen, for example behind the results screen (#109). If `MatchView` is freed, the handler is freed with it.
+
+## Sound effects (#143)
+
+[`audio/sound_effects.gd`](audio/sound_effects.gd) runs as the autoload `SoundEffects`. It plays open-source CC0 sounds from `assets/sounds/` (logged in the [asset register](assets/README.md)) using a pool of `AudioStreamPlayer` nodes with per-sound cooldowns so overlapping chain explosions or collapse warnings do not clip.
+
+- **Bomb sounds.** Call `SoundEffects.play_bomb_place()` when a bomb spawns and `SoundEffects.play_bomb_explode()` when a bomb detonates (#105).
+- **Warning sound.** Call `SoundEffects.play_warning()` for danger alerts such as tile collapse warnings or final-stage notices (#106, #108).
+- **Controls.** `SoundEffects.set_muted(muted)`, `SoundEffects.toggle_mute()`, `SoundEffects.set_volume_db(db)` and `SoundEffects.stop_all()` control playback; `muted_changed(is_muted)` notifies UI controls.
+
+Open [`sound_effects_preview.tscn`](sandbox/wwan509/sound_effects_preview.tscn) and press F6 for a local smoke test. Use the buttons or keys `1`, `2`, `3`, `4` (chain explosion), `M` (mute) and `S` (stop all) to verify every sound.

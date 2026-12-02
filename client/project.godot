@@ -17,6 +17,7 @@ config/features=PackedStringArray("4.7", "GL Compatibility")
 [autoload]
 
 Connection="*res://network/connection.gd"
+SoundEffects="*res://audio/sound_effects.gd"
 
 [display]
 
