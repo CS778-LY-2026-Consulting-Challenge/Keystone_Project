@@ -47,8 +47,8 @@ Git cannot merge Godot scene files (`.tscn`) well. So each scene has one owner, 
 | `match/map/map_tiles.tres` | #97 | chenjunxi424 |
 | `match/map/collapse_warning.tscn` | #108 | — |
 | `match/player/player.tscn` | #97 | chenjunxi424 |
-| `match/bomb/bomb.tscn` | #105 | — |
-| `match/bomb/explosion.tscn` | #105 | — |
+| `match/bomb/bomb.tscn` | #105 | wwan509 |
+| `match/bomb/explosion.tscn` | #105 | wwan509 |
 | `match/hud/hud.tscn` | #106 | — |
 | `match/knockout/knockout.tscn` | #109 | — |
 | `match/ghost/ghost.tscn` | #112 | — |
@@ -175,3 +175,11 @@ The room's host (`lobby_state.hostPlayerId`) sees **Start Match**, which is enab
 Each `lobby_state.countdownMs` update replaces the displayed duration (rounded up to whole seconds). An absent or `null` value displays **Waiting**. At zero, the lobby displays **Starting…** until `match_start`.
 
 For a smoke check, create a squad in one client and join from a second with its invite code or URL. Check the same names and seat count on both clients, verify that only the host sees **Start Match**, and confirm that starting enters the 99-player match on both clients. Try an invalid code and leave a lobby to confirm the home form is usable again.
+
+## Bombs and explosions (#105)
+
+[`match/bomb/bomb.tscn`](match/bomb/bomb.tscn) (`BombView`) renders each planted bomb, its live fuse countdown (numeric seconds plus countdown bar, shifting to urgent colours in the final second) and its telegraphed blast area. [`match/bomb/explosion.tscn`](match/bomb/explosion.tscn) (`ExplosionView`) renders active explosion blast tiles. Both scale from `ArtStyle.TILE_SIZE` and the match camera zoom, so they stay consistent across the 96 px placeholders and 16 px final art (#117) without adding external asset files.
+
+`MatchView` creates its `Bombs` and `Explosions` layers from [`match.gd`](match/match.gd) (without editing `match.tscn`). Inside `BombView`, `BlastPreview` renders below players (`z_index = 0`) while the bomb body (`z_index = 4`) and upper-tile countdown badge (`z_index = 5`) render above all players (other `0`, squad `1`, self `2`) and clear of the squad ring and name label; active explosions render above both (`z_index = 6`). On every `apply_snapshot()`, `MatchView` synchronises `bombs` and `explosions` (treating omitted keys as empty arrays so v0 snapshots keep working and cleared bombs/explosions never linger), and clears all views on `start_match()`. Each bomb accepts `{bombId, x, y, fuseRemainingMs}` with optional `fuseDurationMs` and either explicit `blastCells` or `blastRange` (resolved against solid `#` and breakable `+` walls via `MapView.compute_blast_cells()`). Each explosion accepts `{explosionId}` with `cells` (or `blastCells`), or `{x, y, blastRange}`, plus optional `remainingMs` and `durationMs`.
+
+For a local smoke check, open [`bomb_display_preview.tscn`](sandbox/wwan509/bomb_display_preview.tscn) and press **F6**. Verify that bombs appear on the match map, fuse countdowns tick down smoothly, wall-blocked blast previews match solid and breakable walls, and detonations (including the right-hand chain explosion) switch cleanly to active blasts. Press **B** or **Space** to drop an extra bomb, **P** to pause, and **R** to restart the cycle.
