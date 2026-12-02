@@ -1,17 +1,28 @@
 extends Node
-## Switches between the screens. For the walking skeleton (#70) it shows a
-## temporary join screen, then the match view once the match starts.
+## Switches between the home, lobby and match screens.
 
 const MATCH_SCENE := preload("res://match/match.tscn")
-const TempJoinScreen := preload("res://main/temp_join_screen.gd")
+const HOME_SCENE := preload("res://screens/home/home.tscn")
+const LOBBY_SCENE := preload("res://screens/lobby/lobby.tscn")
 
-var _join_screen: CanvasLayer
+var _home: HomeScreen
+var _lobby: LobbyScreen
 var _match_view: MatchView
 
 
 func _ready() -> void:
-	_join_screen = TempJoinScreen.new()
-	add_child(_join_screen)
+	_home = HOME_SCENE.instantiate()
+	add_child(_home)
+	_home.create_requested.connect(Connection.create_room)
+	_home.join_requested.connect(Connection.join_room)
+	_home.cancel_requested.connect(Connection.leave)
+
+	_lobby = LOBBY_SCENE.instantiate()
+	_lobby.hide()
+	add_child(_lobby)
+	_lobby.leave_requested.connect(Connection.leave)
+	_lobby.start_requested.connect(_on_start_requested)
+
 	Connection.message_received.connect(_on_message_received)
 	Connection.status_changed.connect(_on_status_changed)
 
@@ -19,9 +30,12 @@ func _ready() -> void:
 # Until #103 checks the server's messages, the walking skeleton trusts them as they arrive.
 func _on_message_received(message: Dictionary) -> void:
 	match message.get("type"):
-		"joined":
-			# The walking skeleton has nothing to load, so the player is ready straight away.
-			Connection.send({"type": "client_ready", "ready": true})
+		"lobby_state":
+			if _lobby.visible and Connection.status == Connection.Status.ONLINE:
+				_lobby.apply_state(message, Connection.player_id)
+		"error":
+			if _lobby.visible and message.get("code") == "INVALID_ACTION":
+				_lobby.handle_start_rejected()
 		"match_start":
 			_show_match(message)
 		"snapshot":
@@ -30,20 +44,60 @@ func _on_message_received(message: Dictionary) -> void:
 
 
 func _on_status_changed(status: Connection.Status) -> void:
-	if status == Connection.Status.OFFLINE:
-		_close_match()
+	match status:
+		Connection.Status.CONNECTING:
+			_home.set_connection_status(true, "Connecting…")
+		Connection.Status.ONLINE:
+			_home.hide()
+			_lobby.open(Connection.invite_code, Connection.invite_url)
+			Connection.send({"type": "client_ready", "ready": true})
+		Connection.Status.RECONNECTING:
+			_lobby.show_reconnecting()
+		Connection.Status.OFFLINE:
+			_close_match()
+			_lobby.close()
+			_home.show_with_status(_connection_message())
+
+
+func _on_start_requested() -> void:
+	if not Connection.send({"type": "start_match"}):
+		_lobby.handle_start_rejected()
 
 
 func _show_match(match_start: Dictionary) -> void:
 	_close_match()
+	_home.hide()
+	_lobby.close()
 	_match_view = MATCH_SCENE.instantiate()
 	add_child(_match_view)
 	_match_view.start_match(match_start, Connection.player_id)
-	_join_screen.hide()
 
 
 func _close_match() -> void:
 	if _match_view != null:
 		_match_view.queue_free()
 		_match_view = null
-	_join_screen.show()
+
+
+func _connection_message() -> String:
+	match Connection.stop_reason:
+		Connection.StopReason.JOIN_FAILED:
+			match Connection.error_code:
+				"INVALID_NAME":
+					return "Choose a valid display name and try again."
+				"ROOM_NOT_FOUND":
+					return "Invite code not found. Check it and try again."
+				"ROOM_FULL", "SQUAD_FULL":
+					return "This squad or match is full. Try another invite code."
+				"MATCH_ALREADY_STARTED":
+					return "The match is starting or in progress. Try another invite code."
+			return "Could not enter the lobby. Try again."
+		Connection.StopReason.REJOIN_FAILED:
+			return "Could not rejoin the squad. Create a squad or use a new invite code."
+		Connection.StopReason.LOST_IN_MATCH:
+			return "Connection lost during the match."
+		Connection.StopReason.REFUSED:
+			return "The server closed the connection. Try again."
+		Connection.StopReason.FATAL_ERROR:
+			return "The server could not connect you. Reload the game and try again."
+	return ""
