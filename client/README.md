@@ -37,8 +37,9 @@ Git cannot merge Godot scene files (`.tscn`) well. So each scene has one owner, 
 | Scene | Issue | Owner |
 |---|---|---|
 | `main/main.tscn` | #90 | HuiyuGao26 |
-| `screens/home/home.tscn` | #100 | — |
-| `screens/lobby/lobby.tscn` | #100 | — |
+| `screens/home/home.tscn` | #100 | chenjunxi424 |
+| `screens/lobby/lobby.tscn` | #100 | chenjunxi424 |
+| `screens/squad_theme.tres` | #100 | chenjunxi424 |
 | `screens/results/results.tscn` | #109 | — |
 | `match/match.tscn` | #97 | chenjunxi424 |
 | `match/map/map.tscn` | #97 | chenjunxi424 |
@@ -117,8 +118,6 @@ If the connection drops:
 | During a match | Stops with `LOST_IN_MATCH`, because protocol v0 has no way back into a running match. The client also stops if no message arrives for 10 seconds. |
 | The server closes with code 1007, 1008 or 1009, or sends a fatal error | Stops and waits for the player to try again, as protocol v0 requires. |
 
-Until #100 adds the home and lobby screens, `main` shows a [temporary join screen](main/temp_join_screen.gd) with the shareable invite URL and lobby countdown. The 10-second countdown starts when all three players are ready. The host can press **Start game** once all current members are ready, including when playing solo. If the host leaves the lobby, the earliest remaining member gets the button. Use **Copy room code** to copy the six-character code. The lobby confirms a successful copy and selects the code for manual sharing if clipboard access fails. Opening an invite URL pre-fills a valid six-character code in uppercase. Enter a name and click **Join room** to join the squad.
-
 **Using a local server.** The client connects to `wss://cs778.gaoharry.com/ws`. To use a server on your own machine, start it as described in [server/README.md](../server/README.md) and pass `--server-url=ws://localhost:3000/ws`. In the editor, open **Debug > Customize Run Instances...**, turn on **Enable Multiple Instances**, and put the argument under **Launch Arguments** for each instance. With two instances you can play both sides of a room. Do not use **Main Run Args**, because it is saved in `project.godot`.
 
 ## Keyboard controls (#98)
@@ -138,3 +137,15 @@ The input actions are defined in `project.godot` using `physical_keycode` for ke
 When several direction keys are held, the last one pressed that is still held wins. While a direction is held, it is resent every second so the server does not time it out. When the window loses focus, the held keys are cleared and `"none"` is sent.
 
 `InputHandler` is created as a child of `MatchView` in `match.gd`, and `MatchView.start_match()` calls its `start()`, so other code does not need to. Call `stop()` when the match ends but `MatchView` stays on screen, for example behind the results screen (#109). If `MatchView` is freed, the handler is freed with it.
+
+## Home and lobby (#100)
+
+Enter a display name and create a squad, or enter an invite code and join. On the web, opening an invite URL (`?invite=CODE`) pre-fills the six-character invite code in uppercase.
+
+The lobby shows the invite code, shareable invite link, squad roster, and the server's combined room-wide seat count. Players can copy either the code or the link, with automatic fallback for manual copying if clipboard access is unavailable.
+
+The room's host (`lobby_state.hostPlayerId`) sees **Start Match**, which is enabled once all current squad members are ready (including solo or two-player squads). Clicking it sends `start_match` to start immediately; if the server rejects it with `INVALID_ACTION` (for example, because another player joined or unreadied before the start tick), the button unlocks so the host can retry once everyone is ready. When all three squad seats are filled and ready, the server starts its 10-second countdown automatically.
+
+Each `lobby_state.countdownMs` update replaces the displayed duration (rounded up to whole seconds). An absent or `null` value displays **Waiting**. At zero, the lobby displays **Starting…** until `match_start`.
+
+For a smoke check, create a squad in one client and join from a second with its invite code or URL. Check the same names and seat count on both clients, verify that only the host sees **Start Match**, and confirm that starting enters the 99-player match on both clients. Try an invalid code and leave a lobby to confirm the home form is usable again.

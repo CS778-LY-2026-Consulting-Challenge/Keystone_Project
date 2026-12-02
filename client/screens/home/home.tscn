@@ -1,0 +1,96 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://screens/home/home.gd" id="1_home"]
+[ext_resource type="Theme" path="res://screens/squad_theme.tres" id="2_theme"]
+
+[node name="Home" type="Control"]
+layout_mode = 3
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+theme = ExtResource("2_theme")
+script = ExtResource("1_home")
+
+[node name="Background" type="ColorRect" parent="."]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+color = Color(0.051, 0.09, 0.106, 1)
+
+[node name="Center" type="CenterContainer" parent="."]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+
+[node name="Card" type="PanelContainer" parent="Center"]
+custom_minimum_size = Vector2(680, 0)
+layout_mode = 2
+
+[node name="Content" type="VBoxContainer" parent="Center/Card"]
+layout_mode = 2
+theme_override_constants/separation = 18
+
+[node name="Title" type="Label" parent="Center/Card/Content"]
+layout_mode = 2
+theme_type_variation = &"Title"
+text = "Keystone"
+
+[node name="DisplayNameLabel" type="Label" parent="Center/Card/Content"]
+layout_mode = 2
+text = "Display name"
+
+[node name="DisplayName" type="LineEdit" parent="Center/Card/Content"]
+unique_name_in_owner = true
+layout_mode = 2
+placeholder_text = "Enter your name"
+
+[node name="CreateSquad" type="Button" parent="Center/Card/Content"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_type_variation = &"PrimaryButton"
+text = "Create squad"
+
+[node name="Separator" type="HSeparator" parent="Center/Card/Content"]
+layout_mode = 2
+
+[node name="InviteCodeLabel" type="Label" parent="Center/Card/Content"]
+layout_mode = 2
+text = "Invite code"
+
+[node name="Join" type="HBoxContainer" parent="Center/Card/Content"]
+layout_mode = 2
+theme_override_constants/separation = 12
+
+[node name="InviteCode" type="LineEdit" parent="Center/Card/Content/Join"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
+placeholder_text = "6-character code"
+
+[node name="JoinSquad" type="Button" parent="Center/Card/Content/Join"]
+unique_name_in_owner = true
+layout_mode = 2
+text = "Join squad"
+
+[node name="Status" type="Label" parent="Center/Card/Content"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 32)
+layout_mode = 2
+theme_type_variation = &"Muted"
+autowrap_mode = 3
+
+[node name="Cancel" type="Button" parent="Center/Card/Content"]
+unique_name_in_owner = true
+visible = false
+layout_mode = 2
+size_flags_horizontal = 0
+text = "Cancel"
