@@ -5,8 +5,15 @@ extends CanvasLayer
 
 var _name_edit: LineEdit
 var _code_edit: LineEdit
+var _start_button: Button
+var _start_pending := false
+var _countdown_active := false
+var _copy_code_button: Button
+var _clipboard_callback: JavaScriptObject
+var _copy_attempt := 0
 var _status_label: Label
 var _lobby_label: Label
+var _invite_link: LineEdit
 
 
 func _ready() -> void:
@@ -33,6 +40,7 @@ func _ready() -> void:
 	_code_edit = LineEdit.new()
 	_code_edit.placeholder_text = "Invite code (only to join)"
 	_code_edit.max_length = 6
+	_code_edit.text = Connection.invite_code_from_page()
 	column.add_child(_code_edit)
 
 	var buttons := HBoxContainer.new()
@@ -41,6 +49,9 @@ func _ready() -> void:
 	_add_button(buttons, "Create room", func() -> void: Connection.create_room(_name_edit.text))
 	_add_button(buttons, "Join room", func() -> void: Connection.join_room(_code_edit.text, _name_edit.text))
 	_add_button(buttons, "Leave", Connection.leave)
+	_copy_code_button = _add_button(buttons, "Copy room code", _copy_room_code)
+	if OS.has_feature("web"):
+		_clipboard_callback = JavaScriptBridge.create_callback(_on_web_copy_finished)
 
 	_status_label = Label.new()
 	_status_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -49,6 +60,14 @@ func _ready() -> void:
 	_lobby_label = Label.new()
 	_lobby_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	column.add_child(_lobby_label)
+
+	_invite_link = LineEdit.new()
+	_invite_link.editable = false
+	_invite_link.select_all_on_focus = true
+	_invite_link.tooltip_text = "Copy this link to invite friends"
+	_invite_link.hide()
+	column.add_child(_invite_link)
+	_start_button = _add_button(column, "Start game", _start_game)
 
 	var server_label := Label.new()
 	server_label.text = "Server: " + Connection.server_url
@@ -61,27 +80,79 @@ func _ready() -> void:
 	_on_status_changed(Connection.status)
 
 
-func _add_button(parent: Control, text: String, on_pressed: Callable) -> void:
+func _add_button(parent: Control, text: String, on_pressed: Callable) -> Button:
 	var button := Button.new()
 	button.text = text
 	button.pressed.connect(on_pressed)
 	parent.add_child(button)
+	return button
+
+
+func _start_game() -> void:
+	if not _start_pending and Connection.send({"type": "start_match"}):
+		_start_pending = true
+		_start_button.disabled = true
+
+
+func _copy_room_code() -> void:
+	_copy_attempt += 1
+	if OS.has_feature("web"):
+		var clipboard := JavaScriptBridge.get_interface("KeystoneClipboard")
+		if clipboard != null:
+			clipboard.copy(Connection.invite_code, _copy_attempt, _clipboard_callback)
+		else:
+			_show_copy_result(false)
+	else:
+		if DisplayServer.has_feature(DisplayServer.FEATURE_CLIPBOARD):
+			DisplayServer.clipboard_set(Connection.invite_code)
+			_show_copy_result(DisplayServer.clipboard_get() == Connection.invite_code)
+		else:
+			_show_copy_result(false)
+
+
+func _on_web_copy_finished(args: Array) -> void:
+	if int(args[0]) == _copy_attempt and visible:
+		_show_copy_result(args[1])
+
+
+func _show_copy_result(copied: bool) -> void:
+	if copied:
+		_status_label.text = "Room code %s copied." % Connection.invite_code
+	else:
+		_code_edit.text = Connection.invite_code
+		_code_edit.grab_focus()
+		_code_edit.select_all()
+		_status_label.text = "Automatic copy unavailable. Share the code %s manually." % Connection.invite_code
 
 
 func _on_status_changed(status: Connection.Status) -> void:
+	_start_pending = false
+	_countdown_active = false
+	_start_button.hide()
+	_copy_attempt += 1
+	_copy_code_button.visible = status == Connection.Status.ONLINE and not Connection.invite_code.is_empty()
+	_invite_link.hide()
+	_lobby_label.text = ""
 	match status:
 		Connection.Status.CONNECTING:
 			_status_label.text = "Connecting..."
 		Connection.Status.ONLINE:
-			_status_label.text = "In room %s. Share this code with your friends." % Connection.invite_code
+			_status_label.text = "In room %s." % Connection.invite_code
+			if Connection.invite_url.is_empty():
+				_status_label.text += " Share this code with your friends."
+			else:
+				_invite_link.text = Connection.invite_url
+				_invite_link.show()
 		Connection.Status.RECONNECTING:
 			_status_label.text = "Connection lost. Reconnecting..."
 		Connection.Status.OFFLINE:
 			_status_label.text = _stop_message()
-			_lobby_label.text = ""
 
 
 func _on_message_received(message: Dictionary) -> void:
+	if _start_pending and message.get("type") == "error" and message.get("code") == "INVALID_ACTION":
+		_start_pending = false
+		_start_button.disabled = not _countdown_active
 	if message.get("type") != "lobby_state":
 		return
 	var names: PackedStringArray = []
@@ -90,6 +161,12 @@ func _on_message_received(message: Dictionary) -> void:
 	_lobby_label.text = "Seats %d/%d: %s" % [
 		int(message.get("seatCount", 0)), int(message.get("maxSeats", 0)), ", ".join(names),
 	]
+	var countdown: Variant = message.get("countdownSeconds")
+	_start_button.visible = Connection.status == Connection.Status.ONLINE and int(message.get("hostPlayerId", 0)) == Connection.player_id
+	_countdown_active = (countdown is float or countdown is int) and int(countdown) > 0
+	_start_button.disabled = _start_pending or not _countdown_active
+	if countdown is float or countdown is int:
+		_lobby_label.text += "\nMatch starts in %d s" % int(countdown)
 
 
 func _stop_message() -> String:

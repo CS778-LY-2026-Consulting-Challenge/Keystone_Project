@@ -1,26 +1,42 @@
 import { randomInt, randomUUID } from 'node:crypto';
 import { directions } from './protocol.js';
+import { fillBots, shuffle, unusedId } from './roster.js';
 
 export const TICK_RATE = 20;
 export const MAX_SEATS = 99;
+export const SQUAD_SIZE = 3;
+const COUNTDOWN_MS = 10_000;
+const INVITE_BASE_URL = 'https://cs778.gaoharry.com/dev/';
 // Temporary skeleton arena, not the production map from #101.
 export const MAP = Object.freeze({ width: 16, height: 12, tiles: Array.from({ length: 192 }, (_, i) => {
   const x = i % 16, y = Math.floor(i / 16);
   return x === 0 || y === 0 || x === 15 || y === 11 ? '#' : (x === 8 && y === 6 ? '+' : '.');
 }).join('') });
+const spawnTiles = Array.from(MAP.tiles).flatMap((tile, i) => tile === '.' ? [i] : []);
 const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
 
+// Set iteration follows admission order, including after a lobby departure.
+function lobbyHost(room) {
+  return room.members.values().next().value;
+}
+
 export class Game {
-  constructor({ movementSpeed = 5, now = () => performance.now() } = {}) {
+  constructor({ movementSpeed = 5, countdownMs = COUNTDOWN_MS, inviteBaseUrl = INVITE_BASE_URL,
+    now = () => performance.now() } = {}) {
     if (![1, 2, 4, 5, 10, 20].includes(movementSpeed)) throw new Error('Movement speed must be one of 1, 2, 4, 5, 10, 20');
+    if (!Number.isSafeInteger(countdownMs) || countdownMs <= 0) throw new Error('Countdown must be a positive number of milliseconds');
+    const invitePage = new URL(inviteBaseUrl);
+    if (!['http:', 'https:'].includes(invitePage.protocol) || invitePage.username || invitePage.password) {
+      throw new Error('Invite base URL must be an HTTP(S) URL without credentials');
+    }
+    this.invitePage = invitePage.href;
+    this.countdownMs = countdownMs;
     this.movementSpeed = movementSpeed;
     this.now = now;
     this.rooms = new Map();
-    this.nextPlayer = 1;
-    this.nextSquad = 1;
   }
   connect(send) {
-    return { send, room: null, player: null, ready: false, highestSeq: 0, ackSeq: 0,
+    return { send, room: null, player: null, ready: false, startPending: false, highestSeq: 0, ackSeq: 0,
       pending: null, move: 'none', lastInput: 0, nextMoveTick: 1, connected: true };
   }
   error(client, code, requestId) {
@@ -37,13 +53,23 @@ export class Game {
       client.lastInput = this.now();
       return;
     }
+    if (type === 'start_match') {
+      const room = client.room;
+      if (room?.phase !== 'lobby' || lobbyHost(room) !== client || ![...room.members].every(member => member.ready)) {
+        return this.error(client, 'INVALID_ACTION');
+      }
+      // The normal tick publishes the final lobby state and starts the match once.
+      client.startPending = true;
+      room.countdownEndsAt = this.now();
+      return;
+    }
     if (type === 'client_ready') {
       if (client.room?.phase !== 'lobby') return this.error(client, 'INVALID_ACTION');
       if (client.ready === message.ready) return;
       client.ready = message.ready;
       const room = client.room;
-      if (room.pendingLobbyUpdate === 'members') return;
-      if (!this.startIfReady(room)) room.pendingLobbyUpdate = 'ready';
+      if (!client.ready) room.countdownEndsAt = null;
+      room.lobbyDirty = true;
       return;
     }
     if (client.room) return this.error(client, 'INVALID_ACTION', requestId);
@@ -51,58 +77,84 @@ export class Game {
     if (type === 'create_room') {
       let inviteCode;
       do { inviteCode = Array.from({ length: 6 }, () => alphabet[randomInt(alphabet.length)]).join(''); } while (this.rooms.has(inviteCode));
-      room = { roomId: randomUUID(), inviteCode, squadId: this.nextSquad++, phase: 'lobby', members: new Set(), tick: 0 };
+      const inviteUrl = new URL(this.invitePage);
+      inviteUrl.searchParams.set('invite', inviteCode);
+      room = {
+        roomId: randomUUID(), inviteCode, inviteUrl: inviteUrl.href, squadId: randomInt(1, 2 ** 48),
+        phase: 'lobby', members: new Set(), playerIds: new Set(), tick: 0,
+        countdownEndsAt: null, lastCountdownSeconds: null, lobbyDirty: true
+      };
       this.rooms.set(inviteCode, room);
     } else {
       room = this.rooms.get(message.inviteCode);
       if (!room) return this.error(client, 'ROOM_NOT_FOUND', requestId);
       if (room.phase !== 'lobby') return this.error(client, 'MATCH_ALREADY_STARTED', requestId);
-      if (room.members.size >= MAX_SEATS) return this.error(client, 'ROOM_FULL', requestId);
+      if (room.members.size >= SQUAD_SIZE) return this.error(client, 'SQUAD_FULL', requestId);
     }
     client.room = room;
-    client.player = { playerId: this.nextPlayer++, squadId: room.squadId, displayName: message.displayName };
+    client.player = { playerId: unusedId(room.playerIds), squadId: room.squadId, displayName: message.displayName };
     room.members.add(client);
-    client.send('joined', { requestId, roomId: room.roomId, inviteCode: room.inviteCode,
+    room.countdownEndsAt = null;
+    room.lobbyDirty = true;
+    client.send('joined', { requestId, roomId: room.roomId, inviteCode: room.inviteCode, inviteUrl: room.inviteUrl,
       playerId: client.player.playerId, squadId: room.squadId, tickRateHz: TICK_RATE });
-    room.pendingLobbyUpdate = 'members';
   }
-  lobby(room) {
+  lobby(room, countdownSeconds) {
     const state = { roomId: room.roomId, phase: 'lobby', seatCount: room.members.size, maxSeats: MAX_SEATS,
-      squadId: room.squadId, squadMembers: [...room.members].map(({ player: { playerId, displayName }, ready }) => ({ playerId, displayName, ready })) };
-    for (const client of room.members) client.send('lobby_state', state);
+      countdownSeconds, hostPlayerId: lobbyHost(room).player.playerId, squadId: room.squadId,
+      squadMembers: [...room.members].map(({ player: { playerId, displayName }, ready }) => ({ playerId, displayName, ready })) };
+    for (const client of room.members) {
+      // A join or readiness change can cancel a start before the same tick broadcasts.
+      if (client.startPending && countdownSeconds !== 0) {
+        client.startPending = false;
+        this.error(client, 'INVALID_ACTION');
+      }
+      if (client.connected) client.send('lobby_state', state);
+    }
   }
-  startIfReady(room) {
-    if (room.phase !== 'lobby' || room.members.size < 2 ||
-        ![...room.members].every((client) => client.connected && client.ready)) return false;
-    this.start(room);
-    return true;
+  tickLobby(room) {
+    const now = this.now();
+    if ([...room.members].every(client => client.ready)) room.countdownEndsAt ??= now + this.countdownMs;
+    const countdownSeconds = room.countdownEndsAt === null
+      ? null
+      : Math.max(0, Math.ceil((room.countdownEndsAt - now) / 1000));
+    if (room.lobbyDirty || countdownSeconds !== room.lastCountdownSeconds) {
+      room.lobbyDirty = false;
+      room.lastCountdownSeconds = countdownSeconds;
+      this.lobby(room, countdownSeconds);
+    }
+    // A lobby send can disconnect a member synchronously. Publish that change before starting.
+    if (countdownSeconds === 0 && !room.lobbyDirty) this.start(room);
   }
   start(room) {
-    room.pendingLobbyUpdate = null;
-    room.phase = 'playing'; room.matchId = randomUUID();
-    const floor = Array.from(MAP.tiles).flatMap((tile, i) => tile === '.' ? [i] : []);
-    const roster = [...room.members].map((c) => ({ ...c.player }));
-    [...room.members].forEach((client, index) => {
-      const i = floor[index];
-      Object.assign(client.player, { x: i % MAP.width, y: Math.floor(i / MAP.width), facing: 'down' });
-      client.send('match_start', { matchId: room.matchId, tick: 0, map: MAP, roster });
+    room.phase = 'playing';
+    room.matchId = randomUUID();
+    const humans = [...room.members].map(client => client.player);
+    room.bots = fillBots(humans, room.playerIds, MAX_SEATS, SQUAD_SIZE);
+    const players = [...humans, ...room.bots];
+    const tiles = shuffle([...spawnTiles]);
+    players.forEach((player, index) => {
+      const tile = tiles[index];
+      Object.assign(player, { x: tile % MAP.width, y: Math.floor(tile / MAP.width), facing: 'down' });
     });
+    // Keep participant IDs and wire order independent of human or bot status.
+    room.players = shuffle(players);
+    const roster = room.players.map(({ playerId, squadId, displayName }) => ({ playerId, squadId, displayName }));
+    for (const client of room.members) {
+      client.startPending = false;
+      client.send('match_start', { matchId: room.matchId, tick: 0, map: MAP, roster });
+    }
     this.snapshot(room);
   }
   snapshot(room) {
-    const players = [...room.members].map(({ player: { playerId, squadId, x, y, facing } }) => ({ playerId, squadId, x, y, facing }));
+    const players = room.players.map(({ playerId, squadId, x, y, facing }) => ({ playerId, squadId, x, y, facing }));
     for (const client of room.members) if (client.connected) client.send('snapshot', {
       matchId: room.matchId, tick: room.tick, ackSeq: client.ackSeq, elapsedMs: room.tick * 50, players });
   }
   tick() {
     for (const room of this.rooms.values()) {
       if (room.phase === 'lobby') {
-        if (room.pendingLobbyUpdate) {
-          room.pendingLobbyUpdate = null;
-          this.lobby(room);
-          // A send can disconnect a member. Publish that change next tick before starting.
-          if (!room.pendingLobbyUpdate) this.startIfReady(room);
-        }
+        this.tickLobby(room);
         continue;
       }
       room.tick++;
@@ -133,7 +185,8 @@ export class Game {
     if (room.phase === 'lobby') {
       room.members.delete(client);
       client.room = null;
-      room.pendingLobbyUpdate = 'members';
+      room.playerIds.delete(client.player.playerId);
+      room.lobbyDirty = true;
       // Readiness and broadcasts are reconsidered on the next tick. Removal
       // itself is synchronous, even when disconnect happens during a send.
     }

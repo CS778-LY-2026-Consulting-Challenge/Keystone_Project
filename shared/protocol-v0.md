@@ -4,7 +4,7 @@ Issue: #71 · owner: Boni
 
 ## Scope
 
-This is the small JSON contract for the 12/2 (Day 3) walking skeleton: two browsers join one room, start a match and move on a server-owned grid. The Godot client, Node.js server and scripted client use the same field names. Combat, ghosts, bot filling and results add messages and fields in their own issues; they are not part of this v0 contract. Binary framing belongs to #113 (8.1).
+This JSON contract covers room admission, invite squads, bot filling and movement on a server-owned grid. The Godot client, Node.js server and scripted client use the same field names. Combat, bot behavior, ghosts and results add to the contract in their own issues. Binary framing belongs to #113 (8.1).
 
 Each WebSocket text message contains one UTF-8 JSON object with `v: 0` and a `type` string. The server is authoritative: clients send keys, never coordinates, HP or outcomes. `roomId` and `matchId` are opaque, non-empty strings. `playerId` and `squadId` are positive integers. All integer fields must be within JavaScript’s safe integer range (at most `9007199254740991`); field-specific bounds are listed below. Coordinates are integer tiles, `(0, 0)` at top left, with `x` right and `y` down. Durations end in `Ms`. The server ticks and sends full snapshots at 20 Hz. Both sides ignore unknown object fields. The server rejects unknown client message types with non-fatal `INVALID_MESSAGE`; the client ignores unknown server message types for forward compatibility. Well-formed but unsupported versions are fatal (see validation order below): the server sends `UNSUPPORTED_VERSION` and closes, while a client receiving an unsupported version stops processing and closes without automatic reconnection.
 
@@ -19,12 +19,19 @@ WebSocket connect
   client: create_room OR join_room
   server: joined, lobby_state
   client: client_ready (automatically once joined and assets are loaded)
+  server: lobby_state (membership, readiness and countdown updates)
   server: match_start, snapshot (tick 0, spawn positions)
   client: input (current held state, then on key change / heartbeat)
   server: snapshot (20 Hz; includes all players and last processed input sequence)
 ```
 
-For the walking skeleton, the server can start when two connected clients are ready. Production countdown and bot-fill rules belong to #99 (3.1). For this skeleton, send `client_ready` with `ready: true` automatically after joining and loading the required assets; no temporary Ready button is required. The production lobby UI belongs to #100. In v0, one room contains one squad; #99 will define multi-squad matchmaking or single-squad plus bot filling. Send `match_start` with `tick: 0`, immediately followed by an initial `snapshot` with `tick: 0`, `elapsedMs: 0`, `ackSeq: 0` and every player’s spawn position, before processing gameplay input. Clients keep its initial map for the match. When readiness changes, send an updated `lobby_state`; the server may omit the final ready-state update if it immediately sends `match_start`.
+### Invite squads and match start (#99)
+
+- Each `create_room` creates a room and one squad for up to three connected people. Each `joined` reply includes the same absolute `inviteUrl` for that room. The URL contains the six-character `inviteCode` in its `invite` query parameter. The browser pre-fills this code and sends it with the player's chosen name in `join_room`.
+- When all connected members are ready, even if alone, the server starts a 10-second countdown. New members can join available seats throughout the countdown. A new arrival or a readiness withdrawal cancels it. Once everyone is ready again, a full countdown starts. A departure frees a seat immediately. The remaining ready members keep a running countdown, or start one if the departure removed the last readiness blocker.
+- The creator is the host. If the host leaves the lobby, the earliest remaining member becomes host. The current host can send `start_match` once everyone is ready (including a solo host) to skip the remaining wait. The server checks the sending connection and readiness. A new arrival or readiness withdrawal before the start tick cancels the request. The host receives a non-fatal `INVALID_ACTION` before the updated lobby state and can retry once everyone is ready. If the host leaves after the server accepts the request, the remaining ready players start on schedule.
+- The server reports `countdownSeconds: null` when waiting for readiness, and otherwise the number of seconds remaining rounded up. Lobby updates include each displayed second and the final zero before the match starts. At expiry, the server completes the invite squad with bots and adds squads of three until the match has 99 players. Bot behavior belongs to #110.
+- Send `match_start` with `tick: 0`, immediately followed by an initial `snapshot` with `tick: 0`, `elapsedMs: 0`, `ackSeq: 0` and every player's spawn position. Humans and bots draw distinct spawn positions from the same shuffled floor tiles. Clients keep the initial map for the match.
 
 ## Client → server
 
@@ -34,6 +41,7 @@ Every message in both tables also requires the common fields `v: 0` and `type: s
 |---|---|---|
 | `create_room` | `requestId: integer >= 1`, `displayName: string` | Create a room and its first squad. |
 | `join_room` | `requestId: integer >= 1`, `inviteCode: string`, `displayName: string` | Join the room and squad identified by the invite code. Reconnection is added by #96 (2.3). |
+| `start_match` | None beyond the common fields | Ask to start immediately. Returns non-fatal `INVALID_ACTION` outside the lobby, for a non-host, or while a member is unready. |
 | `client_ready` | `ready: boolean` | Assets are ready, or the player has withdrawn readiness. |
 | `input` | `seq: integer >= 1`, `move: "none" \| "up" \| "down" \| "left" \| "right"`, `placeBomb: boolean` | Current held movement direction and one bomb key press; `placeBomb` is `false` for the walking skeleton. |
 
@@ -47,13 +55,13 @@ Send movement changes and key releases (`move: "none"`). On browser focus loss o
 
 | `type` | Required fields | Meaning |
 |---|---|---|
-| `joined` | `requestId: integer >= 1`, `roomId: string`, `inviteCode: string`, `playerId: integer >= 1`, `squadId: integer >= 1`, `tickRateHz: integer >= 1` | Confirms identity and the room/squad link. Reconnect tokens are added by #96. |
-| `lobby_state` | `roomId: string`, `phase: "lobby"`, `seatCount: integer >= 0`, `maxSeats: integer >= 1`, `squadId: integer >= 1`, `squadMembers: {playerId: integer >= 1, displayName: string, ready: boolean}[]` | Replaces the visible lobby state whenever it changes. Countdown fields are added by #99. |
+| `joined` | `requestId: integer >= 1`, `roomId: string`, `inviteCode: string`, `inviteUrl: string`, `playerId: integer >= 1`, `squadId: integer >= 1`, `tickRateHz: integer >= 1` | Confirms identity and gives the shareable room/squad URL. |
+| `lobby_state` | `roomId: string`, `phase: "lobby"`, `seatCount: integer >= 0`, `maxSeats: integer >= 1`, `countdownSeconds: integer >= 0 or null`, `hostPlayerId: integer >= 1`, `squadId: integer >= 1`, `squadMembers: {playerId: integer >= 1, displayName: string, ready: boolean}[]` | Replaces the visible lobby state whenever it changes. |
 | `match_start` | `matchId: string`, `tick: integer >= 0`, `map: {width: integer >= 1, height: integer >= 1, tiles: string}`, `roster: {playerId: integer >= 1, squadId: integer >= 1, displayName: string}[]` | Static map and names/squads. Match configuration fields are added by the gameplay issues. |
 | `snapshot` | `matchId: string`, `tick: integer >= 0`, `ackSeq: integer >= 0`, `elapsedMs: integer >= 0`, `players: Player[]` | Full current player state, sent to each client. The static grid comes from `match_start`. |
 | `error` | `code: string`, `message: string`, `fatal: boolean`, optional `requestId: integer >= 1` | Validation or action error. `requestId` links a failed create/join. Clients branch on `code`, not text. |
 
-`tickRateHz` is `20` and `maxSeats` is `99` in v0; clients read these values from the messages instead of hardcoding them. `seatCount` is room-wide and cannot exceed `maxSeats`. `lobby_state.squadId` and `squadMembers` describe only the recipient’s squad; send updates to that squad when its members or the room-wide seat count change.
+`tickRateHz` is `20` and `maxSeats` is `99` in v0; clients read these values from the messages instead of hardcoding them. `seatCount` is the room-wide occupied seat count during the lobby. The full roster first appears in `match_start`. `lobby_state.squadId` and `squadMembers` describe only the recipient’s squad; send updates to that squad when its members or the room-wide seat count change.
 
 `map.tiles` is a row-major ASCII string of exactly `width * height` characters: `.` means floor, `#` means solid wall and `+` means breakable wall. No other characters are valid. Tile `(x, y)` is the character at index `y * width + x`. Both wall kinds block movement in v0. `Player` is `{playerId: integer >= 1, squadId: integer >= 1, x: integer >= 0, y: integer >= 0, facing: "up" | "down" | "left" | "right"}` with `x < map.width` and `y < map.height`. `roster` maps IDs to names and squads. Neither IDs, roster ordering nor `lobby_state` may identify bots to players.
 
@@ -61,7 +69,7 @@ Each snapshot's `players` array contains every player and replaces the previous 
 
 The later gameplay issues (#99, #101, #107 and #111) define any match-frozen `config` fields before using them. The walking skeleton does not send `config`.
 
-For `error.code`, the initial shared values are `INVALID_MESSAGE`, `UNSUPPORTED_VERSION`, `INVALID_NAME`, `ROOM_NOT_FOUND`, `ROOM_FULL`, `SQUAD_FULL`, `MATCH_ALREADY_STARTED`, `INVALID_ACTION` and `INTERNAL_ERROR`. Clients treat `SQUAD_FULL` and `ROOM_FULL` identically as a retryable capacity error; squad capacity and capacity-check precedence are defined by #99. The server may add codes later; an unknown code displays a generic failure message and still obeys `fatal`.
+For `error.code`, the initial shared values are `INVALID_MESSAGE`, `UNSUPPORTED_VERSION`, `INVALID_NAME`, `ROOM_NOT_FOUND`, `ROOM_FULL`, `SQUAD_FULL`, `MATCH_ALREADY_STARTED`, `INVALID_ACTION` and `INTERNAL_ERROR`. Clients treat `SQUAD_FULL` and `ROOM_FULL` identically as a retryable capacity error. A valid code for a running match returns `MATCH_ALREADY_STARTED` regardless of squad occupancy. A valid code for a lobby with all three squad seats occupied returns `SQUAD_FULL`. The server may add codes later; an unknown code displays a generic failure message and still obeys `fatal`.
 
 `INVALID_MESSAGE`, `INVALID_NAME`, `ROOM_NOT_FOUND`, `ROOM_FULL`, `SQUAD_FULL`, `MATCH_ALREADY_STARTED` and `INVALID_ACTION` are non-fatal (`fatal: false`); keep the connection open so the user can retry. After field validation, wrong-phase actions return `INVALID_ACTION`: this includes `client_ready` before joining or after match start, and `create_room`/`join_room` on a connection that already has a seat. The exception is valid pre-match `input`, which is ignored as specified above. `UNSUPPORTED_VERSION` and `INTERNAL_ERROR` are fatal (`fatal: true`): send the error, then close the WebSocket. A client receiving a fatal error stops automatic reconnection for that connection, including reconnect logic introduced by #96; restarting requires explicit user action (and a compatible build for `UNSUPPORTED_VERSION`).
 
@@ -80,15 +88,15 @@ For #103, Godot’s `JSON.parse_string()` represents JSON numbers as floats. Aft
 
 The server must bound inbound message bytes and sustained per-connection message rate, including invalid messages and failed joins. Rate limiting must allow bursts caused by buffered TCP delivery after a short network stall (for example, use a token bucket with a burst allowance); receiving multiple inputs in one tick is not itself a violation. Close oversized messages with WebSocket code `1009` and sustained rate-limit violations with `1008`; no JSON error is required. Concrete limits belong to the server implementation and must accommodate ordinary key changes, held-input heartbeats and short network stalls.
 
-[Godot's default `WebSocketPeer.inbound_buffer_size`](https://docs.godotengine.org/en/stable/classes/class_websocketpeer.html#class-websocketpeer-property-inbound-buffer-size) is 65,535 bytes (approximately 64 KiB). Before enabling larger maps, #103 must measure the largest serialized `match_start` and snapshots, then configure the buffer before connecting with enough room for queued messages and verify it in the Web export.
+Godot's [default WebSocket receive buffer](https://docs.godotengine.org/en/stable/classes/class_websocketpeer.html#class-websocketpeer-property-inbound-buffer-size) is 65,535 bytes. The 99-seat test arena sends roughly 8 KiB per snapshot at 20 Hz. The Godot client sets a 512 KiB inbound buffer before connecting to accommodate queued messages. Remeasure `match_start` and snapshots when the map or player state grows, and verify delivery in the Web export.
 
 Do not put internal errors, IP addresses or reconnect tokens into messages or logs shown to users.
 
 The v0 walking skeleton uses one match per connection; connection reuse across matches and its sequence reset rules belong to #147. Reconnection behaviour belongs to #96 (2.3). A fresh join after the match begins returns `MATCH_ALREADY_STARTED`.
 
-## Walking-skeleton example
+## Original walking-skeleton example (before #99)
 
-Messages below show one room, two players and a three-tile test map. The server sends `joined` to each client, and `lobby_state`/`match_start`/`snapshot` to both; one recipient is shown for those repeated messages. For illustration, the example server allows one tile step in the first 50 ms tick; actual movement speed is a separate game setting.
+This historical example predates `inviteUrl`, `countdownSeconds` and 99-seat filling. The messages show one room, two players and a three-tile test map. The server sends `joined` to each client, and `lobby_state`/`match_start`/`snapshot` to both; one recipient is shown for those repeated messages. For illustration, the example server allows one tile step in the first 50 ms tick; actual movement speed is a separate game setting.
 
 Client A creates a room; client B joins the returned invite code:
 
