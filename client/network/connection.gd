@@ -33,6 +33,8 @@ enum StopReason {
 
 const LIVE_URL := "wss://cs778.gaoharry.com/ws"
 const PROTOCOL_VERSION := 0
+## A full 99-player snapshot uses about 8 KiB. Leave room for queued snapshots on the web.
+const INBOUND_BUFFER_BYTES := 512 * 1024
 ## Protocol v0: after these close codes the client waits for the player to try again.
 const NO_RETRY_CLOSE_CODES := [1007, 1008, 1009]
 ## Reconnect delays are 1, 2, 4 and 8 seconds, then 10 seconds, each varied by ±25%.
@@ -52,6 +54,7 @@ var error_code := ""
 ## From the latest `joined`. It changes when the client rejoins after a reconnect.
 var player_id := 0
 var invite_code := ""
+var invite_url := ""
 
 var _socket: WebSocketPeer
 var _socket_opened_msec := 0
@@ -72,6 +75,24 @@ var _last_message_msec := 0
 func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
 	server_url = _server_url_from_command_line()
+
+
+## Reads the invite from a web link. Native builds can still use the code field.
+static func invite_code_from_page() -> String:
+	if not OS.has_feature("web"):
+		return ""
+	var location := JavaScriptBridge.get_interface("location")
+	if location == null:
+		return ""
+	var query := str(location.search).trim_prefix("?")
+	for param in query.split("&", false):
+		var pair := param.split("=", true, 1)
+		if pair.size() == 2 and pair[0] == "invite":
+			var code := pair[1].replace("+", " ").uri_decode().strip_edges()
+			if RegEx.create_from_string("^[A-Za-z0-9]{6}\\z").search(code) != null:
+				return code.to_upper()
+			return ""
+	return ""
 
 
 ## Opens the connection and creates a room. The reply arrives as `joined` or `error`.
@@ -149,6 +170,7 @@ func _start(display_name: String, code: String, create_new_room: bool) -> void:
 	_close_socket()
 	_display_name = display_name
 	invite_code = code
+	invite_url = ""
 	_create_new_room = create_new_room
 	player_id = 0
 	error_code = ""
@@ -167,6 +189,7 @@ func _open_socket() -> void:
 	_pending_request_id = 0
 	_input_seq = 0
 	_socket = WebSocketPeer.new()
+	_socket.inbound_buffer_size = INBOUND_BUFFER_BYTES
 	_socket_opened_msec = Time.get_ticks_msec()
 	var err := _socket.connect_to_url(server_url)
 	if err != OK:
@@ -221,11 +244,26 @@ func _on_joined(message: Dictionary) -> void:
 	_pending_request_id = 0
 	player_id = int(message.get("playerId", 0))
 	invite_code = str(message.get("inviteCode", invite_code))
+	invite_url = _invite_link(str(message.get("inviteUrl", "")))
 	_joined_on_socket = true
 	_create_new_room = false
 	_in_room = true
 	_retry_count = 0
 	_set_status(Status.ONLINE)
+
+
+func _invite_link(fallback: String) -> String:
+	if not OS.has_feature("web") or invite_code.is_empty():
+		return fallback
+	var location := JavaScriptBridge.get_interface("location")
+	if location == null or str(location.protocol) not in ["http:", "https:"]:
+		return fallback
+	var url: JavaScriptObject = JavaScriptBridge.create_object("URL", str(location.href))
+	if url == null:
+		return fallback
+	url.searchParams.set("invite", invite_code)
+	url.hash = ""
+	return str(url.href)
 
 
 func _on_error(message: Dictionary) -> void:

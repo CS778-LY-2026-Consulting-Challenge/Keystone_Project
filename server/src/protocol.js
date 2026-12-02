@@ -18,6 +18,7 @@ export function decode(data, binary = false) {
         !Object.hasOwn(directions, message.move) || typeof message.placeBomb !== 'boolean') return fail();
     return { message };
   }
+  if (type === 'start_match') return { message };
   if (type === 'client_ready') return typeof message.ready === 'boolean' ? { message } : fail();
   if (!['create_room', 'join_room'].includes(type) || !positive(message.requestId) ||
       typeof message.displayName !== 'string' || (type === 'join_room' && typeof message.inviteCode !== 'string')) return fail();

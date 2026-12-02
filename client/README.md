@@ -108,7 +108,7 @@ The map is a `TileMapLayer` that uses [`map_tiles.tres`](match/map/map_tiles.tre
 - **Receiving.** Each server message arrives through the `message_received(message)` signal as a Dictionary. Checking its fields belongs to #103.
 - **Sending.** `Connection.send(message)` adds `v` and sends the message. For keys, use `Connection.send_input(move, place_bomb)`, which numbers `seq` for you (#98).
 - **Status.** The `status_changed(status)` signal reports `CONNECTING`, `ONLINE`, `RECONNECTING` and `OFFLINE`. When the status becomes `OFFLINE`, `Connection.stop_reason` says why, and `Connection.error_code` holds the server's error code if there was one.
-- `Connection.player_id` and `Connection.invite_code` come from the latest `joined` message.
+- `Connection.player_id` and `Connection.invite_code` come from the latest `joined` message. On the web, `Connection.invite_url` uses the current page and room code, and `Connection.invite_code_from_page()` reads the code from an invite URL. Native builds use the server-provided invite URL.
 
 If the connection drops:
 
@@ -118,7 +118,7 @@ If the connection drops:
 | During a match | Stops with `LOST_IN_MATCH`, because protocol v0 has no way back into a running match. The client also stops if no message arrives for 10 seconds. |
 | The server closes with code 1007, 1008 or 1009, or sends a fatal error | Stops and waits for the player to try again, as protocol v0 requires. |
 
-Until #100 adds the home and lobby screens, `main` shows a temporary join screen ([`main/temp_join_screen.gd`](main/temp_join_screen.gd)). Delete it when #100 is merged.
+Until #100 adds the home and lobby screens, `main` shows a [temporary join screen](main/temp_join_screen.gd) with the shareable invite URL and lobby countdown. The 10-second countdown starts when all three players are ready. The host can press **Start game** once all current members are ready, including when playing solo. If the host leaves the lobby, the earliest remaining member gets the button. Use **Copy room code** to copy the six-character code. The lobby confirms a successful copy and selects the code for manual sharing if clipboard access fails. Opening an invite URL pre-fills a valid six-character code in uppercase. Enter a name and click **Join room** to join the squad.
 
 **Using a local server.** The client connects to `wss://cs778.gaoharry.com/ws`. To use a server on your own machine, start it as described in [server/README.md](../server/README.md) and pass `--server-url=ws://localhost:3000/ws`. In the editor, open **Debug > Customize Run Instances...**, turn on **Enable Multiple Instances**, and put the argument under **Launch Arguments** for each instance. With two instances you can play both sides of a room. Do not use **Main Run Args**, because it is saved in `project.godot`.
 
