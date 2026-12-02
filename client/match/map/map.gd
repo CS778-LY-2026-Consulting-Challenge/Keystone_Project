@@ -10,7 +10,15 @@ const ATLAS_BY_CHAR := {".": FLOOR, "#": SOLID_WALL, "+": BREAKABLE_WALL}
 const FRAME_WIDTH := 5.0
 const FRAME_COLOR := Color("38555b")
 
+const BLAST_DIRECTIONS: Array[Vector2i] = [
+	Vector2i.UP,
+	Vector2i.DOWN,
+	Vector2i.LEFT,
+	Vector2i.RIGHT,
+]
+
 var _size := Vector2i.ZERO
+var _tile_chars := ""
 
 @onready var _tiles: TileMapLayer = $Tiles
 
@@ -43,8 +51,48 @@ func set_layout(layout: Dictionary) -> bool:
 			_tiles.set_cell(Vector2i(x, y), SOURCE_ID, atlas)
 
 	_size = Vector2i(width, height)
+	_tile_chars = tiles
 	queue_redraw()
 	return true
+
+
+func map_size() -> Vector2i:
+	return _size
+
+
+func is_in_bounds(tile: Vector2i) -> bool:
+	return tile.x >= 0 and tile.y >= 0 and tile.x < _size.x and tile.y < _size.y
+
+
+## Returns the tile character (".", "#", or "+") at tile, or "" if out of bounds.
+func tile_at(tile: Vector2i) -> String:
+	if not is_in_bounds(tile):
+		return ""
+	return _tile_chars[tile.y * _size.x + tile.x]
+
+
+## Returns the cells reached by a cross-shaped blast from origin up to blast_range tiles in each direction.
+## Solid walls ("#") block the blast; breakable walls ("+") are included and stop the blast behind them.
+func compute_blast_cells(origin: Vector2i, blast_range: int) -> Array[Vector2i]:
+	var cells: Array[Vector2i] = []
+	if not is_in_bounds(origin) or tile_at(origin) == "#":
+		return cells
+
+	cells.append(origin)
+	if blast_range <= 0:
+		return cells
+
+	for direction in BLAST_DIRECTIONS:
+		for step in range(1, blast_range + 1):
+			var cell := origin + direction * step
+			var tile_char := tile_at(cell)
+			if tile_char.is_empty() or tile_char == "#":
+				break
+			cells.append(cell)
+			if tile_char == "+":
+				break
+
+	return cells
 
 
 func tile_center(tile: Vector2i) -> Vector2:
