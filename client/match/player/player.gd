@@ -57,7 +57,19 @@ func set_side(side: int, tile_size: float, camera_zoom: float) -> void:
 	var label_scale := 1.0 / camera_zoom
 	_name_label.scale = Vector2.ONE * label_scale
 	_name_label.position = Vector2(-_name_label.size.x * label_scale / 2.0, NAME_LABEL_TOP * _art_scale)
+	_name_label.add_theme_color_override("font_color", ArtStyle.side_name_color(_side))
+	match _side:
+		ArtStyle.Side.SELF:
+			z_index = 2
+		ArtStyle.Side.SQUAD:
+			z_index = 1
+		_:
+			z_index = 0
 	queue_redraw()
+
+
+func get_side() -> int:
+	return _side
 
 
 func set_facing(facing: String) -> void:

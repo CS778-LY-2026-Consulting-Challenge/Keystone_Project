@@ -34,3 +34,8 @@ static func side_color(side: int) -> Color:
 			return SQUAD_COLOR
 		_:
 			return OTHER_SQUAD_COLOR
+
+
+## Readable lighter tint of the side colour for player name labels over dark outlines.
+static func side_name_color(side: int) -> Color:
+	return side_color(side).lerp(Color.WHITE, 0.4)

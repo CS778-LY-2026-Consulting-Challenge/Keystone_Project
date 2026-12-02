@@ -5,6 +5,7 @@ const MapView = preload("res://match/map/map.gd")
 const PlayerView = preload("res://match/player/player.gd")
 const InputHandler = preload("res://match/input_handler.gd")
 const ArtStyle = preload("res://match/art_style.gd")
+const OverlapBadges = preload("res://match/overlap_badges.gd")
 const PLAYER_SCENE := preload("res://match/player/player.tscn")
 
 var _match_id := ""
@@ -15,6 +16,7 @@ var _display_names: Dictionary[int, String] = {}
 var _squad_ids: Dictionary[int, int] = {}
 var _player_views: Dictionary[int, PlayerView] = {}
 var _input_handler: InputHandler
+var _overlap_badges: OverlapBadges
 
 @onready var _map: MapView = $Map
 @onready var _players: Node2D = $Players
@@ -25,6 +27,8 @@ func _ready() -> void:
 	_camera.make_current()
 	_input_handler = InputHandler.new()
 	add_child(_input_handler)
+	_overlap_badges = OverlapBadges.new()
+	add_child(_overlap_badges)
 
 
 ## Call after adding the scene to the tree, with the validated match_start and joined.playerId.
@@ -67,6 +71,8 @@ func start_match(match_start: Dictionary, local_player_id: int) -> void:
 	_camera.zoom = Vector2.ONE * _camera_zoom()
 	_camera.make_current()
 	_camera.global_position = _map.to_global(_map.center())
+	_overlap_badges.configure(float(_map.tile_size().y), _camera.zoom.y)
+	_overlap_badges.set_badges([])
 	_input_handler.start()
 
 
@@ -86,21 +92,73 @@ func apply_snapshot(snapshot: Dictionary) -> void:
 
 	_last_snapshot_tick = tick
 	var present_players: Dictionary[int, bool] = {}
+	var players_by_tile: Dictionary[Vector2i, Array] = {}
+	var facings: Dictionary[int, String] = {}
 	for state: Dictionary in snapshot.players:
 		var player_id := int(state.playerId)
+		if present_players.has(player_id):
+			continue
 		present_players[player_id] = true
 		var player: PlayerView = _player_views.get(player_id)
 		if player == null:
 			player = PLAYER_SCENE.instantiate() as PlayerView
 			_players.add_child(player)
 			player.configure(_display_names.get(player_id, ""), player_id == _local_player_id)
-			player.set_side(_side_of(player_id), float(_map.tile_size().y), _camera.zoom.y)
+			player.set_side(_side_of(player_id, state), float(_map.tile_size().y), _camera.zoom.y)
 			_player_views[player_id] = player
 
-		player.position = _map.tile_center(Vector2i(int(state.x), int(state.y)))
-		player.set_facing(state.facing)
-		if player_id == _local_player_id:
-			_camera.global_position = player.global_position
+		var facing: String = str(state.facing)
+		player.set_facing(facing)
+		facings[player_id] = facing
+		var tile := Vector2i(int(state.x), int(state.y))
+		var occupant_ids: Array = players_by_tile.get(tile, [])
+		occupant_ids.append(player_id)
+		players_by_tile[tile] = occupant_ids
+
+	var badges: Array[Dictionary] = []
+	for tile: Vector2i in players_by_tile.keys():
+		var occupant_ids: Array = players_by_tile[tile]
+		var tile_center := _map.tile_center(tile)
+		var count := occupant_ids.size()
+		if count > 1:
+			occupant_ids.sort_custom(_compare_tile_players)
+
+		var self_count := 0
+		var squad_count := 0
+		var other_count := 0
+		var orbiters: Array[Dictionary] = []
+
+		for slot in range(count):
+			var player_id: int = occupant_ids[slot]
+			var player := _player_views[player_id]
+			player.position = tile_center
+			player.visible = slot == 0
+			if player_id == _local_player_id:
+				_camera.global_position = _players.to_global(tile_center)
+			var side := player.get_side()
+			match side:
+				ArtStyle.Side.SELF:
+					self_count += 1
+				ArtStyle.Side.SQUAD:
+					squad_count += 1
+				_:
+					other_count += 1
+			if slot > 0 and orbiters.size() < OverlapBadges.ORBIT_SLOTS.size():
+				orbiters.append({
+					"side": side,
+					"facing": facings.get(player_id, "down"),
+				})
+
+		if count > 1:
+			badges.append({
+				"position": tile_center,
+				"self": self_count,
+				"squad": squad_count,
+				"other": other_count,
+				"orbiters": orbiters,
+			})
+
+	_overlap_badges.set_badges(badges)
 
 	for player_id: int in _player_views.keys():
 		if not present_players.has(player_id):
@@ -108,6 +166,14 @@ func apply_snapshot(snapshot: Dictionary) -> void:
 			_players.remove_child(player)
 			player.queue_free()
 			_player_views.erase(player_id)
+
+
+func _compare_tile_players(a: int, b: int) -> bool:
+	var side_a := _player_views[a].get_side()
+	var side_b := _player_views[b].get_side()
+	if side_a != side_b:
+		return side_a < side_b
+	return a < b
 
 
 ## Returns playerId -> displayName, or an empty dictionary if the roster is unusable.
@@ -143,11 +209,14 @@ func _camera_zoom() -> float:
 	return float(ArtStyle.SCREEN_TILE_SIZE) / float(_map.tile_size().y)
 
 
-func _side_of(player_id: int) -> int:
+func _side_of(player_id: int, state: Dictionary = {}) -> int:
 	if player_id == _local_player_id:
 		return ArtStyle.Side.SELF
 	var local_squad: int = _squad_ids.get(_local_player_id, 0)
-	if local_squad != 0 and _squad_ids.get(player_id, 0) == local_squad:
+	var player_squad: int = _squad_ids.get(player_id, 0)
+	if player_squad == 0 and _is_positive_int(state.get("squadId")):
+		player_squad = int(state.squadId)
+	if local_squad != 0 and player_squad == local_squad:
 		return ArtStyle.Side.SQUAD
 	return ArtStyle.Side.OTHER_SQUAD
 
