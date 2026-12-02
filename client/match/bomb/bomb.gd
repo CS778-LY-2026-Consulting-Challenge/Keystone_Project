@@ -4,8 +4,8 @@ extends Node2D
 ##
 ## Layering via child z_index (relative to the Bombs layer placed below Players):
 ## - BlastPreview (z_index = 0): below players and below all bomb bodies/countdowns.
-## - Body (z_index = 2): above remote (0) and local (1) players so newly planted bombs stay visible.
-## - CountdownOverlay (z_index = 3): above players and bomb bodies, positioned in the upper part of the tile
+## - Body (z_index = 4): above all players (other=0, squad=1, self=2) so newly planted bombs stay visible.
+## - CountdownOverlay (z_index = 5): above players and bomb bodies, positioned in the upper part of the tile
 ##   so it stays clear of the player's squad ring (+3..+9) and name label (+9.5..+14) as well as the self arrow (-15.5..-10.5).
 
 const ArtStyle = preload("res://match/art_style.gd")

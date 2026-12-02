@@ -8,10 +8,10 @@ script = ExtResource("1_bomb")
 [node name="BlastPreview" type="Node2D" parent="."]
 
 [node name="Body" type="Node2D" parent="."]
-z_index = 2
+z_index = 4
 
 [node name="CountdownOverlay" type="Node2D" parent="."]
-z_index = 3
+z_index = 5
 
 [node name="FuseLabel" type="Label" parent="CountdownOverlay"]
 offset_left = -27.0

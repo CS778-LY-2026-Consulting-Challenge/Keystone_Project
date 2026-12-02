@@ -41,7 +41,7 @@ func _ready() -> void:
 
 	_explosions = Node2D.new()
 	_explosions.name = "Explosions"
-	_explosions.z_index = 4
+	_explosions.z_index = 6
 	add_child(_explosions)
 	move_child(_explosions, _players.get_index() + 1)
 
