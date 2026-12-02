@@ -51,6 +51,11 @@ func tile_center(tile: Vector2i) -> Vector2:
 	return _tiles.position + _tiles.map_to_local(tile)
 
 
+## Size of one tile in the TileSet, in pixels.
+func tile_size() -> Vector2i:
+	return _tiles.tile_set.tile_size
+
+
 func center() -> Vector2:
 	return _tiles.position + Vector2(_size * _tiles.tile_set.tile_size) / 2.0
 

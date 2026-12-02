@@ -1,5 +1,6 @@
 extends Node2D
 
+const ArtStyle = preload("res://match/art_style.gd")
 const LOCAL_NAME_COLOR := Color("a5f5cf")
 const REMOTE_NAME_COLOR := Color(0.91, 0.95, 1, 1)
 ## Frame order in the player sprite sheets. Keep this order when replacing them.
@@ -10,8 +11,27 @@ const FACING_FRAMES := {
 	"up": 3,
 }
 
+## Marker shapes in pixels of 16 px art. They scale with the tile size, so they fit any TileSet.
+const RING_CENTER_Y := 6.0
+const RING_RADIUS := 8.0
+const RING_OUTLINE_WIDTH := 1.0
+const RING_COLOR_WIDTH := 2.5
+const RING_SQUASH := 0.375
+const ARROW_HALF_WIDTH := 4.0
+const ARROW_HEIGHT := 5.0
+const ARROW_GAP := 1.5
+## The body is lifted so the feet stand in the ring instead of hiding it.
+const BODY_LIFT := 3.0
+## Top of the name label, below the ring.
+const NAME_LABEL_TOP := 9.5
+
 ## Unknown facings already warned about, so a bad value logs once instead of on every snapshot.
 static var _warned_facings: Dictionary[String, bool] = {}
+
+var _side: int = ArtStyle.Side.OTHER_SQUAD
+var _has_side := false
+## How many TileSet pixels one pixel of 16 px art covers: 1 for 16 px tiles, 6 for the 96 px placeholders.
+var _art_scale := 1.0
 
 @export var local_texture: Texture2D
 @export var remote_texture: Texture2D
@@ -27,6 +47,19 @@ func configure(display_name: String, is_local: bool) -> void:
 	_name_label.add_theme_color_override("font_color", LOCAL_NAME_COLOR if is_local else REMOTE_NAME_COLOR)
 
 
+## Shows which side this player is on (#117). tile_size is the TileSet tile height in pixels and
+## camera_zoom the match camera's zoom, so the name keeps the same size on screen at any zoom.
+func set_side(side: int, tile_size: float, camera_zoom: float) -> void:
+	_side = side
+	_has_side = true
+	_art_scale = tile_size / float(ArtStyle.TILE_SIZE)
+	_body.position.y = -BODY_LIFT * _art_scale
+	var label_scale := 1.0 / camera_zoom
+	_name_label.scale = Vector2.ONE * label_scale
+	_name_label.position = Vector2(-_name_label.size.x * label_scale / 2.0, NAME_LABEL_TOP * _art_scale)
+	queue_redraw()
+
+
 func set_facing(facing: String) -> void:
 	if not FACING_FRAMES.has(facing):
 		if not _warned_facings.has(facing):
@@ -35,3 +68,34 @@ func set_facing(facing: String) -> void:
 		return
 
 	_body.frame = FACING_FRAMES[facing]
+
+
+func _draw() -> void:
+	# Drawn before the Body child, so the ring sits under the sprite.
+	if not _has_side:
+		return
+	var color := ArtStyle.side_color(_side)
+	var s := _art_scale
+	draw_set_transform(Vector2(0.0, RING_CENTER_Y * s), 0.0, Vector2(1.0, RING_SQUASH))
+	draw_circle(Vector2.ZERO, RING_RADIUS * s, ArtStyle.MARKER_OUTLINE_COLOR)
+	draw_circle(Vector2.ZERO, (RING_RADIUS - RING_OUTLINE_WIDTH) * s, color)
+	draw_circle(Vector2.ZERO, (RING_RADIUS - RING_OUTLINE_WIDTH - RING_COLOR_WIDTH) * s, ArtStyle.MARKER_OUTLINE_COLOR)
+	draw_set_transform(Vector2.ZERO)
+
+	if _side == ArtStyle.Side.SELF:
+		var body_top := _body.position.y - _body_height() / 2.0
+		var tip := Vector2(0.0, body_top - ARROW_GAP * s)
+		var arrow := PackedVector2Array([
+			tip + Vector2(-ARROW_HALF_WIDTH, -ARROW_HEIGHT) * s,
+			tip + Vector2(ARROW_HALF_WIDTH, -ARROW_HEIGHT) * s,
+			tip,
+		])
+		draw_colored_polygon(arrow, color)
+		arrow.append(arrow[0])
+		draw_polyline(arrow, ArtStyle.MARKER_OUTLINE_COLOR, RING_OUTLINE_WIDTH * s)
+
+
+func _body_height() -> float:
+	if _body.texture == null:
+		return 0.0
+	return float(_body.texture.get_height()) / _body.vframes * _body.scale.y
