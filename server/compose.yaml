@@ -32,6 +32,7 @@ services:
       # Caddy, which connects from its own container, would get a 502.
       HOST: 0.0.0.0
       PORT: '3000'
+      INVITE_BASE_URL: ${INVITE_BASE_URL:-https://cs778.gaoharry.com/dev/}
 
     # `docker compose up --wait` waits until this passes.
     healthcheck:

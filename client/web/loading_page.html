@@ -122,6 +122,19 @@ const GODOT_CONFIG = $GODOT_CONFIG;
 const GODOT_THREADS_ENABLED = $GODOT_THREADS_ENABLED;
 const engine = new Engine(GODOT_CONFIG);
 
+window.KeystoneClipboard = {
+	async copy(code, attempt, done) {
+		let copied = false;
+		try {
+			await navigator.clipboard.writeText(code);
+			copied = true;
+		} catch {
+			// The lobby offers the code for manual sharing if clipboard access fails.
+		}
+		done(attempt, copied);
+	},
+};
+
 (function () {
 	const statusOverlay = document.getElementById('status');
 	const statusBarFill = document.getElementById('status-bar-fill');
