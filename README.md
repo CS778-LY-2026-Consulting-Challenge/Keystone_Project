@@ -16,3 +16,7 @@ Play the latest version at https://cs778.gaoharry.com/dev/. It updates a few min
 ## Contributing
 
 Read [CONTRIBUTING.md](CONTRIBUTING.md) before you create your first branch. It covers branch names, pull requests and reviews. When you review a PR, follow [REVIEW.md](REVIEW.md).
+
+## Deployment
+
+Merges to `main` deploy themselves. To deploy by hand, publish the demo, check what is live or roll back, read [DEPLOYMENT.md](DEPLOYMENT.md).

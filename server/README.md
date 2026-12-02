@@ -25,6 +25,8 @@ Every merge to `main` that changes `server/` runs the [Deploy server](../.github
 - Each deploy restarts the server, which ends any match in progress.
 - Do not edit files in `/srv/keystone` by hand. The next deploy replaces them.
 
+What to do when a deploy fails is in the [deployment guide](../DEPLOYMENT.md).
+
 ## Invites and countdown (#99)
 
 `INVITE_BASE_URL` sets the absolute HTTP(S) fallback page for `joined.inviteUrl`. It defaults to `https://cs778.gaoharry.com/dev/`. The server appends the room code as `?invite=CODE`. The Godot Web client builds its invite from the current page so a link shared from `/play/` opens `/play/`.
