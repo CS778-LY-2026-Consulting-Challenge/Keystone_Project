@@ -19,8 +19,13 @@ node loadtest/fake-players.js --url wss://cs778.gaoharry.com/ws --duration 30
 | Option | Default | Meaning |
 |---|---|---|
 | `--url` | `ws://localhost:3000/ws` (or `KEYSTONE_URL`) | Server WebSocket URL |
-| `--players` | `10` | Number of fake players |
-| `--duration` | `60` | Seconds to play once every player is in a match |
+| `--players` | `10` | Number of fake players (one step) |
+| `--steps` | | Total fake players at each step, for example `10,30,60,99` (use instead of `--players`) |
+| `--step-hold` | `60` | Seconds each step lasts before the next one starts, joining included |
+| `--duration` | `60` | Seconds the last step plays once its players are in a match |
+| `--machine` | `1/1` | This computer's share when the run is split, for example `2/3` |
+| `--start-at` | | Local time to start, such as `14:30`, so several computers start together |
+| `--out` | | File to save each step's results to (JSON) |
 | `--squad-size` | `3` | Players per room (1–3) |
 | `--ramp-ms` | `100` | Delay between connections |
 | `--setup-timeout` | `60` | Seconds allowed for connecting, joining and reaching a match |
@@ -28,5 +33,25 @@ node loadtest/fake-players.js --url wss://cs778.gaoharry.com/ws --duration 30
 | `--report-every` | `5` | Seconds between progress lines (`0` prints only the final line) |
 
 Each progress line shows how many players are in each state, snapshots per second per player (20 is expected), inputs and bomb presses sent, tiles moved, and the time from sending an input until a snapshot acknowledges it (`ackSeq`). The script exits with code 1 if setup times out, a fake player does not reach a match, a connection closes before the run ends, a player in a match gets no new snapshot for `--silence-timeout` seconds, or the server sends any error. It lists each player's errors.
+
+## Steps and several computers (#124)
+
+`--steps` adds fake players in steps. Each step is the total across every computer. A step's new players form their own squads, because a match that has started takes no one new. Steps start on a fixed timetable, every `--step-hold` seconds, so computers that start at the same time stay in step. After each step the script prints that step's numbers, measured from the moment its players are all in a match until the step ends: players playing and failed, snapshots per second, and the time from sending an input until a snapshot acknowledges it (p50, p95, p99, max). Failures count every player so far, not only the step's new ones.
+
+To split a run, start the same command on each computer with its own `--machine` and the same `--start-at`. Squads are shared out in turn, so every computer gets about the same number and names don't repeat (`fake-001` to `fake-099`). For example, 99 fake players from three computers on campus, starting at 14:30:
+
+```sh
+node loadtest/fake-players.js --url wss://cs778.gaoharry.com/ws --steps 10,30,60,99 --step-hold 120 --duration 300 --machine 1/3 --start-at 14:30 --out results-1.json
+# the same on the other two computers with --machine 2/3 --out results-2.json and --machine 3/3 --out results-3.json
+```
+
+Then put the result files on one computer and combine them. `merge-results.js` prints one row per step with the totals and recomputes the percentiles from every computer's samples. `--csv` prints the same table as CSV for the report (#126).
+
+```sh
+node loadtest/merge-results.js results-1.json results-2.json results-3.json
+node loadtest/merge-results.js results-*.json --csv > results.csv
+```
+
+Each room is still one squad of up to three, and the server fills each room's match to 99 with bots. So 99 fake players make 33 matches of 99, not one match of 99 players.
 
 The server accepts `placeBomb` but does not place bombs yet, because combat is a later issue. Bomb presses are sent so the load matches a real client once bombs exist.
