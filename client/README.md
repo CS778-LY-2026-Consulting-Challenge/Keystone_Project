@@ -26,6 +26,7 @@ Each part of the game has its own folder. The folder holds the part's scenes (`.
 | `match/ghost/` | Ghosts and the ghost bomb cooldown (#112) |
 | `assets/` | Art, fonts and sounds (#83). Log every file in the [asset register](assets/README.md) (#120). |
 | `sandbox/` | Practice scenes (#95) and experiments. Put yours in `sandbox/<your-github-name>/`, in lowercase, for example `sandbox/huiyugao26/`. This folder is not part of the game, so the web build leaves it out. |
+| `tools/` | Scripts that build files for the game, run by hand. `tools/map_tiles/` builds the map tiles (#118). Each tool folder has a `.gdignore`, so Godot doesn't import it and the web build leaves it out. |
 | `web/` | The page around the web build, with the loading screen (#92). See [Web build](#web-build-92). |
 
 If your work needs a folder that is not listed here, add the folder and a row in this table in the same PR.
@@ -93,20 +94,23 @@ Open [`match_preview.tscn`](sandbox/chenjunxi424/match_preview.tscn) and press F
 
 To integrate the view, add an instance of [`match.tscn`](match/match.tscn) to the tree. Pass the validated `match_start` dictionary and `joined.playerId` to `start_match(match_start, local_player_id)`, then call `apply_snapshot(snapshot)` with each validated full snapshot. The map reads `map.tiles` in row-major order using the [Protocol v0](../shared/protocol-v0.md) characters `.` for floor, `#` for solid walls and `+` for breakable walls. Each snapshot updates player positions and facing.
 
-The map is a `TileMapLayer` that uses [`map_tiles.tres`](match/map/map_tiles.tres), and each player is a `Sprite2D`. The art is placeholder art in `assets/`. To replace it, keep each file's name, size and frame order:
+The map is a `TileMapLayer` that uses [`map_tiles.tres`](match/map/map_tiles.tres), and each player is a `Sprite2D`. The art is in `assets/`. The map tiles come from Ninja Adventure (#118); the players are still placeholders. To replace a file, keep its name, size and frame order:
 
 | File | Size | Frames, left to right |
 |---|---|---|
 | `assets/map/map_tiles.png` | 384×96, four 96×96 tiles | floor, floor (alternate shade), solid wall, breakable wall |
+| `assets/map/collapse_stages.png` | 288×96, three 96×96 tiles | crack, deep crack, hole. Not used yet: for the collapse warning (#108) and collapsed tiles |
 | `assets/player/player_local.png` | 288×72, four 72×72 frames | facing down, left, right, up |
 | `assets/player/player_remote.png` | 288×72, four 72×72 frames | facing down, left, right, up |
+
+The map tiles are 16 px art scaled up 6 times with no smoothing, so they fit the 96 px TileSet. Don't edit them in `assets/`. Change [`tools/map_tiles/make_tiles.gd`](tools/map_tiles/make_tiles.gd) and run it again, as its [README](tools/map_tiles/README.md) explains.
 
 ## Art style (#117)
 
 Our art base is the [Ninja Adventure](https://pixel-boy.itch.io/ninja-adventure-asset-pack) pack by pixel-boy (CC0), so the values below fit its 16 px art. They live in [`match/art_style.gd`](match/art_style.gd). Change a value there, not in a scene.
 
 - **Tile size** is 16 px. The camera zooms by a whole number, 4, so one tile shows as 64 px at 1920×1080. Only whole-number zoom keeps every pixel the same size. Playtests can try 3 or 5 by changing `CAMERA_ZOOM`, with no new art.
-- **The camera works out its zoom from the TileSet**, so a tile always shows at 64 px. The 96 px placeholder tiles already show at the final size, and nothing in the camera needs to change when the 16 px art replaces them.
+- **The camera works out its zoom from the TileSet**, so a tile always shows at 64 px. The map tiles are 16 px art scaled up 6 times to fit the 96 px TileSet (#118), and at this zoom each art pixel shows as exactly 4×4 screen pixels, the same as 16 px tiles at zoom 4.
 - **Pixels stay sharp.** The project uses Nearest texture filtering and snaps 2D transforms to whole pixels.
 - **Your side is shown by a ring under the feet.** Players keep their own sprite colours.
 
@@ -120,7 +124,7 @@ There are 33 squads, too many to tell apart by colour, so every other squad shar
 
 - **Ghosts (#112)** get no ring. They use a `#E9E4FF` tint at 65% opacity, so they never look like a squad. The values are in `art_style.gd`, ready for #112.
 
-**Swapping in the 16 px art (#118, #121).** Replace the files in the table above with 16 px versions and set the TileSet tile size in `map_tiles.tres` to 16×16. The camera zoom, rings and names adjust on their own. The ring and arrow sizes in [`player.gd`](match/player/player.gd) are in pixels of 16 px art and scale with the tile size. Ninja Adventure character sheets put the facings in the order down, up, left, right, so reorder the columns to down, left, right, up, or change `FACING_FRAMES`.
+**Swapping in the 16 px art (#121).** Scale 16 px art up 6 times with no smoothing and replace the files in the table above, as the map tiles do (#118). Map tiles keep their sizes. A 16 px player frame becomes 96×96, so the player sheets grow to 384×96; a `Sprite2D` reads its size from the file, so that is fine. No scene or TileSet needs to change. Changing the TileSet tile size in `map_tiles.tres` to 16×16 and using unscaled files also works, but it is optional, and the owner of `map_tiles.tres` has to make that change. Either way, the camera zoom, rings and names adjust on their own. The ring and arrow sizes in [`player.gd`](match/player/player.gd) are in pixels of 16 px art and scale with the tile size. Ninja Adventure character sheets put the facings in the order down, up, left, right, so reorder the columns to down, left, right, up, or change `FACING_FRAMES`.
 
 ## Server connection (#96)
 
