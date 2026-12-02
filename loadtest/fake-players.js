@@ -5,7 +5,7 @@
 // and then presses the bomb key. Message format: shared/protocol-v0.md.
 //
 // Usage: node loadtest/fake-players.js [--url ws://localhost:3000/ws] [--players 10]
-//        [--duration 60] [--squad-size 3] [--ramp-ms 100] [--report-every 5]
+//        [--duration 60] [--squad-size 3] [--ramp-ms 100] [--setup-timeout 60] [--report-every 5]
 // Needs Node.js 22 or newer (built-in WebSocket); no npm install.
 
 import { parseArgs } from 'node:util';
@@ -19,11 +19,12 @@ const { values: opts } = parseArgs({ options: {
   duration: { type: 'string', default: '60' },
   'squad-size': { type: 'string', default: '3' },
   'ramp-ms': { type: 'string', default: '100' },
+  'setup-timeout': { type: 'string', default: '60' },
   'report-every': { type: 'string', default: '5' },
   help: { type: 'boolean', short: 'h', default: false }
 } });
 if (opts.help) {
-  console.log('node loadtest/fake-players.js [--url URL] [--players N] [--duration SECONDS] [--squad-size 1-3] [--ramp-ms MS] [--report-every SECONDS]');
+  console.log('node loadtest/fake-players.js [--url URL] [--players N] [--duration SECONDS] [--squad-size 1-3] [--ramp-ms MS] [--setup-timeout SECONDS] [--report-every SECONDS]');
   process.exit(0);
 }
 const int = (name, min, max) => {
@@ -32,7 +33,8 @@ const int = (name, min, max) => {
   return n;
 };
 const config = { url: opts.url, players: int('players', 1, 1000), durationMs: int('duration', 1, 86400) * 1000,
-  squadSize: int('squad-size', 1, 3), rampMs: int('ramp-ms', 0, 60000), reportMs: int('report-every', 0, 3600) * 1000 };
+  squadSize: int('squad-size', 1, 3), rampMs: int('ramp-ms', 0, 60000), setupMs: int('setup-timeout', 1, 3600) * 1000,
+  reportMs: int('report-every', 0, 3600) * 1000 };
 if (typeof WebSocket !== 'function') { console.error('Node.js 22 or newer is needed (global WebSocket).'); process.exit(2); }
 
 const random = (min, max) => min + Math.random() * (max - min);
@@ -40,8 +42,9 @@ const pick = (list) => list[Math.floor(Math.random() * list.length)];
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 class FakePlayer {
-  constructor(index) {
+  constructor(index, onChange) {
     this.index = index;
+    this.onChange = onChange; // Called when the player reaches a match or fails.
     this.name = `fake-${String(index).padStart(3, '0')}`;
     this.state = 'connecting';
     this.seq = 0;
@@ -53,7 +56,6 @@ class FakePlayer {
     this.position = null;
   }
 
-  // Resolves with the joined message, or rejects if the server refuses.
   connect({ inviteCode, isHost, groupSize, onJoined }) {
     this.isHost = isHost;
     this.groupSize = groupSize;
@@ -69,8 +71,9 @@ class FakePlayer {
     this.ws.addEventListener('error', () => this.fail('socket error'));
     this.ws.addEventListener('close', (event) => {
       this.clearTimers();
-      if (this.state !== 'done') this.fail(`closed ${event.code}${event.reason ? ` ${event.reason}` : ''}`);
-      this.state = this.state === 'done' ? 'done' : 'closed';
+      if (this.stopping) return;
+      // Any close before the run ends is a failure, in the lobby or in the match.
+      this.giveUp(`closed ${event.code}${event.reason ? ` ${event.reason}` : ''}`);
     });
   }
 
@@ -81,6 +84,17 @@ class FakePlayer {
 
   fail(reason) {
     if (this.stats.errors.at(-1) !== reason) this.stats.errors.push(reason);
+  }
+
+  // Marks this player as failed for the whole run and tells the runner.
+  giveUp(reason) {
+    if (this.failed) return;
+    this.fail(reason);
+    this.failed = true;
+    this.state = 'closed';
+    this.clearTimers();
+    if (this.isHost && !this.playerId) this.onJoined?.(null); // Guests stop waiting for an invite code.
+    this.onChange();
   }
 
   receive(message) {
@@ -108,6 +122,7 @@ class FakePlayer {
         this.startedAt = performance.now();
         this.sendInput(false); // Protocol: send the current held state on match_start.
         this.schedule(() => this.decide(), random(200, 800));
+        this.onChange();
         break;
       case 'snapshot':
         this.onSnapshot(message);
@@ -140,8 +155,8 @@ class FakePlayer {
       this.blockedSince ??= now;
     }
     this.position = { x: me.x, y: me.y };
-    // A person walking into a wall turns after a moment.
-    if (this.blockedSince && now - this.blockedSince > random(300, 600)) {
+    // A person walking into a wall turns after a moment, but only while holding a direction.
+    if (this.move !== 'none' && this.blockedSince && now - this.blockedSince > random(300, 600)) {
       this.blockedSince = null;
       this.hold(pick(DIRECTIONS.filter((d) => d !== this.move && this.isOpen(d))));
     }
@@ -170,10 +185,11 @@ class FakePlayer {
   }
 
   hold(direction) {
-    if (!direction) return;
-    const changed = direction !== this.move;
+    // Keep the running heartbeat when the key stays held; restarting it could pass the 2 s timeout.
+    if (!direction || direction === this.move) return;
     this.move = direction;
-    if (changed) this.sendInput(false);
+    this.blockedSince = null; // A release or a new direction starts a fresh wall check.
+    this.sendInput(false);
     clearInterval(this.heartbeat);
     this.timers.delete(this.heartbeat);
     if (direction !== 'none') {
@@ -202,9 +218,13 @@ class FakePlayer {
   }
 
   stop() {
+    this.stopping = true;
     this.clearTimers();
-    if (this.state === 'playing') this.sendInput(false); // Release keys before leaving.
-    this.state = this.state === 'playing' ? 'done' : this.state;
+    if (this.state === 'playing') {
+      this.move = 'none';
+      this.sendInput(false); // Release keys before leaving.
+      this.state = 'done';
+    }
     if (this.ws && this.ws.readyState <= WebSocket.OPEN) this.ws.close(1000);
   }
 }
@@ -216,7 +236,11 @@ async function startGroup(players) {
   const joined = new Promise((resolve) => host.connect({ isHost: true, groupSize: players.length, onJoined: resolve }));
   const timeout = sleep(10000).then(() => null);
   const message = await Promise.race([joined, timeout]);
-  if (!message) { host.fail('no joined reply within 10 s'); return; }
+  if (!message) {
+    if (!host.failed) { host.stop(); host.giveUp('no joined reply within 10 s'); }
+    for (const guest of guests) guest.giveUp('host could not create a room');
+    return;
+  }
   for (const guest of guests) {
     await sleep(config.rampMs);
     guest.connect({ inviteCode: message.inviteCode, isHost: false, groupSize: players.length });
@@ -251,24 +275,42 @@ function report(players, final = false) {
 }
 
 const t0 = performance.now();
-const players = Array.from({ length: config.players }, (_, i) => new FakePlayer(i + 1));
-console.log(`Starting ${config.players} fake players against ${config.url} for ${config.durationMs / 1000}s (squads of ${config.squadSize})`);
+let playStartedAt = null, deadline = null, setupTimedOut = false, stopping = false;
 
-let stopping = false;
+// Setup (connect, lobby, match start) has its own timeout. The play duration
+// starts once every player is in a match or has failed.
+function onPlayerChange() {
+  if (stopping || playStartedAt !== null || !players.every((p) => p.startedAt || p.failed)) return;
+  clearTimeout(setupTimer);
+  if (players.every((p) => p.failed)) { console.log('Every fake player failed during setup.'); finish(); return; }
+  playStartedAt = performance.now();
+  console.log(`Setup took ${((playStartedAt - t0) / 1000).toFixed(1)}s. Playing for ${config.durationMs / 1000}s.`);
+  deadline = setTimeout(() => finish(), config.durationMs);
+}
+
+const players = Array.from({ length: config.players }, (_, i) => new FakePlayer(i + 1, onPlayerChange));
+console.log(`Starting ${config.players} fake players against ${config.url} (squads of ${config.squadSize}, setup timeout ${config.setupMs / 1000}s)`);
+
+const setupTimer = setTimeout(() => {
+  setupTimedOut = true;
+  console.log(`Setup did not finish within ${config.setupMs / 1000}s.`);
+  finish();
+}, config.setupMs);
 const reporter = config.reportMs ? setInterval(() => report(players), config.reportMs) : null;
-async function finish(code) {
+async function finish() {
   if (stopping) return;
   stopping = true;
   clearInterval(reporter);
+  clearTimeout(setupTimer);
   clearTimeout(deadline);
   report(players, true);
   const reached = players.filter((p) => p.startedAt).length;
+  const dropped = players.filter((p) => p.failed).length;
   for (const p of players) p.stop();
   await sleep(300);
-  console.log(`${reached}/${players.length} fake players reached a match.`);
-  process.exit(code ?? (reached === players.length ? 0 : 1));
+  console.log(`${reached}/${players.length} fake players reached a match; ${dropped} disconnected or failed before the end.`);
+  process.exit(!setupTimedOut && reached === players.length && dropped === 0 ? 0 : 1);
 }
-const deadline = setTimeout(() => finish(), config.durationMs);
 process.once('SIGINT', () => finish());
 
 for (let i = 0; i < players.length && !stopping; i += config.squadSize) {

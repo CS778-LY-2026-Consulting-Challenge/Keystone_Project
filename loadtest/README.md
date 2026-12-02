@@ -20,11 +20,12 @@ node loadtest/fake-players.js --url wss://cs778.gaoharry.com/ws --duration 30
 |---|---|---|
 | `--url` | `ws://localhost:3000/ws` (or `KEYSTONE_URL`) | Server WebSocket URL |
 | `--players` | `10` | Number of fake players |
-| `--duration` | `60` | Seconds to play before disconnecting |
+| `--duration` | `60` | Seconds to play once every player is in a match |
 | `--squad-size` | `3` | Players per room (1–3) |
 | `--ramp-ms` | `100` | Delay between connections |
+| `--setup-timeout` | `60` | Seconds allowed for connecting, joining and reaching a match |
 | `--report-every` | `5` | Seconds between progress lines (`0` prints only the final line) |
 
-Each progress line shows how many players are in each state, snapshots per second per player (20 is expected), inputs and bomb presses sent, tiles moved, and the time from sending an input until a snapshot acknowledges it (`ackSeq`). The script exits with code 1 if any fake player did not reach a match, and lists each player's errors.
+Each progress line shows how many players are in each state, snapshots per second per player (20 is expected), inputs and bomb presses sent, tiles moved, and the time from sending an input until a snapshot acknowledges it (`ackSeq`). The script exits with code 1 if setup times out, a fake player does not reach a match, or a connection closes before the run ends. It lists each player's errors.
 
 The server accepts `placeBomb` but does not place bombs yet, because combat is a later issue. Bomb presses are sent so the load matches a real client once bombs exist.
