@@ -1,8 +1,6 @@
 extends Node2D
 
 const ArtStyle = preload("res://match/art_style.gd")
-const LOCAL_NAME_COLOR := Color("a5f5cf")
-const REMOTE_NAME_COLOR := Color(0.91, 0.95, 1, 1)
 ## Frame order in the player sprite sheets. Keep this order when replacing them.
 const FACING_FRAMES := {
 	"down": 0,
@@ -25,6 +23,9 @@ const BODY_LIFT := 3.0
 ## Top of the name label, below the ring.
 const NAME_LABEL_TOP := 9.5
 
+## Keep name labels above overlap badges (z_index 10) so a badge never cuts the name from the tile above.
+const NAME_LABEL_Z_INDEX := 20
+
 ## Unknown facings already warned about, so a bad value logs once instead of on every snapshot.
 static var _warned_facings: Dictionary[String, bool] = {}
 
@@ -43,8 +44,7 @@ var _art_scale := 1.0
 func configure(display_name: String, is_local: bool) -> void:
 	_body.texture = local_texture if is_local else remote_texture
 	_name_label.text = display_name
-	z_index = 1 if is_local else 0
-	_name_label.add_theme_color_override("font_color", LOCAL_NAME_COLOR if is_local else REMOTE_NAME_COLOR)
+	_name_label.z_index = NAME_LABEL_Z_INDEX
 
 
 ## Shows which side this player is on (#117). tile_size is the TileSet tile height in pixels and
@@ -57,7 +57,19 @@ func set_side(side: int, tile_size: float, camera_zoom: float) -> void:
 	var label_scale := 1.0 / camera_zoom
 	_name_label.scale = Vector2.ONE * label_scale
 	_name_label.position = Vector2(-_name_label.size.x * label_scale / 2.0, NAME_LABEL_TOP * _art_scale)
+	_name_label.add_theme_color_override("font_color", ArtStyle.side_name_color(_side))
+	match _side:
+		ArtStyle.Side.SELF:
+			z_index = 2
+		ArtStyle.Side.SQUAD:
+			z_index = 1
+		_:
+			z_index = 0
 	queue_redraw()
+
+
+func get_side() -> int:
+	return _side
 
 
 func set_facing(facing: String) -> void:
