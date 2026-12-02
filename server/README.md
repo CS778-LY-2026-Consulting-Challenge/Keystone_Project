@@ -27,17 +27,17 @@ Every merge to `main` that changes `server/` runs the [Deploy server](../.github
 
 ## Invites and countdown (#99)
 
-`INVITE_BASE_URL` sets the absolute HTTP(S) page used in the shareable URL returned as `joined.inviteUrl`. It defaults to `https://cs778.gaoharry.com/dev/`. For a locally hosted web build, set it to that build's page address. The server appends the invite code as `?invite=CODE`.
+`INVITE_BASE_URL` sets the absolute HTTP(S) fallback page for `joined.inviteUrl`. It defaults to `https://cs778.gaoharry.com/dev/`. The server appends the room code as `?invite=CODE`. The Godot Web client builds its invite from the current page so a link shared from `/play/` opens `/play/`.
 
-A room accepts up to three people via its invite link. Once all connected members are ready, a 10-second countdown starts. The host can skip the wait once everyone is ready. If the host leaves, the earliest remaining member becomes host. Joining or withdrawing readiness resets the countdown. Closing a lobby connection releases its seat. At zero, the server fills the invite squad and the rest of the 99 seats with bots, in squads of three. The server tracks bot identity internally. The roster and snapshots use the same fields for all players. Movement, avoidance and bomb placement for bots are tracked in #110. The room is released when its last connected player leaves.
+A room accepts up to three people via its invite link. A 10-second countdown starts when all three seats are occupied and everyone is ready. The host can start immediately once the current players are ready, even with one or two people. If the host leaves, the earliest remaining member becomes host. A departure or readiness withdrawal cancels the automatic countdown. At match start, the server fills the invite squad and the rest of the 99 seats with bots, in squads of three. The server tracks bot identity internally. The roster and snapshots use the same fields for all players. Movement, avoidance and bomb placement for bots are tracked in #110. The room is released when its last connected player leaves.
 
 ## Browser smoke check
 
-For a local Godot Web check, export the Web preset and serve `build/web` at `http://127.0.0.1:8000/`. Set `INVITE_BASE_URL=http://127.0.0.1:8000/` when starting the server. In the generated `build/web/index.html`, set the `GODOT_CONFIG` field `args` to `["--server-url=ws://127.0.0.1:3000/ws"]`.
+For a local Godot Web check, export the Web preset and serve `build/web` at `http://127.0.0.1:8000/`. In the generated `build/web/index.html`, set the `GODOT_CONFIG` field `args` to `["--server-url=ws://127.0.0.1:3000/ws"]`.
 
 1. Start the server and open the Godot Web build. Create a room, then open the URL shown below the lobby status in two other browser windows. Enter a name and click **Join room** using the prefilled code. Check that the first window lists the three names and shows a countdown.
 2. Try the same URL in a fourth window before the countdown expires. The join should return `SQUAD_FULL`. After the countdown, all three players should enter the same match with 99 players. A new join then returns `MATCH_ALREADY_STARTED`.
-3. To test movement against the local server without a Godot export, open `server/test/smoke.html` from disk in two browser windows. Create a room and join with its six-character code. Both become ready automatically. After the countdown, use arrows or WASD. Confirm both windows show the same positions, walls block movement and ticks increase about 20 times per second.
+3. To test movement against the local server without a Godot export, open `server/test/smoke.html` from disk in two browser windows. Create a room and join with its six-character code. Both become ready automatically. Click **Start game** as the host, then use arrows or WASD. Confirm both windows show the same positions, walls block movement and ticks increase about 20 times per second.
 4. Hold a direction and switch focus. The player stops. If input ceases without a release, the server clears the held direction after two seconds.
 
 ## Validation and resource settings

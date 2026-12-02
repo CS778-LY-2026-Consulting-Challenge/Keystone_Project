@@ -60,7 +60,7 @@ export class Game {
       }
       // The normal tick publishes the final lobby state and starts the match once.
       client.startPending = true;
-      room.countdownEndsAt = this.now();
+      room.startRequested = true;
       return;
     }
     if (type === 'client_ready') {
@@ -68,7 +68,10 @@ export class Game {
       if (client.ready === message.ready) return;
       client.ready = message.ready;
       const room = client.room;
-      if (!client.ready) room.countdownEndsAt = null;
+      if (!client.ready) {
+        room.startRequested = false;
+        room.countdownEndsAt = null;
+      }
       room.lobbyDirty = true;
       return;
     }
@@ -82,7 +85,7 @@ export class Game {
       room = {
         roomId: randomUUID(), inviteCode, inviteUrl: inviteUrl.href, squadId: randomInt(1, 2 ** 48),
         phase: 'lobby', members: new Set(), playerIds: new Set(), tick: 0,
-        countdownEndsAt: null, lastCountdownSeconds: null, lobbyDirty: true
+        startRequested: false, countdownEndsAt: null, lastCountdownSeconds: null, lobbyDirty: true
       };
       this.rooms.set(inviteCode, room);
     } else {
@@ -94,18 +97,19 @@ export class Game {
     client.room = room;
     client.player = { playerId: unusedId(room.playerIds), squadId: room.squadId, displayName: message.displayName };
     room.members.add(client);
+    room.startRequested = false;
     room.countdownEndsAt = null;
     room.lobbyDirty = true;
     client.send('joined', { requestId, roomId: room.roomId, inviteCode: room.inviteCode, inviteUrl: room.inviteUrl,
       playerId: client.player.playerId, squadId: room.squadId, tickRateHz: TICK_RATE });
   }
-  lobby(room, countdownSeconds) {
+  lobby(room, countdownMs) {
     const state = { roomId: room.roomId, phase: 'lobby', seatCount: room.members.size, maxSeats: MAX_SEATS,
-      countdownSeconds, hostPlayerId: lobbyHost(room).player.playerId, squadId: room.squadId,
+      countdownMs, hostPlayerId: lobbyHost(room).player.playerId, squadId: room.squadId,
       squadMembers: [...room.members].map(({ player: { playerId, displayName }, ready }) => ({ playerId, displayName, ready })) };
     for (const client of room.members) {
       // A join or readiness change can cancel a start before the same tick broadcasts.
-      if (client.startPending && countdownSeconds !== 0) {
+      if (client.startPending && countdownMs !== 0) {
         client.startPending = false;
         this.error(client, 'INVALID_ACTION');
       }
@@ -114,17 +118,20 @@ export class Game {
   }
   tickLobby(room) {
     const now = this.now();
-    if ([...room.members].every(client => client.ready)) room.countdownEndsAt ??= now + this.countdownMs;
-    const countdownSeconds = room.countdownEndsAt === null
-      ? null
-      : Math.max(0, Math.ceil((room.countdownEndsAt - now) / 1000));
+    if (room.members.size === SQUAD_SIZE && [...room.members].every(client => client.ready)) {
+      room.countdownEndsAt ??= now + this.countdownMs;
+    }
+    let countdownMs = null;
+    if (room.startRequested) countdownMs = 0;
+    else if (room.countdownEndsAt !== null) countdownMs = Math.max(0, Math.ceil(room.countdownEndsAt - now));
+    const countdownSeconds = countdownMs === null ? null : Math.ceil(countdownMs / 1000);
     if (room.lobbyDirty || countdownSeconds !== room.lastCountdownSeconds) {
       room.lobbyDirty = false;
       room.lastCountdownSeconds = countdownSeconds;
-      this.lobby(room, countdownSeconds);
+      this.lobby(room, countdownMs);
     }
     // A lobby send can disconnect a member synchronously. Publish that change before starting.
-    if (countdownSeconds === 0 && !room.lobbyDirty) this.start(room);
+    if (countdownMs === 0 && !room.lobbyDirty) this.start(room);
   }
   start(room) {
     room.phase = 'playing';
@@ -186,6 +193,7 @@ export class Game {
       room.members.delete(client);
       client.room = null;
       room.playerIds.delete(client.player.playerId);
+      room.countdownEndsAt = null;
       room.lobbyDirty = true;
       // Readiness and broadcasts are reconsidered on the next tick. Removal
       // itself is synchronous, even when disconnect happens during a send.

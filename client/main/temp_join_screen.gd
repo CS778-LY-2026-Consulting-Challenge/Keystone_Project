@@ -7,7 +7,7 @@ var _name_edit: LineEdit
 var _code_edit: LineEdit
 var _start_button: Button
 var _start_pending := false
-var _countdown_active := false
+var _can_start := false
 var _copy_code_button: Button
 var _clipboard_callback: JavaScriptObject
 var _copy_attempt := 0
@@ -89,7 +89,7 @@ func _add_button(parent: Control, text: String, on_pressed: Callable) -> Button:
 
 
 func _start_game() -> void:
-	if not _start_pending and Connection.send({"type": "start_match"}):
+	if _can_start and not _start_pending and Connection.send({"type": "start_match"}):
 		_start_pending = true
 		_start_button.disabled = true
 
@@ -127,7 +127,7 @@ func _show_copy_result(copied: bool) -> void:
 
 func _on_status_changed(status: Connection.Status) -> void:
 	_start_pending = false
-	_countdown_active = false
+	_can_start = false
 	_start_button.hide()
 	_copy_attempt += 1
 	_copy_code_button.visible = status == Connection.Status.ONLINE and not Connection.invite_code.is_empty()
@@ -152,21 +152,24 @@ func _on_status_changed(status: Connection.Status) -> void:
 func _on_message_received(message: Dictionary) -> void:
 	if _start_pending and message.get("type") == "error" and message.get("code") == "INVALID_ACTION":
 		_start_pending = false
-		_start_button.disabled = not _countdown_active
+		_start_button.disabled = not _can_start
 	if message.get("type") != "lobby_state":
 		return
+	var members: Array = message.get("squadMembers", [])
 	var names: PackedStringArray = []
-	for member: Dictionary in message.get("squadMembers", []):
+	var everyone_ready := not members.is_empty()
+	for member: Dictionary in members:
 		names.append(str(member.get("displayName", "")))
+		everyone_ready = everyone_ready and member.get("ready") == true
 	_lobby_label.text = "Seats %d/%d: %s" % [
 		int(message.get("seatCount", 0)), int(message.get("maxSeats", 0)), ", ".join(names),
 	]
-	var countdown: Variant = message.get("countdownSeconds")
+	var countdown: Variant = message.get("countdownMs")
 	_start_button.visible = Connection.status == Connection.Status.ONLINE and int(message.get("hostPlayerId", 0)) == Connection.player_id
-	_countdown_active = (countdown is float or countdown is int) and int(countdown) > 0
-	_start_button.disabled = _start_pending or not _countdown_active
+	_can_start = _start_button.visible and everyone_ready and countdown != 0
+	_start_button.disabled = _start_pending or not _can_start
 	if countdown is float or countdown is int:
-		_lobby_label.text += "\nMatch starts in %d s" % int(countdown)
+		_lobby_label.text += "\nMatch starts in %d s" % ceili(float(countdown) / 1000.0)
 
 
 func _stop_message() -> String:

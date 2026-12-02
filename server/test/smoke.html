@@ -10,6 +10,7 @@ body{font:16px system-ui;background:#17212b;color:#eef3f7;max-width:850px;margin
 <label>Name <input id="name" value="Player" maxlength="24"></label><br>
 <label>Code <input id="code" maxlength="6" size="8"></label>
 <button id="create">Create</button><button id="join">Join</button>
+<button id="start" disabled>Start game</button>
 <pre id="status">Disconnected</pre><canvas id="board" width="640" height="480"></canvas>
 <script>
 let socket, map, ownId, playing=false, seq=0, keys=[];
@@ -50,7 +51,9 @@ function connect(create){
  socket.onmessage=event=>{
   const m=JSON.parse(event.data);
   if(m.type==='joined'){ownId=m.playerId;$('code').value=m.inviteCode;send({type:'client_ready',ready:true});}
-  if(m.type==='match_start'){map=m.map;playing=true;input();}
+  if(m.type==='lobby_state')$('start').disabled=m.hostPlayerId!==ownId ||
+   !m.squadMembers.every(member=>member.ready) || m.countdownMs===0;
+  if(m.type==='match_start'){$('start').disabled=true;map=m.map;playing=true;input();}
   if(m.type==='snapshot'){
    if(!map)return;const size=Math.min(640/map.width,480/map.height);ctx.clearRect(0,0,640,480);
    [...map.tiles].forEach((tile,i)=>{ctx.fillStyle=tile==='#'?'#708090':tile==='+'?'#ad773e':'#273746';ctx.fillRect(i%map.width*size,Math.floor(i/map.width)*size,size-1,size-1);});
@@ -59,10 +62,11 @@ function connect(create){
   }else $('status').textContent=JSON.stringify(m,null,2);
   if(m.type==='error'&&m.fatal)socket.close();
  };
- socket.onclose=e=>{playing=false;keys=[];$('status').textContent=`Closed (${e.code}); reconnect only with Create/Join. Existing matches do not allow rejoin.`;};
+ socket.onclose=e=>{$('start').disabled=true;playing=false;keys=[];$('status').textContent=`Closed (${e.code}); reconnect only with Create/Join. Existing matches do not allow rejoin.`;};
  socket.onerror=()=>{$('status').textContent='Connection failed. Check the URL and local server.';};
 }
 $('create').onclick=()=>connect(true);$('join').onclick=()=>connect(false);
+$('start').onclick=()=>send({type:'start_match'});
 function movementKey(e){return e.key.length===1?e.key.toLowerCase():e.key;}
 addEventListener('keydown',e=>{
  const key=movementKey(e);

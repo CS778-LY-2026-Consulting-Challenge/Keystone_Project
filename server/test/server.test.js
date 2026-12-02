@@ -39,8 +39,7 @@ test('two actual WebSockets join, ready, receive 20 Hz state and move together',
   assert.equal((await fetch(`http://127.0.0.1:${address.port}/health`)).status,200);
   a.send({type:'create_room',requestId:1,displayName:'A'});const joined=await a.wait(m=>m.type==='joined');
   b.send({type:'join_room',requestId:1,inviteCode:joined.inviteCode.toLowerCase(),displayName:'B'});await b.wait(m=>m.type==='joined');
-  a.send({type:'client_ready',ready:true});b.send({type:'client_ready',ready:true});
-  await Promise.all([a,b].map(c=>c.wait(m=>m.type==='snapshot'&&m.tick===0)));
+  await startPair(a, b);
   const step = openStep(a, joined.playerId);
   for(let seq=1;seq<=120;seq++)a.send({type:'input',seq,move:step.move,placeBomb:false});
   const moved=await a.wait(m=>m.type==='snapshot'&&m.ackSeq===120);
@@ -70,7 +69,7 @@ test('three WebSockets share the generated invite and start with a 99-seat roste
   for (const client of [a, b, c]) client.send({ type: 'client_ready', ready: true });
   for (const client of [a, b, c]) {
     await client.wait(m => m.type === 'snapshot' && m.tick === 0);
-    const countdown = client.messages.find(m => m.type === 'lobby_state' && m.countdownSeconds === 1);
+    const countdown = client.messages.find(m => m.type === 'lobby_state' && m.countdownMs === 150);
     assert.equal(countdown.seatCount, 3);
     const start = client.messages.find(m => m.type === 'match_start');
     assert.equal(start.roster.length, 99);
@@ -150,8 +149,7 @@ test('both clients move; valid pre-match input is ignored and post-start phase e
   const joined = await a.wait(m => m.type === 'joined');
   b.send({ type: 'join_room', requestId: 1, displayName: 'B', inviteCode: joined.inviteCode });
   const joinedB = await b.wait(m => m.type === 'joined');
-  a.send({ type: 'client_ready', ready: true }); b.send({ type: 'client_ready', ready: true });
-  await Promise.all([a, b].map(c => c.wait(m => m.type === 'snapshot' && m.tick === 0)));
+  await startPair(a, b);
   const spawn = a.messages.find(m => m.type === 'snapshot' && m.tick === 0);
   assert.equal(spawn.ackSeq, 0);
   const first = openStep(a, joined.playerId), second = openStep(b, joinedB.playerId);
@@ -168,7 +166,7 @@ test('both clients move; valid pre-match input is ignored and post-start phase e
   assert.equal(b.socket.readyState, WebSocket.OPEN);
 });
 
-test('lobby close starts the remaining ready players and preserves start/snapshot order', async t => {
+test('lobby close lets the host start the remaining ready players in protocol order', async t => {
   const { connect } = await fixture(t);
   const a = await connect(), b = await connect(), c = await connect();
   a.send({ type: 'create_room', requestId: 1, displayName: 'A' });
@@ -180,6 +178,8 @@ test('lobby close starts the remaining ready players and preserves start/snapsho
   a.send({ type: 'client_ready', ready: true }); b.send({ type: 'client_ready', ready: true });
   await a.wait(m => m.type === 'lobby_state' && m.squadMembers.filter(p => p.ready).length === 2);
   c.socket.close();
+  await a.wait(m => m.type === 'lobby_state' && m.seatCount === 2 && m.squadMembers.every(p => p.ready));
+  a.send({ type: 'start_match' });
   for (const client of [a, b]) {
     await client.wait(m => m.type === 'snapshot' && m.tick === 0);
     const index = client.messages.findIndex(m => m.type === 'match_start');
@@ -216,6 +216,8 @@ async function joinPair(connect) {
 
 async function startPair(a, b) {
   a.send({ type: 'client_ready', ready: true }); b.send({ type: 'client_ready', ready: true });
+  await a.wait(m => m.type === 'lobby_state' && m.seatCount === 2 && m.squadMembers.every(p => p.ready));
+  a.send({ type: 'start_match' });
   await Promise.all([a, b].map(c => c.wait(m => m.type === 'snapshot' && m.tick === 0)));
 }
 
@@ -307,6 +309,7 @@ test('backpressure removes a ready lobby member before another synchronous messa
   room.lobbyDirty = true;
   server.game.tick();
   peers[0].emit('message', Buffer.from(JSON.stringify({ v: 0, type: 'client_ready', ready: true })), false);
+  peers[0].emit('message', Buffer.from(JSON.stringify({ v: 0, type: 'start_match' })), false);
   assert.equal(leaving.connected, false);
   assert.equal(room.members.size, 2);
   assert.equal((await closed)[0], 1008);
@@ -358,7 +361,7 @@ test('empty HOST binds the entry point to loopback', async t => {
   assert.equal((await fetch(`http://127.0.0.1:${port}/health`)).status, 200);
 });
 
-test('only the current host can skip the countdown once everyone is ready', async t => {
+test('only the current host can start immediately once everyone is ready', async t => {
   const { connect } = await fixture(t, { countdownMs: 10_000 });
   const { a, b, joined } = await joinPair(connect);
   const guestId = b.messages.find(m => m.type === 'joined').playerId;
@@ -368,7 +371,7 @@ test('only the current host can skip the countdown once everyone is ready', asyn
   a.send({ type: 'start_match' });
   assert.equal((await a.wait(m => m.code === 'INVALID_ACTION')).fatal, false);
   b.send({ type: 'client_ready', ready: true });
-  await b.wait(m => m.type === 'lobby_state' && m.countdownSeconds === 10);
+  await b.wait(m => m.type === 'lobby_state' && m.seatCount === 2 && m.countdownMs === null && m.squadMembers.every(p => p.ready));
   b.send({ type: 'start_match', hostPlayerId: joined.playerId });
   assert.equal((await b.wait(m => m.code === 'INVALID_ACTION')).fatal, false);
 
@@ -378,7 +381,7 @@ test('only the current host can skip the countdown once everyone is ready', asyn
   b.send({ type: 'start_match' });
   const initial = await b.wait(m => m.type === 'snapshot' && m.tick === 0);
   const index = b.messages.findIndex(m => m.type === 'match_start');
-  assert.equal(b.messages[index - 1].countdownSeconds, 0);
+  assert.equal(b.messages[index - 1].countdownMs, 0);
   assert.equal(b.messages[index + 1], initial);
   assert.equal(initial.players.length, 99);
   await b.wait(m => m.type === 'snapshot' && m.tick >= 1);

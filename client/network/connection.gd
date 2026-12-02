@@ -244,12 +244,26 @@ func _on_joined(message: Dictionary) -> void:
 	_pending_request_id = 0
 	player_id = int(message.get("playerId", 0))
 	invite_code = str(message.get("inviteCode", invite_code))
-	invite_url = str(message.get("inviteUrl", ""))
+	invite_url = _invite_link(str(message.get("inviteUrl", "")))
 	_joined_on_socket = true
 	_create_new_room = false
 	_in_room = true
 	_retry_count = 0
 	_set_status(Status.ONLINE)
+
+
+func _invite_link(fallback: String) -> String:
+	if not OS.has_feature("web") or invite_code.is_empty():
+		return fallback
+	var location := JavaScriptBridge.get_interface("location")
+	if location == null or str(location.protocol) not in ["http:", "https:"]:
+		return fallback
+	var url: JavaScriptObject = JavaScriptBridge.create_object("URL", str(location.href))
+	if url == null:
+		return fallback
+	url.searchParams.set("invite", invite_code)
+	url.hash = ""
+	return str(url.href)
 
 
 func _on_error(message: Dictionary) -> void:

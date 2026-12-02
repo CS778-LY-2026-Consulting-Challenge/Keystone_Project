@@ -3,9 +3,9 @@ import assert from 'node:assert/strict';
 import { Game, MAP, MAX_SEATS, SQUAD_SIZE } from '../src/game.js';
 import { decode } from '../src/protocol.js';
 
-function setup({ countdownMs = 1000, ...options } = {}) {
+function setup(options = {}) {
   let now = 0;
-  const game = new Game({ countdownMs, ...options, now: () => now });
+  const game = new Game({ ...options, now: () => now });
   const clients = [0, 1].map(() => { const messages = []; const client = game.connect((type, data) => messages.push({ type, ...structuredClone(data) })); return { client, messages }; });
   game.handle(clients[0].client, { type: 'create_room', requestId: 1, displayName: 'A' });
   game.handle(clients[1].client, { type: 'join_room', requestId: 1, inviteCode: clients[0].client.room.inviteCode, displayName: 'B' });
@@ -15,7 +15,7 @@ function setup({ countdownMs = 1000, ...options } = {}) {
       game.tick();
       for (const { client } of clients) game.handle(client, { type: 'client_ready', ready: true });
       game.tick();
-      now += countdownMs;
+      game.handle(clients[0].client, { type: 'start_match' });
       game.tick();
     }
   };
@@ -134,11 +134,13 @@ test('disconnect cleanup is idempotent and removes readiness blockers', () => {
   const s = setup();
   const extra = s.game.connect(() => {});
   s.game.handle(extra, { type: 'join_room', requestId: 1, displayName: 'C', inviteCode: s.clients[0].client.room.inviteCode });
-  s.start();
+  for (const { client } of s.clients) s.game.handle(client, { type: 'client_ready', ready: true });
+  s.game.handle(s.clients[0].client, { type: 'start_match' });
+  s.game.tick();
   assert.equal(extra.room.phase, 'lobby', 'third member has not readied');
   s.game.disconnect(extra);
   s.game.tick();
-  s.advance(1000);
+  s.game.handle(s.clients[0].client, { type: 'start_match' });
   s.game.tick();
   assert.equal(s.clients[0].client.room.phase, 'playing', 'two remaining ready clients can start');
   const messages = s.clients[0].messages.length;
@@ -174,7 +176,7 @@ test('withdrawing lobby readiness updates peers and prevents start until ready a
   assert.ok(s.clients.every(c => !c.messages.some(m => m.type === 'match_start')));
   s.game.handle(a, { type: 'client_ready', ready: true });
   s.game.tick();
-  s.advance(1000);
+  s.game.handle(a, { type: 'start_match' });
   s.game.tick();
   assert.equal(a.room.phase, 'playing');
 });
@@ -223,15 +225,14 @@ test('supported movement speeds have constant whole-tick step intervals', () => 
   for (const movementSpeed of [0, -1, 0.5, 6, 13, 21, NaN, Infinity])
     assert.throws(() => new Game({ movementSpeed }), /Movement speed/);
   for (const movementSpeed of [1, 2, 4, 5, 10, 20]) {
-    let now = 0;
-    const game = new Game({ movementSpeed, countdownMs: 1, now: () => now });
+    const game = new Game({ movementSpeed, now: () => 0 });
     const a = game.connect(() => {}), b = game.connect(() => {});
     game.handle(a, { type: 'create_room', requestId: 1, displayName: 'A' });
     game.handle(b, { type: 'join_room', requestId: 1, displayName: 'B', inviteCode: a.room.inviteCode });
     game.tick();
     for (const c of [a, b]) game.handle(c, { type: 'client_ready', ready: true });
     game.tick();
-    now++;
+    game.handle(a, { type: 'start_match' });
     game.tick();
     game.handle(a, { type: 'input', seq: 1, move: 'right', placeBomb: false });
     Object.assign(a.player, { x: 1, y: 1 });
@@ -245,24 +246,24 @@ test('supported movement speeds have constant whole-tick step intervals', () => 
 });
 
 test('quick join broadcasts the initial membership before match start', () => {
-  const { game, clients, advance } = setup();
+  const { game, clients } = setup();
   for (const { client } of clients) game.handle(client, { type: 'client_ready', ready: true });
   game.tick();
-  advance(1000);
+  game.handle(clients[0].client, { type: 'start_match' });
   game.tick();
 
   for (const { messages } of clients) {
     assert.deepEqual(messages.map(m => m.type), ['joined', 'lobby_state', 'lobby_state', 'match_start', 'snapshot']);
     assert.equal(messages[1].seatCount, 2);
     assert.deepEqual(messages[1].squadMembers.map(p => p.displayName), ['A', 'B']);
-    assert.equal(messages[1].countdownSeconds, 1);
-    assert.equal(messages[2].countdownSeconds, 0);
+    assert.equal(messages[1].countdownMs, null);
+    assert.equal(messages[2].countdownMs, 0);
     assert.equal(messages[4].tick, 0);
   }
 });
 
 test('departure broadcasts the remaining membership before match start', () => {
-  const { game, clients, advance } = setup();
+  const { game, clients } = setup();
   const third = game.connect(() => {});
   game.handle(third, { type: 'join_room', requestId: 1, displayName: 'C', inviteCode: clients[0].client.room.inviteCode });
   for (const { client } of clients) game.handle(client, { type: 'client_ready', ready: true });
@@ -271,7 +272,7 @@ test('departure broadcasts the remaining membership before match start', () => {
 
   game.disconnect(third);
   game.tick();
-  advance(1000);
+  game.handle(clients[0].client, { type: 'start_match' });
   game.tick();
   for (const { messages } of clients) {
     assert.deepEqual(messages.slice(2).map(m => m.type), ['lobby_state', 'lobby_state', 'match_start', 'snapshot']);
@@ -283,7 +284,7 @@ test('departure broadcasts the remaining membership before match start', () => {
   }
 });
 
-test('a solo player gets the full countdown and starts with 98 bots in complete squads', () => {
+test('a ready solo player waits for friends and can start manually with 98 bots', () => {
   let now = 0;
   const game = new Game({ now: () => now });
   const messages = [];
@@ -291,22 +292,16 @@ test('a solo player gets the full countdown and starts with 98 bots in complete 
   game.handle(owner, { type: 'create_room', requestId: 1, displayName: 'Alex Lee' });
   game.handle(owner, { type: 'client_ready', ready: true });
   game.tick();
-  assert.equal(messages.at(-1).countdownSeconds, 10);
-  now = 999;
+  assert.equal(messages.at(-1).countdownMs, null);
+  now = 11_000;
   game.tick();
-  assert.equal(messages.length, 2, 'no updates until the displayed second changes');
-  now = 1000;
-  game.tick();
-  assert.equal(messages.at(-1).countdownSeconds, 9);
-  now = 9_999;
-  game.tick();
-  assert.equal(messages.at(-1).countdownSeconds, 1);
+  assert.equal(messages.length, 2);
   assert.equal(owner.room.phase, 'lobby');
-  now = 10_000;
+  game.handle(owner, { type: 'start_match' });
   game.tick();
 
   const [lastLobby, start, snapshot] = messages.slice(-3);
-  assert.equal(lastLobby.countdownSeconds, 0);
+  assert.equal(lastLobby.countdownMs, 0);
   assert.deepEqual([start.type, snapshot.type], ['match_start', 'snapshot']);
   assert.equal(snapshot.tick, 0);
   assert.equal(snapshot.ackSeq, 0);
@@ -335,39 +330,59 @@ test('a solo player gets the full countdown and starts with 98 bots in complete 
   assert.equal(game.rooms.size, 0, 'bots do not keep an abandoned match alive');
 });
 
-test('a late invite and readiness withdrawal each restart a running countdown', () => {
-  const { game, clients, advance } = setup({ countdownMs: 3000 });
+test('only three ready players start the default countdown, which resets on withdrawal or departure', () => {
+  const { game, clients, advance } = setup();
+  const [owner, friend] = clients;
   for (const { client } of clients) game.handle(client, { type: 'client_ready', ready: true });
-  const [owner] = clients;
   game.tick();
-  assert.equal(owner.messages.at(-1).countdownSeconds, 3);
-  advance(2500);
+  assert.equal(owner.messages.at(-1).countdownMs, null);
+  advance(11_000);
   game.tick();
-  assert.equal(owner.messages.at(-1).countdownSeconds, 1);
+  assert.equal(owner.client.room.phase, 'lobby');
 
-  const friend = game.connect(() => {});
-  game.handle(friend, { type: 'join_room', requestId: 1, displayName: 'C', inviteCode: owner.client.room.inviteCode });
-  advance(500);
+  const joinThird = () => {
+    const third = game.connect(() => {});
+    game.handle(third, { type: 'join_room', requestId: 1, displayName: 'C', inviteCode: owner.client.room.inviteCode });
+    return third;
+  };
+  const third = joinThird();
   game.tick();
-  assert.equal(owner.messages.at(-1).countdownSeconds, null);
-  game.handle(friend, { type: 'client_ready', ready: true });
+  assert.equal(owner.messages.at(-1).countdownMs, null);
+  game.handle(third, { type: 'client_ready', ready: true });
   game.tick();
-  assert.equal(owner.messages.at(-1).countdownSeconds, 3);
+  assert.equal(owner.messages.at(-1).countdownMs, 10_000);
+  advance(999);
+  game.tick();
+  assert.equal(owner.messages.at(-1).countdownMs, 10_000, 'wait for the next displayed second');
+  advance(51);
+  game.tick();
+  assert.equal(owner.messages.at(-1).countdownMs, 8950);
 
-  advance(2500);
-  game.handle(friend, { type: 'client_ready', ready: false });
-  game.handle(friend, { type: 'client_ready', ready: true });
+  game.handle(third, { type: 'client_ready', ready: false });
   game.tick();
-  assert.equal(owner.messages.at(-1).countdownSeconds, 3);
-  advance(1000);
-  game.handle(friend, { type: 'client_ready', ready: true });
+  assert.equal(owner.messages.at(-1).countdownMs, null);
+  game.handle(third, { type: 'client_ready', ready: true });
   game.tick();
-  assert.equal(owner.messages.at(-1).countdownSeconds, 2);
-  advance(2000);
+  assert.equal(owner.messages.at(-1).countdownMs, 10_000);
+  advance(9999);
   game.tick();
-  assert.equal(owner.messages.at(-1).type, 'snapshot');
+  assert.equal(owner.messages.at(-1).countdownMs, 1);
+  game.disconnect(third);
+  advance(1);
+  game.tick();
+  assert.equal(owner.messages.at(-1).countdownMs, null);
+  assert.equal(owner.client.room.phase, 'lobby');
+
+  const replacement = joinThird();
+  game.handle(replacement, { type: 'client_ready', ready: true });
+  game.tick();
+  assert.equal(owner.messages.at(-1).countdownMs, 10_000);
+  advance(10_000);
+  game.tick();
+  assert.equal(owner.messages.at(-3).countdownMs, 0);
+  assert.equal(friend.messages.at(-1).type, 'snapshot');
   assert.equal(owner.client.room.bots.length, 96);
-  assert.ok(owner.client.room.bots.every(p => p.squadId !== friend.player.squadId));
+  assert.ok(owner.client.room.bots.every(p => p.squadId !== replacement.player.squadId));
 });
 
 test('a host start request cannot skip a readiness change before the start tick', () => {
@@ -378,10 +393,10 @@ test('a host start request cannot skip a readiness change before the start tick'
   game.handle(host, { type: 'start_match' });
   game.handle(guest, { type: 'client_ready', ready: false });
   game.tick();
-  assert.equal(clients[0].messages.at(-1).countdownSeconds, null);
+  assert.equal(clients[0].messages.at(-1).countdownMs, null);
   game.handle(guest, { type: 'client_ready', ready: true });
   game.tick();
-  assert.equal(clients[0].messages.at(-1).countdownSeconds, 10);
+  assert.equal(clients[0].messages.at(-1).countdownMs, null);
   advance(1);
   game.handle(host, { type: 'start_match' });
   game.tick();
@@ -390,7 +405,7 @@ test('a host start request cannot skip a readiness change before the start tick'
 });
 
 test('the host can retry when a new player joins and readies before the start tick', () => {
-  const { game, clients } = setup();
+  const { game, clients } = setup({ countdownMs: 1000 });
   const [host, guest] = clients;
   for (const { client } of clients) game.handle(client, { type: 'client_ready', ready: true });
   game.tick();
@@ -403,7 +418,7 @@ test('the host can retry when a new player joins and readies before the start ti
   const [error, lobby] = host.messages.slice(-2);
   assert.equal(error.code, 'INVALID_ACTION');
   assert.equal(error.fatal, false);
-  assert.equal(lobby.countdownSeconds, 1);
+  assert.equal(lobby.countdownMs, 1000);
   assert.ok(!guest.messages.some(message => message.type === 'error'));
   game.handle(host.client, { type: 'start_match' });
   game.disconnect(host.client);
@@ -418,19 +433,19 @@ test('a deferred start can still notify the host when a new arrival cancels it',
   const send = guest.client.send;
   guest.client.send = (type, state) => {
     send(type, state);
-    if (type === 'lobby_state' && state.countdownSeconds === 0) game.disconnect(guest.client);
+    if (type === 'lobby_state' && state.countdownMs === 0) game.disconnect(guest.client);
   };
   for (const { client } of clients) game.handle(client, { type: 'client_ready', ready: true });
   game.handle(host.client, { type: 'start_match' });
   game.tick();
-  assert.equal(host.messages.at(-1).countdownSeconds, 0);
+  assert.equal(host.messages.at(-1).countdownMs, 0);
   assert.equal(host.client.room.phase, 'lobby');
 
   const newcomer = game.connect(() => {});
   game.handle(newcomer, { type: 'join_room', requestId: 1, displayName: 'C', inviteCode: host.client.room.inviteCode });
   game.tick();
   assert.equal(host.messages.at(-2).code, 'INVALID_ACTION');
-  assert.equal(host.messages.at(-1).countdownSeconds, null);
+  assert.equal(host.messages.at(-1).countdownMs, null);
 });
 
 test('a disconnect while notifying the host of a cancelled start skips the lobby send to that host', () => {
