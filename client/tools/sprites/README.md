@@ -6,7 +6,7 @@ Builds every sprite in `assets/` from the Ninja Adventure art in `ninja/`, and c
 
 - **One size.** Every sprite is 16 px art: one map tile or one player frame is 16×16. The game file is that art scaled up 6 times with no smoothing, so each tile or frame is 96×96 and fits the 96 px TileSet.
 - **One palette.** Every pixel is fully clear or one of 54 colours: the 53 in Ninja Adventure's `ninja/Palette.png`, plus our outline `#1B1826` from the art style (#117).
-- **One format.** RGBA PNG, frames side by side in one row, in the order the [client README](../../README.md#match-view-97) lists.
+- **One format.** RGBA PNG, frames in the layout the [client README](../../README.md#match-view-97) lists: tiles side by side in one row, and player sheets with one column per facing and one row per walk frame.
 
 ## Building
 

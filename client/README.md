@@ -92,7 +92,7 @@ Git cannot merge Godot scene files (`.tscn`) well. So each scene has one owner, 
 
 Open [`match_preview.tscn`](sandbox/chenjunxi424/match_preview.tscn) and press F6 for a local smoke test. The preview plays timed simulated snapshots for three players on a small map. The preview does not read the keyboard; see [Keyboard controls (#98)](#keyboard-controls-98) for match input. Check that the three tile types are distinct, the green player stays centered while moving, and the other players move relative to the camera. To check frame time at real sizes without editing the scene, press **L** while the preview is running (or pass `-- --large-map` on the command line) to toggle a 100×100 map with 40 players and an on-screen FPS overlay.
 
-To integrate the view, add an instance of [`match.tscn`](match/match.tscn) to the tree. Pass the validated `match_start` dictionary and `joined.playerId` to `start_match(match_start, local_player_id)`, then call `apply_snapshot(snapshot)` with each validated full snapshot. The map reads `map.tiles` in row-major order using the [Protocol v0](../shared/protocol-v0.md) characters `.` for floor, `#` for solid walls and `+` for breakable walls. Each snapshot updates player positions and facing.
+To integrate the view, add an instance of [`match.tscn`](match/match.tscn) to the tree. Pass the validated `match_start` dictionary and `joined.playerId` to `start_match(match_start, local_player_id)`, then call `apply_snapshot(snapshot)` with each validated full snapshot. The map reads `map.tiles` in row-major order using the [Protocol v0](../shared/protocol-v0.md) characters `.` for floor, `#` for solid walls and `+` for breakable walls. Each snapshot updates player positions and facing. When a player moves to a new tile, [`player.gd`](match/player/player.gd) plays the walk cycle (`WALK_FPS`) and keeps it going for `WALK_HOLD` seconds after the last step, then shows the standing pose (#119).
 
 The map is a `TileMapLayer` that uses [`map_tiles.tres`](match/map/map_tiles.tres), and each player is a `Sprite2D`. The art is in `assets/`. The map tiles (#118) and the players (#119) come from Ninja Adventure. To replace a file, keep its name, size and frame order:
 
@@ -100,8 +100,8 @@ The map is a `TileMapLayer` that uses [`map_tiles.tres`](match/map/map_tiles.tre
 |---|---|---|
 | `assets/map/map_tiles.png` | 384×96, four 96×96 tiles | floor, floor (alternate shade), solid wall, breakable wall |
 | `assets/map/collapse_stages.png` | 288×96, three 96×96 tiles | crack, deep crack, hole. Not used yet: for the collapse warning (#108) and collapsed tiles |
-| `assets/player/player_local.png` | 384×96, four 96×96 frames | facing down, left, right, up |
-| `assets/player/player_remote.png` | 384×96, four 96×96 frames | facing down, left, right, up |
+| `assets/player/player_local.png` | 384×384, 4×4 frames of 96×96 | columns: facing down, left, right, up. Rows: the 4 walk frames; row 0 is also the standing pose |
+| `assets/player/player_remote.png` | 384×384, 4×4 frames of 96×96 | same as `player_local.png` |
 
 All these sprites are 16 px art scaled up 6 times with no smoothing, so they fit the 96 px TileSet, and they use one shared palette (#119). Don't edit them in `assets/`. Change [`tools/sprites/make_sprites.gd`](tools/sprites/make_sprites.gd) and run it again, as its [README](tools/sprites/README.md) explains. Before committing any new art, run [`check_sprites.gd`](tools/sprites/check_sprites.gd) from the same folder: it fails if a file in `assets/` breaks the size or palette rules.
 

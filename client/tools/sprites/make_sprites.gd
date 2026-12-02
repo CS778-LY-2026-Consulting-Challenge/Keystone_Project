@@ -19,6 +19,8 @@ const TILE := 16
 ## Ninja Adventure character sheets have the facings as columns in the order down, up, left, right.
 ## The game wants down, left, right, up (player.gd FACING_FRAMES), so these are the source columns in that order.
 const CHARACTER_COLUMNS: Array[int] = [0, 2, 3, 1]
+## The first rows of a Ninja Adventure character sheet are its walk cycle. Row 0 is also the standing pose.
+const WALK_FRAMES := 4
 ## Characters used for the players. Players keep their sprite colours; the ring shows the side (#117).
 const LOCAL_CHARACTER := "NinjaGreen"
 const REMOTE_CHARACTER := "NinjaBlue"
@@ -69,14 +71,16 @@ func _tile(sheet: String, col: int, row: int) -> Image:
 	return img.get_region(Rect2i(col * TILE, row * TILE, TILE, TILE))
 
 
-## The standing frames of a Ninja Adventure character (the first row of its sheet), in the game's facing order.
+## The walk cycle of a Ninja Adventure character: one row per walk frame, one column per facing
+## in the game's order. Row 0 is the standing pose. player.gd reads the sheet as 4 columns by WALK_FRAMES rows.
 func _character(character: String) -> Image:
 	var sheet := Image.load_from_file(_here.path_join("ninja/%s.png" % character))
 	sheet.convert(Image.FORMAT_RGBA8)
-	var frames: Array[Image] = []
-	for col in CHARACTER_COLUMNS:
-		frames.append(sheet.get_region(Rect2i(col * TILE, 0, TILE, TILE)))
-	return _strip(frames)
+	var out := Image.create(TILE * CHARACTER_COLUMNS.size(), TILE * WALK_FRAMES, false, Image.FORMAT_RGBA8)
+	for row in WALK_FRAMES:
+		for i in CHARACTER_COLUMNS.size():
+			out.blit_rect(sheet, Rect2i(CHARACTER_COLUMNS[i] * TILE, row * TILE, TILE, TILE), Vector2i(i * TILE, row * TILE))
+	return out
 
 
 func _over(base: Image, top: Image) -> Image:
