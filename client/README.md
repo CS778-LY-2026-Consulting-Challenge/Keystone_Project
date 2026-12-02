@@ -154,7 +154,7 @@ For a smoke check, create a squad in one client and join from a second with its 
 
 ## Sound effects (#143)
 
-[`audio/sound_effects.gd`](audio/sound_effects.gd) runs as the autoload `SoundEffects`. It plays open-source CC0 sounds from `assets/sounds/` (logged in the [asset register](assets/README.md)) using a pool of `AudioStreamPlayer` nodes with per-sound cooldowns so overlapping chain explosions or collapse warnings do not clip.
+[`audio/sound_effects.gd`](audio/sound_effects.gd) runs as the autoload `SoundEffects`. It plays open-source CC0 sounds from `assets/sounds/` (logged in the [asset register](assets/README.md)) using a pool of `AudioStreamPlayer` nodes routed through a dedicated `SFX` bus with an `AudioEffectLimiter`, unity max gain (`0 dB`), and per-sound cooldowns so overlapping chain explosions or collapse warnings do not clip.
 
 - **Bomb sounds.** Call `SoundEffects.play_bomb_place()` when a bomb spawns and `SoundEffects.play_bomb_explode()` when a bomb detonates (#105).
 - **Warning sound.** Call `SoundEffects.play_warning()` for danger alerts such as tile collapse warnings or final-stage notices (#106, #108).

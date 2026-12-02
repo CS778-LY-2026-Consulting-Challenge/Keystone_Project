@@ -16,7 +16,10 @@ enum Sound {
 
 const POOL_SIZE := 8
 const MIN_VOLUME_DB := -60.0
-const MAX_VOLUME_DB := 6.0
+const MAX_VOLUME_DB := 0.0
+const SFX_BUS_NAME := &"SFX"
+const _LIMITER_CEILING_DB := -0.5
+const _LIMITER_THRESHOLD_DB := -1.0
 
 const _STREAM_PATHS: Dictionary[Sound, String] = {
 	Sound.BOMB_PLACE: "res://assets/sounds/bomb_place.ogg",
@@ -48,6 +51,7 @@ var _volume_db := 0.0
 
 
 func _ready() -> void:
+	_ensure_sfx_bus()
 	_ensure_streams()
 	_ensure_pool()
 
@@ -161,12 +165,32 @@ func _ensure_streams() -> void:
 		_streams[sound] = stream
 
 
+func _ensure_sfx_bus() -> void:
+	var bus_index := AudioServer.get_bus_index(SFX_BUS_NAME)
+	if bus_index == -1:
+		bus_index = AudioServer.bus_count
+		AudioServer.add_bus(bus_index)
+		AudioServer.set_bus_name(bus_index, SFX_BUS_NAME)
+		AudioServer.set_bus_send(bus_index, &"Master")
+
+	for effect_index in AudioServer.get_bus_effect_count(bus_index):
+		if AudioServer.get_bus_effect(bus_index, effect_index) is AudioEffectLimiter:
+			return
+
+	var limiter := AudioEffectLimiter.new()
+	limiter.ceiling_db = _LIMITER_CEILING_DB
+	limiter.threshold_db = _LIMITER_THRESHOLD_DB
+	AudioServer.add_bus_effect(bus_index, limiter)
+
+
 func _ensure_pool() -> void:
 	if not _players.is_empty():
 		return
+	_ensure_sfx_bus()
 	for i in POOL_SIZE:
 		var player := AudioStreamPlayer.new()
 		player.name = "SfxPlayer_%d" % i
+		player.bus = SFX_BUS_NAME
 		add_child(player)
 		_players.append(player)
 		_player_sounds.append(Sound.BOMB_PLACE)
