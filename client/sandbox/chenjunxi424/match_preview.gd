@@ -4,6 +4,9 @@ const MAP_SIZE := Vector2i(25, 15)
 const LARGE_MAP_SIZE := Vector2i(100, 100)
 const LARGE_PLAYER_COUNT := 40
 const LOCAL_PLAYER_ID := 12
+const LOCAL_SQUAD_ID := 1
+const ENEMY_SQUAD_ID := 2
+const SQUAD_SIZE := 3
 const FPS_UPDATE_INTERVAL := 0.25
 const ROUTE: Array[Vector2i] = [
 	Vector2i(9, 7), Vector2i(10, 7), Vector2i(11, 7), Vector2i(12, 7),
@@ -105,14 +108,26 @@ func _start_small_match() -> void:
 			else:
 				tiles += "."
 
+	var roster: Array[Dictionary] = [
+		{"playerId": LOCAL_PLAYER_ID, "squadId": LOCAL_SQUAD_ID, "displayName": "You"},
+		{"playerId": 13, "squadId": LOCAL_SQUAD_ID, "displayName": "Teammate"},
+		{"playerId": 14, "squadId": ENEMY_SQUAD_ID, "displayName": "Enemy"},
+		{"playerId": 15, "squadId": LOCAL_SQUAD_ID, "displayName": "Teammate 2"},
+		{"playerId": 16, "squadId": ENEMY_SQUAD_ID, "displayName": "Enemy 2"},
+		{"playerId": 17, "squadId": ENEMY_SQUAD_ID + 1, "displayName": "Enemy 3"},
+		{"playerId": 30, "squadId": ENEMY_SQUAD_ID + 1, "displayName": "Enemy 4"},
+		{"playerId": 31, "squadId": ENEMY_SQUAD_ID + 1, "displayName": "Enemy 5"},
+	]
+	for i in range(12):
+		roster.append({
+			"playerId": 18 + i,
+			"squadId": ENEMY_SQUAD_ID + 2 + floori(i / float(SQUAD_SIZE)),
+			"displayName": "Crowd %d" % (i + 1),
+		})
 	_match.start_match({
 		"matchId": _current_match_id(),
 		"map": {"width": MAP_SIZE.x, "height": MAP_SIZE.y, "tiles": tiles},
-		"roster": [
-			{"playerId": LOCAL_PLAYER_ID, "displayName": "You"},
-			{"playerId": 13, "displayName": "Player 2"},
-			{"playerId": 14, "displayName": "Player 3"},
-		],
+		"roster": roster,
 	}, LOCAL_PLAYER_ID)
 
 
@@ -133,7 +148,9 @@ func _start_large_match() -> void:
 	var roster: Array[Dictionary] = []
 	for i in range(LARGE_PLAYER_COUNT):
 		var player_id := LOCAL_PLAYER_ID + i
-		roster.append({"playerId": player_id, "displayName": "You" if i == 0 else "Player %d" % (i + 1)})
+		var squad_id := LOCAL_SQUAD_ID + floori(i / float(SQUAD_SIZE))
+		var display_name := "You" if i == 0 else ("Teammate %d" % (i + 1) if squad_id == LOCAL_SQUAD_ID else "Enemy %d" % (i + 1))
+		roster.append({"playerId": player_id, "squadId": squad_id, "displayName": display_name})
 	_match.start_match({
 		"matchId": _current_match_id(),
 		"map": {"width": LARGE_MAP_SIZE.x, "height": LARGE_MAP_SIZE.y, "tiles": tiles},
@@ -148,17 +165,31 @@ func _show_snapshot() -> void:
 			players.append(_player_on_lane(LOCAL_PLAYER_ID + i, i))
 	else:
 		players = [
-			_player_on_route(LOCAL_PLAYER_ID, _tick),
-			_player_on_route(13, _tick + floori(ROUTE.size() / 2.0)),
-			{"playerId": 14, "x": 13, "y": 6, "facing": "down"},
+			_player_on_route(LOCAL_PLAYER_ID, LOCAL_SQUAD_ID, _tick, 1),
+			_player_on_route(13, LOCAL_SQUAD_ID, -_tick + floori(ROUTE.size() / 2.0), -1),
+			{"playerId": 14, "squadId": ENEMY_SQUAD_ID, "x": 13, "y": 7, "facing": "down"},
+			{"playerId": 30, "squadId": ENEMY_SQUAD_ID + 1, "x": 13, "y": 7, "facing": "left"},
+			{"playerId": 31, "squadId": ENEMY_SQUAD_ID + 1, "x": 13, "y": 7, "facing": "right"},
+			{"playerId": 15, "squadId": LOCAL_SQUAD_ID, "x": 13, "y": 6, "facing": "down"},
+			{"playerId": 16, "squadId": ENEMY_SQUAD_ID, "x": 13, "y": 6, "facing": "left"},
+			{"playerId": 17, "squadId": ENEMY_SQUAD_ID + 1, "x": 13, "y": 6, "facing": "right"},
 		]
+		var crowd_facings := ["down", "left", "right", "up"]
+		for i in range(12):
+			players.append({
+				"playerId": 18 + i,
+				"squadId": ENEMY_SQUAD_ID + 2 + floori(i / float(SQUAD_SIZE)),
+				"x": 11,
+				"y": 8,
+				"facing": crowd_facings[i % crowd_facings.size()],
+			})
 	_match.apply_snapshot({"matchId": _current_match_id(), "tick": _tick, "players": players})
 
 
-func _player_on_route(player_id: int, step: int) -> Dictionary:
-	var tile := ROUTE[step % ROUTE.size()]
-	var previous_tile := ROUTE[posmod(step - 1, ROUTE.size())]
-	return {"playerId": player_id, "x": tile.x, "y": tile.y, "facing": FACING[tile - previous_tile]}
+func _player_on_route(player_id: int, squad_id: int, step: int, direction: int) -> Dictionary:
+	var tile := ROUTE[posmod(step, ROUTE.size())]
+	var previous_tile := ROUTE[posmod(step - direction, ROUTE.size())]
+	return {"playerId": player_id, "squadId": squad_id, "x": tile.x, "y": tile.y, "facing": FACING[tile - previous_tile]}
 
 
 ## Walks back and forth along row 1, 5, 9, ... with players spread out along it.
@@ -170,4 +201,5 @@ func _player_on_lane(player_id: int, index: int) -> Dictionary:
 	var offset := posmod(step, span * 2)
 	var moving_right := offset < span
 	var x := 1 + (offset if moving_right else span * 2 - offset)
-	return {"playerId": player_id, "x": x, "y": lane_y, "facing": "right" if moving_right else "left"}
+	var squad_id := LOCAL_SQUAD_ID + floori(index / float(SQUAD_SIZE))
+	return {"playerId": player_id, "squadId": squad_id, "x": x, "y": lane_y, "facing": "right" if moving_right else "left"}
