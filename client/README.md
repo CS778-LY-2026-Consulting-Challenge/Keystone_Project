@@ -103,7 +103,7 @@ The map is a `TileMapLayer` that uses [`map_tiles.tres`](match/map/map_tiles.tre
 | `assets/player/player_local.png` | 384×384, 4×4 frames of 96×96 | columns: facing down, left, right, up. Rows: the 4 walk frames; row 0 is also the standing pose |
 | `assets/player/player_remote.png` | 384×384, 4×4 frames of 96×96 | same as `player_local.png` |
 
-All these sprites are 16 px art scaled up 6 times with no smoothing, so they fit the 96 px TileSet, and they use one shared palette (#119). Don't edit them in `assets/`. Change [`tools/sprites/make_sprites.gd`](tools/sprites/make_sprites.gd) and run it again, as its [README](tools/sprites/README.md) explains. Before committing any new art, run [`check_sprites.gd`](tools/sprites/check_sprites.gd) from the same folder: it fails if a file in `assets/` breaks the size or palette rules.
+All these sprites are 16 px art scaled up 6 times with no smoothing, so they fit the 96 px TileSet, and they use one shared palette (#119). Don't edit them in `assets/`. Change [`tools/sprites/make_sprites.gd`](tools/sprites/make_sprites.gd) and run it again, as its [README](tools/sprites/README.md) explains. Before committing any new art, run [`check_sprites.gd`](tools/sprites/check_sprites.gd) from the same folder: it fails if a file in `assets/` breaks the size or palette rules. Pull requests that change `assets/` run it too.
 
 ## Art style (#117)
 
