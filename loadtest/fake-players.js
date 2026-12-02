@@ -243,6 +243,7 @@ async function startGroup(players) {
   }
   for (const guest of guests) {
     await sleep(config.rampMs);
+    if (stopping) return; // The run ended during ramp-up; open no new sockets.
     guest.connect({ inviteCode: message.inviteCode, isHost: false, groupSize: players.length });
   }
 }
@@ -305,11 +306,12 @@ async function finish() {
   clearTimeout(deadline);
   report(players, true);
   const reached = players.filter((p) => p.startedAt).length;
-  const dropped = players.filter((p) => p.failed).length;
+  // A player fails if it disconnected early or the server sent it an error.
+  const failed = players.filter((p) => p.failed || p.stats.errors.length).length;
   for (const p of players) p.stop();
   await sleep(300);
-  console.log(`${reached}/${players.length} fake players reached a match; ${dropped} disconnected or failed before the end.`);
-  process.exit(!setupTimedOut && reached === players.length && dropped === 0 ? 0 : 1);
+  console.log(`${reached}/${players.length} fake players reached a match; ${failed} disconnected or got an error.`);
+  process.exit(!setupTimedOut && reached === players.length && failed === 0 ? 0 : 1);
 }
 process.once('SIGINT', () => finish());
 
