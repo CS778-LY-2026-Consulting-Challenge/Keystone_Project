@@ -104,7 +104,7 @@ func apply_snapshot(snapshot: Dictionary) -> void:
 			player = PLAYER_SCENE.instantiate() as PlayerView
 			_players.add_child(player)
 			player.configure(_display_names.get(player_id, ""), player_id == _local_player_id)
-			player.set_side(_side_of(player_id, state), float(_map.tile_size().y), _camera.zoom.y)
+			player.set_side(_side_of(player_id), float(_map.tile_size().y), _camera.zoom.y)
 			_player_views[player_id] = player
 
 		var facing: String = str(state.facing)
@@ -209,14 +209,11 @@ func _camera_zoom() -> float:
 	return float(ArtStyle.SCREEN_TILE_SIZE) / float(_map.tile_size().y)
 
 
-func _side_of(player_id: int, state: Dictionary = {}) -> int:
+func _side_of(player_id: int) -> int:
 	if player_id == _local_player_id:
 		return ArtStyle.Side.SELF
 	var local_squad: int = _squad_ids.get(_local_player_id, 0)
-	var player_squad: int = _squad_ids.get(player_id, 0)
-	if player_squad == 0 and _is_positive_int(state.get("squadId")):
-		player_squad = int(state.squadId)
-	if local_squad != 0 and player_squad == local_squad:
+	if local_squad != 0 and _squad_ids.get(player_id, 0) == local_squad:
 		return ArtStyle.Side.SQUAD
 	return ArtStyle.Side.OTHER_SQUAD
 

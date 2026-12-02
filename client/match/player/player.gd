@@ -23,6 +23,9 @@ const BODY_LIFT := 3.0
 ## Top of the name label, below the ring.
 const NAME_LABEL_TOP := 9.5
 
+## Keep name labels above overlap badges (z_index 10) so a badge never cuts the name from the tile above.
+const NAME_LABEL_Z_INDEX := 20
+
 ## Unknown facings already warned about, so a bad value logs once instead of on every snapshot.
 static var _warned_facings: Dictionary[String, bool] = {}
 
@@ -41,6 +44,7 @@ var _art_scale := 1.0
 func configure(display_name: String, is_local: bool) -> void:
 	_body.texture = local_texture if is_local else remote_texture
 	_name_label.text = display_name
+	_name_label.z_index = NAME_LABEL_Z_INDEX
 
 
 ## Shows which side this player is on (#117). tile_size is the TileSet tile height in pixels and
