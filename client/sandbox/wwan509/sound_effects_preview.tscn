@@ -1,0 +1,6 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" uid="uid://db8viv3kaef6r" path="res://sandbox/wwan509/sound_effects_preview.gd" id="1_sfx_preview"]
+
+[node name="SoundEffectsPreview" type="CanvasLayer"]
+script = ExtResource("1_sfx_preview")

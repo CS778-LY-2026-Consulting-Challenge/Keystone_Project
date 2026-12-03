@@ -15,6 +15,7 @@ Each part of the game has its own folder. The folder holds the part's scenes (`.
 |---|---|
 | `main/` | The first scene that runs when the game starts. Its script switches between the screens. |
 | `network/` | The connection to the server (#96) and reading its messages (#103). Scripts only, no scenes. They run as autoloads, so they keep running when the screen changes. |
+| `audio/` | Sound effects player (#143). Scripts only, no scenes; runs as an autoload so any screen or match part can trigger sounds. |
 | `screens/home/`, `screens/lobby/` | Creating or joining a squad, and the lobby (#100) |
 | `screens/results/` | The results screen (#109) |
 | `match/` | The match view, which holds the parts below (#97), the keyboard controls (#98) and the art style values (#117) |
@@ -26,7 +27,7 @@ Each part of the game has its own folder. The folder holds the part's scenes (`.
 | `match/ghost/` | Ghosts and the ghost bomb cooldown (#112) |
 | `assets/` | Art, fonts and sounds (#83). Log every file in the [asset register](assets/README.md) (#120). |
 | `sandbox/` | Practice scenes (#95) and experiments. Put yours in `sandbox/<your-github-name>/`, in lowercase, for example `sandbox/huiyugao26/`. This folder is not part of the game, so the web build leaves it out. |
-| `tools/` | Scripts that build files for the game, run by hand. `tools/sprites/` builds and checks the map tiles, player, bomb and explosion sprites (#118, #119, #121). Each tool folder has a `.gdignore`, so Godot doesn't import it and the web build leaves it out. |
+| `tools/` | Scripts that build files for the game, run by hand. `tools/sprites/` builds and checks the map tiles, player, bomb and explosion sprites (#118, #119, #121). `tools/checks/` checks how the match view shows players (#104) and the HUD (#106). Each tool folder has a `.gdignore`, so Godot doesn't import it and the web build leaves it out. |
 | `web/` | The page around the web build, with the loading screen (#92). See [Web build](#web-build-92). |
 
 If your work needs a folder that is not listed here, add the folder and a row in this table in the same PR.
@@ -49,7 +50,7 @@ Git cannot merge Godot scene files (`.tscn`) well. So each scene has one owner, 
 | `match/player/player.tscn` | #97 | chenjunxi424 |
 | `match/bomb/bomb.tscn` | #105 | wwan509 |
 | `match/bomb/explosion.tscn` | #105 | wwan509 |
-| `match/hud/hud.tscn` | #106 | — |
+| `match/hud/hud.tscn` | #106 | HuiyuGao26 |
 | `match/knockout/knockout.tscn` | #109 | — |
 | `match/ghost/ghost.tscn` | #112 | — |
 | `match/ghost/ghost_cooldown.tscn` | #112 | — |
@@ -92,8 +93,9 @@ Git cannot merge Godot scene files (`.tscn`) well. So each scene has one owner, 
 
 Open [`match_preview.tscn`](sandbox/chenjunxi424/match_preview.tscn) and press F6 for a local smoke test. The preview plays timed simulated snapshots for three players on a small map. The preview does not read the keyboard; see [Keyboard controls (#98)](#keyboard-controls-98) for match input. Check that the three tile types are distinct and players slide from tile to tile. The small map fits on screen, so the camera stays still. On the large map (below), the camera follows the green player once they walk out of the middle of the screen, and stops at the edges of the map. To check frame time at real sizes without editing the scene, press **L** while the preview is running (or pass `-- --large-map` on the command line) to toggle a 100×100 map with 40 players and an on-screen FPS overlay.
 
-To integrate the view, add an instance of [`match.tscn`](match/match.tscn) to the tree. Pass the validated `match_start` dictionary and `joined.playerId` to `start_match(match_start, local_player_id)`, then call `apply_snapshot(snapshot)` with each validated full snapshot. The map reads `map.tiles` in row-major order using the [Protocol v0](../shared/protocol-v0.md) characters `.` for floor, `#` for solid walls and `+` for breakable walls. Each snapshot updates player positions and facing.
+To integrate the view, add an instance of [`match.tscn`](match/match.tscn) to the tree. Pass the validated `match_start` dictionary and `joined.playerId` to `start_match(match_start, local_player_id)`, then call `apply_snapshot(snapshot)` with each validated full snapshot. The map reads `map.tiles` in row-major order using the [Protocol v0](../shared/protocol-v0.md) characters `.` for floor, `#` for solid walls and `+` for breakable walls. Each snapshot updates player positions, facing, hearts and knockouts.
 
+- **Knocked out and hit.** A player whose `hp` reaches 0 stands on their tile at once, even mid-step, and stays there, as the server keeps them there, in grey at `KNOCKED_OUT_OPACITY` with no ring, arrow or name. They draw under the living, never hide anyone on their tile and never count on an overlap badge. Ghosts (#112) will replace this look. After losing a heart, a player blinks until the snapshot's `invulnerableUntilMs` (`BLINK_PERIOD`, `BLINK_OPACITY`). A player hidden on a shared tile blinks on their overlap marker instead. The values are in [`art_style.gd`](match/art_style.gd). To check all this without a server, run [`check_match_players.gd`](tools/checks/check_match_players.gd) as its first lines explain.
 - **Moving.** When a player moves to a new tile, [`player.gd`](match/player/player.gd) slides them there over `STEP_TIME` seconds (0.2, the time the server takes per tile at its default `MOVEMENT_SPEED` of 5) while playing `walk_<direction>`. They face the way they slide, and the facing in the snapshot shows once they stand still. The walk keeps going for `WALK_HOLD` seconds after the slide, so a player who keeps walking does not stop between tiles, then `idle_<facing>` plays (#119). If a snapshot comes before the slide ends, the player speeds up to reach the newest tile `STEP_TIME` after it, going through each tile so turns stay on the grid. A spawn, or a jump of more than two tiles or not in a straight line, moves the player at once.
 - **Camera.** It follows your player only once they walk out of the middle of the screen (`CAMERA_DRAG_MARGIN`, 20% of half the screen each way), and stops half a tile past the edges of the map. On an axis where the map is smaller than the screen, it stays on the middle of the map.
 
@@ -142,7 +144,7 @@ There are 33 squads, too many to tell apart by colour, so every other squad shar
 [`network/connection.gd`](network/connection.gd) runs as the autoload `Connection`. It is the only code that talks to the server.
 
 - **Joining.** When the player enters the lobby, call `Connection.create_room(name)` or `Connection.join_room(code, name)`. This opens the connection and sends the request. Do not connect earlier: the server closes a connection that has not joined a room within 30 seconds.
-- **Receiving.** Each server message arrives through the `message_received(message)` signal as a Dictionary. Checking its fields belongs to #103.
+- **Receiving.** `Connection` validates recognized JSON v0 messages and converts their integer fields before emitting `message_received(message)` (#103). Binary snapshots use the [binary snapshot codec](../shared/binary-snapshots.md).
 - **Sending.** `Connection.send(message)` adds `v` and sends the message. For keys, use `Connection.send_input(move, place_bomb)`, which numbers `seq` for you (#98).
 - **Status.** The `status_changed(status)` signal reports `CONNECTING`, `ONLINE`, `RECONNECTING` and `OFFLINE`. When the status becomes `OFFLINE`, `Connection.stop_reason` says why, and `Connection.error_code` holds the server's error code if there was one.
 - `Connection.player_id` and `Connection.invite_code` come from the latest `joined` message. On the web, `Connection.invite_url` uses the current page and room code, and `Connection.invite_code_from_page()` reads the code from an invite URL. Native builds use the server-provided invite URL.
@@ -194,3 +196,25 @@ For a smoke check, create a squad in one client and join from a second with its 
 `MatchView` creates its `Bombs` and `Explosions` layers from [`match.gd`](match/match.gd) (without editing `match.tscn`). Inside `BombView`, `BlastPreview` renders below players (`z_index = 0`) while the bomb body (`z_index = 4`) and upper-tile countdown badge (`z_index = 5`) render above all players (other `0`, squad `1`, self `2`) and clear of the squad ring and name label; active explosions render above both (`z_index = 6`). On every `apply_snapshot()`, `MatchView` synchronises `bombs` and `explosions` (treating omitted keys as empty arrays so v0 snapshots keep working and cleared bombs/explosions never linger), and clears all views on `start_match()`. Each bomb accepts `{bombId, x, y, fuseRemainingMs}` with optional `fuseDurationMs` and either explicit `blastCells` or `blastRange` (resolved against solid `#` and breakable `+` walls via `MapView.compute_blast_cells()`). Each explosion accepts `{explosionId}` with `cells` (or `blastCells`), or `{x, y, blastRange}`, plus optional `remainingMs` and `durationMs`.
 
 For a local smoke check, open [`bomb_display_preview.tscn`](sandbox/wwan509/bomb_display_preview.tscn) and press **F6**. Verify that bombs appear on the match map, fuse countdowns tick down smoothly, wall-blocked blast previews match solid and breakable walls, and detonations (including the right-hand chain explosion) switch cleanly to active blasts. Press **B** or **Space** to drop an extra bomb, **P** to pause, and **R** to restart the cycle.
+
+## Sound effects (#143)
+
+[`audio/sound_effects.gd`](audio/sound_effects.gd) runs as the autoload `SoundEffects`. It plays open-source CC0 sounds from `assets/sounds/` (logged in the [asset register](assets/README.md)) using a pool of `AudioStreamPlayer` nodes (`PLAYBACK_TYPE_STREAM`) routed through a dedicated `SFX` bus with an `AudioEffectLimiter`, unity max gain (`0 dB`), and per-sound cooldowns so overlapping chain explosions or collapse warnings do not clip on desktop or Web builds.
+
+- **Bomb sounds.** [`match.gd`](match/match.gd) triggers `SoundEffects.play_bomb_place()` when a new bomb spawns and `SoundEffects.play_bomb_explode()` when a new explosion appears on screen or within two tiles of the viewport edge, so distant combat across the 100×100 arena does not drown out local danger.
+- **Warning sound.** Call `SoundEffects.play_warning()` for danger alerts such as tile collapse warnings or final-stage notices (#106, #108).
+- **Controls.** `SoundEffects.set_muted(muted)`, `SoundEffects.toggle_mute()`, `SoundEffects.set_volume_db(db)` and `SoundEffects.stop_all()` control playback; `muted_changed(is_muted)` notifies UI controls.
+
+Open [`sound_effects_preview.tscn`](sandbox/wwan509/sound_effects_preview.tscn) and press F6 for a local smoke test. Use the buttons or keys `1`, `2`, `3`, `4` (chain explosion), `M` (mute) and `S` (stop all) to verify every sound.
+
+## HUD (#106)
+
+[`match/hud/hud.tscn`](match/hud/hud.tscn) shows your hearts at the top left, the match timer at the top centre and a **FINAL STAGE** notice. `MatchView` adds it from `match.gd`. It is a `CanvasLayer` (layer 10), so it stays put while the camera moves.
+
+- **Hearts.** Your `hp` from each snapshot, out of 3. A snapshot without `hp` counts as 3. A heart you lose flashes for `LOSS_FLASH_TIME`. [`hearts.gd`](match/hud/hearts.gd) draws them in code at the map's pixel size (one art pixel is 4 screen pixels), so they need no image file.
+- **Timer.** It reads the snapshot's `elapsedMs`, the server's match time. If `match_start` has `matchDurationMs`, it counts down to 0:00, rounded up to whole seconds. Otherwise it counts up from 0:00.
+- **Final stage.** If `match_start` has `finalStageAtMs`, the notice pops up when `elapsedMs` reaches it and fades out `FINAL_STAGE_NOTICE_TIME` (3 s) later, and the timer turns red. A client that arrives late shows only what is left of those 3 seconds.
+
+`matchDurationMs` and `finalStageAtMs` are proposed in [Protocol v0](../shared/protocol-v0.md#match-timer-and-final-stage-106-107) for the collapse schedule (#107). Until the server sends them, the live build counts the time up and shows no notice.
+
+To check all this without a server, run [`check_hud.gd`](tools/checks/check_hud.gd) as its first lines explain. For a local smoke check by eye, open [`hud_preview.tscn`](sandbox/huiyugao26/hud_preview.tscn) and press **F6**. It plays a 30-second match with the final stage at 0:10 left. You lose a heart every 5 seconds, and it starts again 3 seconds after time runs out. Press **H** to lose a heart, **F** to jump to 2 seconds before the final stage, **T** to turn the timer fields off (the timer then counts up) or back on, **R** to restart and **P** to pause.

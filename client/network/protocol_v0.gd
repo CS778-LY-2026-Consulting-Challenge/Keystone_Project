@@ -1,0 +1,211 @@
+extends RefCounted
+## Validates server messages and converts JSON numbers to integers in place.
+
+const MAX_SAFE_INT := 9007199254740991
+const MAX_MAP_DIMENSION := 0x7fffffff # Vector2i stores signed 32-bit coordinates.
+const MAX_HEARTS := 3
+const FACINGS := ["up", "down", "left", "right"]
+
+
+static func is_safe_int(value: Variant, minimum := 0) -> bool:
+	if value is int:
+		return value >= minimum and value <= MAX_SAFE_INT
+	if value is float:
+		return is_finite(value) and value >= minimum and value <= MAX_SAFE_INT and value == floor(value)
+	return false
+
+
+static func decode_fields(message: Dictionary, map_size: Vector2i) -> bool:
+	var type: Variant = message.get("type")
+	if not (type is String):
+		return false
+	var valid: bool
+	match type:
+		"joined":
+			valid = _read_joined(message)
+		"lobby_state":
+			valid = _read_lobby(message)
+		"match_start":
+			valid = _read_match_start(message)
+		"snapshot":
+			valid = _read_snapshot(message, map_size)
+		"error":
+			valid = (
+				_non_empty_string(message.get("code"))
+				and message.get("message") is String
+				and message.get("fatal") is bool
+				and (not message.has("requestId") or _read_ints(message, ["requestId"], 1))
+			)
+		_:
+			return false
+	if not valid:
+		push_warning("Connection: ignored a malformed %s message." % type)
+	return valid
+
+
+static func _read_joined(message: Dictionary) -> bool:
+	var invite_code: Variant = message.get("inviteCode")
+	return (
+		_read_ints(message, ["requestId", "playerId", "squadId", "tickRateHz"], 1)
+		and _non_empty_string(message.get("roomId"))
+		and invite_code is String
+		and RegEx.create_from_string("^[A-Z0-9]{6}\\z").search(invite_code) != null
+		and _non_empty_string(message.get("inviteUrl"))
+	)
+
+
+static func _read_lobby(message: Dictionary) -> bool:
+	if (
+		not _non_empty_string(message.get("roomId"))
+		or not message.get("phase") is String
+		or message.phase != "lobby"
+		or not _read_ints(message, ["maxSeats", "hostPlayerId", "squadId"], 1)
+		or not _read_ints(message, ["seatCount"])
+		or message.seatCount > message.maxSeats
+		or not message.has("countdownMs")
+		or (message.countdownMs != null and not _read_ints(message, ["countdownMs"]))
+	):
+		return false
+	var members: Variant = message.get("squadMembers")
+	if not (members is Array):
+		return false
+	for member: Variant in members:
+		if (
+			not (member is Dictionary)
+			or not _read_ints(member, ["playerId"], 1)
+			or not _non_empty_string(member.get("displayName"))
+			or not member.get("ready") is bool
+		):
+			return false
+	return true
+
+
+static func _read_match_start(message: Dictionary) -> bool:
+	var layout: Variant = message.get("map")
+	if (
+		not _non_empty_string(message.get("matchId"))
+		or not _read_ints(message, ["tick"])
+		or not (layout is Dictionary)
+		or not _read_ints(layout, ["width", "height"], 1)
+		or layout.width > MAX_MAP_DIMENSION
+		or layout.height > MAX_MAP_DIMENSION
+	):
+		return false
+	if message.has("resumeToken") and not _non_empty_string(message.resumeToken):
+		return false
+	# Optional times for the HUD (#106). Servers without the match timer (#107) send neither.
+	if message.has("matchDurationMs") and not _read_ints(message, ["matchDurationMs"], 1):
+		return false
+	if message.has("finalStageAtMs") and not _read_ints(message, ["finalStageAtMs"]):
+		return false
+	if layout.has("tiles"):
+		var tiles: Variant = layout.tiles
+		if (
+			not (tiles is String)
+			or tiles.length() != layout.width * layout.height
+			or tiles.count(".") + tiles.count("#") + tiles.count("+") != tiles.length()
+		):
+			return false
+	elif not message.has("resumeToken"):
+		return false # Binary matches send the tiles in the first snapshot.
+	var roster: Variant = message.get("roster")
+	if not (roster is Array) or roster.is_empty():
+		return false
+	for player: Variant in roster:
+		if (
+			not (player is Dictionary)
+			or not _read_ints(player, ["playerId", "squadId"], 1)
+			or not _non_empty_string(player.get("displayName"))
+		):
+			return false
+	return true
+
+
+static func _read_snapshot(message: Dictionary, map_size: Vector2i) -> bool:
+	var players: Variant = message.get("players")
+	if (
+		not _non_empty_string(message.get("matchId"))
+		or not _read_ints(message, ["tick", "ackSeq", "elapsedMs"])
+		or not (players is Array)
+	):
+		return false
+	for player: Variant in players:
+		if not _read_player(player, map_size):
+			return false
+	for field: String in ["bombs", "explosions", "tileChanges"]:
+		if not message.has(field):
+			message[field] = []
+		elif not message[field] is Array:
+			return false
+	if not _read_effects(message.bombs, map_size, "bombId", "fuseRemainingMs", "fuseDurationMs", "blastCells"):
+		return false
+	if not _read_effects(message.explosions, map_size, "explosionId", "remainingMs", "durationMs", "cells"):
+		return false
+	for change: Variant in message.tileChanges:
+		if not _read_cell(change, map_size) or not change.get("tile") is String or change.tile != ".":
+			return false
+	return true
+
+
+static func _read_player(player: Variant, map_size: Vector2i) -> bool:
+	if (
+		not _read_cell(player, map_size)
+		or not _read_ints(player, ["playerId", "squadId"], 1)
+		or not player.get("facing") is String
+		or player.facing not in FACINGS
+	):
+		return false
+	var hp: Variant = player.get("hp", MAX_HEARTS)
+	var invulnerable_until: Variant = player.get("invulnerableUntilMs", 0)
+	if not is_safe_int(hp) or hp > MAX_HEARTS or not is_safe_int(invulnerable_until):
+		return false
+	player.hp = int(hp)
+	player.invulnerableUntilMs = int(invulnerable_until)
+	if not player.has("knockout"):
+		return true
+	var knockout: Variant = player.knockout
+	return (
+		knockout is Dictionary
+		and _non_empty_string(knockout.get("cause"))
+		and _read_ints(knockout, ["tick"])
+		and _read_ints(knockout, ["bombId", "ownerPlayerId", "ownerSquadId"], 1)
+	)
+
+
+static func _read_effects(entries: Array, map_size: Vector2i, id: String, remaining: String, duration: String, cells_key: String) -> bool:
+	for entry: Variant in entries:
+		if (
+			not _read_cell(entry, map_size)
+			or not _read_ints(entry, [id, remaining, duration], 1)
+			or entry[remaining] > entry[duration]
+		):
+			return false
+		var cells: Variant = entry.get(cells_key)
+		if not (cells is Array) or cells.is_empty():
+			return false
+		for cell: Variant in cells:
+			if not _read_cell(cell, map_size):
+				return false
+	return true
+
+
+static func _read_cell(value: Variant, map_size: Vector2i) -> bool:
+	return (
+		value is Dictionary
+		and _read_ints(value, ["x", "y"])
+		and value.x < map_size.x
+		and value.y < map_size.y
+	)
+
+
+static func _read_ints(fields: Dictionary, keys: Array, minimum := 0) -> bool:
+	for key: String in keys:
+		var value: Variant = fields.get(key)
+		if not is_safe_int(value, minimum):
+			return false
+		fields[key] = int(value)
+	return true
+
+
+static func _non_empty_string(value: Variant) -> bool:
+	return value is String and not value.is_empty()

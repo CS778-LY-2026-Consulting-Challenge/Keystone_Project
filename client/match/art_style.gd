@@ -21,6 +21,13 @@ const OTHER_SQUAD_COLOR := Color("f0426b")
 ## Ghosts never share a squad colour: they have no ring, a pale tint and lower opacity (ghosts arrive with #112).
 const GHOST_TINT := Color("e9e4ff")
 const GHOST_OPACITY := 0.65
+## A knocked-out player stays where they fell, in grey at this opacity with no ring, arrow or name, until
+## ghosts (#112) replace this look.
+const KNOCKED_OUT_OPACITY := 0.5
+## After losing a heart a player is invulnerable for a moment (1 s on the server) and blinks: one dim and one
+## bright phase every BLINK_PERIOD seconds, dimmed to BLINK_OPACITY.
+const BLINK_PERIOD := 0.2
+const BLINK_OPACITY := 0.25
 ## Dark outline around rings and the arrow over your own head. The ring colours are close in brightness
 ## to the floor tiles, so the outline is what keeps them readable.
 const MARKER_OUTLINE_COLOR := Color("1b1826")

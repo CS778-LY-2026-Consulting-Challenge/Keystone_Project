@@ -1,0 +1,213 @@
+## Checks how the match view shows players from snapshots (#104): knocked-out players, the blink after a hit,
+## players hidden on a shared tile, and a knockout during a step. It needs no server: it feeds snapshots straight
+## to match.tscn, and one through the JSON checks in network/protocol_v0.gd (#103).
+## Run from the repo root. The first command is only needed once on a fresh clone, to import the art:
+##   godot --headless --path client --import
+##   godot --headless --path client --script res://tools/checks/check_match_players.gd
+## It prints each failed check and exits with code 1 if there are any.
+extends SceneTree
+
+const ArtStyle = preload("res://match/art_style.gd")
+const PlayerView = preload("res://match/player/player.gd")
+const ProtocolV0 = preload("res://network/protocol_v0.gd")
+## Loaded when the checks start, not preloaded: match.gd uses the Connection autoload, which does not exist yet
+## while Godot compiles this script.
+const MATCH_SCENE_PATH := "res://match/match.tscn"
+
+const MAP_SIZE := Vector2i(16, 12)
+
+var _checks := 0
+var _failures := 0
+
+
+func _initialize() -> void:
+	await _check_knockouts_and_blink()
+	await _check_hidden_player_blinks_on_marker()
+	await _check_knockout_during_a_step()
+	await _check_json_snapshot()
+	if _failures == 0:
+		print("All %d match player checks passed." % _checks)
+	quit(1 if _failures > 0 else 0)
+
+
+func _check_knockouts_and_blink() -> void:
+	var view := await _start_match(1, 4)
+	var views := _views(view)
+
+	# A server without combat sends no hp or invulnerableUntilMs: everyone is alive and nobody blinks.
+	_apply(view, 1, [_player(1, 2, 2), _player(2, 3, 3), _player(3, 5, 5), _player(4, 5, 5)], false)
+	for id: int in views:
+		_check(not views[id].is_knocked_out() and not views[id].is_blinking(), "no hp: player %d alive, no blink" % id)
+	_check(views[3].visible != views[4].visible, "two living players on one tile: one hidden")
+	_check(_badges(view).size() == 1, "two living players on one tile: one badge")
+	_check(views[1].z_index == 2 and views[2].z_index == 1 and views[3].z_index == 0, "living players: you, squad, others")
+
+	# 3 is knocked out on 4's tile, and 2 is hit with 1 s of invulnerability.
+	_apply(view, 2, [_player(1, 2, 2), _player(2, 3, 3, 2, 100 + 1000), _player(3, 5, 5, 0), _player(4, 5, 5)])
+	var down: PlayerView = views[3]
+	_check(down.is_knocked_out(), "hp 0: knocked out")
+	_check(is_equal_approx(down.modulate.a, ArtStyle.KNOCKED_OUT_OPACITY), "knocked out: faded")
+	_check(_body(down).material != null, "knocked out: grey")
+	_check(not down.get_node("NameLabel").visible, "knocked out: no name")
+	_check(down.z_index == 0 and down.get_index() == 0, "knocked out: drawn under the living")
+	_check(down.visible and views[4].visible, "knocked out and living on one tile: both shown")
+	_check(_badges(view).is_empty(), "knocked out and living on one tile: no badge")
+
+	var hit: PlayerView = views[2]
+	_check(hit.is_blinking() and hit.is_processing(), "hit: blinking")
+	_check(is_equal_approx(_body(hit).modulate.a, ArtStyle.BLINK_OPACITY), "hit: the blink starts dim")
+	_check(not views[4].is_blinking(), "not hit: no blink")
+	hit._process(ArtStyle.BLINK_PERIOD * 0.75)
+	_check(is_equal_approx(_body(hit).modulate.a, 1.0), "blink: bright in the second half of a period")
+	hit._process(ArtStyle.BLINK_PERIOD * 0.5)
+	_check(is_equal_approx(_body(hit).modulate.a, ArtStyle.BLINK_OPACITY), "blink: dim again in the next period")
+
+	# The next snapshot sets the time left again, without restarting the rhythm.
+	var dimmed := hit.is_dimmed()
+	_apply(view, 3, [_player(1, 2, 2), _player(2, 3, 3, 2, 1100), _player(3, 5, 5, 0), _player(4, 5, 5)])
+	_check(hit.is_dimmed() == dimmed, "blink: a later snapshot keeps the rhythm")
+	for i in 20:
+		hit._process(0.05)
+	_check(not hit.is_blinking() and not hit.is_processing(), "blink: ends with invulnerableUntilMs")
+	_check(is_equal_approx(_body(hit).modulate.a, 1.0), "blink: opaque once it ends")
+
+	# You are knocked out with a squadmate on your tile. Invulnerability never shows on the knocked-out.
+	_apply(view, 4, [_player(1, 2, 2, 0, 5000), _player(2, 2, 2, 2), _player(3, 5, 5, 0), _player(4, 5, 5)])
+	var me: PlayerView = views[1]
+	_check(me.is_knocked_out() and not me.is_blinking(), "you knocked out: no blink")
+	_check(me.z_index == 0 and me.get_index() == 0, "you knocked out: drawn under the living")
+	_check(me.visible and views[2].visible, "squadmate on your tile: both shown")
+
+	# Nothing brings a player back in protocol v0, but if something does, they look and sort as before.
+	_apply(view, 5, [_player(1, 2, 2), _player(2, 2, 2, 2), _player(3, 5, 5, 0), _player(4, 5, 5)])
+	_check(not me.is_knocked_out() and me.z_index == 2 and is_equal_approx(me.modulate.a, 1.0), "back: look restored")
+	_check(_body(me).material == null and me.get_node("NameLabel").visible, "back: colour and name restored")
+	_check(me.get_index() == view.get_node("Players").get_child_count() - 1, "back: drawn after the knocked-out")
+	_check(me.visible != views[2].visible, "back: you and your squadmate share a tile again")
+	view.free()
+
+
+## A squadmate drops a bomb and stays on it, on your tile: they are hit and hidden under you (you are drawn on top),
+## so their blink shows on their overlap marker.
+func _check_hidden_player_blinks_on_marker() -> void:
+	var view := await _start_match(1, 2)
+	var views := _views(view)
+	_apply(view, 1, [_player(1, 4, 4), _player(2, 4, 4, 2, 50 + 1000)])
+	var mate: PlayerView = views[2]
+	_check(views[1].visible and not mate.visible, "shared tile: you on top, squadmate hidden")
+	_check(mate.is_blinking(), "hidden and hit: blinking")
+	_check(_orbiter(view).get("dimmed") == true, "hidden and hit: marker starts dim")
+
+	mate._process(ArtStyle.BLINK_PERIOD * 0.75)
+	view._process(0.0)
+	_check(_orbiter(view).get("dimmed") == false, "hidden and hit: marker bright in the second half")
+	mate._process(ArtStyle.BLINK_PERIOD * 0.5)
+	view._process(0.0)
+	_check(_orbiter(view).get("dimmed") == true, "hidden and hit: marker dim again")
+
+	for i in 25:
+		mate._process(0.05)
+	view._process(0.0)
+	_check(_orbiter(view).get("dimmed") == false, "blink over: marker back to normal")
+	view.free()
+
+
+## The server moves players before it resolves blasts, so one snapshot can step a player onto a tile and knock
+## them out there. They stand there at once, without walking.
+func _check_knockout_during_a_step() -> void:
+	var view := await _start_match(1, 2)
+	var views := _views(view)
+	_apply(view, 1, [_player(1, 2, 2), _player(2, 6, 6)])
+	_apply(view, 2, [_player(1, 2, 2), _player(2, 7, 6, 0)])
+	var down: PlayerView = views[2]
+	var map: Node = view.get_node("Map")
+	_check(down.position == map.tile_center(Vector2i(7, 6)), "knocked out during a step: on the new tile")
+	_check(not down.is_sliding(), "knocked out during a step: not sliding")
+	_check(str(_body(down).animation).begins_with("idle_"), "knocked out during a step: standing, not walking")
+	down._process(0.016)
+	_check(not down.is_processing(), "knocked out during a step: no per-frame work left")
+	view.free()
+
+
+## A JSON snapshot keeps hp, invulnerableUntilMs, knockout and elapsedMs through ProtocolV0's checks.
+func _check_json_snapshot() -> void:
+	var view := await _start_match(1, 2)
+	var views := _views(view)
+	var message: Dictionary = JSON.parse_string(JSON.stringify({
+		"v": 0, "type": "snapshot", "matchId": "check", "tick": 40, "ackSeq": 0, "elapsedMs": 2000,
+		"players": [
+			{"playerId": 1, "squadId": 1, "x": 2, "y": 2, "facing": "down", "hp": 2, "invulnerableUntilMs": 2600},
+			{"playerId": 2, "squadId": 2, "x": 3, "y": 3, "facing": "up", "hp": 0, "invulnerableUntilMs": 1500,
+				"knockout": {"cause": "bomb", "tick": 30, "bombId": 1, "ownerPlayerId": 1, "ownerSquadId": 1}},
+		],
+		"bombs": [], "explosions": [], "tileChanges": [],
+	}))
+	_check(ProtocolV0.decode_fields(message, MAP_SIZE), "JSON snapshot: valid")
+	_check(view.apply_snapshot(message), "JSON snapshot: applied")
+	_check(views[1].is_blinking() and not views[1].is_knocked_out(), "JSON snapshot: hit player blinks")
+	_check(views[2].is_knocked_out() and not views[2].is_blinking(), "JSON snapshot: knocked out")
+	view.free()
+
+
+## Starts a match on an open MAP_SIZE map with players 1 to player_count, where you are you_id and players 1 and 2
+## share squad 1.
+func _start_match(you_id: int, player_count: int) -> Node2D:
+	var view: Node2D = (load(MATCH_SCENE_PATH) as PackedScene).instantiate()
+	root.add_child(view)
+	await process_frame
+	var roster: Array[Dictionary] = []
+	for id in range(1, player_count + 1):
+		roster.append({"playerId": id, "squadId": _squad(id), "displayName": "p%d" % id})
+	view.start_match({"matchId": "check", "tick": 0, "map": {
+		"width": MAP_SIZE.x, "height": MAP_SIZE.y, "tiles": ".".repeat(MAP_SIZE.x * MAP_SIZE.y),
+	}, "roster": roster}, you_id)
+	return view
+
+
+func _apply(view: Node2D, tick: int, players: Array, combat := true) -> void:
+	var snapshot := {"matchId": "check", "tick": tick, "ackSeq": 0, "elapsedMs": tick * 50, "players": players,
+		"bombs": [], "explosions": [], "tileChanges": []}
+	if not combat:
+		for player: Dictionary in players:
+			player.erase("hp")
+			player.erase("invulnerableUntilMs")
+	_check(view.apply_snapshot(snapshot), "snapshot %d applied" % tick)
+
+
+## A snapshot player. hp 0 adds a knockout record, as the server does.
+func _player(id: int, x: int, y: int, hp := 3, invulnerable_until_ms := 0) -> Dictionary:
+	var player := {"playerId": id, "squadId": _squad(id), "x": x, "y": y, "facing": "down", "hp": hp,
+		"invulnerableUntilMs": invulnerable_until_ms}
+	if hp == 0:
+		player["knockout"] = {"cause": "bomb", "tick": 0, "bombId": 1, "ownerPlayerId": 4, "ownerSquadId": 4}
+	return player
+
+
+func _squad(id: int) -> int:
+	return 1 if id <= 2 else id
+
+
+func _views(view: Node2D) -> Dictionary:
+	return view._player_views
+
+
+func _badges(view: Node2D) -> Array:
+	return view._overlap_badges._badges
+
+
+func _orbiter(view: Node2D) -> Dictionary:
+	var badges := _badges(view)
+	if badges.size() != 1 or badges[0].orbiters.size() != 1:
+		return {}
+	return badges[0].orbiters[0]
+
+
+func _body(player: Node) -> AnimatedSprite2D:
+	return player.get_node("Body")
+
+
+func _check(passed: bool, what: String) -> void:
+	_checks += 1
+	if not passed:
+		_failures += 1
+		printerr("FAILED: " + what)
