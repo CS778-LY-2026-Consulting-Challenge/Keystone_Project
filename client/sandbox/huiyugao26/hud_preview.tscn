@@ -1,0 +1,15 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" uid="uid://cpgrww8c8jhwc" path="res://sandbox/huiyugao26/hud_preview.gd" id="1_preview"]
+[ext_resource type="PackedScene" uid="uid://b7k3w6eo1a58o" path="res://match/match.tscn" id="2_match"]
+
+[node name="HudPreview" type="Node"]
+script = ExtResource("1_preview")
+
+[node name="Match" parent="." instance=ExtResource("2_match")]
+
+[node name="SnapshotTimer" type="Timer" parent="."]
+wait_time = 0.05
+autostart = true
+
+[connection signal="timeout" from="SnapshotTimer" to="." method="_on_snapshot_timer_timeout"]

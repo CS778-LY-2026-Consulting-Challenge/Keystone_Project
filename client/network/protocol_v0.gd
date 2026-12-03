@@ -93,6 +93,11 @@ static func _read_match_start(message: Dictionary) -> bool:
 		return false
 	if message.has("resumeToken") and not _non_empty_string(message.resumeToken):
 		return false
+	# Optional times for the HUD (#106). Servers without the match timer (#107) send neither.
+	if message.has("matchDurationMs") and not _read_ints(message, ["matchDurationMs"], 1):
+		return false
+	if message.has("finalStageAtMs") and not _read_ints(message, ["finalStageAtMs"]):
+		return false
 	if layout.has("tiles"):
 		var tiles: Variant = layout.tiles
 		if (

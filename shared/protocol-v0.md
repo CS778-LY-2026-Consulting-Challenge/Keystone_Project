@@ -93,6 +93,17 @@ The server computes `bombs[].blastCells` from that bomb's projected cardinal bla
 
 Apply `tileChanges` from every received snapshot to the initial map before discarding intermediate render states. Client acknowledgements, replay and full-map recovery are tracked in #113.
 
+### Match timer and final stage (#106, #107)
+
+`match_start` can carry two optional fields for the HUD. The collapse schedule in #107 sets their values. A server that sends neither still works: the client then counts the match time up from 0:00 and shows no final stage notice.
+
+| Field | Meaning |
+|---|---|
+| `matchDurationMs: integer >= 1` | The match ends by this `elapsedMs` at the latest. The HUD counts down `matchDurationMs - elapsedMs`, rounded up to whole seconds, and stays at 0:00 once it runs out. |
+| `finalStageAtMs: integer >= 0` | The final stage starts at this `elapsedMs`, before `matchDurationMs`. The HUD shows a notice when a snapshot's `elapsedMs` first reaches it, and the timer changes colour. |
+
+Both are simulation times, like `elapsedMs`, so snapshots carry nothing new. A binary connection (#113) gets them in its JSON `match_start` too, with no change to the binary format.
+
 #### Values and resolution
 
 | Setting | Value |

@@ -9,9 +9,11 @@ const ExplosionView = preload("res://match/bomb/explosion.gd")
 const InputHandler = preload("res://match/input_handler.gd")
 const ArtStyle = preload("res://match/art_style.gd")
 const OverlapBadges = preload("res://match/overlap_badges.gd")
+const HudView = preload("res://match/hud/hud.gd")
 const PLAYER_SCENE := preload("res://match/player/player.tscn")
 const BOMB_SCENE := preload("res://match/bomb/bomb.tscn")
 const EXPLOSION_SCENE := preload("res://match/bomb/explosion.tscn")
+const HUD_SCENE := preload("res://match/hud/hud.tscn")
 
 ## Your player can walk this far from the middle of the screen before the camera follows: a share of half the
 ## screen on each side (Camera2D drag margins). 0 keeps your player in the middle.
@@ -54,6 +56,7 @@ var _bombs: Node2D
 var _explosions: Node2D
 var _input_handler: InputHandler
 var _overlap_badges: OverlapBadges
+var _hud: HudView
 var _camera_on_player := false
 ## Someone was sliding or blinking last frame, so overlaps still need updating this frame.
 var _was_animating := false
@@ -92,6 +95,9 @@ func _ready() -> void:
 	add_child(_input_handler)
 	_overlap_badges = OverlapBadges.new()
 	add_child(_overlap_badges)
+	# The HUD has its own scene (#106), added here so match.tscn stays as it is.
+	_hud = HUD_SCENE.instantiate() as HudView
+	add_child(_hud)
 
 
 func _process(_delta: float) -> void:
@@ -218,6 +224,7 @@ func start_match(match_start: Dictionary, local_player_id: int) -> void:
 	_camera.align()
 	_overlap_badges.configure(float(_map.tile_size().y), _camera.zoom.y)
 	_overlap_badges.set_badges([])
+	_hud.start(_optional_ms(match_start, "matchDurationMs", 1), _optional_ms(match_start, "finalStageAtMs", 0))
 	_input_handler.start()
 
 
@@ -244,7 +251,26 @@ func apply_snapshot(snapshot: Dictionary, full_map_loaded: bool = false) -> bool
 
 	_last_snapshot_tick = tick
 	_apply_entities(snapshot)
+	_update_hud(snapshot)
 	return true
+
+
+## Shows your hearts and the match time from a snapshot (#106). Servers without combat send no hp: 3 hearts.
+func _update_hud(snapshot: Dictionary) -> void:
+	for state: Dictionary in snapshot.players:
+		if int(state.playerId) == _local_player_id:
+			_hud.set_hearts(int(state.get("hp", HudView.ProtocolV0.MAX_HEARTS)))
+			break
+	if snapshot.has("elapsedMs"):
+		_hud.set_elapsed(int(snapshot.elapsedMs))
+
+
+## A time in ms that match_start may leave out, or -1 when it is missing or not a whole number of at least minimum.
+func _optional_ms(match_start: Dictionary, key: String, minimum: int) -> int:
+	var value: Variant = match_start.get(key)
+	if _is_non_negative_int(value) and value >= minimum:
+		return int(value)
+	return -1
 
 
 func _apply_entities(snapshot: Dictionary) -> void:
