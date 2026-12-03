@@ -27,7 +27,7 @@ Each part of the game has its own folder. The folder holds the part's scenes (`.
 | `match/ghost/` | Ghosts and the ghost bomb cooldown (#112) |
 | `assets/` | Art, fonts and sounds (#83). Log every file in the [asset register](assets/README.md) (#120). |
 | `sandbox/` | Practice scenes (#95) and experiments. Put yours in `sandbox/<your-github-name>/`, in lowercase, for example `sandbox/huiyugao26/`. This folder is not part of the game, so the web build leaves it out. |
-| `tools/` | Scripts that build files for the game, run by hand. `tools/sprites/` builds and checks the map tiles and player sprites (#118, #119). `tools/checks/` checks how the match view shows players (#104). Each tool folder has a `.gdignore`, so Godot doesn't import it and the web build leaves it out. |
+| `tools/` | Scripts that build files for the game, run by hand. `tools/sprites/` builds and checks the map tiles and player sprites (#118, #119). `tools/checks/` checks how the match view shows players (#104) and the HUD (#106). Each tool folder has a `.gdignore`, so Godot doesn't import it and the web build leaves it out. |
 | `web/` | The page around the web build, with the loading screen (#92). See [Web build](#web-build-92). |
 
 If your work needs a folder that is not listed here, add the folder and a row in this table in the same PR.
@@ -211,4 +211,4 @@ Open [`sound_effects_preview.tscn`](sandbox/wwan509/sound_effects_preview.tscn) 
 
 `matchDurationMs` and `finalStageAtMs` are proposed in [Protocol v0](../shared/protocol-v0.md#match-timer-and-final-stage-106-107) for the collapse schedule (#107). Until the server sends them, the live build counts the time up and shows no notice.
 
-For a local smoke check, open [`hud_preview.tscn`](sandbox/huiyugao26/hud_preview.tscn) and press **F6**. It plays a 30-second match with the final stage at 0:10 left. You lose a heart every 5 seconds, and it starts again 3 seconds after time runs out. Press **H** to lose a heart, **F** to jump to 2 seconds before the final stage, **T** to turn the timer fields off (the timer then counts up) or back on, **R** to restart and **P** to pause.
+To check all this without a server, run [`check_hud.gd`](tools/checks/check_hud.gd) as its first lines explain. For a local smoke check by eye, open [`hud_preview.tscn`](sandbox/huiyugao26/hud_preview.tscn) and press **F6**. It plays a 30-second match with the final stage at 0:10 left. You lose a heart every 5 seconds, and it starts again 3 seconds after time runs out. Press **H** to lose a heart, **F** to jump to 2 seconds before the final stage, **T** to turn the timer fields off (the timer then counts up) or back on, **R** to restart and **P** to pause.
