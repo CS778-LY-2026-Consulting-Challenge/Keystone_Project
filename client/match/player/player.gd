@@ -130,6 +130,13 @@ func set_knocked_out(knocked_out: bool) -> void:
 	_name_label.visible = not knocked_out
 	if knocked_out:
 		set_invulnerable(0.0)
+		# The server moves players before it resolves blasts, so the snapshot that knocks someone out can also
+		# step them onto a new tile. Stand them there at once instead of walking there grey.
+		if not _path.is_empty():
+			position = _path.back()
+			_path.clear()
+		_walk_left = 0.0
+		_show_state()
 	_update_z_index()
 	queue_redraw()
 
@@ -152,6 +159,11 @@ func set_invulnerable(seconds: float) -> void:
 
 func is_blinking() -> bool:
 	return _invulnerable_left > 0.0
+
+
+## True in the dim half of each blink. A player hidden on a shared tile blinks on their overlap marker instead.
+func is_dimmed() -> bool:
+	return _invulnerable_left > 0.0 and fmod(_blink_time, ArtStyle.BLINK_PERIOD) < ArtStyle.BLINK_PERIOD / 2.0
 
 
 ## Facing from the latest snapshot.
@@ -250,8 +262,7 @@ func _process(delta: float) -> void:
 
 ## Dims Body in the first half of each BLINK_PERIOD while invulnerable, so a hit shows at once.
 func _show_blink() -> void:
-	var dim := _invulnerable_left > 0.0 and fmod(_blink_time, ArtStyle.BLINK_PERIOD) < ArtStyle.BLINK_PERIOD / 2.0
-	_body.modulate.a = ArtStyle.BLINK_OPACITY if dim else 1.0
+	_body.modulate.a = ArtStyle.BLINK_OPACITY if is_dimmed() else 1.0
 
 
 ## Living players draw over the knocked-out, and your squad and you over everyone else.
