@@ -1,0 +1,51 @@
+# Checks that every sprite in client/assets/ follows the shared size and palette (#119).
+#
+# Runs client/tools/sprites/check_sprites.gd on every pull request that changes
+# the art or the sprite tools. The run fails and lists each problem if a sprite
+# is not 16 px art scaled up 6 times, or uses a colour outside the palette.
+# To fix it, run make_sprites.gd (see client/tools/sprites/README.md).
+
+name: Check sprites
+
+on:
+  pull_request:
+    paths:
+      - 'client/assets/**'
+      - 'client/tools/sprites/**'
+      - '.github/workflows/check-sprites.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  # The same Godot as deploy-web.yml.
+  GODOT_VERSION: 4.7.2-stable
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Restore Godot from the cache
+        id: godot-cache
+        uses: actions/cache@v6
+        with:
+          path: ~/godot
+          key: godot-${{ env.GODOT_VERSION }}-editor
+
+      - name: Download Godot
+        if: steps.godot-cache.outputs.cache-hit != 'true'
+        run: |
+          base="https://github.com/godotengine/godot-builds/releases/download/$GODOT_VERSION"
+          mkdir -p ~/godot
+          cd ~/godot
+          curl -fsSLO "$base/Godot_v${GODOT_VERSION}_linux.x86_64.zip"
+          unzip -q "Godot_v${GODOT_VERSION}_linux.x86_64.zip"
+          mv "Godot_v${GODOT_VERSION}_linux.x86_64" godot
+          rm ./*.zip
+
+      - name: Check the sprites
+        run: ~/godot/godot --headless --script client/tools/sprites/check_sprites.gd
