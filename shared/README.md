@@ -10,4 +10,6 @@ If you change a file here, check that the client and the server still match it.
 
 See [Protocol v0](protocol-v0.md) for the JSON v0 messages, field types, sequencing, full snapshots and validation. Gameplay movement speed and the later binary format are defined separately.
 
-See [Bomb rules (#101)](bomb-rules.md) for the gameplay rules, tick order and collision proposal under review.
+## Bomb rules (#101)
+
+See [Bomb rules (#101)](bomb-rules.md) for bomb placement, collision, detonation, damage and server tick order.

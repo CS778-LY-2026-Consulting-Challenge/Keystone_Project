@@ -1,6 +1,6 @@
 # Bomb rules (#101)
 
-Team review draft. See [Protocol v0](protocol-v0.md#combat-fields-101) for the message fields and current client–server contract.
+See [Protocol v0](protocol-v0.md#combat-fields-101) for the message fields and current client–server contract.
 
 ## Arena and placement
 
@@ -11,9 +11,9 @@ Team review draft. See [Protocol v0](protocol-v0.md#combat-fields-101) for the m
 
 ## Bomb collision
 
-The current #187 implementation allows players to walk through bombs.
-
-**Proposed for team approval.** When a bomb is placed, any player already on its tile can leave. Once a player leaves, the bomb blocks that player's movement back into the tile. The bomb also blocks entry by players who were elsewhere when it was placed. The tile becomes available again when the bomb detonates, subject to normal movement rules.
+- When a bomb is placed, any player already on its tile can leave. An active bomb blocks entry to its tile, including re-entry.
+- A step blocked by a bomb updates the player's facing and uses the normal movement cooldown, as with a wall.
+- Players can enter the tile starting on the tick after detonation, subject to normal movement rules.
 
 ## Detonation and walls
 
@@ -33,7 +33,7 @@ The current #187 implementation allows players to walk through bombs.
 
 The server ticks every 50 ms (20 Hz).
 
-1. Apply player movement. If the collision proposal is approved, enforce entry restrictions during movement and remove each player's permission to pass through a bomb once they leave its tile.
+1. Apply player movement using the active bombs and walls at the start of the tick.
 2. Process placement requests in ascending player ID order.
 3. Resolve timed detonations and chain reactions. Keep track of the bomb behind each hit for squad immunity and knockout attribution.
 4. Apply wall changes and resolve damage and knockouts.
