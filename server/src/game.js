@@ -1,18 +1,42 @@
 import { randomInt, randomUUID } from 'node:crypto';
+import { Combat, MAX_HEARTS } from './combat.js';
 import { directions } from './protocol.js';
 import { fillBots, shuffle, unusedId } from './roster.js';
+import { encodePlayers, encodeSnapshot, encodeCombat } from './snapshot-codec.js';
 
 export const TICK_RATE = 20;
+const TICK_MS = 1000 / TICK_RATE;
 export const MAX_SEATS = 99;
 export const SQUAD_SIZE = 3;
 const COUNTDOWN_MS = 10_000;
+const ACK_TIMEOUT_MS = 1000;
+const SYNC_COOLDOWN_MS = 250;
+const MAP_HISTORY_TICKS = 100;
+const RESUME_WINDOW_MS = 30_000;
+const MATCH_REPLACED_CLOSE_CODE = 4000;
 const INVITE_BASE_URL = 'https://cs778.gaoharry.com/dev/';
-// Temporary skeleton arena, not the production map from #101.
-export const MAP = Object.freeze({ width: 16, height: 12, tiles: Array.from({ length: 192 }, (_, i) => {
-  const x = i % 16, y = Math.floor(i / 16);
-  return x === 0 || y === 0 || x === 15 || y === 11 ? '#' : (x === 8 && y === 6 ? '+' : '.');
-}).join('') });
-const spawnTiles = Array.from(MAP.tiles).flatMap((tile, i) => tile === '.' ? [i] : []);
+const MAP_WIDTH = 100;
+const MAP_HEIGHT = 100;
+const ARENA_BLOCK_SIZE = 10;
+
+function isPassage(offset) {
+  return offset === 4 || offset === 5;
+}
+
+export const MAP = Object.freeze({
+  width: MAP_WIDTH,
+  height: MAP_HEIGHT,
+  tiles: Array.from({ length: MAP_WIDTH * MAP_HEIGHT }, (_, i) => {
+    const x = i % MAP_WIDTH;
+    const y = Math.floor(i / MAP_WIDTH);
+    if (x === 0 || y === 0 || x === MAP_WIDTH - 1 || y === MAP_HEIGHT - 1) return '#';
+    const blockX = x % ARENA_BLOCK_SIZE;
+    const blockY = y % ARENA_BLOCK_SIZE;
+    if ((blockX === 0 && !isPassage(blockY)) || (blockY === 0 && !isPassage(blockX))) return '#';
+    if ((blockX === 3 || blockX === 7) && (blockY === 3 || blockY === 7)) return '+';
+    return '.';
+  }).join('')
+});
 const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
 
 // Set iteration follows admission order, including after a lobby departure.
@@ -22,7 +46,7 @@ function lobbyHost(room) {
 
 export class Game {
   constructor({ movementSpeed = 5, countdownMs = COUNTDOWN_MS, inviteBaseUrl = INVITE_BASE_URL,
-    now = () => performance.now() } = {}) {
+    map = MAP, now = () => performance.now() } = {}) {
     if (![1, 2, 4, 5, 10, 20].includes(movementSpeed)) throw new Error('Movement speed must be one of 1, 2, 4, 5, 10, 20');
     if (!Number.isSafeInteger(countdownMs) || countdownMs <= 0) throw new Error('Countdown must be a positive number of milliseconds');
     const invitePage = new URL(inviteBaseUrl);
@@ -33,11 +57,27 @@ export class Game {
     this.countdownMs = countdownMs;
     this.movementSpeed = movementSpeed;
     this.now = now;
+    if (typeof map?.tiles !== 'string' || ![map.width, map.height].every(size => Number.isInteger(size) && size > 0 && size <= 65536) ||
+        /[^.#+]/.test(map.tiles) || map.tiles.length !== map.width * map.height) {
+      throw new Error('Invalid match map');
+    }
+    this.map = { width: map.width, height: map.height, tiles: map.tiles };
+    this.spawnTiles = Array.from(map.tiles).flatMap((tile, index) => {
+      if (tile !== '.') return [];
+      const x = index % map.width;
+      const neighbors = [index - map.width, index + map.width];
+      if (x > 0) neighbors.push(index - 1);
+      if (x + 1 < map.width) neighbors.push(index + 1);
+      return neighbors.filter(neighbor => map.tiles[neighbor] === '.').length >= 2 ? [index] : [];
+    });
+    if (this.spawnTiles.length < MAX_SEATS) throw new Error('Invalid match map');
     this.rooms = new Map();
+    this.resumeSeats = new Map();
   }
-  connect(send) {
-    return { send, room: null, player: null, ready: false, startPending: false, highestSeq: 0, ackSeq: 0,
-      pending: null, move: 'none', lastInput: 0, nextMoveTick: 1, connected: true };
+  connect(send, { binarySnapshots = false, close } = {}) {
+    return { send, close, binarySnapshots, room: null, player: null, ready: false, startPending: false, highestSeq: 0, ackSeq: 0,
+      pending: null, move: 'none', lastInput: 0, nextMoveTick: 1, connected: true, resumeToken: null, resumeUntil: 0,
+      lastAckTick: -1, lastSentTick: -1, fullMapTick: -1, lastAckAt: 0, lastSyncAt: -SYNC_COOLDOWN_MS };
   }
   error(client, code, requestId) {
     client.send('error', { code, message: code.replaceAll('_', ' ').toLowerCase(), fatal: false,
@@ -46,6 +86,24 @@ export class Game {
   handle(client, message) {
     if (!client.connected) return;
     const { type, requestId } = message;
+    if (type === 'resume_match') return this.resumeMatch(client, message.token);
+    if (type === 'snapshot_ack' || type === 'snapshot_sync') {
+      if (!client.binarySnapshots || client.room?.phase !== 'playing') return;
+      const { tick } = message;
+      if (tick > client.lastSentTick) return;
+      const now = this.now();
+      if (tick > client.lastAckTick) {
+        client.lastAckTick = tick;
+        client.lastAckAt = now;
+      }
+      if (type === 'snapshot_sync') {
+        if (now - client.lastSyncAt < SYNC_COOLDOWN_MS) return;
+        client.lastSyncAt = now;
+        const forceFull = tick < client.fullMapTick || tick < client.lastAckTick;
+        this.snapshot(client.room, [client], { forceFull, sync: true });
+      }
+      return;
+    }
     if (type === 'input') {
       if (client.room?.phase !== 'playing' || message.seq <= client.highestSeq) return;
       client.highestSeq = message.seq;
@@ -136,52 +194,166 @@ export class Game {
   start(room) {
     room.phase = 'playing';
     room.matchId = randomUUID();
+    room.combat = new Combat(this.map, TICK_MS);
+    room.fullTiles = this.map.tiles;
+    room.pendingTiles = new Map();
+    room.mapChanges = new Map();
     const humans = [...room.members].map(client => client.player);
     room.bots = fillBots(humans, room.playerIds, MAX_SEATS, SQUAD_SIZE);
     const players = [...humans, ...room.bots];
-    const tiles = shuffle([...spawnTiles]);
+    const tiles = shuffle([...this.spawnTiles]);
     players.forEach((player, index) => {
       const tile = tiles[index];
-      Object.assign(player, { x: tile % MAP.width, y: Math.floor(tile / MAP.width), facing: 'down' });
+      Object.assign(player, { x: tile % this.map.width, y: Math.floor(tile / this.map.width), facing: 'down',
+        hp: MAX_HEARTS, invulnerableUntilMs: 0 });
     });
     // Keep participant IDs and wire order independent of human or bot status.
     room.players = shuffle(players);
-    const roster = room.players.map(({ playerId, squadId, displayName }) => ({ playerId, squadId, displayName }));
+    room.roster = room.players.map(({ playerId, squadId, displayName }) => ({ playerId, squadId, displayName }));
+    room.rosterSlots = new Map(room.roster.map((player, index) => [player.playerId, index]));
     for (const client of room.members) {
       client.startPending = false;
-      client.send('match_start', { matchId: room.matchId, tick: 0, map: MAP, roster });
+      if (client.binarySnapshots) {
+        client.resumeToken = randomUUID();
+        client.lastAckAt = this.now();
+        this.resumeSeats.set(client.resumeToken, client);
+      }
+      this.sendMatchStart(client);
     }
     this.snapshot(room);
   }
-  snapshot(room) {
-    const players = room.players.map(({ playerId, squadId, x, y, facing }) => ({ playerId, squadId, x, y, facing }));
-    for (const client of room.members) if (client.connected) client.send('snapshot', {
-      matchId: room.matchId, tick: room.tick, ackSeq: client.ackSeq, elapsedMs: room.tick * 50, players });
+  sendMatchStart(client) {
+    const { room } = client;
+    const map = client.binarySnapshots ? { width: this.map.width, height: this.map.height } : this.map;
+    client.send('match_start', { matchId: room.matchId, tick: room.tick, map, roster: room.roster,
+      ...(client.resumeToken && { resumeToken: client.resumeToken }) });
+  }
+  resumeMatch(client, token) {
+    if (client.room || !client.binarySnapshots) return this.error(client, 'INVALID_ACTION');
+    const previous = this.resumeSeats.get(token);
+    if (!previous || (!previous.connected && previous.resumeUntil <= this.now())) {
+      return this.error(client, 'MATCH_RESUME_EXPIRED');
+    }
+    const { room } = previous;
+    this.disconnect(previous);
+    previous.close?.(MATCH_REPLACED_CLOSE_CODE);
+    room.members.delete(previous);
+    Object.assign(client, { room, player: previous.player, resumeToken: token, lastAckAt: this.now(),
+      nextMoveTick: Math.max(previous.nextMoveTick, room.tick + 1) });
+    room.members.add(client);
+    this.resumeSeats.set(token, client);
+    this.sendMatchStart(client);
+    this.snapshot(room, [client], { forceFull: true });
+  }
+  setTile(room, x, y, tile) {
+    if (room.phase !== 'playing' || !Number.isInteger(x) || !Number.isInteger(y) ||
+        x < 0 || x >= this.map.width || y < 0 || y >= this.map.height || !['.', '#', '+'].includes(tile)) return false;
+    room.pendingTiles.set(y * this.map.width + x, tile);
+    return true;
+  }
+  snapshot(room, recipients = room.members, { forceFull = false, sync = false, tileChanges = [] } = {}) {
+    const players = room.players.map(({ playerId, squadId, x, y, facing, hp, invulnerableUntilMs, knockout }) => ({
+      playerId, squadId, x, y, facing, hp, invulnerableUntilMs, ...(knockout ? { knockout } : {})
+    }));
+    const combat = room.combat.snapshot(room.tick);
+    const now = this.now();
+    let playerBytes, combatBytes;
+    for (const client of recipients) {
+      if (!client.connected || (!sync && client.binarySnapshots && now - client.lastAckAt >= ACK_TIMEOUT_MS)) continue;
+      const snapshot = {
+        matchId: room.matchId,
+        tick: room.tick,
+        ackSeq: client.ackSeq,
+        elapsedMs: room.tick * TICK_MS,
+        players,
+      };
+      if (!client.binarySnapshots) {
+        client.send('snapshot', { ...snapshot, ...combat, tileChanges });
+        continue;
+      }
+      const baseTick = Math.max(client.lastAckTick, client.fullMapTick);
+      const full = forceFull || baseTick < 0 || room.tick - baseTick > MAP_HISTORY_TICKS;
+      let map;
+      if (full) {
+        room.fullTiles ??= room.combat.tiles.join('');
+        map = { tiles: room.fullTiles };
+        client.fullMapTick = room.tick;
+      } else {
+        const changes = [];
+        for (const [index, changedAt] of room.mapChanges) {
+          if (changedAt > baseTick) changes.push([index, room.combat.tiles[index]]);
+        }
+        map = { baseTick, changes };
+      }
+      playerBytes ??= encodePlayers(players, room.rosterSlots);
+      combatBytes ??= encodeCombat(players, room.rosterSlots, combat);
+      client.lastSentTick = room.tick;
+      client.send('snapshot', encodeSnapshot(snapshot, room.rosterSlots, map, playerBytes, combatBytes));
+    }
+  }
+  movePlayer(client, room) {
+    if (this.now() - client.lastInput >= 2000) client.move = 'none';
+    // Idle ticks expire old cooldowns without shortening a future one.
+    if (client.move === 'none') {
+      client.nextMoveTick = Math.max(client.nextMoveTick, room.tick + 1);
+      return;
+    }
+    client.player.facing = client.move;
+    if (room.tick < client.nextMoveTick) return;
+    client.nextMoveTick += TICK_RATE / this.movementSpeed;
+    const [dx, dy] = directions[client.move];
+    const x = client.player.x + dx, y = client.player.y + dy;
+    // Check the destination so players already on a bomb tile can leave it.
+    if (room.combat.isOpenFloor(x, y)) Object.assign(client.player, { x, y });
   }
   tick() {
+    const now = this.now();
     for (const room of this.rooms.values()) {
       if (room.phase === 'lobby') {
         this.tickLobby(room);
         continue;
       }
-      room.tick++;
-      for (const client of room.members) {
-        if (client.pending) {
-          client.move = client.pending.move; client.ackSeq = client.pending.lastSeq; client.pending = null;
-        }
-        if (this.now() - client.lastInput >= 2000) client.move = 'none';
-        // Idle ticks expire old cooldowns without shortening a future one.
-        if (client.move === 'none') { client.nextMoveTick = Math.max(client.nextMoveTick, room.tick + 1); continue; }
-        client.player.facing = client.move;
-        if (room.tick < client.nextMoveTick) continue;
-        client.nextMoveTick += TICK_RATE / this.movementSpeed;
-        const [dx, dy] = directions[client.move];
-        const x = client.player.x + dx, y = client.player.y + dy;
-        if (x >= 0 && x < MAP.width && y >= 0 && y < MAP.height && MAP.tiles[y * MAP.width + x] === '.') {
-          Object.assign(client.player, { x, y });
+      for (const member of room.members) {
+        if (!member.connected && member.resumeToken && member.resumeUntil <= now) {
+          this.resumeSeats.delete(member.resumeToken);
+          room.members.delete(member);
         }
       }
-      this.snapshot(room);
+      if (![...room.members].some(member => member.connected || member.resumeToken)) {
+        this.rooms.delete(room.inviteCode);
+        continue;
+      }
+      room.tick++;
+      const tileChanges = new Map();
+      for (const [index, tile] of room.pendingTiles) {
+        if (room.combat.tiles[index] === tile) continue;
+        room.combat.tiles[index] = tile;
+        tileChanges.set(index, { x: index % this.map.width, y: Math.floor(index / this.map.width), tile });
+      }
+      room.pendingTiles.clear();
+      const bombPlacements = [];
+      for (const client of room.members) {
+        const pending = client.pending;
+        if (pending) {
+          client.move = pending.move;
+          client.ackSeq = pending.lastSeq;
+          client.pending = null;
+        }
+        if (!client.connected || client.player.hp === 0) continue;
+        this.movePlayer(client, room);
+        if (pending?.placeBomb) bombPlacements.push(client.player);
+      }
+      bombPlacements.sort((a, b) => a.playerId - b.playerId);
+      for (const player of bombPlacements) room.combat.placeBomb(player, room.tick);
+      for (const change of room.combat.advance(room.tick, room.players)) {
+        tileChanges.set(change.y * this.map.width + change.x, change);
+      }
+      for (const index of tileChanges.keys()) room.mapChanges.set(index, room.tick);
+      if (tileChanges.size) room.fullTiles = null;
+      for (const [index, changedAt] of room.mapChanges) {
+        if (room.tick - changedAt >= MAP_HISTORY_TICKS) room.mapChanges.delete(index);
+      }
+      this.snapshot(room, room.members, { tileChanges: [...tileChanges.values()] });
     }
   }
   disconnect(client) {
@@ -198,7 +370,7 @@ export class Game {
       // Readiness and broadcasts are reconsidered on the next tick. Removal
       // itself is synchronous, even when disconnect happens during a send.
     }
-    // Preserve a disconnected match participant in snapshots; knockout/reconnect are later issues.
-    if (![...room.members].some((c) => c.connected)) this.rooms.delete(room.inviteCode);
+    if (client.resumeToken) client.resumeUntil = this.now() + RESUME_WINDOW_MS;
+    if (![...room.members].some(c => c.connected || c.resumeToken)) this.rooms.delete(room.inviteCode);
   }
 }

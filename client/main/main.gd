@@ -8,6 +8,7 @@ const LOBBY_SCENE := preload("res://screens/lobby/lobby.tscn")
 var _home: HomeScreen
 var _lobby: LobbyScreen
 var _match_view: MatchView
+var _pending_match_start: Dictionary = {}
 
 
 func _ready() -> void:
@@ -27,7 +28,6 @@ func _ready() -> void:
 	Connection.status_changed.connect(_on_status_changed)
 
 
-# Until #103 checks the server's messages, the walking skeleton trusts them as they arrive.
 func _on_message_received(message: Dictionary) -> void:
 	match message.get("type"):
 		"lobby_state":
@@ -37,10 +37,12 @@ func _on_message_received(message: Dictionary) -> void:
 			if _lobby.visible and message.get("code") == "INVALID_ACTION":
 				_lobby.handle_start_rejected()
 		"match_start":
-			_show_match(message)
+			if message.get("map", {}).has("tiles"):
+				_show_match(message)
+			elif _match_view == null:
+				_pending_match_start = message
 		"snapshot":
-			if _match_view != null:
-				_match_view.apply_snapshot(message)
+			_apply_snapshot(message)
 
 
 func _on_status_changed(status: Connection.Status) -> void:
@@ -64,6 +66,18 @@ func _on_start_requested() -> void:
 		_lobby.handle_start_rejected()
 
 
+func _apply_snapshot(snapshot: Dictionary) -> void:
+	var full_map: bool = snapshot.has("fullTiles")
+	var loaded_map := false
+	if _match_view == null and full_map and not _pending_match_start.is_empty():
+		var start := _pending_match_start.duplicate(true)
+		start.map["tiles"] = snapshot.fullTiles
+		_show_match(start)
+		loaded_map = true
+	if _match_view != null and _match_view.apply_snapshot(snapshot, loaded_map) and snapshot.has("mapBaseTick"):
+		Connection.snapshot_applied(int(snapshot.tick), full_map)
+
+
 func _show_match(match_start: Dictionary) -> void:
 	_close_match()
 	_home.hide()
@@ -74,6 +88,7 @@ func _show_match(match_start: Dictionary) -> void:
 
 
 func _close_match() -> void:
+	_pending_match_start = {}
 	if _match_view != null:
 		_match_view.queue_free()
 		_match_view = null

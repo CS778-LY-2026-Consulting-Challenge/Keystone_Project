@@ -1,3 +1,4 @@
+@tool
 class_name MatchView
 extends Node2D
 
@@ -12,6 +13,31 @@ const PLAYER_SCENE := preload("res://match/player/player.tscn")
 const BOMB_SCENE := preload("res://match/bomb/bomb.tscn")
 const EXPLOSION_SCENE := preload("res://match/bomb/explosion.tscn")
 
+## Your player can walk this far from the middle of the screen before the camera follows: a share of half the
+## screen on each side (Camera2D drag margins). 0 keeps your player in the middle.
+const CAMERA_DRAG_MARGIN := 0.2
+## The camera stops this many tiles past the edge of the board, so the frame around it stays in view.
+const CAMERA_EDGE_TILES := 0.5
+## Players shown in the Godot editor only, standing on the map's EDITOR_PREVIEW in map.gd, so match.tscn shows
+## what a match looks like. Change them freely: the game always places players from snapshots.
+const EDITOR_PREVIEW_PLAYERS: Array[Dictionary] = [
+	{"name": "You", "side": ArtStyle.Side.SELF, "tile": Vector2i(7, 6), "facing": "right"},
+	{"name": "Squadmate", "side": ArtStyle.Side.SQUAD, "tile": Vector2i(5, 7), "facing": "up"},
+	{"name": "Rival", "side": ArtStyle.Side.OTHER_SQUAD, "tile": Vector2i(11, 4), "facing": "left"},
+	{"name": "Rival", "side": ArtStyle.Side.OTHER_SQUAD, "tile": Vector2i(12, 8), "facing": "down"},
+]
+## A bomb and an explosion shown in the editor only, like EDITOR_PREVIEW_PLAYERS. Each blast reaches range tiles and
+## stops at the preview map's walls, as the server's does. The bomb's countdown stays at fuse_ms of fuse_duration_ms
+## (3000 ms in shared/protocol-v0.md).
+const EDITOR_PREVIEW_BOMBS: Array[Dictionary] = [
+	{"tile": Vector2i(10, 6), "range": 2, "fuse_ms": 1800.0, "fuse_duration_ms": 3000.0},
+]
+const EDITOR_PREVIEW_EXPLOSIONS: Array[Dictionary] = [
+	{"tile": Vector2i(3, 2), "range": 2},
+]
+## Explosions draw above players (z_index 0 to 2) and bomb bodies and countdowns (4 and 5).
+const EXPLOSIONS_Z_INDEX := 6
+
 var _match_id := ""
 var _local_player_id := 0
 var _last_snapshot_tick := -1
@@ -25,6 +51,9 @@ var _bombs: Node2D
 var _explosions: Node2D
 var _input_handler: InputHandler
 var _overlap_badges: OverlapBadges
+var _camera_on_player := false
+## Someone was sliding last frame, so overlaps still need updating this frame.
+var _was_sliding := false
 
 @onready var _map: MapView = $Map
 @onready var _players: Node2D = $Players
@@ -32,7 +61,18 @@ var _overlap_badges: OverlapBadges
 
 
 func _ready() -> void:
+	if Engine.is_editor_hint():
+		# In the editor, only show the preview: no camera, input or per-frame work.
+		set_process(false)
+		_show_editor_preview()
+		return
+	# Run after the players, so the camera and overlaps follow where they are this frame, not the last one.
+	process_priority = 1
 	_camera.make_current()
+	_camera.drag_horizontal_enabled = true
+	_camera.drag_vertical_enabled = true
+	for side: Side in [SIDE_LEFT, SIDE_TOP, SIDE_RIGHT, SIDE_BOTTOM]:
+		_camera.set_drag_margin(side, CAMERA_DRAG_MARGIN)
 	# Add bomb and explosion layers from code so match.tscn stays untouched by #105.
 	_bombs = Node2D.new()
 	_bombs.name = "Bombs"
@@ -41,7 +81,7 @@ func _ready() -> void:
 
 	_explosions = Node2D.new()
 	_explosions.name = "Explosions"
-	_explosions.z_index = 6
+	_explosions.z_index = EXPLOSIONS_Z_INDEX
 	add_child(_explosions)
 	move_child(_explosions, _players.get_index() + 1)
 
@@ -49,6 +89,81 @@ func _ready() -> void:
 	add_child(_input_handler)
 	_overlap_badges = OverlapBadges.new()
 	add_child(_overlap_badges)
+
+
+func _process(_delta: float) -> void:
+	# Keep overlaps on the players while anyone slides, and once more on the frame the last slide ends.
+	var sliding := false
+	for player: PlayerView in _player_views.values():
+		if player.is_sliding():
+			sliding = true
+			break
+	if sliding or _was_sliding:
+		_update_overlaps()
+	_was_sliding = sliding
+
+	# Follow your player as they slide. The drag margins and limits decide when the view moves.
+	var me: PlayerView = _player_views.get(_local_player_id)
+	if me == null:
+		return
+	_camera.global_position = me.global_position
+	if not _camera_on_player:
+		# Start with your player in the middle, not at the edge of the drag margins.
+		_camera.align()
+		_camera_on_player = true
+
+
+## Shows the EDITOR_PREVIEW_* players, bombs and explosions on nodes with no owner. Godot saves only nodes the scene
+## owns, so they show in the editor but never end up in match.tscn or a scene that instances it. Sizes use the match
+## camera's zoom, so rings, names and countdowns look as they do in the game.
+func _show_editor_preview() -> void:
+	var tile_size := float(_map.tile_size().y)
+	var zoom := _camera_zoom()
+	_add_editor_backdrop(zoom)
+
+	for entry: Dictionary in EDITOR_PREVIEW_PLAYERS:
+		var player := PLAYER_SCENE.instantiate() as PlayerView
+		_players.add_child(player, false, INTERNAL_MODE_BACK)
+		player.configure(entry.name, entry.side == ArtStyle.Side.SELF)
+		player.set_side(entry.side, tile_size, zoom)
+		player.set_facing(entry.facing)
+		player.move_to(_map.tile_center(entry.tile))
+
+	# In a match, bombs sit just before Players and explosions after it (see _ready()). Bombs added at the front of
+	# Players draw in the same order: blast area under the players, bomb and countdown above them.
+	for entry: Dictionary in EDITOR_PREVIEW_BOMBS:
+		var bomb := BOMB_SCENE.instantiate() as BombView
+		_players.add_child(bomb, false, INTERNAL_MODE_FRONT)
+		bomb.position = _map.tile_center(entry.tile)
+		var blast_cells := _map.compute_blast_cells(entry.tile, entry.range)
+		bomb.configure(entry.tile, entry.fuse_ms, entry.fuse_duration_ms, blast_cells, tile_size, zoom)
+		# Keep the countdown still instead of running down to zero.
+		bomb.set_process(false)
+
+	for entry: Dictionary in EDITOR_PREVIEW_EXPLOSIONS:
+		var explosion := EXPLOSION_SCENE.instantiate() as ExplosionView
+		explosion.z_index = EXPLOSIONS_Z_INDEX
+		add_child(explosion, false, INTERNAL_MODE_BACK)
+		explosion.position = _map.tile_center(entry.tile)
+		explosion.configure(entry.tile, _map.compute_blast_cells(entry.tile, entry.range), tile_size)
+
+
+## In the editor, Background/Fill covers the window size from the scene's origin only, so it sticks out beside the
+## map. Behind the preview, fill the screen a match shows for this map in the same colour: the camera centres a map
+## that fits on screen, as the preview map does. It also covers all of Fill, so no strip is left over.
+func _add_editor_backdrop(zoom: float) -> void:
+	var window := Vector2(
+		float(ProjectSettings.get_setting("display/window/size/viewport_width")),
+		float(ProjectSettings.get_setting("display/window/size/viewport_height"))
+	)
+	var view := window / zoom
+	var screen := Rect2(_map.position + _map.center() - view / 2.0, view).merge(Rect2(Vector2.ZERO, window))
+	var backdrop := ColorRect.new()
+	backdrop.color = ($Background/Fill as ColorRect).color
+	backdrop.position = screen.position
+	backdrop.size = screen.size
+	backdrop.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(backdrop, false, INTERNAL_MODE_FRONT)
 
 
 ## Call after adding the scene to the tree, with the validated match_start and joined.playerId.
@@ -81,6 +196,7 @@ func start_match(match_start: Dictionary, local_player_id: int) -> void:
 	_match_id = match_id
 	_local_player_id = local_player_id
 	_last_snapshot_tick = -1
+	_camera_on_player = false
 	for player: PlayerView in _player_views.values():
 		_players.remove_child(player)
 		player.queue_free()
@@ -92,30 +208,42 @@ func start_match(match_start: Dictionary, local_player_id: int) -> void:
 
 	_camera.zoom = Vector2.ONE * _camera_zoom()
 	_camera.make_current()
+	_set_camera_limits()
 	_camera.global_position = _map.to_global(_map.center())
+	_camera.align()
 	_overlap_badges.configure(float(_map.tile_size().y), _camera.zoom.y)
 	_overlap_badges.set_badges([])
 	_input_handler.start()
 
 
 ## Apply a validated full snapshot from the current match.
-func apply_snapshot(snapshot: Dictionary) -> void:
+func apply_snapshot(snapshot: Dictionary, full_map_loaded: bool = false) -> bool:
 	if not is_inside_tree() or not is_node_ready():
 		push_error("MatchView.apply_snapshot() must be called while the node is ready in the scene tree.")
-		return
+		return false
 
 	var match_id: Variant = snapshot.get("matchId")
 	if _match_id.is_empty() or not (match_id is String) or match_id != _match_id:
-		return
+		return false
 
 	var tick := int(snapshot.tick)
-	if tick <= _last_snapshot_tick:
-		return
+	if tick < _last_snapshot_tick:
+		return false
+	if snapshot.has("fullTiles"):
+		if not full_map_loaded and not _map.apply_full_tiles(snapshot.fullTiles):
+			return false
+	elif tick > _last_snapshot_tick and snapshot.has("tileChanges"):
+		_map.apply_tile_changes(snapshot.tileChanges)
+	if tick == _last_snapshot_tick:
+		return snapshot.has("fullTiles")
 
 	_last_snapshot_tick = tick
+	_apply_entities(snapshot)
+	return true
+
+
+func _apply_entities(snapshot: Dictionary) -> void:
 	var present_players: Dictionary[int, bool] = {}
-	var players_by_tile: Dictionary[Vector2i, Array] = {}
-	var facings: Dictionary[int, String] = {}
 	for state: Dictionary in snapshot.players:
 		var player_id := int(state.playerId)
 		if present_players.has(player_id):
@@ -129,58 +257,8 @@ func apply_snapshot(snapshot: Dictionary) -> void:
 			player.set_side(_side_of(player_id), float(_map.tile_size().y), _camera.zoom.y)
 			_player_views[player_id] = player
 
-		var facing: String = str(state.facing)
-		player.set_facing(facing)
-		facings[player_id] = facing
-		var tile := Vector2i(int(state.x), int(state.y))
-		var occupant_ids: Array = players_by_tile.get(tile, [])
-		occupant_ids.append(player_id)
-		players_by_tile[tile] = occupant_ids
-
-	var badges: Array[Dictionary] = []
-	for tile: Vector2i in players_by_tile.keys():
-		var occupant_ids: Array = players_by_tile[tile]
-		var tile_center := _map.tile_center(tile)
-		var count := occupant_ids.size()
-		if count > 1:
-			occupant_ids.sort_custom(_compare_tile_players)
-
-		var self_count := 0
-		var squad_count := 0
-		var other_count := 0
-		var orbiters: Array[Dictionary] = []
-
-		for slot in range(count):
-			var player_id: int = occupant_ids[slot]
-			var player := _player_views[player_id]
-			player.position = tile_center
-			player.visible = slot == 0
-			if player_id == _local_player_id:
-				_camera.global_position = _players.to_global(tile_center)
-			var side := player.get_side()
-			match side:
-				ArtStyle.Side.SELF:
-					self_count += 1
-				ArtStyle.Side.SQUAD:
-					squad_count += 1
-				_:
-					other_count += 1
-			if slot > 0 and orbiters.size() < OverlapBadges.ORBIT_SLOTS.size():
-				orbiters.append({
-					"side": side,
-					"facing": facings.get(player_id, "down"),
-				})
-
-		if count > 1:
-			badges.append({
-				"position": tile_center,
-				"self": self_count,
-				"squad": squad_count,
-				"other": other_count,
-				"orbiters": orbiters,
-			})
-
-	_overlap_badges.set_badges(badges)
+		player.set_facing(str(state.facing))
+		player.move_to(_map.tile_center(Vector2i(int(state.x), int(state.y))))
 
 	for player_id: int in _player_views.keys():
 		if not present_players.has(player_id):
@@ -189,6 +267,7 @@ func apply_snapshot(snapshot: Dictionary) -> void:
 			player.queue_free()
 			_player_views.erase(player_id)
 
+	_update_overlaps()
 	apply_bombs(snapshot.get("bombs", []))
 	apply_explosions(snapshot.get("explosions", []))
 
@@ -362,6 +441,60 @@ func _read_cells(raw_cells: Array) -> Array[Vector2i]:
 	return cells
 
 
+## Where players stand on the same spot, shows only the one with the highest priority and puts the overlap
+## badge there (#180). Players are grouped by where they are on screen, not by their tile in the snapshot:
+## a player sliding onto someone's tile stays visible until they get there, and players walking together
+## keep their badge with them.
+func _update_overlaps() -> void:
+	var players_by_spot: Dictionary[Vector2, Array] = {}
+	for player_id: int in _player_views.keys():
+		var spot := _player_views[player_id].position
+		var occupant_ids: Array = players_by_spot.get(spot, [])
+		occupant_ids.append(player_id)
+		players_by_spot[spot] = occupant_ids
+
+	var badges: Array[Dictionary] = []
+	for spot: Vector2 in players_by_spot.keys():
+		var occupant_ids: Array = players_by_spot[spot]
+		var count := occupant_ids.size()
+		if count > 1:
+			occupant_ids.sort_custom(_compare_tile_players)
+
+		var self_count := 0
+		var squad_count := 0
+		var other_count := 0
+		var orbiters: Array[Dictionary] = []
+
+		for slot in range(count):
+			var player_id: int = occupant_ids[slot]
+			var player := _player_views[player_id]
+			player.visible = slot == 0
+			var side := player.get_side()
+			match side:
+				ArtStyle.Side.SELF:
+					self_count += 1
+				ArtStyle.Side.SQUAD:
+					squad_count += 1
+				_:
+					other_count += 1
+			if slot > 0 and orbiters.size() < OverlapBadges.ORBIT_SLOTS.size():
+				orbiters.append({
+					"side": side,
+					"facing": player.get_facing(),
+				})
+
+		if count > 1:
+			badges.append({
+				"position": spot,
+				"self": self_count,
+				"squad": squad_count,
+				"other": other_count,
+				"orbiters": orbiters,
+			})
+
+	_overlap_badges.set_badges(badges)
+
+
 func _compare_tile_players(a: int, b: int) -> bool:
 	var priority_a := _side_priority(_player_views[a].get_side())
 	var priority_b := _side_priority(_player_views[b].get_side())
@@ -406,6 +539,22 @@ func _read_squads(roster: Variant) -> Dictionary[int, int]:
 		var squad_id: Variant = member.get("squadId")
 		squad_ids[int(member.playerId)] = int(squad_id) if _is_positive_int(squad_id) else 0
 	return squad_ids
+
+
+## Stops the camera at the edges of the board. On an axis where the board is smaller than the screen,
+## the camera stays on the middle of the board instead.
+func _set_camera_limits() -> void:
+	var board := _map.board_rect()
+	var area := Rect2(_map.to_global(board.position), board.size).grow(CAMERA_EDGE_TILES * float(_map.tile_size().y))
+	var view := get_viewport_rect().size / _camera.zoom
+	if area.size.x < view.x:
+		area = Rect2(area.get_center().x - view.x / 2.0, area.position.y, view.x, area.size.y)
+	if area.size.y < view.y:
+		area = Rect2(area.position.x, area.get_center().y - view.y / 2.0, area.size.x, view.y)
+	_camera.limit_left = floori(area.position.x)
+	_camera.limit_top = floori(area.position.y)
+	_camera.limit_right = ceili(area.end.x)
+	_camera.limit_bottom = ceili(area.end.y)
 
 
 ## Zoom that shows one tile at ArtStyle.SCREEN_TILE_SIZE, whatever size the current TileSet uses (#117).

@@ -3,16 +3,15 @@ extends Node
 ##
 ## Call create_room() or join_room() when the player enters the lobby. That opens
 ## the WebSocket and sends the request. If the connection drops in the lobby, this
-## script reconnects and joins the same room again. A drop during a match ends the
-## connection, because protocol v0 has no way back into a running match yet.
+## script rejoins the room. Binary matches can resume with their server-issued token.
 ##
-## Every server message arrives through message_received as a Dictionary. Checking
-## its fields and turning it into game state belongs to #103.
+## Decoded server messages arrive through message_received as Dictionaries.
 
 ## Emitted when status changes. When it becomes OFFLINE, stop_reason says why.
 signal status_changed(new_status: Status)
-## Emitted for every message from the server, after the protocol version check.
+## Emitted after decoding a recognized JSON message or a binary snapshot.
 signal message_received(message: Dictionary)
+signal match_input_suspended
 
 enum Status {
 	OFFLINE, ## Not connected and not trying to connect.
@@ -33,6 +32,12 @@ enum StopReason {
 
 const LIVE_URL := "wss://cs778.gaoharry.com/ws"
 const PROTOCOL_VERSION := 0
+const ProtocolV0 := preload("res://network/protocol_v0.gd")
+const SnapshotCodec := preload("res://network/snapshot_codec.gd")
+const ACK_INTERVAL_MSEC := 150
+const SYNC_INTERVAL_MSEC := 750
+const RESUME_WINDOW_MSEC := 30000
+const MATCH_REPLACED_CLOSE_CODE := 4000
 ## A full 99-player snapshot uses about 8 KiB. Leave room for queued snapshots on the web.
 const INBOUND_BUFFER_BYTES := 512 * 1024
 ## Protocol v0: after these close codes the client waits for the player to try again.
@@ -70,11 +75,48 @@ var _input_seq := 0
 var _retry_count := 0
 var _retry_at_msec := -1
 var _last_message_msec := 0
+var _match_id := ""
+var _match_map_size := Vector2i.ZERO
+var _last_json_snapshot_tick := -1
+var _match_roster: Array[Dictionary] = []
+var _tick_rate_hz := 20
+var _resume_token := ""
+var _resume_deadline_msec := 0
+var _last_applied_tick := -1
+var _last_ack_tick := -1
+var _last_ack_msec := 0
+var _last_sync_msec := -SYNC_INTERVAL_MSEC
+var _page_visible := true
+var _visibility_callback: JavaScriptObject
 
 
 func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
 	server_url = _server_url_from_command_line()
+	if OS.has_feature("web"):
+		var document := JavaScriptBridge.get_interface("document")
+		if document != null:
+			_page_visible = not bool(document.hidden)
+			_visibility_callback = JavaScriptBridge.create_callback(_on_visibility_changed)
+			document.addEventListener("visibilitychange", _visibility_callback)
+
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_APPLICATION_FOCUS_IN and not OS.has_feature("web"):
+		if _in_match and _joined_on_socket:
+			_last_message_msec = Time.get_ticks_msec()
+		_request_snapshot()
+
+
+func _on_visibility_changed(_args: Array) -> void:
+	var document := JavaScriptBridge.get_interface("document")
+	_page_visible = not bool(document.hidden)
+	if _page_visible:
+		if _in_match and _joined_on_socket:
+			_last_message_msec = Time.get_ticks_msec()
+		_request_snapshot()
+	elif _in_match:
+		match_input_suspended.emit()
 
 
 ## Reads the invite from a web link. Native builds can still use the code field.
@@ -129,6 +171,9 @@ func send_input(move: String, place_bomb: bool) -> bool:
 
 
 func _process(_delta: float) -> void:
+	if _resume_deadline_msec > 0 and Time.get_ticks_msec() >= _resume_deadline_msec:
+		_stop(StopReason.LOST_IN_MATCH)
+		return
 	if _retry_at_msec >= 0 and Time.get_ticks_msec() >= _retry_at_msec:
 		_open_socket()
 	if _socket == null:
@@ -143,7 +188,7 @@ func _process(_delta: float) -> void:
 		if socket.was_string_packet():
 			_handle_text(packet.get_string_from_utf8())
 		else:
-			push_warning("Connection: ignored a binary message.")
+			_handle_binary(packet)
 	if _socket != socket:
 		return # A message stopped or replaced the connection.
 
@@ -159,8 +204,55 @@ func _process(_delta: float) -> void:
 	elif state == WebSocketPeer.STATE_OPEN:
 		if not _request_sent:
 			_send_room_request()
-		elif _in_match and now - _last_message_msec > MATCH_SILENCE_LIMIT_MSEC:
-			_stop(StopReason.LOST_IN_MATCH)
+		elif _in_match and _joined_on_socket and _page_visible:
+			if now - _last_message_msec > MATCH_SILENCE_LIMIT_MSEC:
+				_close_socket()
+				_on_closed(-1)
+			elif not _resume_token.is_empty():
+				if now - _last_message_msec > SYNC_INTERVAL_MSEC:
+					_request_snapshot(false)
+				if now - _last_ack_msec >= ACK_INTERVAL_MSEC:
+					_ack_snapshot()
+
+
+func _handle_binary(packet: PackedByteArray) -> void:
+	if _resume_token.is_empty() or not _page_visible:
+		return
+	var snapshot := SnapshotCodec.decode(packet, _match_roster, _match_map_size)
+	if snapshot.is_empty():
+		return
+	if not snapshot.has("fullTiles") and int(snapshot.mapBaseTick) > _last_applied_tick:
+		_request_snapshot(false, true)
+		return
+	_last_message_msec = Time.get_ticks_msec()
+	snapshot["matchId"] = _match_id
+	snapshot["elapsedMs"] = floori(int(snapshot.tick) * 1000.0 / _tick_rate_hz)
+	message_received.emit(snapshot)
+
+
+## Called by the match screen after both the map and players have been applied.
+func snapshot_applied(tick: int, full_map: bool) -> void:
+	_last_applied_tick = maxi(_last_applied_tick, tick)
+	if full_map:
+		_ack_snapshot()
+
+
+func _ack_snapshot() -> void:
+	if _page_visible and _last_applied_tick > _last_ack_tick:
+		if send({"type": "snapshot_ack", "tick": _last_applied_tick}):
+			_last_ack_tick = _last_applied_tick
+			_last_ack_msec = Time.get_ticks_msec()
+
+
+func _request_snapshot(immediate: bool = true, full_map: bool = false) -> void:
+	if not _in_match or not _joined_on_socket or _resume_token.is_empty() or not _page_visible:
+		return
+	var now := Time.get_ticks_msec()
+	if not immediate and now - _last_sync_msec < SYNC_INTERVAL_MSEC:
+		return
+	var applied := -1 if full_map else _last_applied_tick
+	if send({"type": "snapshot_sync", "tick": applied}):
+		_last_sync_msec = now
 
 
 func _start(display_name: String, code: String, create_new_room: bool) -> void:
@@ -177,6 +269,10 @@ func _start(display_name: String, code: String, create_new_room: bool) -> void:
 	stop_reason = StopReason.NONE
 	_in_room = false
 	_in_match = false
+	_match_map_size = Vector2i.ZERO
+	_last_json_snapshot_tick = -1
+	_resume_token = ""
+	_resume_deadline_msec = 0
 	_retry_count = 0
 	_set_status(Status.CONNECTING)
 	_open_socket()
@@ -188,10 +284,16 @@ func _open_socket() -> void:
 	_joined_on_socket = false
 	_pending_request_id = 0
 	_input_seq = 0
+	_last_ack_tick = -1
+	_last_ack_msec = 0
+	_last_sync_msec = -SYNC_INTERVAL_MSEC
 	_socket = WebSocketPeer.new()
 	_socket.inbound_buffer_size = INBOUND_BUFFER_BYTES
 	_socket_opened_msec = Time.get_ticks_msec()
-	var err := _socket.connect_to_url(server_url)
+	var url := server_url
+	if not url.contains("snapshot="):
+		url += ("&" if url.contains("?") else "?") + "snapshot=binary"
+	var err := _socket.connect_to_url(url)
 	if err != OK:
 		push_warning("Connection: could not open %s (error %d)." % [server_url, err])
 		_socket = null
@@ -201,6 +303,9 @@ func _open_socket() -> void:
 ## Creates a room or joins one. After the first `joined` it always joins, so a reconnect goes back to the same room.
 func _send_room_request() -> void:
 	_request_sent = true
+	if _in_match and not _resume_token.is_empty():
+		send({"type": "resume_match", "token": _resume_token})
+		return
 	_pending_request_id = _next_request_id
 	_next_request_id += 1
 	var message := {"requestId": _pending_request_id, "displayName": _display_name}
@@ -213,13 +318,12 @@ func _send_room_request() -> void:
 
 
 func _handle_text(text: String) -> void:
-	_last_message_msec = Time.get_ticks_msec()
 	var message: Variant = JSON.parse_string(text)
 	if not (message is Dictionary):
 		push_warning("Connection: ignored a message that is not a JSON object.")
 		return
 	var version: Variant = message.get("v")
-	if not (version is int or version is float):
+	if not ProtocolV0.is_safe_int(version):
 		push_warning("Connection: ignored a message without a valid `v`.")
 		return
 	if version != PROTOCOL_VERSION:
@@ -228,11 +332,19 @@ func _handle_text(text: String) -> void:
 		_stop(StopReason.FATAL_ERROR)
 		return
 
-	var type: Variant = message.get("type")
+	if not ProtocolV0.decode_fields(message, _match_map_size):
+		return
+	message.v = PROTOCOL_VERSION
+	var type: String = message.type
+	if type == "snapshot":
+		if not _in_match or message.matchId != _match_id or message.tick <= _last_json_snapshot_tick:
+			return
+		_last_json_snapshot_tick = message.tick
+	_last_message_msec = Time.get_ticks_msec()
 	if type == "joined":
 		_on_joined(message)
 	elif type == "match_start":
-		_in_match = true
+		_on_match_start(message)
 	message_received.emit(message)
 	if type == "error":
 		_on_error(message)
@@ -243,6 +355,7 @@ func _on_joined(message: Dictionary) -> void:
 		return
 	_pending_request_id = 0
 	player_id = int(message.get("playerId", 0))
+	_tick_rate_hz = maxi(1, int(message.get("tickRateHz", 20)))
 	invite_code = str(message.get("inviteCode", invite_code))
 	invite_url = _invite_link(str(message.get("inviteUrl", "")))
 	_joined_on_socket = true
@@ -250,6 +363,26 @@ func _on_joined(message: Dictionary) -> void:
 	_in_room = true
 	_retry_count = 0
 	_set_status(Status.ONLINE)
+
+
+func _on_match_start(message: Dictionary) -> void:
+	var match_id := str(message.get("matchId", ""))
+	if not _in_match or match_id != _match_id:
+		_last_applied_tick = -1
+		_last_ack_tick = -1
+		_last_json_snapshot_tick = -1
+	_match_id = match_id
+	_in_match = true
+	_resume_token = str(message.get("resumeToken", ""))
+	_resume_deadline_msec = 0
+	_joined_on_socket = true
+	_retry_count = 0
+	_match_roster.clear()
+	_match_map_size = Vector2i(message.map.width, message.map.height)
+	if _resume_token.is_empty():
+		return
+	for member: Dictionary in message.roster:
+		_match_roster.append({"playerId": member.playerId, "squadId": member.squadId})
 
 
 func _invite_link(fallback: String) -> String:
@@ -270,6 +403,8 @@ func _on_error(message: Dictionary) -> void:
 	if message.get("fatal") == true:
 		error_code = str(message.get("code", ""))
 		_stop(StopReason.FATAL_ERROR)
+	elif _in_match and message.get("code") == "MATCH_RESUME_EXPIRED":
+		_stop(StopReason.LOST_IN_MATCH)
 	elif _is_reply_to_request(message):
 		error_code = str(message.get("code", ""))
 		_stop(StopReason.REJOIN_FAILED if status == Status.RECONNECTING else StopReason.JOIN_FAILED)
@@ -284,7 +419,15 @@ func _on_closed(code: int) -> void:
 	if code in NO_RETRY_CLOSE_CODES:
 		_stop(StopReason.REFUSED)
 	elif _in_match:
-		_stop(StopReason.LOST_IN_MATCH)
+		match_input_suspended.emit()
+		if _resume_token.is_empty() or code == MATCH_REPLACED_CLOSE_CODE:
+			_stop(StopReason.LOST_IN_MATCH)
+		elif _resume_deadline_msec == 0:
+			var now := Time.get_ticks_msec()
+			_resume_deadline_msec = now + RESUME_WINDOW_MSEC
+			_retry_at_msec = now
+		else:
+			_schedule_retry()
 	else:
 		if _in_room:
 			_set_status(Status.RECONNECTING)
@@ -304,6 +447,10 @@ func _stop(reason: StopReason) -> void:
 	_retry_at_msec = -1
 	_in_room = false
 	_in_match = false
+	_match_map_size = Vector2i.ZERO
+	_last_json_snapshot_tick = -1
+	_resume_token = ""
+	_resume_deadline_msec = 0
 	stop_reason = reason
 	_set_status(Status.OFFLINE)
 
