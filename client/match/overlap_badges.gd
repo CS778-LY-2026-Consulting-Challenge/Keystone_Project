@@ -74,7 +74,8 @@ func configure(tile_size: float, camera_zoom: float) -> void:
 
 ## Replaces visible overlap overlays.
 ## Each entry is {position: Vector2, self: int, squad: int, other: int, orbiters: Array[Dictionary]}
-## where each orbiter is {side: int, facing: String}.
+## where each orbiter is {side: int, facing: String, dimmed: bool}. dimmed draws the marker at
+## ArtStyle.BLINK_OPACITY, so a hidden player who was hit blinks on it (#104).
 func set_badges(badges: Array[Dictionary]) -> void:
 	if badges == _badges:
 		return
@@ -116,7 +117,11 @@ func _draw_orbiters(center: Vector2, orbiters: Array) -> void:
 		var orbiter: Dictionary = orbiters[i]
 		var pos := center + ORBIT_SLOTS[i] * s
 		var fill := ArtStyle.side_color(int(orbiter.get("side", ArtStyle.Side.OTHER_SQUAD)))
-		draw_circle(pos, ORBIT_OUTLINE_RADIUS * s, ArtStyle.MARKER_OUTLINE_COLOR, true, -1.0, true)
+		var outline := ArtStyle.MARKER_OUTLINE_COLOR
+		if orbiter.get("dimmed", false):
+			fill.a = ArtStyle.BLINK_OPACITY
+			outline.a = ArtStyle.BLINK_OPACITY
+		draw_circle(pos, ORBIT_OUTLINE_RADIUS * s, outline, true, -1.0, true)
 		draw_circle(pos, ORBIT_FILL_RADIUS * s, fill, true, -1.0, true)
 
 		var facing: String = orbiter.get("facing", "down")
@@ -127,7 +132,7 @@ func _draw_orbiters(center: Vector2, orbiters: Array) -> void:
 			pos - dir * (ORBIT_ARROW_BACK * s) + side * (ORBIT_ARROW_HALF_WIDTH * s),
 			pos - dir * (ORBIT_ARROW_BACK * s) - side * (ORBIT_ARROW_HALF_WIDTH * s),
 		])
-		draw_colored_polygon(arrow, ArtStyle.MARKER_OUTLINE_COLOR)
+		draw_colored_polygon(arrow, outline)
 
 
 func _draw_count_pill(center: Vector2, badge: Dictionary, font: Font, line_height: float, ascent: float) -> void:

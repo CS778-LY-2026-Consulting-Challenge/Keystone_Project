@@ -27,6 +27,7 @@ const EDITOR_PREVIEW_PLAYERS: Array[Dictionary] = [
 	{"name": "Squadmate", "side": ArtStyle.Side.SQUAD, "tile": Vector2i(5, 7), "facing": "up"},
 	{"name": "Rival", "side": ArtStyle.Side.OTHER_SQUAD, "tile": Vector2i(11, 4), "facing": "left"},
 	{"name": "Rival", "side": ArtStyle.Side.OTHER_SQUAD, "tile": Vector2i(12, 8), "facing": "down"},
+	{"name": "Rival", "side": ArtStyle.Side.OTHER_SQUAD, "tile": Vector2i(4, 9), "facing": "down", "knocked_out": true},
 ]
 ## A bomb and an explosion shown in the editor only, like EDITOR_PREVIEW_PLAYERS. Each blast reaches range tiles and
 ## stops at the preview map's walls, as the server's does. The bomb's countdown stays at fuse_ms of fuse_duration_ms
@@ -54,8 +55,8 @@ var _explosions: Node2D
 var _input_handler: InputHandler
 var _overlap_badges: OverlapBadges
 var _camera_on_player := false
-## Someone was sliding last frame, so overlaps still need updating this frame.
-var _was_sliding := false
+## Someone was sliding or blinking last frame, so overlaps still need updating this frame.
+var _was_animating := false
 
 @onready var _map: MapView = $Map
 @onready var _players: Node2D = $Players
@@ -94,15 +95,16 @@ func _ready() -> void:
 
 
 func _process(_delta: float) -> void:
-	# Keep overlaps on the players while anyone slides, and once more on the frame the last slide ends.
-	var sliding := false
+	# Keep overlaps on the players while anyone slides, and the overlap markers of hidden players blinking with
+	# them. Update once more on the frame the last slide or blink ends.
+	var animating := false
 	for player: PlayerView in _player_views.values():
-		if player.is_sliding():
-			sliding = true
+		if player.is_sliding() or player.is_blinking():
+			animating = true
 			break
-	if sliding or _was_sliding:
+	if animating or _was_animating:
 		_update_overlaps()
-	_was_sliding = sliding
+	_was_animating = animating
 
 	# Follow your player as they slide. The drag margins and limits decide when the view moves.
 	var me: PlayerView = _player_views.get(_local_player_id)
@@ -130,6 +132,7 @@ func _show_editor_preview() -> void:
 		player.set_side(entry.side, tile_size, zoom)
 		player.set_facing(entry.facing)
 		player.move_to(_map.tile_center(entry.tile))
+		player.set_knocked_out(entry.get("knocked_out", false))
 
 	# In a match, bombs sit just before Players and explosions after it (see _ready()). Bombs added at the front of
 	# Players draw in the same order: blast area under the players, bomb and countdown above them.
@@ -261,6 +264,16 @@ func _apply_entities(snapshot: Dictionary) -> void:
 
 		player.set_facing(str(state.facing))
 		player.move_to(_map.tile_center(Vector2i(int(state.x), int(state.y))))
+		# Servers without combat send no hp: 3 hearts, never invulnerable (shared/protocol-v0.md).
+		var knocked_out := int(state.get("hp", 3)) == 0 or state.has("knockout")
+		if knocked_out != player.is_knocked_out():
+			player.set_knocked_out(knocked_out)
+			# The knocked-out go first among the players, so living players on the same z_index draw over them.
+			_players.move_child(player, 0 if knocked_out else -1)
+		var invulnerable_ms := 0.0
+		if snapshot.has("elapsedMs"):
+			invulnerable_ms = float(state.get("invulnerableUntilMs", 0)) - float(snapshot.elapsedMs)
+		player.set_invulnerable(invulnerable_ms / 1000.0)
 
 	for player_id: int in _player_views.keys():
 		if not present_players.has(player_id):
@@ -492,7 +505,12 @@ func _read_cells(raw_cells: Array) -> Array[Vector2i]:
 func _update_overlaps() -> void:
 	var players_by_spot: Dictionary[Vector2, Array] = {}
 	for player_id: int in _player_views.keys():
-		var spot := _player_views[player_id].position
+		var player := _player_views[player_id]
+		if player.is_knocked_out():
+			# Knocked-out players lie under the living: always shown, never hiding anyone or counted on a badge.
+			player.visible = true
+			continue
+		var spot := player.position
 		var occupant_ids: Array = players_by_spot.get(spot, [])
 		occupant_ids.append(player_id)
 		players_by_spot[spot] = occupant_ids
@@ -525,6 +543,8 @@ func _update_overlaps() -> void:
 				orbiters.append({
 					"side": side,
 					"facing": player.get_facing(),
+					# A hidden player who was hit blinks on their marker instead (#104).
+					"dimmed": player.is_dimmed(),
 				})
 
 		if count > 1:
