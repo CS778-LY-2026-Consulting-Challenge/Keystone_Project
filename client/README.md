@@ -194,7 +194,7 @@ For a local smoke check, open [`bomb_display_preview.tscn`](sandbox/wwan509/bomb
 
 [`audio/sound_effects.gd`](audio/sound_effects.gd) runs as the autoload `SoundEffects`. It plays open-source CC0 sounds from `assets/sounds/` (logged in the [asset register](assets/README.md)) using a pool of `AudioStreamPlayer` nodes (`PLAYBACK_TYPE_STREAM`) routed through a dedicated `SFX` bus with an `AudioEffectLimiter`, unity max gain (`0 dB`), and per-sound cooldowns so overlapping chain explosions or collapse warnings do not clip on desktop or Web builds.
 
-- **Bomb sounds.** Call `SoundEffects.play_bomb_place()` when a bomb spawns and `SoundEffects.play_bomb_explode()` when a bomb detonates (#105).
+- **Bomb sounds.** [`match.gd`](match/match.gd) triggers `SoundEffects.play_bomb_place()` when a new bomb spawns and `SoundEffects.play_bomb_explode()` when a new explosion appears on screen or within two tiles of the viewport edge, so distant combat across the 100×100 arena does not drown out local danger.
 - **Warning sound.** Call `SoundEffects.play_warning()` for danger alerts such as tile collapse warnings or final-stage notices (#106, #108).
 - **Controls.** `SoundEffects.set_muted(muted)`, `SoundEffects.toggle_mute()`, `SoundEffects.set_volume_db(db)` and `SoundEffects.stop_all()` control playback; `muted_changed(is_muted)` notifies UI controls.
 
