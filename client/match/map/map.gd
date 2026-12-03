@@ -146,6 +146,11 @@ func tile_size() -> Vector2i:
 	return _tiles.tile_set.tile_size
 
 
+## The board in this node's coordinates, from the top-left corner of tile (0, 0).
+func board_rect() -> Rect2:
+	return Rect2(_tiles.position, Vector2(_size * _tiles.tile_set.tile_size))
+
+
 func center() -> Vector2:
 	return _tiles.position + Vector2(_size * _tiles.tile_set.tile_size) / 2.0
 
@@ -154,7 +159,7 @@ func _draw() -> void:
 	# Only the frame around the board. Drawn under the Tiles child.
 	if _size == Vector2i.ZERO:
 		return
-	var board := Rect2(_tiles.position, Vector2(_size * _tiles.tile_set.tile_size))
+	var board := board_rect()
 	draw_rect(board.grow(FRAME_WIDTH / 2.0), FRAME_COLOR, false, FRAME_WIDTH)
 
 

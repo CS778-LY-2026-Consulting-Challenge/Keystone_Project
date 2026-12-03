@@ -27,7 +27,55 @@ const HEADER_BYTES = 14;
 const MAP_HEADER_BYTES = 9;
 const EMPTY_ENTITY_COUNTS = Buffer.alloc(6);
 
-export function encodeSnapshot({ tick, ackSeq, players }, rosterSlots, map, playerBytes = encodePlayers(players, rosterSlots)) {
+function encodeBlasts(entries, idKey, remainingKey, durationKey, cellsKey) {
+  const bytes = Buffer.alloc(2 + entries.reduce((size, entry) => size + 13 + entry[cellsKey].length * 4, 0));
+  bytes.writeUInt16LE(entries.length, 0);
+  let offset = 2;
+  for (const entry of entries) {
+    const cells = entry[cellsKey];
+    bytes.writeUInt32LE(entry[idKey], offset);
+    bytes.writeUInt16LE(entry.x, offset + 4);
+    bytes.writeUInt16LE(entry.y, offset + 6);
+    bytes.writeUInt16LE(entry[remainingKey], offset + 8);
+    bytes.writeUInt16LE(entry[durationKey], offset + 10);
+    bytes.writeUInt8(cells.length, offset + 12);
+    offset += 13;
+    for (const { x, y } of cells) {
+      bytes.writeUInt16LE(x, offset);
+      bytes.writeUInt16LE(y, offset + 2);
+      offset += 4;
+    }
+  }
+  return bytes;
+}
+
+// All non-default player combat states are sent on every frame.
+export function encodeCombat(players, rosterSlots, { bombs, explosions }) {
+  const changed = players.filter(player => player.hp !== 3 || player.invulnerableUntilMs !== 0);
+  if (!bombs.length && !explosions.length && !changed.length) return EMPTY_ENTITY_COUNTS;
+  const states = Buffer.alloc(2 + changed.reduce((size, player) => size + 10 + (player.knockout ? 9 : 0), 0));
+  states.writeUInt16LE(changed.length, 0);
+  let offset = 2;
+  for (const player of changed) {
+    states.writeUInt8(rosterSlots.get(player.playerId), offset);
+    states.writeUInt8(player.hp, offset + 1);
+    states.writeBigUInt64LE(BigInt(player.invulnerableUntilMs), offset + 2);
+    offset += 10;
+    if (player.knockout) {
+      states.writeUInt32LE(player.knockout.tick, offset);
+      states.writeUInt32LE(player.knockout.bombId, offset + 4);
+      states.writeUInt8(rosterSlots.get(player.knockout.ownerPlayerId), offset + 8);
+      offset += 9;
+    }
+  }
+  return Buffer.concat([
+    encodeBlasts(bombs, 'bombId', 'fuseRemainingMs', 'fuseDurationMs', 'blastCells'),
+    encodeBlasts(explosions, 'explosionId', 'remainingMs', 'durationMs', 'cells'),
+    states
+  ]);
+}
+
+export function encodeSnapshot({ tick, ackSeq, players }, rosterSlots, map, playerBytes = encodePlayers(players, rosterSlots), combatBytes = EMPTY_ENTITY_COUNTS) {
   const header = Buffer.alloc(HEADER_BYTES);
 
   header.writeUInt8(SNAPSHOT_VERSION, 0);
@@ -48,6 +96,5 @@ export function encodeSnapshot({ tick, ackSeq, players }, rosterSlots, map, play
     }
   }
 
-  // Bombs, flames and effects have no instances in the current simulation.
-  return Buffer.concat([header, playerBytes, mapHeader, mapBytes, EMPTY_ENTITY_COUNTS]);
+  return Buffer.concat([header, playerBytes, mapHeader, mapBytes, combatBytes]);
 }

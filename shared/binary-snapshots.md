@@ -14,7 +14,12 @@ Integers are unsigned, little-endian and packed without padding.
 | Players (6 bytes each) | `rosterIndex: u8`, `x: u16`, `y: u16`, `facing: u8` (`0` up, `1` down, `2` left, `3` right) |
 | Map header (9 bytes) | `mode: u8` (`0` delta, `1` full), `baseTick: u32`, `tileCount: u32` |
 | Map data | A full map stores one row-major ASCII byte (`.`, `#`, `+`) per cell. A delta stores `index: u32, tile: u8` per changed cell and assigns the cell's current value. |
-| Other entity counts (6 bytes) | `bombCount: u16`, `flameCount: u16`, `effectCount: u16`. All are zero in the current simulation. Gameplay changes that create these entities must define their binary records. |
+| Combat (at least 6 bytes) | Bomb, explosion and player combat state sections described below. |
+
+The combat section has three consecutive lists. Each starts with a `u16` count.
+
+- **Bombs and explosions.** Each entry contains `id: u32, x: u16, y: u16, remainingMs: u16, durationMs: u16, cellCount: u8`, then `cellCount` pairs of `x: u16, y: u16`. Bomb entries describe the fuse and preview cells. Explosion entries describe the display duration and actual blast cells.
+- **Player combat state.** Each entry contains `rosterIndex: u8, hp: u8, invulnerableUntilMs: u64`. An entry with zero HP also carries `knockoutTick: u32, bombId: u32, ownerRosterIndex: u8`. The owner's player and squad IDs come from the roster. Players absent from this list have three hearts and an invulnerability deadline of zero. Each snapshot replaces all combat state.
 
 The player section replaces the previous state. `ackSeq` confirms processed player input. The client sends a separate `{"v":0,"type":"snapshot_ack","tick":n}` at least five times per second while applying snapshots. It sends the first full-map ACK immediately. A delta is usable once the client has applied a map at `baseTick` or later. A recipient's full map establishes a new baseline on its ordered WebSocket, so an ACK crossing that frame does not trigger another full map. For ordinary deltas, the server resends each cell changed after the acknowledged baseline with its latest value.
 
@@ -25,4 +30,4 @@ The player section replaces the previous state. `ackSeq` confirms processed play
 
 ## Size check
 
-The server test `binary-snapshots.test.js` measures application payloads with 99 players and a 100×100 map. A frame with no tile changes is **623 bytes**. A frame with one changed tile is **628 bytes**. A full-map frame is **10,623 bytes**. These sizes exclude WebSocket framing and any future combat records.
+The server test `binary-snapshots.test.js` measures application payloads with 99 players and a 100×100 map. A frame with no tile changes is **623 bytes**. A frame with one changed tile is **628 bytes**. A full-map frame is **10,623 bytes**. These sizes exclude WebSocket framing and assume no active bombs, explosions or non-default player combat state.

@@ -30,32 +30,35 @@ static func decode(packet: PackedByteArray, roster: Array[Dictionary], map_size:
 	if mode > 1 or base_tick > tick or tile_count > cells:
 		return {}
 	var entity_offset := data_offset + tile_count * (1 if mode == 1 else 5)
-	if entity_offset + ENTITY_COUNT_BYTES != packet.size():
+	if entity_offset + ENTITY_COUNT_BYTES > packet.size():
 		return {}
-	# The walking skeleton has no bomb, flame or effect records yet.
-	for offset in range(entity_offset, packet.size()):
-		if packet[offset] != 0:
-			return {}
 
 	var players: Array[Dictionary] = []
-	var seen_slots := {}
+	var players_by_slot := {}
 	for i in range(player_count):
 		var offset := HEADER_BYTES + i * PLAYER_BYTES
 		var slot := packet[offset]
 		var x := packet.decode_u16(offset + 1)
 		var y := packet.decode_u16(offset + 3)
 		var facing := packet[offset + 5]
-		if slot >= roster.size() or seen_slots.has(slot) or x >= map_size.x or y >= map_size.y or facing >= FACINGS.size():
+		if slot >= roster.size() or players_by_slot.has(slot) or x >= map_size.x or y >= map_size.y or facing >= FACINGS.size():
 			return {}
-		seen_slots[slot] = true
-		players.append({
+		var player := {
 			"playerId": roster[slot].playerId, "squadId": roster[slot].squadId,
-			"x": x, "y": y, "facing": FACINGS[facing],
-		})
+			"x": x, "y": y, "facing": FACINGS[facing], "hp": 3, "invulnerableUntilMs": 0,
+		}
+		players.append(player)
+		players_by_slot[slot] = player
 
+	var bombs := _read_blasts(packet, entity_offset, map_size, true)
+	if bombs.is_empty():
+		return {}
+	var explosions := _read_blasts(packet, bombs.offset, map_size, false)
+	if explosions.is_empty() or not _read_player_states(packet, explosions.offset, tick, roster, players_by_slot):
+		return {}
 	var snapshot := {
 		"type": "snapshot", "tick": tick, "ackSeq": ack_seq, "players": players,
-		"bombs": [], "explosions": [], "flames": [], "effects": [], "mapBaseTick": base_tick,
+		"bombs": bombs.entries, "explosions": explosions.entries, "mapBaseTick": base_tick,
 	}
 	if mode == 1:
 		if tile_count != cells or base_tick != tick:
@@ -75,3 +78,73 @@ static func decode(packet: PackedByteArray, roster: Array[Dictionary], map_size:
 			changes[index] = TILE_TYPES[tile]
 		snapshot["tileChanges"] = changes
 	return snapshot
+
+static func _read_blasts(packet: PackedByteArray, offset: int, map_size: Vector2i, bomb: bool) -> Dictionary:
+	if offset + 2 > packet.size():
+		return {}
+	var entry_count := packet.decode_u16(offset)
+	offset += 2
+	var entries: Array[Dictionary] = []
+	for i in range(entry_count):
+		if offset + 13 > packet.size():
+			return {}
+		var id := packet.decode_u32(offset)
+		var x := packet.decode_u16(offset + 4)
+		var y := packet.decode_u16(offset + 6)
+		var remaining := packet.decode_u16(offset + 8)
+		var duration := packet.decode_u16(offset + 10)
+		var cell_count := packet[offset + 12]
+		offset += 13
+		if id == 0 or x >= map_size.x or y >= map_size.y or remaining == 0 or remaining > duration or cell_count == 0 or offset + cell_count * 4 > packet.size():
+			return {}
+		var cells: Array[Dictionary] = []
+		for j in range(cell_count):
+			var cell_x := packet.decode_u16(offset)
+			var cell_y := packet.decode_u16(offset + 2)
+			if cell_x >= map_size.x or cell_y >= map_size.y:
+				return {}
+			cells.append({"x": cell_x, "y": cell_y})
+			offset += 4
+		if bomb:
+			entries.append({"bombId": id, "x": x, "y": y, "fuseRemainingMs": remaining, "fuseDurationMs": duration, "blastCells": cells})
+		else:
+			entries.append({"explosionId": id, "x": x, "y": y, "remainingMs": remaining, "durationMs": duration, "cells": cells})
+	return {"offset": offset, "entries": entries}
+
+
+static func _read_player_states(
+		packet: PackedByteArray, offset: int, tick: int, roster: Array[Dictionary], players_by_slot: Dictionary
+) -> bool:
+	if offset + 2 > packet.size():
+		return false
+	var count := packet.decode_u16(offset)
+	offset += 2
+	var seen := {}
+	for i in range(count):
+		if offset + 10 > packet.size():
+			return false
+		var slot := packet[offset]
+		var hp := packet[offset + 1]
+		var invulnerable_until := packet.decode_u64(offset + 2)
+		if not players_by_slot.has(slot) or seen.has(slot) or hp > 3 or invulnerable_until < 0 or invulnerable_until > 9007199254740991:
+			return false
+		seen[slot] = true
+		var player: Dictionary = players_by_slot[slot]
+		player["hp"] = hp
+		player["invulnerableUntilMs"] = invulnerable_until
+		offset += 10
+		if hp == 0:
+			if offset + 9 > packet.size():
+				return false
+			var knockout_tick := packet.decode_u32(offset)
+			var bomb_id := packet.decode_u32(offset + 4)
+			var owner_slot := packet[offset + 8]
+			if owner_slot >= roster.size() or bomb_id == 0 or knockout_tick > tick:
+				return false
+			var owner := roster[owner_slot]
+			player["knockout"] = {
+				"cause": "bomb", "tick": knockout_tick, "bombId": bomb_id,
+				"ownerPlayerId": owner.playerId, "ownerSquadId": owner.squadId,
+			}
+			offset += 9
+	return offset == packet.size()

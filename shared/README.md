@@ -8,4 +8,8 @@ If you change a file here, check that the client and the server still match it.
 
 ## Message format (#71)
 
-See [Protocol v0](protocol-v0.md) for JSON messages and [Binary snapshots](binary-snapshots.md) for binary match frames, map acknowledgements and recovery.
+See [Protocol v0](protocol-v0.md) for the JSON v0 messages, field types, sequencing, full snapshots and validation. See [Binary snapshots](binary-snapshots.md) for the binary frame format, map acknowledgements and recovery.
+
+## Bomb rules (#101)
+
+See [Bomb rules (#101)](bomb-rules.md) for bomb placement, collision, detonation, damage and server tick order.

@@ -1,6 +1,6 @@
 # Server
 
-Node.js game service with [JSON v0 control messages](../shared/protocol-v0.md), [binary match snapshots and recovery](../shared/binary-snapshots.md), invite links, three-player squads and server-owned grid movement at 20 Hz.
+Node.js game service with [JSON v0 control messages](../shared/protocol-v0.md), [binary match snapshots and recovery](../shared/binary-snapshots.md), invite squads, server-owned movement and [bomb combat](../shared/bomb-rules.md) at 20 Hz. Connections without binary negotiation receive JSON snapshots.
 
 ## Run locally
 
@@ -14,7 +14,7 @@ npm test --prefix server
 
 The server listens on `127.0.0.1:3000`: WebSocket at `/ws`, HTTP health check at `/health`. `HOST` and `PORT` configure the listener; an empty `HOST` uses `127.0.0.1`. Caddy handles TLS for the deployed URL `wss://cs778.gaoharry.com/ws`.
 
-`MOVEMENT_SPEED=5` is the **agreed local integration default; the production value still needs team agreement**, in tiles/second (allowed values: 1, 2, 4, 5, 10, 20; each gives a whole-tick movement interval). Snapshot rate remains 20 Hz. Movement uses a cooldown shared by all directions, so changing directions, tapping/releasing keys or sending bursts cannot increase speed. The 16×12 test arena has boundary walls and one breakable wall that blocks movement; production map design and combat belong to #101. Players can overlap in this skeleton; player collision rules are not defined by v0.
+`MOVEMENT_SPEED=5` is the **agreed local integration default; the production value still needs team agreement**, in tiles/second (allowed values: 1, 2, 4, 5, 10, 20; each gives a whole-tick movement interval). Snapshot rate remains 20 Hz. Movement uses a cooldown shared by all directions, so changing directions, tapping/releasing keys or sending bursts cannot increase speed. Players can overlap. Each match starts with its own copy of the arena.
 
 ## Deployment
 
@@ -33,6 +33,18 @@ What to do when a deploy fails is in the [deployment guide](../DEPLOYMENT.md).
 
 A room accepts up to three people via its invite link. A 10-second countdown starts when all three seats are occupied and everyone is ready. The host can start immediately once the current players are ready, even with one or two players. If the host leaves, the earliest remaining member becomes host. A departure or readiness withdrawal cancels the automatic countdown. At match start, the server fills the invite squad and the rest of the 99 seats with bots, in squads of three. The server tracks bot identity internally. The roster and snapshots use the same fields for all players. Movement, avoidance and bomb placement for bots are tracked in #110. A running room is released after its last connection leaves and any seats with binary resume tokens expire.
 
+## Bomb rules (#101)
+
+The 100×100 arena has solid walls with two-tile passages between areas and breakable walls inside each area. Every spawn has at least two adjacent floor tiles. Bombs have a 3-second fuse and reach 1 tile in each cardinal direction. Each player can have one active bomb and gains 1 second of invulnerability after surviving a hit.
+
+- The server applies movement, attempts placements in ascending `playerId` order, then resolves explosions. Successful placements receive increasing `bombId` values. A floor tile can hold one active bomb, so the eligible player with the lowest `playerId` gets the tile when several players request it in the same tick.
+- Any players already on a tile when a bomb is placed can leave. An active bomb blocks entry to that tile, including re-entry. Bumping into a bomb follows the same facing and movement cooldown rules as bumping into a wall. Players can enter the tile starting on the tick after detonation.
+- A blast reaches its own tile and extends in four cardinal directions. A solid wall stops it before the wall. A breakable wall stops it at the wall and becomes floor for the next tick. Bombs in the blast detonate in the same tick, and all blasts in that tick see the same walls.
+- A bomb can damage its owner and opponents. Other squadmates are immune. A player loses at most one heart per tick and is invulnerable for one second after a surviving hit. Damage happens on the detonation tick and the explosion is visible for 650 ms.
+- All players reduced to zero hearts on the same tick are knocked out together. If multiple eligible bombs hit a player that tick, the bomb with the lowest ID supplies that player's knockout cause. The cause records the bomb owner and squad even if the bomb was triggered by another player. A disconnected player can still be hit, and already placed bombs still detonate.
+
+The [v0 protocol](../shared/protocol-v0.md#combat-fields-101) defines the snapshot fields, including the wall changes. Knockout presentation is tracked in #109.
+
 ## Browser smoke check
 
 For a local Godot Web check, export the Web preset and serve `build/web` at `http://127.0.0.1:8000/`. In the generated `build/web/index.html`, set the `GODOT_CONFIG` field `args` to `["--server-url=ws://127.0.0.1:3000/ws"]`.
@@ -45,11 +57,11 @@ For a local Godot Web check, export the Web preset and serve `build/web` at `htt
 ## Validation and resource settings
 
 - Safe integers, version-before-type validation, normalized names/codes and request correlation follow v0. Positions supplied by clients are ignored.
-- Pending input uses one object per connection; movement takes the latest value, bomb presses fold with OR (combat is inactive), and `ackSeq` advances only when the tick consumes input.
+- Pending input uses one object per connection; movement takes the latest value, bomb presses fold with OR, and `ackSeq` advances only when the tick consumes input.
 - Maximum inbound message: 4 KiB. Token bucket: 60 messages/second with a 240-message burst allowance, including invalid requests. Oversize closes with 1009, sustained rate violations with 1008; UTF-8 failures are handled by `ws` with 1007.
 - Admission deadline: 30 seconds; ping interval/pong deadline: 30 seconds. Admission expiry closes with 1008. Fatal version errors are sent before closing with 1008. Clients must not automatically reconnect on 1007/1008/1009.
 - Slow receivers exceeding 256 KiB of queued outgoing data close with 1008. These local-test limits need measurement before 99-player deployment; they are not load-test results.
-- Disconnected match participants remain stationary in the roster until the room is discarded. No gameplay knockout or reconnect token is invented here.
+- Disconnected match participants remain stationary in the roster until the room is discarded. Binary clients can resume their seat within 30 seconds of disconnecting.
 
 The automated tests use Node's test runner, deterministic simulation steps and actual loopback WebSockets. They cover invite capacity, countdown cancellation and restart, 99-seat filling, distinct floor spawns, authoritative movement, 20 Hz delivery, burst folding, stale sequences, timeout, walls, lobby cleanup, version/type errors, retrying on the same connection, admission/rate/size limits, invalid UTF-8, missing pongs in both lobby and match phases, readiness withdrawal, empty/control-character names, version-error precedence, idempotent disconnect cleanup and mixed-case keyboard releases. They do not establish Godot Web compatibility, live deployment or 99-player performance; those require integration and load tests.
 

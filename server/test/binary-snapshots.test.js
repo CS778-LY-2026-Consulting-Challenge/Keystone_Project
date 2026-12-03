@@ -16,18 +16,18 @@ function readSnapshot(frame, match) {
   return snapshot;
 }
 
-function setup() {
+function setup({ secondBinary = true } = {}) {
   let now = 0;
   const game = new Game({ map, now: () => now });
-  function connect() {
+  function connect(binarySnapshots = true) {
     const messages = [];
-    const client = game.connect((type, fields) => messages.push([type, fields]), { binarySnapshots: true });
+    const client = game.connect((type, fields) => messages.push([type, fields]), { binarySnapshots });
     return { client, messages, send: fields => game.handle(client, fields),
       last: (type = 'snapshot') => messages.findLast(message => message[0] === type)?.[1] };
   }
   const first = connect();
   first.send({ type: 'create_room', requestId: 1, displayName: 'First' });
-  const second = connect();
+  const second = connect(secondBinary);
   second.send({ type: 'join_room', requestId: 1, displayName: 'Second', inviteCode: first.last('joined').inviteCode });
   for (const member of [first, second]) member.send({ type: 'client_ready', ready: true });
   first.send({ type: 'start_match' });
@@ -61,6 +61,41 @@ test('100×100 map and 99 players: sends full state once, then resends tile upda
   assert.ok(game.setTile(first.client.room, 1, 0, '#'));
   advance(50);
   assert.deepEqual([...readSnapshot(second.last(), second.last('match_start')).tileChanges], [[1, '#']]);
+});
+
+test('binary snapshots carry combat state and wall updates alongside legacy JSON', () => {
+  const { first, second, connect, advance } = setup({ secondBinary: false });
+  const start = first.last('match_start');
+  const player = first.client.player;
+  Object.assign(player, { x: 1, y: 1, hp: 1 });
+  first.send({ type: 'snapshot_ack', tick: 0 });
+  first.send({ type: 'input', seq: 1, move: 'none', placeBomb: true });
+  advance(50);
+
+  const planted = readSnapshot(first.last(), start);
+  assert.equal(planted.bombs[0].fuseRemainingMs, 3000);
+  assert.deepEqual(planted.bombs, second.last().bombs);
+  assert.deepEqual(planted.players, second.last().players);
+  for (let tick = 1; tick <= 60; tick++) {
+    first.send({ type: 'snapshot_ack', tick });
+    advance(50);
+  }
+
+  const detonation = readSnapshot(first.last(), start);
+  assert.deepEqual(detonation.bombs, []);
+  assert.equal(detonation.explosions[0].remainingMs, 650);
+  assert.deepEqual(detonation.explosions, second.last().explosions);
+  assert.deepEqual(detonation.players, second.last().players);
+  assert.equal(detonation.players.find(p => p.playerId === player.playerId).knockout.ownerPlayerId, player.playerId);
+  assert.deepEqual([...detonation.tileChanges], [[1, '.']]);
+  assert.deepEqual(second.last().tileChanges, [{ x: 1, y: 0, tile: '.' }]);
+
+  const resumed = connect();
+  resumed.send({ type: 'resume_match', token: start.resumeToken });
+  const recovered = readSnapshot(resumed.last(), resumed.last('match_start'));
+  assert.equal(recovered.fullTiles[1], '.');
+  assert.deepEqual(recovered.players, detonation.players);
+  assert.deepEqual(recovered.explosions, detonation.explosions);
 });
 
 test('pauses after one second without progress and returns current state immediately on sync', () => {
