@@ -4,11 +4,14 @@ extends Node
 const MATCH_SCENE := preload("res://match/match.tscn")
 const HOME_SCENE := preload("res://screens/home/home.tscn")
 const LOBBY_SCENE := preload("res://screens/lobby/lobby.tscn")
+const ReconnectingNotice := preload("res://main/reconnecting_notice.gd")
 
 var _home: HomeScreen
 var _lobby: LobbyScreen
 var _match_view: MatchView
 var _pending_match_start: Dictionary = {}
+## Shown over the match while messages have stopped coming (#114).
+var _reconnecting: ReconnectingNotice
 
 
 func _ready() -> void:
@@ -24,8 +27,12 @@ func _ready() -> void:
 	_lobby.leave_requested.connect(Connection.leave)
 	_lobby.start_requested.connect(_on_start_requested)
 
+	_reconnecting = ReconnectingNotice.new()
+	add_child(_reconnecting)
+
 	Connection.message_received.connect(_on_message_received)
 	Connection.status_changed.connect(_on_status_changed)
+	Connection.match_stalled_changed.connect(_reconnecting.set_visible)
 
 
 func _on_message_received(message: Dictionary) -> void:
