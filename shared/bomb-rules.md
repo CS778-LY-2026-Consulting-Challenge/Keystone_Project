@@ -4,7 +4,7 @@ See [Protocol v0](protocol-v0.md#combat-fields-101) for the message fields and c
 
 ## Arena and placement
 
-- The arena is 100 × 100 tiles, with solid walls, breakable walls and two-tile-wide passages. Each spawn has at least two adjacent floor tiles.
+- The map is 100 × 100 tiles, with solid and breakable walls. The `arena` map has two-tile-wide passages; the `island` map has one-tile corridors between pillars, and wider roads (#121). Each spawn has at least two adjacent floor tiles.
 - Press Space to request a bomb. The server attempts to place it on the player's floor tile after movement. Each request is used once, even if placement fails.
 - Each player can have one active bomb. Each floor tile can hold one bomb. If several players request the same tile on the same tick, the eligible player with the lowest player ID gets it. Successful placements receive increasing bomb IDs within the match.
 - Detonation frees the owner's slot. Placement is evaluated before detonation, so a player whose bomb detonates this tick can place another from the next tick onward.

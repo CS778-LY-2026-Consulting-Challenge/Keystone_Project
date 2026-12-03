@@ -13,6 +13,12 @@ const BYTE_BREAKABLE := 43 # '+'
 const BYTE_HOLE := 126 # '~'
 const MAP_TILES_TEX := preload("res://assets/map/map_tiles.png")
 const COLLAPSE_STAGES_TEX := preload("res://assets/map/collapse_stages.png")
+const Island = preload("res://match/map/island.gd")
+## Above players (0 to 2) and below bombs (4), so nobody can hide a bomb behind a tree.
+const OVERHANG_Z_INDEX := 3
+## How solid an object looks while a player is behind it, and how long it takes to change. Otherwise it is opaque.
+const OVERHANG_ALPHA := 0.5
+const OVERHANG_FADE_SECONDS := 0.12
 const FRAME_WIDTH := 5.0
 const FRAME_COLOR := Color("38555b")
 const COLLAPSED_COLOR := Color("111822")
@@ -28,6 +34,7 @@ const FALL_DURATION_SEC := 0.42
 const FALL_STEP_DELAY_SEC := 0.05
 const FALL_JITTER_DELAY_SEC := 0.06
 const FALL_CULL_PAD_TILES := 5
+const MINIMAP_COLORS := {".": Color("ffcb8d"), "#": Color("5f7160"), "+": Color("e46d3a"), "~": COLLAPSED_COLOR}
 
 const BLAST_DIRECTIONS: Array[Vector2i] = [
 	Vector2i.UP,
@@ -54,6 +61,9 @@ const EDITOR_PREVIEW: Array[String] = [
 	"################",
 ]
 
+## Sent when tiles change during a match, with the changed tiles, or with none after a full map.
+signal tiles_changed(tiles: Array[Vector2i])
+
 var _size := Vector2i.ZERO
 var _tile_bytes := PackedByteArray()
 var _tile_void_visible := PackedByteArray()
@@ -79,6 +89,16 @@ var _last_void_bounds := Rect2i()
 var _void_overlay: Node2D
 var _collapse_overlay: Node2D
 var _warning_overlay: Node2D
+## The optional match_start.map.name and terrain (#121). "" if the server sends none.
+var _name := ""
+var _terrain := ""
+## The picture under the tiles of a map that has one, or null. It already shows the walls in Island.ROWS.
+var _picture: Sprite2D
+var _default_tile_set: TileSet
+## The upper part of the object over each tile, and those with a player behind them.
+var _overhangs: Dictionary[Vector2i, Sprite2D] = {}
+var _faded: Dictionary[Sprite2D, bool] = {}
+var _fade_tweens: Dictionary[Sprite2D, Tween] = {}
 
 @onready var _tiles: TileMapLayer = $Tiles
 
@@ -176,8 +196,106 @@ func set_layout(layout: Dictionary) -> bool:
 		push_error("Map.set_layout() requires positive integer dimensions and one tile character (., #, +, or ~) per cell.")
 		return false
 
+	var map_name: Variant = layout.get("name")
+	var terrain: Variant = layout.get("terrain")
+	_name = map_name if map_name is String else ""
+	_terrain = terrain if terrain is String and terrain.length() == tiles.length() else ""
+	_show_picture(_name == Island.NAME and Vector2i(width, height) == Island.size())
 	_fill(_tiles, Vector2i(width, height), tiles)
+	_hide_collapsed_overhangs()
 	return true
+
+
+## Puts the island's picture under the tiles, or takes it away. It goes first among the children, so the tiles,
+## holes and collapse warnings are drawn over it.
+func _show_picture(shown: bool) -> void:
+	if shown == (_picture != null):
+		for sprite: Sprite2D in _overhangs.values():
+			sprite.show()
+		return
+	if not shown:
+		_picture.queue_free()
+		_picture = null
+		_overhangs.clear()
+		_faded.clear()
+		_fade_tweens.clear()
+		_tiles.tile_set = _default_tile_set
+		return
+	_picture = Sprite2D.new()
+	_picture.texture = Island.GROUND
+	_picture.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	_picture.centered = false
+	_picture.position = _tiles.position
+	_picture.scale = Vector2(Island.size() * tile_size()) / Island.GROUND.get_size()
+	add_child(_picture)
+	move_child(_picture, 0)
+	_add_overhangs()
+	# Change a copy, so map_tiles.tres and other maps keep their own look.
+	_default_tile_set = _tiles.tile_set
+	var tile_set := _default_tile_set.duplicate(true) as TileSet
+	(tile_set.get_source(SOURCE_ID) as TileSetAtlasSource).texture = Island.TILES
+	_tiles.tile_set = tile_set
+
+
+## One sprite for the upper part of each standing object, so each can fade on its own.
+func _add_overhangs() -> void:
+	var tile := Island.OVERHANG.get_size() / Vector2(Island.size())
+	for rect: Rect2i in Island.Rows.OVERHANGS:
+		var sprite := Sprite2D.new()
+		sprite.texture = Island.OVERHANG
+		sprite.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+		sprite.region_enabled = true
+		sprite.region_rect = Rect2(Vector2(rect.position) * tile, Vector2(rect.size) * tile)
+		sprite.centered = false
+		sprite.position = sprite.region_rect.position
+		sprite.z_index = OVERHANG_Z_INDEX
+		_picture.add_child(sprite)
+		for y in range(rect.position.y, rect.end.y):
+			for x in range(rect.position.x, rect.end.x):
+				_overhangs[Vector2i(x, y)] = sprite
+
+
+## Hides the upper part of an object once any tile under it has collapsed, so it doesn't float over the hole.
+func _hide_collapsed_overhangs(changed: Array[Vector2i] = []) -> void:
+	if _overhangs.is_empty() or not _has_holes:
+		return
+	var tiles: Array[Vector2i] = changed
+	if tiles.is_empty():
+		tiles.assign(_overhangs.keys())
+	for tile in tiles:
+		var sprite: Sprite2D = _overhangs.get(tile)
+		if sprite != null and _tile_bytes[tile.y * _size.x + tile.x] == BYTE_HOLE:
+			sprite.hide()
+
+
+## Makes the objects with a player behind them see-through, and the others opaque. spots are the players'
+## positions in this node's coordinates.
+func fade_overhangs(spots: Array[Vector2]) -> void:
+	if _overhangs.is_empty():
+		return
+	var behind: Dictionary[Sprite2D, bool] = {}
+	for spot in spots:
+		var sprite: Sprite2D = _overhangs.get(_tiles.local_to_map(spot - _tiles.position))
+		if sprite != null:
+			behind[sprite] = true
+	for sprite: Sprite2D in behind:
+		if not _faded.has(sprite):
+			_fade(sprite, OVERHANG_ALPHA)
+	for sprite: Sprite2D in _faded:
+		if not behind.has(sprite):
+			_fade(sprite, 1.0)
+	_faded = behind
+
+
+## Fades the sprite alone: the ground picture shows the same art under it, below the players.
+## A new fade stops the one still running on the same sprite.
+func _fade(sprite: Sprite2D, alpha: float) -> void:
+	var running: Tween = _fade_tweens.get(sprite)
+	if running != null:
+		running.kill()
+	var tween := sprite.create_tween()
+	tween.tween_property(sprite, "modulate:a", alpha, OVERHANG_FADE_SECONDS)
+	_fade_tweens[sprite] = tween
 
 
 ## Paints a checked map onto layer and keeps its size and tiles for the lookups below.
@@ -567,6 +685,47 @@ func tile_at(tile: Vector2i) -> String:
 	return ""
 
 
+## Returns the special ground at tile, as in Protocol v0's map.terrain ("i", "m", "q", "v" or "g"), or "." for plain
+## ground. It has no effect on the rules yet.
+func terrain_at(tile: Vector2i) -> String:
+	if _terrain.is_empty() or not is_in_bounds(tile):
+		return "."
+	return _terrain[tile.y * _size.x + tile.x]
+
+
+## The name of the part of the map tile is in, or "" if this map has no named parts.
+func area_name(tile: Vector2i) -> String:
+	return Island.area_name(tile) if _picture != null and is_in_bounds(tile) else ""
+
+
+## A small picture of the map as it is now: the island's own picture with its holes, or one pixel per tile.
+func minimap() -> Image:
+	var image: Image
+	if _picture != null:
+		image = Island.GROUND.get_image()
+		image.convert(Image.FORMAT_RGBA8)
+		image.resize(_size.x * 2, _size.y * 2, Image.INTERPOLATE_BILINEAR)
+	else:
+		image = Image.create(_size.x, _size.y, false, Image.FORMAT_RGBA8)
+	@warning_ignore("integer_division")
+	var pixels := image.get_width() / _size.x
+	for y in _size.y:
+		for x in _size.x:
+			var color := minimap_color(Vector2i(x, y))
+			if color.a > 0.0:
+				image.fill_rect(Rect2i(x * pixels, y * pixels, pixels, pixels), color)
+	return image
+
+
+## The colour of tile in minimap(), or a clear colour where the island's picture shows it as it is: the island's
+## minimap only marks holes.
+func minimap_color(tile: Vector2i) -> Color:
+	var value := tile_at(tile)
+	if _picture != null and value != "~":
+		return Color.TRANSPARENT
+	return MINIMAP_COLORS.get(value, Color.TRANSPARENT)
+
+
 ## Returns the cells reached by a cross-shaped blast from origin up to blast_range tiles in each direction.
 ## Solid walls ("#") block the blast; breakable walls ("+") are included and stop the blast behind them.
 func compute_blast_cells(origin: Vector2i, blast_range: int) -> Array[Vector2i]:
@@ -610,6 +769,7 @@ func apply_tile_changes(changes: Variant) -> int:
 	var vis_x := PackedInt32Array()
 	var vis_y := PackedInt32Array()
 	var vis_kind := PackedByteArray()
+	var changed: Array[Vector2i] = []
 
 	if changes is Dictionary:
 		@warning_ignore("integer_division")
@@ -629,6 +789,7 @@ func apply_tile_changes(changes: Variant) -> int:
 			var tx := idx % _size.x
 			var ty := idx / _size.x
 			_tile_bytes[idx] = next_byte
+			changed.append(Vector2i(tx, ty))
 			if next_byte == BYTE_HOLE:
 				collapsed_count += 1
 				var edge := mini(mini(tx, _size.x - 1 - tx), mini(ty, _size.y - 1 - ty))
@@ -671,6 +832,7 @@ func apply_tile_changes(changes: Variant) -> int:
 			if prev_byte == next_byte:
 				continue
 			_tile_bytes[idx] = next_byte
+			changed.append(Vector2i(tx, ty))
 			if next_byte == BYTE_HOLE:
 				collapsed_count += 1
 				var edge := mini(mini(tx, _size.x - 1 - tx), mini(ty, _size.y - 1 - ty))
@@ -712,15 +874,24 @@ func apply_tile_changes(changes: Variant) -> int:
 		if _collapse_overlay != null:
 			_collapse_overlay.show()
 			_collapse_overlay.queue_redraw()
+	if collapsed_count > 0:
+		_hide_collapsed_overhangs(changed)
+	if not changed.is_empty():
+		tiles_changed.emit(changed)
 	return collapsed_count
 
 
 func apply_full_tiles(tiles: String) -> bool:
-	return set_layout({"width": _size.x, "height": _size.y, "tiles": tiles})
+	if not set_layout({"width": _size.x, "height": _size.y, "tiles": tiles, "name": _name, "terrain": _terrain}):
+		return false
+	tiles_changed.emit([] as Array[Vector2i])
+	return true
 
 
+## Paints one tile onto layer: Tiles in a match, or the editor preview's layer. Holes are drawn by the void overlay,
+## and on the island, tiles its picture already shows are left out.
 func _set_cell_byte(layer: TileMapLayer, tile: Vector2i, tile_byte: int) -> void:
-	if tile_byte == BYTE_HOLE:
+	if tile_byte == BYTE_HOLE or (_picture != null and String.chr(tile_byte) == Island.drawn_tile(tile)):
 		layer.erase_cell(tile)
 		return
 	var atlas := FLOOR
@@ -758,7 +929,8 @@ func _draw() -> void:
 		return
 	var board := board_rect()
 	draw_rect(board, COLLAPSED_COLOR)
-	draw_rect(board.grow(FRAME_WIDTH / 2.0), FRAME_COLOR, false, FRAME_WIDTH)
+	if _picture == null:
+		draw_rect(board.grow(FRAME_WIDTH / 2.0), FRAME_COLOR, false, FRAME_WIDTH)
 	draw_texture_rect_region(COLLAPSE_STAGES_TEX, Rect2(board.position, Vector2.ONE), Rect2(0, 0, 1, 1), Color(1, 1, 1, 0))
 
 

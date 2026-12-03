@@ -6,6 +6,9 @@
 ## It prints each problem and exits with code 1 if there are any.
 extends SceneTree
 
+## The island's ground and overhang (#121) are pictures of the whole map, so they stay at 16 px per tile and the game
+## scales them up. Its biomes also use colours outside the palette. They are checked by eye.
+const SKIPPED: Array[String] = ["map/island/ground.png", "map/island/overhang.png"]
 const MakeSprites = preload("make_sprites.gd")
 
 
@@ -31,7 +34,7 @@ func _init() -> void:
 func _pngs(dir: String) -> Array[String]:
 	var out: Array[String] = []
 	for f in DirAccess.get_files_at(dir):
-		if f.get_extension().to_lower() == "png":
+		if f.get_extension().to_lower() == "png" and not SKIPPED.any(func(s: String) -> bool: return dir.path_join(f).ends_with(s)):
 			out.append(dir.path_join(f))
 	for d in DirAccess.get_directories_at(dir):
 		out.append_array(_pngs(dir.path_join(d)))

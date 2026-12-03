@@ -10,25 +10,18 @@ extends Node2D
 ##   so it stays clear of the player's squad ring (+3..+9) and name label (+9.5..+14) as well as the self arrow (-15.5..-10.5).
 
 const ArtStyle = preload("res://match/art_style.gd")
+const BOMB_TEXTURE := preload("res://assets/bomb/bomb.png")
 
 ## Shapes are authored in 16 px art units and scaled by _art_scale so they match any TileSet size (#117).
 const BLAST_INSET := 0.75
 const BLAST_BORDER_WIDTH := 0.75
-const BODY_CENTER_Y := 0.0
-const BODY_OUTLINE_RADIUS := 3.5
-const BODY_RADIUS := 2.8
-const HIGHLIGHT_OFFSET := Vector2(-1.0, -1.0)
-const HIGHLIGHT_RADIUS := 0.85
-const SHADOW_CENTER := Vector2(0.0, 2.9)
-const SHADOW_RADIUS := 3.1
-const SHADOW_SQUASH := 0.35
-const CAP_SIZE := Vector2(2.2, 1.0)
-const CAP_TOP_Y := -3.6
-const WICK_START := Vector2(1.0, -3.1)
-const WICK_MID := Vector2(3.0, -3.2)
-const WICK_END := Vector2(4.4, -2.1)
-const WICK_WIDTH := 0.7
-const SPARK_RADIUS := 1.0
+## Frames of bomb.png: calm with a small and a big spark, then the same two in red for the last second (#121).
+const BODY_FRAMES := 4
+const SPARK_FRAMES := 2
+## The body swells and shrinks like a slow heartbeat. Only the look: the bomb's tile and blast stay the same.
+const HEARTBEAT_SECONDS := 1.0
+const HEARTBEAT_MIN_SCALE := 0.92
+const HEARTBEAT_MAX_SCALE := 1.14
 const BADGE_WIDTH := 13.6
 const BADGE_HEIGHT := 4.8
 const BADGE_TOP := -8.2
@@ -43,14 +36,6 @@ const WARNING_THRESHOLD_MS := 1500.0
 const COLOR_BLAST_FILL := Color(1.0, 0.24, 0.12, 0.24)
 const COLOR_BLAST_BORDER := Color(1.0, 0.56, 0.22, 0.85)
 const COLOR_BLAST_BORDER_URGENT := Color(1.0, 0.82, 0.32, 0.95)
-const COLOR_SHADOW := Color(0.06, 0.05, 0.1, 0.45)
-const COLOR_BODY := Color("262a38")
-const COLOR_BODY_URGENT := Color("47242b")
-const COLOR_HIGHLIGHT := Color("6e7894")
-const COLOR_CAP := Color("555c70")
-const COLOR_WICK := Color("d9b372")
-const COLOR_SPARK_OUTER := Color("ff9e2c")
-const COLOR_SPARK_INNER := Color("fff6c4")
 const COLOR_BADGE_BG := Color(0.08, 0.07, 0.12, 0.92)
 const COLOR_BADGE_BORDER := Color(0.85, 0.82, 0.92, 0.75)
 const COLOR_BADGE_BORDER_URGENT := Color("ff6b57")
@@ -202,6 +187,12 @@ func _pulse_value(is_urgent: bool) -> float:
 	return 0.5 + 0.5 * sin(_pulse_time * (18.0 if is_urgent else 8.0))
 
 
+## Swells in about a third of the beat and shrinks more slowly.
+func _heartbeat_scale() -> float:
+	var beat := fposmod(_pulse_time / HEARTBEAT_SECONDS, 1.0)
+	return lerpf(HEARTBEAT_MIN_SCALE, HEARTBEAT_MAX_SCALE, pow(sin(PI * pow(beat, 0.6)), 2.0))
+
+
 func _fuse_ratio() -> float:
 	return clampf(_fuse_remaining_ms / _fuse_duration_ms, 0.0, 1.0)
 
@@ -232,43 +223,17 @@ func _draw_bomb_body() -> void:
 	if not _configured:
 		return
 
-	var s := _art_scale
 	var is_urgent := _is_urgent()
-	var pulse := _pulse_value(is_urgent)
-	var fuse_ratio := _fuse_ratio()
-
-	_body.draw_set_transform(SHADOW_CENTER * s, 0.0, Vector2(1.0, SHADOW_SQUASH))
-	_body.draw_circle(Vector2.ZERO, SHADOW_RADIUS * s, COLOR_SHADOW)
-	_body.draw_set_transform(Vector2.ZERO)
-
-	var body_center := Vector2(0.0, BODY_CENTER_Y * s)
-	var body_color := COLOR_BODY.lerp(COLOR_BODY_URGENT, pulse) if is_urgent else COLOR_BODY
-	_body.draw_circle(body_center, BODY_OUTLINE_RADIUS * s, ArtStyle.MARKER_OUTLINE_COLOR)
-	_body.draw_circle(body_center, BODY_RADIUS * s, body_color)
-	_body.draw_circle(body_center + HIGHLIGHT_OFFSET * s, HIGHLIGHT_RADIUS * s, COLOR_HIGHLIGHT)
-
-	var cap_rect := Rect2(
-		Vector2(-CAP_SIZE.x * 0.5, CAP_TOP_Y) * s,
-		CAP_SIZE * s
+	var frame := SPARK_FRAMES if is_urgent else 0
+	if _pulse_value(is_urgent) > 0.5:
+		frame += 1
+	var frame_size := Vector2(BOMB_TEXTURE.get_width() / float(BODY_FRAMES), BOMB_TEXTURE.get_height())
+	var size := _tile_size * _heartbeat_scale()
+	_body.draw_texture_rect_region(
+		BOMB_TEXTURE,
+		Rect2(Vector2.ONE * (-size * 0.5), Vector2.ONE * size),
+		Rect2(Vector2(frame * frame_size.x, 0.0), frame_size)
 	)
-	_body.draw_rect(cap_rect.grow(0.4 * s), ArtStyle.MARKER_OUTLINE_COLOR, true)
-	_body.draw_rect(cap_rect, COLOR_CAP, true)
-
-	# Burn the wick down slightly as the fuse approaches zero.
-	var wick_tip := WICK_START.lerp(WICK_MID, clampf(fuse_ratio * 2.0, 0.15, 1.0))
-	if fuse_ratio > 0.5:
-		wick_tip = WICK_MID.lerp(WICK_END, (fuse_ratio - 0.5) * 2.0)
-	var wick_points := PackedVector2Array([WICK_START * s])
-	if fuse_ratio > 0.5:
-		wick_points.append(WICK_MID * s)
-	wick_points.append(wick_tip * s)
-	_body.draw_polyline(wick_points, ArtStyle.MARKER_OUTLINE_COLOR, (WICK_WIDTH + 0.6) * s)
-	_body.draw_polyline(wick_points, COLOR_WICK, WICK_WIDTH * s)
-
-	var spark_scale := lerpf(0.8, 1.25, pulse)
-	var spark_pos := wick_tip * s
-	_body.draw_circle(spark_pos, SPARK_RADIUS * spark_scale * s, COLOR_SPARK_OUTER)
-	_body.draw_circle(spark_pos, SPARK_RADIUS * 0.5 * spark_scale * s, COLOR_SPARK_INNER)
 
 
 func _draw_countdown_badge() -> void:

@@ -9,6 +9,7 @@ const ExplosionView = preload("res://match/bomb/explosion.gd")
 const InputHandler = preload("res://match/input_handler.gd")
 const ArtStyle = preload("res://match/art_style.gd")
 const OverlapBadges = preload("res://match/overlap_badges.gd")
+const MapOverlay = preload("res://match/map/map_overlay.gd")
 const HudView = preload("res://match/hud/hud.gd")
 const PLAYER_SCENE := preload("res://match/player/player.tscn")
 const BOMB_SCENE := preload("res://match/bomb/bomb.tscn")
@@ -57,6 +58,7 @@ var _explosions: Node2D
 var _input_handler: InputHandler
 var _overlap_badges: OverlapBadges
 var _hud: HudView
+var _map_overlay: MapOverlay
 var _camera_on_player := false
 ## Someone was sliding or blinking last frame, so overlaps still need updating this frame.
 var _was_animating := false
@@ -101,6 +103,8 @@ func _ready() -> void:
 	# The HUD has its own scene (#106), added here so match.tscn stays as it is.
 	_hud = HUD_SCENE.instantiate() as HudView
 	add_child(_hud)
+	_map_overlay = MapOverlay.new()
+	add_child(_map_overlay)
 
 	var hud := CanvasLayer.new()
 	hud.layer = 11
@@ -259,6 +263,7 @@ func start_match(match_start: Dictionary, local_player_id: int) -> void:
 	_last_warning_inset = 0
 	_match_status.text = ""
 	_leave_match.hide()
+	_map_overlay.start(_map)
 	_input_handler.start()
 
 
@@ -289,6 +294,7 @@ func apply_snapshot(snapshot: Dictionary, full_map_loaded: bool = false) -> bool
 	_map.show_collapse_warning(snapshot.get("collapseWarning"), int(snapshot.get("elapsedMs", 0)))
 	_apply_entities(snapshot)
 	_update_hud(snapshot)
+	_update_map_overlay(snapshot)
 	return true
 
 
@@ -300,6 +306,22 @@ func _update_hud(snapshot: Dictionary) -> void:
 			break
 	if snapshot.has("elapsedMs"):
 		_hud.set_elapsed(int(snapshot.elapsedMs))
+
+
+## Shows you and your squadmates who are still in on the minimap (#121).
+func _update_map_overlay(snapshot: Dictionary) -> void:
+	var squadmates: Array[Vector2i] = []
+	var me := Vector2i(-1, -1)
+	for state: Dictionary in snapshot.players:
+		var tile := Vector2i(int(state.x), int(state.y))
+		match _side_of(int(state.playerId)):
+			ArtStyle.Side.SELF:
+				me = tile
+			ArtStyle.Side.SQUAD:
+				if int(state.get("hp", HudView.ProtocolV0.MAX_HEARTS)) > 0:
+					squadmates.append(tile)
+	if me.x >= 0:
+		_map_overlay.show_players(me, squadmates)
 
 
 ## A time in ms that match_start may leave out, or -1 when it is missing or not a whole number of at least minimum.
@@ -650,6 +672,12 @@ func _update_overlaps() -> void:
 			})
 
 	_overlap_badges.set_badges(badges)
+
+	# Knocked-out players too, so a grey body behind an object stays visible for the rest of the match.
+	var spots: Array[Vector2] = []
+	for player: PlayerView in _player_views.values():
+		spots.append(player.position)
+	_map.fade_overhangs(spots)
 
 
 func _compare_tile_players(a: int, b: int) -> bool:
