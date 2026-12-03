@@ -18,6 +18,10 @@ const BLAST_BORDER_WIDTH := 0.75
 ## Frames of bomb.png: calm with a small and a big spark, then the same two in red for the last second (#121).
 const BODY_FRAMES := 4
 const SPARK_FRAMES := 2
+## The body swells and shrinks like a slow heartbeat. Only the look: the bomb's tile and blast stay the same.
+const HEARTBEAT_SECONDS := 1.0
+const HEARTBEAT_MIN_SCALE := 0.92
+const HEARTBEAT_MAX_SCALE := 1.14
 const BADGE_WIDTH := 13.6
 const BADGE_HEIGHT := 4.8
 const BADGE_TOP := -8.2
@@ -183,6 +187,12 @@ func _pulse_value(is_urgent: bool) -> float:
 	return 0.5 + 0.5 * sin(_pulse_time * (18.0 if is_urgent else 8.0))
 
 
+## Swells in about a third of the beat and shrinks more slowly.
+func _heartbeat_scale() -> float:
+	var beat := fposmod(_pulse_time / HEARTBEAT_SECONDS, 1.0)
+	return lerpf(HEARTBEAT_MIN_SCALE, HEARTBEAT_MAX_SCALE, pow(sin(PI * pow(beat, 0.6)), 2.0))
+
+
 func _fuse_ratio() -> float:
 	return clampf(_fuse_remaining_ms / _fuse_duration_ms, 0.0, 1.0)
 
@@ -218,9 +228,10 @@ func _draw_bomb_body() -> void:
 	if _pulse_value(is_urgent) > 0.5:
 		frame += 1
 	var frame_size := Vector2(BOMB_TEXTURE.get_width() / float(BODY_FRAMES), BOMB_TEXTURE.get_height())
+	var size := _tile_size * _heartbeat_scale()
 	_body.draw_texture_rect_region(
 		BOMB_TEXTURE,
-		Rect2(Vector2.ONE * (-_tile_size * 0.5), Vector2.ONE * _tile_size),
+		Rect2(Vector2.ONE * (-size * 0.5), Vector2.ONE * size),
 		Rect2(Vector2(frame * frame_size.x, 0.0), frame_size)
 	)
 
