@@ -72,3 +72,14 @@ The diagnostic page was rechecked in two isolated Chrome instances after the cas
 The 50 ms scheduler targets 20 Hz with `setInterval`; timer delivery is approximate. `elapsedMs` is tick-derived simulation time as specified by v0, not wall-clock time. Long-run drift and behavior under load still need measurement before any scheduler/catch-up policy change.
 
 Lobby changes are coalesced to at most one `lobby_state` broadcast per room per tick; unchanged readiness is ignored. Departing lobby members release their seats immediately, and the next tick rechecks readiness. Each member receives the updated membership before match start. HTTP/WebSocket server errors are logged without an unhandled error event; a failed bind still rejects `listen()`.
+
+## Server metrics (#115)
+
+`createGameServer().metrics` is the in-memory object for the admin API in #74. CPU and outbound throughput update about once per second using the actual time between samples.
+
+| Field | Meaning |
+|---|---|
+| `tickDurationMs` | Time spent inside the most recent game tick across all rooms, including snapshot generation and queuing sends. |
+| `cpuPercent` | CPU use by the Node.js process. A value of 100 represents one logical CPU fully busy during the sampling interval. |
+| `outgoingBytesPerSecond` | Throughput written to the server's TCP sockets, including HTTP responses and WebSocket frames. |
+| `connections` | Current WebSocket connection count. |
