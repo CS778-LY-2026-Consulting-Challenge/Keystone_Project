@@ -18,7 +18,7 @@ Each part of the game has its own folder. The folder holds the part's scenes (`.
 | `audio/` | Sound effects player (#143). Scripts only, no scenes; runs as an autoload so any screen or match part can trigger sounds. |
 | `screens/home/`, `screens/lobby/` | Creating or joining a squad, and the lobby (#100) |
 | `screens/results/` | The results screen (#109) |
-| `match/` | The match view, which holds the parts below (#97), and the keyboard controls (#98) |
+| `match/` | The match view, which holds the parts below (#97), the keyboard controls (#98) and the art style values (#117) |
 | `match/map/` | The tiles (#97), and the flash before a tile collapses (#108) |
 | `match/player/` | One player, used for you and for everyone else (#97, #104) |
 | `match/bomb/` | Bombs, fuses and blasts (#105) |
@@ -27,6 +27,7 @@ Each part of the game has its own folder. The folder holds the part's scenes (`.
 | `match/ghost/` | Ghosts and the ghost bomb cooldown (#112) |
 | `assets/` | Art, fonts and sounds (#83). Log every file in the [asset register](assets/README.md) (#120). |
 | `sandbox/` | Practice scenes (#95) and experiments. Put yours in `sandbox/<your-github-name>/`, in lowercase, for example `sandbox/huiyugao26/`. This folder is not part of the game, so the web build leaves it out. |
+| `tools/` | Scripts that build files for the game, run by hand. `tools/sprites/` builds and checks the map tiles and player sprites (#118, #119). Each tool folder has a `.gdignore`, so Godot doesn't import it and the web build leaves it out. |
 | `web/` | The page around the web build, with the loading screen (#92). See [Web build](#web-build-92). |
 
 If your work needs a folder that is not listed here, add the folder and a row in this table in the same PR.
@@ -47,8 +48,8 @@ Git cannot merge Godot scene files (`.tscn`) well. So each scene has one owner, 
 | `match/map/map_tiles.tres` | #97 | chenjunxi424 |
 | `match/map/collapse_warning.tscn` | #108 | — |
 | `match/player/player.tscn` | #97 | chenjunxi424 |
-| `match/bomb/bomb.tscn` | #105 | — |
-| `match/bomb/explosion.tscn` | #105 | — |
+| `match/bomb/bomb.tscn` | #105 | wwan509 |
+| `match/bomb/explosion.tscn` | #105 | wwan509 |
 | `match/hud/hud.tscn` | #106 | — |
 | `match/knockout/knockout.tscn` | #109 | — |
 | `match/ghost/ghost.tscn` | #112 | — |
@@ -92,15 +93,39 @@ Git cannot merge Godot scene files (`.tscn`) well. So each scene has one owner, 
 
 Open [`match_preview.tscn`](sandbox/chenjunxi424/match_preview.tscn) and press F6 for a local smoke test. The preview plays timed simulated snapshots for three players on a small map. The preview does not read the keyboard; see [Keyboard controls (#98)](#keyboard-controls-98) for match input. Check that the three tile types are distinct, the green player stays centered while moving, and the other players move relative to the camera. To check frame time at real sizes without editing the scene, press **L** while the preview is running (or pass `-- --large-map` on the command line) to toggle a 100×100 map with 40 players and an on-screen FPS overlay.
 
-To integrate the view, add an instance of [`match.tscn`](match/match.tscn) to the tree. Pass the validated `match_start` dictionary and `joined.playerId` to `start_match(match_start, local_player_id)`, then call `apply_snapshot(snapshot)` with each validated full snapshot. The map reads `map.tiles` in row-major order using the [Protocol v0](../shared/protocol-v0.md) characters `.` for floor, `#` for solid walls and `+` for breakable walls. Each snapshot updates player positions and facing.
+To integrate the view, add an instance of [`match.tscn`](match/match.tscn) to the tree. Pass the validated `match_start` dictionary and `joined.playerId` to `start_match(match_start, local_player_id)`, then call `apply_snapshot(snapshot)` with each validated full snapshot. The map reads `map.tiles` in row-major order using the [Protocol v0](../shared/protocol-v0.md) characters `.` for floor, `#` for solid walls and `+` for breakable walls. Each snapshot updates player positions and facing. When a player moves to a new tile, [`player.gd`](match/player/player.gd) plays the walk cycle (`WALK_FPS`) and keeps it going for `WALK_HOLD` seconds after the last step, then shows the standing pose (#119).
 
-The map is a `TileMapLayer` that uses [`map_tiles.tres`](match/map/map_tiles.tres), and each player is a `Sprite2D`. The art is placeholder art in `assets/`. To replace it, keep each file's name, size and frame order:
+The map is a `TileMapLayer` that uses [`map_tiles.tres`](match/map/map_tiles.tres), and each player is a `Sprite2D`. The art is in `assets/`. The map tiles (#118) and the players (#119) come from Ninja Adventure. To replace a file, keep its name, size and frame order:
 
 | File | Size | Frames, left to right |
 |---|---|---|
 | `assets/map/map_tiles.png` | 384×96, four 96×96 tiles | floor, floor (alternate shade), solid wall, breakable wall |
-| `assets/player/player_local.png` | 288×72, four 72×72 frames | facing down, left, right, up |
-| `assets/player/player_remote.png` | 288×72, four 72×72 frames | facing down, left, right, up |
+| `assets/map/collapse_stages.png` | 288×96, three 96×96 tiles | crack, deep crack, hole. Not used yet: for the collapse warning (#108) and collapsed tiles |
+| `assets/player/player_local.png` | 384×384, 4×4 frames of 96×96 | columns: facing down, left, right, up. Rows: the 4 walk frames; row 0 is also the standing pose |
+| `assets/player/player_remote.png` | 384×384, 4×4 frames of 96×96 | same as `player_local.png` |
+
+All these sprites are 16 px art scaled up 6 times with no smoothing, so they fit the 96 px TileSet, and they use one shared palette (#119). Don't edit them in `assets/`. Change [`tools/sprites/make_sprites.gd`](tools/sprites/make_sprites.gd) and run it again, as its [README](tools/sprites/README.md) explains. Before committing any new art, run [`check_sprites.gd`](tools/sprites/check_sprites.gd) from the same folder: it fails if a file in `assets/` breaks the size or palette rules. Pull requests that change `assets/` run it too.
+
+## Art style (#117)
+
+Our art base is the [Ninja Adventure](https://pixel-boy.itch.io/ninja-adventure-asset-pack) pack by pixel-boy (CC0), so the values below fit its 16 px art. They live in [`match/art_style.gd`](match/art_style.gd). Change a value there, not in a scene.
+
+- **Tile size** is 16 px. The camera zooms by a whole number, 4, so one tile shows as 64 px at 1920×1080. Only whole-number zoom keeps every pixel the same size. Playtests can try 3 or 5 by changing `CAMERA_ZOOM`, with no new art.
+- **The camera works out its zoom from the TileSet**, so a tile always shows at 64 px. The map tiles are 16 px art scaled up 6 times to fit the 96 px TileSet (#118), and at this zoom each art pixel shows as exactly 4×4 screen pixels, the same as 16 px tiles at zoom 4.
+- **Pixels stay sharp.** The project uses Nearest texture filtering and snaps 2D transforms to whole pixels.
+- **Your side is shown by a ring under the feet.** Players keep their own sprite colours.
+
+| Who | Ring colour | Extra |
+|---|---|---|
+| You | `#FFD84A` yellow | An arrow above your head |
+| Your squad | `#2E9BFF` blue | |
+| Every other squad | `#F0426B` red | |
+
+There are 33 squads, too many to tell apart by colour, so every other squad shares one colour. The ring and arrow have a 1 px `#1B1826` outline, so they stay readable on light and dark floors. The squads come from `roster[].squadId` in `match_start`.
+
+- **Ghosts (#112)** get no ring. They use a `#E9E4FF` tint at 65% opacity, so they never look like a squad. The values are in `art_style.gd`, ready for #112.
+
+**Swapping in new 16 px art (#121).** Add it to [`make_sprites.gd`](tools/sprites/make_sprites.gd), which scales it up 6 times with no smoothing, moves it onto the shared palette and replaces the files in the table above. Keep the sizes in the table. No scene or TileSet needs to change. Changing the TileSet tile size in `map_tiles.tres` to 16×16 and using unscaled files also works, but it is optional, and the owner of `map_tiles.tres` has to make that change. Either way, the camera zoom, rings and names adjust on their own. The ring and arrow sizes in [`player.gd`](match/player/player.gd) are in pixels of 16 px art and scale with the tile size. Ninja Adventure character sheets put the facings in the order down, up, left, right; `make_sprites.gd` reorders them to down, left, right, up for `FACING_FRAMES`.
 
 ## Server connection (#96)
 
@@ -151,6 +176,14 @@ The room's host (`lobby_state.hostPlayerId`) sees **Start Match**, which is enab
 Each `lobby_state.countdownMs` update replaces the displayed duration (rounded up to whole seconds). An absent or `null` value displays **Waiting**. At zero, the lobby displays **Starting…** until `match_start`.
 
 For a smoke check, create a squad in one client and join from a second with its invite code or URL. Check the same names and seat count on both clients, verify that only the host sees **Start Match**, and confirm that starting enters the 99-player match on both clients. Try an invalid code and leave a lobby to confirm the home form is usable again.
+
+## Bombs and explosions (#105)
+
+[`match/bomb/bomb.tscn`](match/bomb/bomb.tscn) (`BombView`) renders each planted bomb, its live fuse countdown (numeric seconds plus countdown bar, shifting to urgent colours in the final second) and its telegraphed blast area. [`match/bomb/explosion.tscn`](match/bomb/explosion.tscn) (`ExplosionView`) renders active explosion blast tiles. Both scale from `ArtStyle.TILE_SIZE` and the match camera zoom, so they stay consistent across the 96 px placeholders and 16 px final art (#117) without adding external asset files.
+
+`MatchView` creates its `Bombs` and `Explosions` layers from [`match.gd`](match/match.gd) (without editing `match.tscn`). Inside `BombView`, `BlastPreview` renders below players (`z_index = 0`) while the bomb body (`z_index = 4`) and upper-tile countdown badge (`z_index = 5`) render above all players (other `0`, squad `1`, self `2`) and clear of the squad ring and name label; active explosions render above both (`z_index = 6`). On every `apply_snapshot()`, `MatchView` synchronises `bombs` and `explosions` (treating omitted keys as empty arrays so v0 snapshots keep working and cleared bombs/explosions never linger), and clears all views on `start_match()`. Each bomb accepts `{bombId, x, y, fuseRemainingMs}` with optional `fuseDurationMs` and either explicit `blastCells` or `blastRange` (resolved against solid `#` and breakable `+` walls via `MapView.compute_blast_cells()`). Each explosion accepts `{explosionId}` with `cells` (or `blastCells`), or `{x, y, blastRange}`, plus optional `remainingMs` and `durationMs`.
+
+For a local smoke check, open [`bomb_display_preview.tscn`](sandbox/wwan509/bomb_display_preview.tscn) and press **F6**. Verify that bombs appear on the match map, fuse countdowns tick down smoothly, wall-blocked blast previews match solid and breakable walls, and detonations (including the right-hand chain explosion) switch cleanly to active blasts. Press **B** or **Space** to drop an extra bomb, **P** to pause, and **R** to restart the cycle.
 
 ## Sound effects (#143)
 
