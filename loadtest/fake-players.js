@@ -10,6 +10,7 @@
 // Needs Node.js 22 or newer (built-in WebSocket); no npm install.
 
 import { parseArgs } from 'node:util';
+import snapshotReader from '../shared/snapshot-reader.js';
 
 const DIRECTIONS = ['up', 'down', 'left', 'right'];
 const HEARTBEAT_MS = 1000; // Same as client/match/input_handler.gd; the server drops a held key after 2 s.
@@ -63,14 +64,25 @@ class FakePlayer {
     this.isHost = isHost;
     this.groupSize = groupSize;
     this.onJoined = onJoined;
-    this.ws = new WebSocket(config.url);
+    const url = new URL(config.url);
+    if (!url.searchParams.has('snapshot')) url.searchParams.set('snapshot', 'binary');
+    this.ws = new WebSocket(url);
+    this.ws.binaryType = 'arraybuffer';
     this.ws.addEventListener('open', () => {
       this.state = 'joining';
       this.send(inviteCode
         ? { type: 'join_room', requestId: 1, inviteCode, displayName: this.name }
         : { type: 'create_room', requestId: 1, displayName: this.name });
     });
-    this.ws.addEventListener('message', (event) => this.receive(JSON.parse(event.data)));
+    this.ws.addEventListener('message', ({ data }) => {
+      if (typeof data === 'string') {
+        this.receive(JSON.parse(data));
+      } else if (this.match) {
+        const snapshot = snapshotReader.decodeBinarySnapshot(data, this.match);
+        if (snapshot) this.onSnapshot(snapshot);
+        else this.giveUp('invalid binary snapshot');
+      }
+    });
     this.ws.addEventListener('error', () => this.fail('socket error'));
     this.ws.addEventListener('close', (event) => {
       this.clearTimers();
@@ -129,6 +141,7 @@ class FakePlayer {
       case 'match_start':
         this.state = 'playing';
         this.matchId = message.matchId;
+        this.match = message;
         this.map = message.map;
         this.lastTick = -1;
         this.startedAt = performance.now();
@@ -151,10 +164,18 @@ class FakePlayer {
 
   onSnapshot(snapshot) {
     if (snapshot.matchId !== this.matchId || snapshot.tick <= this.lastTick) return;
+    if (snapshot.mapBaseTick !== undefined && !snapshotReader.applySnapshotMap(this.map, snapshot, this.lastTick)) {
+      this.send({ type: 'snapshot_sync', tick: -1 });
+      return;
+    }
     this.lastTick = snapshot.tick;
     this.stats.snapshots++;
     const now = performance.now();
     this.lastSnapshotAt = now;
+    if (snapshot.mapBaseTick !== undefined && (this.lastAckAt === undefined || now - this.lastAckAt >= 150)) {
+      this.lastAckAt = now;
+      this.send({ type: 'snapshot_ack', tick: this.lastTick });
+    }
     for (const [seq, at] of this.sentAt) {
       if (seq > snapshot.ackSeq) break;
       this.stats.acks.push(now - at);

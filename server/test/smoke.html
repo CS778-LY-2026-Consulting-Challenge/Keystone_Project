@@ -6,14 +6,15 @@ body{font:16px system-ui;background:#17212b;color:#eef3f7;max-width:850px;margin
 </style>
 <h1>Room and movement smoke test</h1>
 <p>Open in two browser windows. Create a room in one and join its code in the other. Both become ready automatically. Use arrow keys or WASD; click outside or switch tabs to stop.</p>
-<label>URL <input id="url" value="ws://localhost:3000/ws" size="32"></label>
+<label>URL <input id="url" value="ws://localhost:3000/ws?snapshot=binary" size="44"></label>
 <label>Name <input id="name" value="Player" maxlength="24"></label><br>
 <label>Code <input id="code" maxlength="6" size="8"></label>
 <button id="create">Create</button><button id="join">Join</button>
 <button id="start" disabled>Start game</button>
 <pre id="status">Disconnected</pre><canvas id="board" width="640" height="480"></canvas>
+<script src="../../shared/snapshot-reader.js"></script>
 <script>
-let socket, map, ownId, playing=false, seq=0, keys=[];
+let socket, map, match, ownId, playing=false, seq=0, keys=[], appliedTick=-1, ackAt=-Infinity;
 const $=id=>document.getElementById(id), ctx=$('board').getContext('2d');
 const dirs={ArrowUp:'up',w:'up',ArrowDown:'down',s:'down',ArrowLeft:'left',a:'left',ArrowRight:'right',d:'right'};
 function send(m){if(socket?.readyState===WebSocket.OPEN)socket.send(JSON.stringify({v:0,...m}));}
@@ -45,24 +46,44 @@ function drawPlayers(players,size){
 }
 function connect(create){
  if(socket&&socket.readyState!==WebSocket.CLOSED)return;
- playing=false;seq=0;keys=[];map=null;
+ playing=false;keys=[];map=null;match=null;appliedTick=-1;
+ openSocket({type:create?'create_room':'join_room',requestId:1,displayName:$('name').value,...(create?{}:{inviteCode:$('code').value})});
+}
+function openSocket(request){
+ seq=0;ackAt=-Infinity;
+ let awaitingResume=request.type==='resume_match';
  socket=new WebSocket($('url').value);
- socket.onopen=()=>send({type:create?'create_room':'join_room',requestId:1,displayName:$('name').value,...(create?{}:{inviteCode:$('code').value})});
+ socket.binaryType='arraybuffer';
+ socket.onopen=()=>send(request);
  socket.onmessage=event=>{
-  const m=JSON.parse(event.data);
+  const binary=typeof event.data!=='string';
+  if(binary&&(!match||document.hidden))return;
+  const m=binary?KeystoneSnapshots.decodeBinarySnapshot(event.data,match):JSON.parse(event.data);
+  if(!m)return;
   if(m.type==='joined'){ownId=m.playerId;$('code').value=m.inviteCode;send({type:'client_ready',ready:true});}
   if(m.type==='lobby_state')$('start').disabled=m.hostPlayerId!==ownId ||
    !m.squadMembers.every(member=>member.ready) || m.countdownMs===0;
-  if(m.type==='match_start'){$('start').disabled=true;map=m.map;playing=true;input();}
+  if(m.type==='match_start'){$('start').disabled=true;match=m;map=m.map;playing=true;awaitingResume=false;input();}
   if(m.type==='snapshot'){
-   if(!map)return;const size=Math.min(640/map.width,480/map.height);ctx.clearRect(0,0,640,480);
+   if(!map||m.tick<appliedTick)return;
+   if(binary&&!KeystoneSnapshots.applySnapshotMap(map,m,appliedTick)){send({type:'snapshot_sync',tick:-1});return;}
+   const size=Math.min(640/map.width,480/map.height);ctx.clearRect(0,0,640,480);
    [...map.tiles].forEach((tile,i)=>{ctx.fillStyle=tile==='#'?'#708090':tile==='+'?'#ad773e':'#273746';ctx.fillRect(i%map.width*size,Math.floor(i/map.width)*size,size-1,size-1);});
    drawPlayers(m.players,size);
+   appliedTick=m.tick;
+   const now=performance.now();
+   if(binary&&now-ackAt>=150){ackAt=now;send({type:'snapshot_ack',tick:appliedTick});}
    $('status').textContent=`Room ${$('code').value} | tick ${m.tick} | ack ${m.ackSeq} | you: ${ownId}`;
-  }else $('status').textContent=JSON.stringify(m,null,2);
-  if(m.type==='error'&&m.fatal)socket.close();
+  }else if(m.type==='match_start')$('status').textContent='Waiting for the first snapshot';
+  else $('status').textContent=JSON.stringify(m,null,2);
+  if(m.type==='error'&&(m.fatal||m.code==='MATCH_RESUME_EXPIRED')){match=null;socket.close();}
  };
- socket.onclose=e=>{$('start').disabled=true;playing=false;keys=[];$('status').textContent=`Closed (${e.code}); reconnect only with Create/Join. Existing matches do not allow rejoin.`;};
+ socket.onclose=e=>{
+  $('start').disabled=true;playing=false;keys=[];
+  if(match?.resumeToken&&![1000,1007,1008,1009,4000].includes(e.code)&&!awaitingResume){
+   openSocket({type:'resume_match',token:match.resumeToken});
+  }else $('status').textContent=`Closed (${e.code})`;
+ };
  socket.onerror=()=>{$('status').textContent='Connection failed. Check the URL and local server.';};
 }
 $('create').onclick=()=>connect(true);$('join').onclick=()=>connect(false);
@@ -79,6 +100,9 @@ addEventListener('keyup',e=>{
  if(!Object.hasOwn(dirs,key))return;
  keys=keys.filter(k=>k.key!==key);input();
 });
-addEventListener('blur',reset);document.addEventListener('visibilitychange',()=>{if(document.hidden)reset();});
+addEventListener('blur',reset);document.addEventListener('visibilitychange',()=>{
+ if(document.hidden)reset();
+ else if(playing&&match?.resumeToken)send({type:'snapshot_sync',tick:appliedTick});
+});
 setInterval(()=>{if(keys.length)input();},1000);
 </script>

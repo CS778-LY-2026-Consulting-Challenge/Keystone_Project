@@ -28,6 +28,7 @@ func _ready() -> void:
 	_heartbeat.one_shot = false
 	_heartbeat.timeout.connect(_on_heartbeat)
 	add_child(_heartbeat)
+	Connection.match_input_suspended.connect(_clear_held_input)
 
 
 ## Call once the match_start message has been processed. Defers key sampling
@@ -103,7 +104,12 @@ func _unhandled_input(event: InputEvent) -> void:
 
 
 func _notification(what: int) -> void:
-	if what == NOTIFICATION_WM_WINDOW_FOCUS_OUT and _in_match:
+	if what == NOTIFICATION_WM_WINDOW_FOCUS_OUT:
+		_clear_held_input()
+
+
+func _clear_held_input() -> void:
+	if _in_match:
 		_held_keys.clear()
 		_send_current(false)
 
