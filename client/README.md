@@ -103,10 +103,14 @@ The map is a `TileMapLayer` that uses [`map_tiles.tres`](match/map/map_tiles.tre
 |---|---|---|
 | `assets/map/map_tiles.png` | 384×96, four 96×96 tiles | floor, floor (alternate shade), solid wall, breakable wall |
 | `assets/map/collapse_stages.png` | 288×96, three 96×96 tiles | crack, deep crack, hole. Not used yet: for the collapse warning (#108) and collapsed tiles |
+| `assets/map/<theme>/map_tiles.png` and `collapse_stages.png` | as the two files above | the same tiles for each theme |
+| `assets/map/terrain_tiles.png` | 576×96, six 96×96 tiles | mud, ice, thin ice, lava, vent, burning vent. Not used yet: no tile character or rule exists for them |
 | `assets/bomb/bomb.png` | 384×96, four 96×96 tiles | small spark, big spark, then the same two in red for the last second |
 | `assets/bomb/explosion.png` | 1536×384, 16×4 tiles of 96×96 | columns: which neighbours are also in the blast (1 up + 2 right + 4 down + 8 left). Rows: white-hot, yellow, orange, embers |
 | `assets/player/player_local.png` | 384×384, 4×4 frames of 96×96 | columns: facing down, left, right, up. Rows: the 4 walk frames; row 0 is also the standing pose |
 | `assets/player/player_remote.png` | 384×384, 4×4 frames of 96×96 | same as `player_local.png` |
+
+**Map themes (#121).** `map.gd` can show the same map in other art: `graveyard`, `swamp`, `mushroom_swamp`, `snow`, `desert`, `village`, `iceberg` or `volcano`. A theme changes only the look, not the rules. `MatchView` uses `match_start.map.theme` if the server sends it, and the default map if it is missing or unknown. Protocol v0 doesn't have this field yet, so every match shows the default map until the server picks a theme. To see them all, open [`map_themes_preview.tscn`](sandbox/xiln630/map_themes_preview.tscn), press F6, then press **T** for the next theme.
 
 **Player animations.** Each character has its own SpriteFrames: [`me_frames.tres`](match/player/me_frames.tres) for you and [`others_frames.tres`](match/player/others_frames.tres) for everyone else, set as **Me** and **Others** on the `Player` node. **Is Me** picks which one a player uses; in a match, `configure()` sets it. Both have the same eight animations, `idle_down`, `idle_left`, `idle_right`, `idle_up` and the four matching `walk_` ones, and `player.gd` plays them by name. Which frames they use, how many and how fast (8 per second) is set in the SpriteFrames, not in code. In the editor, `player.tscn` plays `walk_down`: untick **Is Me** to watch the others' walk. To watch another animation, select `Body` and pick it in the **SpriteFrames** panel at the bottom of the editor. They cut the player sheets in the table above, so a new sheet with the same size and frame order needs no change. A character with a different sheet gets its own SpriteFrames with the same eight names.
 

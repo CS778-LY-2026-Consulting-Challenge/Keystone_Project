@@ -114,6 +114,8 @@ func start_match(match_start: Dictionary, local_player_id: int) -> void:
 		return
 	if not _map.set_layout(layout):
 		return
+	var theme: Variant = layout.get("theme")
+	_map.set_theme(theme if theme is String else "")
 
 	_match_id = match_id
 	_local_player_id = local_player_id

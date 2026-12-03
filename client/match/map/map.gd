@@ -7,6 +7,18 @@ const FLOOR_ALT := Vector2i(1, 0)
 const SOLID_WALL := Vector2i(2, 0)
 const BREAKABLE_WALL := Vector2i(3, 0)
 const ATLAS_BY_CHAR := {".": FLOOR, "#": SOLID_WALL, "+": BREAKABLE_WALL}
+## Other looks for the map: the same tiles in other art (#121). Any other name shows the default map.
+const THEMES: Dictionary[String, Texture2D] = {
+	"graveyard": preload("res://assets/map/graveyard/map_tiles.png"),
+	"swamp": preload("res://assets/map/swamp/map_tiles.png"),
+	"mushroom_swamp": preload("res://assets/map/mushroom_swamp/map_tiles.png"),
+	"snow": preload("res://assets/map/snow/map_tiles.png"),
+	"desert": preload("res://assets/map/desert/map_tiles.png"),
+	"village": preload("res://assets/map/village/map_tiles.png"),
+	"iceberg": preload("res://assets/map/iceberg/map_tiles.png"),
+	"volcano": preload("res://assets/map/volcano/map_tiles.png"),
+}
+const DEFAULT_TILES := preload("res://assets/map/map_tiles.png")
 const FRAME_WIDTH := 5.0
 const FRAME_COLOR := Color("38555b")
 
@@ -51,6 +63,14 @@ func set_layout(layout: Dictionary) -> bool:
 	_tile_chars = tiles
 	queue_redraw()
 	return true
+
+
+## Changes the look of the map, not its rules. An unknown or empty name shows the default map.
+func set_theme(theme: String) -> void:
+	# Change a copy, so map_tiles.tres and other maps keep their own look.
+	var tile_set := _tiles.tile_set.duplicate(true) as TileSet
+	(tile_set.get_source(SOURCE_ID) as TileSetAtlasSource).texture = THEMES.get(theme, DEFAULT_TILES)
+	_tiles.tile_set = tile_set
 
 
 func map_size() -> Vector2i:

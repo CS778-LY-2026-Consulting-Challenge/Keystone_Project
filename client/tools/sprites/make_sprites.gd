@@ -39,6 +39,24 @@ const BLAST_EDGE := Color("e46d3a")
 ## How many pixels the edge of a blast tile moves in, for each pixel along it.
 const BLAST_WAVE: Array[int] = [1, 0, 0, 0, 0, 1, 1, 0, 0, 0, 0, 1, 1, 0, 0, 1]
 
+## The other map looks (#121). Each gets its own folder in assets/map/ with the same files as the default map,
+## so match/map/map.gd can swap one for another. Tiles are [sheet, column, row] from a Ninja Adventure tileset.
+## floor_colours, if any, recolour both floor tiles from dark to light. plain is for a floor tile of one colour, which takes the last one. cracks are the light and deep crack colours.
+const THEMES := {
+	"graveyard": {"floor": ["Floor", 13, 17], "alt": ["Floor", 12, 19], "solid": ["Element", 4, 2], "breakable": ["Element", 0, 0], "floor_colours": ["3b3643", "4a5270"], "cracks": ["b3957f", "1b1826"]},
+	"swamp": {"floor": ["Floor", 13, 17], "alt": ["Floor", 11, 19], "solid": ["Nature", 15, 9], "breakable": ["Nature", 4, 9], "floor_colours": ["345a52", "5f7160"], "cracks": ["b3957f", "1b1826"]},
+	"snow": {"floor": ["Floor", 0, 25], "alt": ["Floor", 1, 19], "solid": ["Nature", 7, 12], "breakable": ["Nature", 1, 16], "floor_colours": ["8d977f", "abc2bc"], "plain": true, "cracks": ["548789", "4a5270"]},
+	"desert": {"floor": ["Floor", 1, 1], "alt": ["Floor", 0, 4], "solid": ["Nature", 15, 9], "breakable": ["Desert", 6, 11], "cracks": ["d3865f", "965340"]},
+	"village": {"floor": ["Floor", 11, 12], "alt": ["Floor", 12, 12], "solid": ["VillageAbandoned", 3, 5], "breakable": ["VillageAbandoned", 6, 8], "cracks": ["56864c", "965340"]},
+	"iceberg": {"floor": ["Floor", 0, 25], "alt": ["Floor", 1, 19], "solid": ["Nature", 4, 12], "breakable": ["Nature", 1, 16], "floor_colours": ["79b8ce", "b8dce5"], "plain": true, "cracks": ["548789", "4a5270"]},
+	"volcano": {"floor": ["Floor", 13, 17], "alt": ["Floor", 12, 19], "solid": ["Nature", 18, 9], "breakable": ["Element", 0, 0], "floor_colours": VOLCANO_FLOOR, "solid_colours": ["1b1826", "543c52", "8f3e56", "965340", "d3865f", "ef914f"], "cracks": ["e46d3a", "ffad5d"]},
+}
+const VOLCANO_FLOOR := ["3b3643", "4e484a"]
+## The mushroom swamp is 32 px art by Sevarihk (CC BY 4.0, credit needed) in dead_swamp/, shrunk to 16 px.
+const MUSHROOM_FLOOR := Rect2i(32, 64, 32, 32)
+const MUSHROOM_SOLID := Rect2i(201, 109, 35, 45)
+const MUSHROOM_BREAKABLE := Rect2i(129, 2, 57, 55)
+
 var _here := ""
 var _palette: Array[Color] = []
 
@@ -54,12 +72,12 @@ func _init() -> void:
 	var breakable_wall := _over(floor, _darkest_to_outline(_tile("Element", 0, 0)))
 	_save(_strip([floor, floor_alt, solid_wall, breakable_wall]), "map_tiles.png", assets.path_join("map"))
 
-	var crack := _over(floor, _recolour(_tile("FloorDetail", 5, 0), CRACK_LIGHT))
-	var deep_crack := _over(_over(floor, _recolour(_tile("FloorDetail", 5, 0), CRACK_DEEP)), _recolour(_tile("FloorDetail", 6, 0), CRACK_DEEP))
-	# A hole on its own: the left end and the right end of a one-tile-high hole, joined in the middle.
-	var hole := _tile("Hole", 0, 3)
-	hole.blit_rect(_tile("Hole", 3, 3), Rect2i(TILE / 2, 0, TILE / 2, TILE), Vector2i(TILE / 2, 0))
-	_save(_strip([crack, deep_crack, _over(floor, hole)]), "collapse_stages.png", assets.path_join("map"))
+	_save(_collapse(floor), "collapse_stages.png", assets.path_join("map"))
+
+	for theme: String in THEMES:
+		_make_theme(THEMES[theme], assets.path_join("map").path_join(theme), theme)
+	_make_mushroom_swamp(assets.path_join("map/mushroom_swamp"), "mushroom_swamp")
+	_save(_terrain(), "terrain_tiles.png", assets.path_join("map"))
 
 	_save(_bomb(), "bomb.png", assets.path_join("bomb"))
 	_save(_explosion(), "explosion.png", assets.path_join("bomb"))
@@ -98,6 +116,121 @@ func _character(character: String) -> Image:
 		for i in CHARACTER_COLUMNS.size():
 			out.blit_rect(sheet, Rect2i(CHARACTER_COLUMNS[i] * TILE, row * TILE, TILE, TILE), Vector2i(i * TILE, row * TILE))
 	return out
+
+
+## Crack, deep crack and hole on a floor tile.
+func _collapse(floor: Image, light := CRACK_LIGHT, deep := CRACK_DEEP) -> Image:
+	var crack := _over(floor, _recolour(_tile("FloorDetail", 5, 0), light))
+	var deep_crack := _over(_over(floor, _recolour(_tile("FloorDetail", 5, 0), deep)), _recolour(_tile("FloorDetail", 6, 0), deep))
+	return _strip([crack, deep_crack, _over(floor, _hole())])
+
+
+## A hole on its own: the left end and the right end of a one-tile-high hole, joined in the middle.
+func _hole() -> Image:
+	var hole := _tile("Hole", 0, 3)
+	hole.blit_rect(_tile("Hole", 3, 3), Rect2i(TILE / 2, 0, TILE / 2, TILE), Vector2i(TILE / 2, 0))
+	return hole
+
+
+## map_tiles.png and collapse_stages.png for one theme, in the same layout as the default map's.
+func _make_theme(theme: Dictionary, dir: String, name: String) -> void:
+	var floor := _tile_at(theme.floor)
+	var alt := _tile_at(theme.alt)
+	if theme.has("floor_colours"):
+		floor = _ramp(floor, theme.floor_colours, theme.get("plain", false))
+		alt = _ramp(alt, theme.floor_colours, true)
+	var solid := _tile_at(theme.solid)
+	if theme.has("solid_colours"):
+		solid = _ramp(solid, theme.solid_colours)
+	_save_theme(dir, name, [floor, alt, _over(floor, _darkest_to_outline(solid)), _over(floor, _darkest_to_outline(_tile_at(theme.breakable)))], theme.cracks)
+
+
+func _save_theme(dir: String, name: String, tiles: Array[Image], cracks: Array) -> void:
+	DirAccess.make_dir_recursive_absolute(dir)
+	DirAccess.make_dir_recursive_absolute(_here.path_join(name))
+	_save(_strip(tiles), name.path_join("map_tiles.png"), dir.get_base_dir())
+	_save(_collapse(tiles[0], Color(cracks[0]), Color(cracks[1])), name.path_join("collapse_stages.png"), dir.get_base_dir())
+
+
+## The mushroom swamp: a brown mushroom is the solid wall, a blue one the breakable wall.
+func _make_mushroom_swamp(dir: String, name: String) -> void:
+	var floor := _to_palette(_shrink("Dirt", MUSHROOM_FLOOR, Vector2i(TILE, TILE)))
+	var alt := _to_palette(_shrink("Dirt", MUSHROOM_FLOOR, Vector2i(TILE, TILE)))
+	alt.flip_x()
+	var solid := _over(floor, _outlined(_shrink("Shrooms", MUSHROOM_SOLID, Vector2i(14, 14))))
+	var breakable := _over(floor, _outlined(_shrink("Shrooms", MUSHROOM_BREAKABLE, Vector2i(14, 14))))
+	_save_theme(dir, name, [floor, alt, solid, breakable], ["b3957f", "1b1826"])
+
+
+## Part of a dead_swamp/ sheet, averaged down to size and centred in a tile. Drops its soft shadow.
+func _shrink(file_name: String, part: Rect2i, size: Vector2i) -> Image:
+	var img := Image.load_from_file(_here.path_join("dead_swamp/%s.png" % file_name))
+	img.convert(Image.FORMAT_RGBA8)
+	var out := Image.create(TILE, TILE, false, Image.FORMAT_RGBA8)
+	for y in size.y:
+		for x in size.x:
+			var sum := Vector3.ZERO
+			var solid := 0
+			var all := 0
+			for sy in range(part.position.y + y * part.size.y / size.y, part.position.y + (y + 1) * part.size.y / size.y):
+				for sx in range(part.position.x + x * part.size.x / size.x, part.position.x + (x + 1) * part.size.x / size.x):
+					var p := img.get_pixel(sx, sy)
+					all += 1
+					if p.a > 0.9:
+						sum += Vector3(p.r, p.g, p.b)
+						solid += 1
+			if solid * 2 >= all and solid > 0:
+				sum /= solid
+				out.set_pixelv(Vector2i(x, y) + (Vector2i(TILE, TILE) - size) / 2, Color(sum.x, sum.y, sum.z))
+	return out
+
+
+## Adds a 1 px OUTLINE around the shape.
+func _outlined(img: Image) -> Image:
+	var out: Image = img.duplicate()
+	for y in TILE:
+		for x in TILE:
+			if img.get_pixel(x, y).a > 0:
+				continue
+			for d: Vector2i in [Vector2i.UP, Vector2i.RIGHT, Vector2i.DOWN, Vector2i.LEFT]:
+				var n := Vector2i(x, y) + d
+				if Rect2i(0, 0, TILE, TILE).has_point(n) and img.get_pixelv(n).a > 0:
+					out.set_pixel(x, y, OUTLINE)
+	return out
+
+
+func _tile_at(at: Array) -> Image:
+	return _tile(at[0], at[1], at[2])
+
+
+## Ground that could do something, for the server to give rules to later: mud, ice, thin ice, lava,
+## vent, burning vent. Each fills its tile.
+func _terrain() -> Image:
+	var waves := _tile("Water", 11, 2)
+	var ice := _tile("Water", 24, 2)
+	var thin := _over(ice, _recolour(_tile("FloorDetail", 5, 0), Color("4a5270")))
+	var rock := _ramp(_tile("Floor", 13, 17), VOLCANO_FLOOR)
+	var vent := _over(rock, _hole())
+	var burning := vent.duplicate()
+	burning.blend_rect(_source("Fire"), Rect2i(48, 0, 12, 12), Vector2i(2, 1))
+	return _strip([_ramp(waves, ["543c52", "695953", "816855"]), ice, thin, _ramp(waves, ["d14b34", "e46d3a", "ffad5d"]), vent, burning])
+
+
+## Recolours an image: its darkest colour becomes the first of colours, the next one the second, and so on.
+## With from_light, the lightest colour becomes the last of colours instead, so a floor's background keeps its shade.
+func _ramp(img: Image, colours: Array, from_light := false) -> Image:
+	var found: Array[Color] = []
+	for y in img.get_height():
+		for x in img.get_width():
+			var p := img.get_pixel(x, y)
+			if p.a > 0 and not found.has(p):
+				found.append(p)
+	found.sort_custom(func(a: Color, b: Color) -> bool: return a.get_luminance() < b.get_luminance())
+	var swap := {}
+	for i in found.size():
+		var at := maxi(colours.size() - found.size() + i, 0) if from_light else mini(i, colours.size() - 1)
+		swap[found[i].to_html(false)] = colours[at]
+	return _swap(img, swap)
 
 
 ## The bomb sheet: 4 frames, calm with a small spark, calm with a big spark, then the same two with a red body.

@@ -1,0 +1,9 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://sandbox/xiln630/map_themes_preview.gd" id="1_preview"]
+[ext_resource type="PackedScene" uid="uid://b7k3w6eo1a58o" path="res://match/match.tscn" id="2_match"]
+
+[node name="MapThemesPreview" type="Node"]
+script = ExtResource("1_preview")
+
+[node name="Match" parent="." instance=ExtResource("2_match")]

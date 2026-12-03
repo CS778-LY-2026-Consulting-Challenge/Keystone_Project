@@ -1,6 +1,6 @@
 # Sprites (#118, #119, #121)
 
-Builds every sprite in `assets/` from the Ninja Adventure art in `ninja/`, and checks that they all follow the same rules.
+Builds every sprite in `assets/` from the Ninja Adventure art in `ninja/` and, for the mushroom swamp, the Dead Swamp art in `dead_swamp/`, and checks that they all follow the same rules.
 
 ## The rules
 
@@ -18,8 +18,10 @@ godot --headless --script client/tools/sprites/make_sprites.gd
 
 It writes two versions of each file:
 
-- `map_tiles.png`, `collapse_stages.png`, `bomb.png`, `explosion.png`, `player_local.png` and `player_remote.png` here, at 16 px. Look at or edit these.
+- `map_tiles.png`, `collapse_stages.png`, `terrain_tiles.png`, `bomb.png`, `explosion.png`, `player_local.png` and `player_remote.png` here, at 16 px. Look at or edit these.
 - The same files in `assets/map/`, `assets/bomb/` and `assets/player/`, scaled up 6 times. The game uses these.
+
+Each map theme has a folder with its own `map_tiles.png` and `collapse_stages.png`, here and in `assets/map/`.
 
 The script moves every pixel to the nearest palette colour, so source art with a few other colours still fits. To change a sprite, change `make_sprites.gd` and run it again. Then update the asset register in `assets/README.md` if the change is new.
 
@@ -33,4 +35,6 @@ It checks every PNG in `assets/` against the rules above, prints each problem, a
 
 ## Source art
 
-`ninja/` holds files from the [Ninja Adventure Asset Pack](https://pixel-boy.itch.io/ninja-adventure-asset-pack) by pixel-boy, with its CC0 licence, unchanged. The character sheets are renamed after their folder in the pack: `NinjaGreen.png` is `Actor/Character/NinjaGreen/SpriteSheet.png`. `Bomb.png` is `Items/Projectile/Bomb.png`, `Explosion.png` is `FX/Elemental/Explosion/SpriteSheet.png` and `Spark.png` is `FX/Particle/Spark.png`. This folder has a `.gdignore`, so Godot doesn't import it and the web build leaves it out.
+`dead_swamp/` holds two files from [Dead Swamp](https://sevarihk.itch.io/dead-swamp-tileset) by Sevarihk, renamed but unchanged, with the pack's README. The licence is CC BY 4.0, so **credit Sevarihk wherever the game lists its credits**. `Shrooms.png` is `swamp-v3 - shrooms-preview.png` and `Dirt.png` is `dreck auf dreck.png`.
+
+`ninja/` holds files from the [Ninja Adventure Asset Pack](https://pixel-boy.itch.io/ninja-adventure-asset-pack) by pixel-boy, with its CC0 licence, unchanged. The character sheets are renamed after their folder in the pack: `NinjaGreen.png` is `Actor/Character/NinjaGreen/SpriteSheet.png`. `Bomb.png` is `Items/Projectile/Bomb.png`, `Explosion.png` is `FX/Elemental/Explosion/SpriteSheet.png`, `Spark.png` is `FX/Particle/Spark.png` and `Fire.png` is `FX/Particle/Fire.png`. This folder has a `.gdignore`, so Godot doesn't import it and the web build leaves it out.
