@@ -53,7 +53,7 @@ export class Combat {
         const nextY = y + step * dy;
         if (!this.inBounds(nextX, nextY)) break;
         const tile = nextY * this.width + nextX;
-        if (this.tiles[tile] === '#') break;
+        if (this.tiles[tile] === '#' || this.tiles[tile] === '~') break;
         tiles.push(tile);
         if (this.tiles[tile] === '+') break;
       }
@@ -63,6 +63,26 @@ export class Combat {
 
   coordinates(tile) {
     return { x: tile % this.width, y: Math.floor(tile / this.width) };
+  }
+
+  collapse(inset, tick, players) {
+    const changes = [];
+    for (let y = 0; y < this.height; y++) {
+      for (let x = 0; x < this.width; x++) {
+        if (x >= inset && x < this.width - inset && y >= inset && y < this.height - inset) continue;
+        const tile = y * this.width + x;
+        if (this.tiles[tile] === '~') continue;
+        this.tiles[tile] = '~';
+        this.bombs.delete(tile);
+        changes.push({ x, y, tile: '~' });
+      }
+    }
+    for (const player of players) {
+      if (player.hp === 0 || this.tiles[player.y * this.width + player.x] !== '~') continue;
+      player.hp = 0;
+      player.knockout = { cause: 'collapse', tick };
+    }
+    return changes;
   }
 
   advance(tick, players) {
