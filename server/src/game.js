@@ -9,8 +9,14 @@ export const MAX_SEATS = 99;
 export const SQUAD_SIZE = 3;
 const COUNTDOWN_MS = 10_000;
 const INVITE_BASE_URL = 'https://cs778.gaoharry.com/dev/';
-const MAP_WIDTH = 16;
-const MAP_HEIGHT = 12;
+const MAP_WIDTH = 100;
+const MAP_HEIGHT = 100;
+const ARENA_BLOCK_SIZE = 10;
+
+function isPassage(offset) {
+  return offset === 4 || offset === 5;
+}
+
 export const MAP = Object.freeze({
   width: MAP_WIDTH,
   height: MAP_HEIGHT,
@@ -18,10 +24,20 @@ export const MAP = Object.freeze({
     const x = i % MAP_WIDTH;
     const y = Math.floor(i / MAP_WIDTH);
     if (x === 0 || y === 0 || x === MAP_WIDTH - 1 || y === MAP_HEIGHT - 1) return '#';
-    return x === Math.floor(MAP_WIDTH / 2) && y === Math.floor(MAP_HEIGHT / 2) ? '+' : '.';
+    const blockX = x % ARENA_BLOCK_SIZE;
+    const blockY = y % ARENA_BLOCK_SIZE;
+    if ((blockX === 0 && !isPassage(blockY)) || (blockY === 0 && !isPassage(blockX))) return '#';
+    if ((blockX === 3 || blockX === 7) && (blockY === 3 || blockY === 7)) return '+';
+    return '.';
   }).join('')
 });
-const spawnTiles = Array.from(MAP.tiles).flatMap((tile, i) => tile === '.' ? [i] : []);
+// The outer wall keeps every floor tile's cardinal neighbors within the map.
+const spawnTiles = Array.from(MAP.tiles).flatMap((tile, i) => {
+  if (tile !== '.') return [];
+  const neighbors = [i - 1, i + 1, i - MAP.width, i + MAP.width];
+  const exits = neighbors.filter(neighbor => MAP.tiles[neighbor] === '.').length;
+  return exits >= 2 ? [i] : [];
+});
 const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
 
 // Set iteration follows admission order, including after a lobby departure.

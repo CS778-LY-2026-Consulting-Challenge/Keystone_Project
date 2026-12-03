@@ -44,7 +44,9 @@ test('readiness, initial state and server-authoritative movement', () => {
     assert.deepEqual(c.messages.slice(-2).map((m) => m.type), ['match_start', 'snapshot']);
     assert.equal(c.messages.at(-1).tick, 0);
     assert.equal(c.messages.at(-1).ackSeq, 0);
-    assert.equal(c.messages.at(-2).map.tiles.length, MAP.width * MAP.height);
+    const { width, height, tiles } = c.messages.at(-2).map;
+    assert.deepEqual([width, height], [100, 100]);
+    assert.equal(tiles.length, width * height);
   }
   Object.assign(a.player, { x: 1, y: 1 });
   s.game.handle(a, { type: 'input', seq: 1, move: 'right', placeBomb: false, x: 999 });
@@ -84,12 +86,15 @@ test('non-string movement cannot crash validation through property-key coercion'
 });
 test('breakable walls block, key changes do not bypass movement cooldown', () => {
   const s=setup();s.start();const a=s.clients[0].client;
-  Object.assign(a.player,{x:7,y:6});
+  const wall = MAP.tiles.indexOf('+');
+  const x = wall % MAP.width - 1;
+  const y = Math.floor(wall / MAP.width);
+  Object.assign(a.player, { x, y });
   s.game.handle(a,{type:'input',seq:1,move:'right',placeBomb:false});s.game.tick();
-  assert.equal(a.player.x,7);assert.equal(a.player.facing,'right');
+  assert.equal(a.player.x,x);assert.equal(a.player.facing,'right');
   s.game.handle(a,{type:'input',seq:2,move:'down',placeBomb:false});s.game.tick();
-  assert.equal(a.player.y,6);
-  for(let i=0;i<3;i++)s.game.tick();assert.equal(a.player.y,7);
+  assert.equal(a.player.y,y);
+  for(let i=0;i<3;i++)s.game.tick();assert.equal(a.player.y,y+1);
 });
 test('invite links admit three friends to the same squad and reject a fourth', () => {
   const { game, clients } = setup({ inviteBaseUrl: 'http://localhost:8000/dev/?mode=local' });
@@ -315,7 +320,12 @@ test('a ready solo player waits for friends and can start manually with 98 bots'
   assert.ok(ids.every(id => Number.isSafeInteger(id) && id > 0));
   assert.deepEqual(snapshot.players.map(player => player.playerId), ids);
   assert.equal(new Set(snapshot.players.map(({ x, y }) => y * MAP.width + x)).size, MAX_SEATS);
-  assert.ok(snapshot.players.every(({ x, y }) => MAP.tiles[y * MAP.width + x] === '.'));
+  for (const { x, y } of snapshot.players) {
+    const tile = y * MAP.width + x;
+    assert.equal(MAP.tiles[tile], '.');
+    const neighbors = [tile - 1, tile + 1, tile - MAP.width, tile + MAP.width];
+    assert.ok(neighbors.filter(neighbor => MAP.tiles[neighbor] === '.').length >= 2);
+  }
 
   const squads = new Map();
   for (const player of start.roster) {
