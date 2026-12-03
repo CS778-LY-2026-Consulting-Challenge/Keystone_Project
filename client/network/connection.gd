@@ -6,12 +6,11 @@ extends Node
 ## script reconnects and joins the same room again. A drop during a match ends the
 ## connection, because protocol v0 has no way back into a running match yet.
 ##
-## Every server message arrives through message_received as a Dictionary. Checking
-## its fields and turning it into game state belongs to #103.
+## Valid server messages arrive through message_received as Dictionaries.
 
 ## Emitted when status changes. When it becomes OFFLINE, stop_reason says why.
 signal status_changed(new_status: Status)
-## Emitted for every message from the server, after the protocol version check.
+## Emitted for recognized server messages after field validation and integer decoding.
 signal message_received(message: Dictionary)
 
 enum Status {
@@ -33,6 +32,7 @@ enum StopReason {
 
 const LIVE_URL := "wss://cs778.gaoharry.com/ws"
 const PROTOCOL_VERSION := 0
+const ProtocolV0 := preload("res://network/protocol_v0.gd")
 ## A full 99-player snapshot uses about 8 KiB. Leave room for queued snapshots on the web.
 const INBOUND_BUFFER_BYTES := 512 * 1024
 ## Protocol v0: after these close codes the client waits for the player to try again.
@@ -63,7 +63,9 @@ var _joined_on_socket := false
 var _create_new_room := false
 var _display_name := ""
 var _in_room := false
-var _in_match := false
+var _room_id := ""
+var _match_id := ""
+var _match_size := Vector2i.ZERO
 var _next_request_id := 1
 var _pending_request_id := 0
 var _input_seq := 0
@@ -159,7 +161,7 @@ func _process(_delta: float) -> void:
 	elif state == WebSocketPeer.STATE_OPEN:
 		if not _request_sent:
 			_send_room_request()
-		elif _in_match and now - _last_message_msec > MATCH_SILENCE_LIMIT_MSEC:
+		elif not _match_id.is_empty() and now - _last_message_msec > MATCH_SILENCE_LIMIT_MSEC:
 			_stop(StopReason.LOST_IN_MATCH)
 
 
@@ -176,7 +178,8 @@ func _start(display_name: String, code: String, create_new_room: bool) -> void:
 	error_code = ""
 	stop_reason = StopReason.NONE
 	_in_room = false
-	_in_match = false
+	_room_id = ""
+	_match_id = ""
 	_retry_count = 0
 	_set_status(Status.CONNECTING)
 	_open_socket()
@@ -213,13 +216,12 @@ func _send_room_request() -> void:
 
 
 func _handle_text(text: String) -> void:
-	_last_message_msec = Time.get_ticks_msec()
 	var message: Variant = JSON.parse_string(text)
 	if not (message is Dictionary):
 		push_warning("Connection: ignored a message that is not a JSON object.")
 		return
 	var version: Variant = message.get("v")
-	if not (version is int or version is float):
+	if not ProtocolV0.is_safe_int(version):
 		push_warning("Connection: ignored a message without a valid `v`.")
 		return
 	if version != PROTOCOL_VERSION:
@@ -228,23 +230,39 @@ func _handle_text(text: String) -> void:
 		_stop(StopReason.FATAL_ERROR)
 		return
 
-	var type: Variant = message.get("type")
-	if type == "joined":
-		_on_joined(message)
-	elif type == "match_start":
-		_in_match = true
+	if not ProtocolV0.decode_fields(message, _match_size):
+		return
+	var type: String = message.type
+	match type:
+		"joined":
+			if not _is_reply_to_request(message):
+				return
+			_on_joined(message)
+		"lobby_state":
+			if not _joined_on_socket or message.roomId != _room_id or not _match_id.is_empty():
+				return
+		"match_start":
+			if not _joined_on_socket or not _match_id.is_empty():
+				return
+			if not message.roster.any(func(player: Dictionary) -> bool: return player.playerId == player_id):
+				return
+			_match_id = message.matchId
+			_match_size = Vector2i(message.map.width, message.map.height)
+		"snapshot":
+			if message.matchId != _match_id:
+				return
+	_last_message_msec = Time.get_ticks_msec()
 	message_received.emit(message)
 	if type == "error":
 		_on_error(message)
 
 
 func _on_joined(message: Dictionary) -> void:
-	if not _is_reply_to_request(message):
-		return
 	_pending_request_id = 0
-	player_id = int(message.get("playerId", 0))
-	invite_code = str(message.get("inviteCode", invite_code))
-	invite_url = _invite_link(str(message.get("inviteUrl", "")))
+	player_id = message.playerId
+	_room_id = message.roomId
+	invite_code = message.inviteCode
+	invite_url = _invite_link(message.inviteUrl)
 	_joined_on_socket = true
 	_create_new_room = false
 	_in_room = true
@@ -276,14 +294,13 @@ func _on_error(message: Dictionary) -> void:
 
 
 func _is_reply_to_request(message: Dictionary) -> bool:
-	var request_id: Variant = message.get("requestId")
-	return _pending_request_id > 0 and (request_id is int or request_id is float) and int(request_id) == _pending_request_id
+	return _pending_request_id > 0 and message.get("requestId", 0) == _pending_request_id
 
 
 func _on_closed(code: int) -> void:
 	if code in NO_RETRY_CLOSE_CODES:
 		_stop(StopReason.REFUSED)
-	elif _in_match:
+	elif not _match_id.is_empty():
 		_stop(StopReason.LOST_IN_MATCH)
 	else:
 		if _in_room:
@@ -303,7 +320,8 @@ func _stop(reason: StopReason) -> void:
 	_close_socket()
 	_retry_at_msec = -1
 	_in_room = false
-	_in_match = false
+	_room_id = ""
+	_match_id = ""
 	stop_reason = reason
 	_set_status(Status.OFFLINE)
 

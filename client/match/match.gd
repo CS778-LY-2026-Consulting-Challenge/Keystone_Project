@@ -113,6 +113,8 @@ func apply_snapshot(snapshot: Dictionary) -> void:
 		return
 
 	_last_snapshot_tick = tick
+	for change: Dictionary in snapshot.get("tileChanges", []):
+		_map.remove_breakable_wall(Vector2i(change.x, change.y))
 	var present_players: Dictionary[int, bool] = {}
 	var players_by_tile: Dictionary[Vector2i, Array] = {}
 	var facings: Dictionary[int, String] = {}

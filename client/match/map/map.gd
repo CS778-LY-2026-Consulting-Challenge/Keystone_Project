@@ -18,7 +18,7 @@ const BLAST_DIRECTIONS: Array[Vector2i] = [
 ]
 
 var _size := Vector2i.ZERO
-var _tile_chars := ""
+var _tile_codes := PackedByteArray()
 
 @onready var _tiles: TileMapLayer = $Tiles
 
@@ -45,13 +45,10 @@ func set_layout(layout: Dictionary) -> bool:
 	_tiles.clear()
 	for y in range(height):
 		for x in range(width):
-			var atlas: Vector2i = ATLAS_BY_CHAR[tiles[y * width + x]]
-			if atlas == FLOOR and (x + y) % 2 == 1:
-				atlas = FLOOR_ALT
-			_tiles.set_cell(Vector2i(x, y), SOURCE_ID, atlas)
+			_draw_tile(Vector2i(x, y), tiles[y * width + x])
 
 	_size = Vector2i(width, height)
-	_tile_chars = tiles
+	_tile_codes = tiles.to_ascii_buffer()
 	queue_redraw()
 	return true
 
@@ -68,7 +65,21 @@ func is_in_bounds(tile: Vector2i) -> bool:
 func tile_at(tile: Vector2i) -> String:
 	if not is_in_bounds(tile):
 		return ""
-	return _tile_chars[tile.y * _size.x + tile.x]
+	return String.chr(_tile_codes[tile.y * _size.x + tile.x])
+
+
+func remove_breakable_wall(tile: Vector2i) -> void:
+	if tile_at(tile) != "+":
+		return
+	_tile_codes[tile.y * _size.x + tile.x] = ".".unicode_at(0)
+	_draw_tile(tile, ".")
+
+
+func _draw_tile(tile: Vector2i, tile_char: String) -> void:
+	var atlas: Vector2i = ATLAS_BY_CHAR[tile_char]
+	if atlas == FLOOR and (tile.x + tile.y) % 2 == 1:
+		atlas = FLOOR_ALT
+	_tiles.set_cell(tile, SOURCE_ID, atlas)
 
 
 ## Returns the cells reached by a cross-shaped blast from origin up to blast_range tiles in each direction.
