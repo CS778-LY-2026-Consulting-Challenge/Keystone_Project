@@ -1,23 +1,30 @@
 extends RefCounted
 
 const VERSION := 1
+const COLLAPSE_VERSION := 2
+const MATCH_STATE_BYTES := 11
 const HEADER_BYTES := 14
 const PLAYER_BYTES := 6
 const MAP_HEADER_BYTES := 9
 const ENTITY_COUNT_BYTES := 6
 const FACINGS := ["up", "down", "left", "right"]
-const TILE_TYPES := {46: ".", 35: "#", 43: "+"}
+const TILE_TYPES := {46: ".", 35: "#", 43: "+", 126: "~"}
+const RESULT_REASONS := ["", "last_squad", "all_eliminated", "time_limit"]
 
 
 static func decode(packet: PackedByteArray, roster: Array[Dictionary], map_size: Vector2i) -> Dictionary:
 	if map_size.x <= 0 or map_size.y <= 0 or roster.is_empty():
 		return {}
-	if packet.size() < HEADER_BYTES + MAP_HEADER_BYTES + ENTITY_COUNT_BYTES or packet[0] != VERSION:
+	if packet.size() < HEADER_BYTES + MAP_HEADER_BYTES + ENTITY_COUNT_BYTES or packet[0] not in [VERSION, COLLAPSE_VERSION]:
+		return {}
+	var collapse := packet[0] == COLLAPSE_VERSION
+	var combat_end := packet.size() - (MATCH_STATE_BYTES if collapse else 0)
+	if combat_end < HEADER_BYTES + MAP_HEADER_BYTES + ENTITY_COUNT_BYTES:
 		return {}
 	var player_count := packet[13]
 	var map_offset := HEADER_BYTES + player_count * PLAYER_BYTES
 	var data_offset := map_offset + MAP_HEADER_BYTES
-	if player_count > roster.size() or data_offset + ENTITY_COUNT_BYTES > packet.size():
+	if player_count > roster.size() or data_offset + ENTITY_COUNT_BYTES > combat_end:
 		return {}
 	var tick := packet.decode_u32(1)
 	var ack_seq := packet.decode_u64(5)
@@ -30,7 +37,7 @@ static func decode(packet: PackedByteArray, roster: Array[Dictionary], map_size:
 	if mode > 1 or base_tick > tick or tile_count > cells:
 		return {}
 	var entity_offset := data_offset + tile_count * (1 if mode == 1 else 5)
-	if entity_offset + ENTITY_COUNT_BYTES > packet.size():
+	if entity_offset + ENTITY_COUNT_BYTES > combat_end:
 		return {}
 
 	var players: Array[Dictionary] = []
@@ -50,11 +57,11 @@ static func decode(packet: PackedByteArray, roster: Array[Dictionary], map_size:
 		players.append(player)
 		players_by_slot[slot] = player
 
-	var bombs := _read_blasts(packet, entity_offset, map_size, true)
+	var bombs := _read_blasts(packet, entity_offset, combat_end, map_size, true)
 	if bombs.is_empty():
 		return {}
-	var explosions := _read_blasts(packet, bombs.offset, map_size, false)
-	if explosions.is_empty() or not _read_player_states(packet, explosions.offset, tick, roster, players_by_slot):
+	var explosions := _read_blasts(packet, bombs.offset, combat_end, map_size, false)
+	if explosions.is_empty() or not _read_player_states(packet, explosions.offset, tick, roster, players_by_slot, combat_end, collapse):
 		return {}
 	var snapshot := {
 		"type": "snapshot", "tick": tick, "ackSeq": ack_seq, "players": players,
@@ -64,7 +71,7 @@ static func decode(packet: PackedByteArray, roster: Array[Dictionary], map_size:
 		if tile_count != cells or base_tick != tick:
 			return {}
 		var tiles := packet.slice(data_offset, entity_offset).get_string_from_ascii()
-		if tiles.count(".") + tiles.count("#") + tiles.count("+") != cells:
+		if tiles.count(".") + tiles.count("#") + tiles.count("+") + (tiles.count("~") if collapse else 0) != cells:
 			return {}
 		snapshot["fullTiles"] = tiles
 	else:
@@ -73,20 +80,38 @@ static func decode(packet: PackedByteArray, roster: Array[Dictionary], map_size:
 			var offset := data_offset + i * 5
 			var index := packet.decode_u32(offset)
 			var tile := packet[offset + 4]
-			if index >= cells or not TILE_TYPES.has(tile) or changes.has(index):
+			var ch := ""
+			if tile == 126:
+				if not collapse:
+					return {}
+				ch = "~"
+			elif tile == 46:
+				ch = "."
+			elif tile == 35:
+				ch = "#"
+			elif tile == 43:
+				ch = "+"
+			else:
 				return {}
-			changes[index] = TILE_TYPES[tile]
+			if index >= cells:
+				return {}
+			var prev_size := changes.size()
+			changes[index] = ch
+			if changes.size() == prev_size:
+				return {}
 		snapshot["tileChanges"] = changes
+	if collapse and not _read_match_state(packet, combat_end, map_size, roster, snapshot):
+		return {}
 	return snapshot
 
-static func _read_blasts(packet: PackedByteArray, offset: int, map_size: Vector2i, bomb: bool) -> Dictionary:
-	if offset + 2 > packet.size():
+static func _read_blasts(packet: PackedByteArray, offset: int, end: int, map_size: Vector2i, bomb: bool) -> Dictionary:
+	if offset + 2 > end:
 		return {}
 	var entry_count := packet.decode_u16(offset)
 	offset += 2
 	var entries: Array[Dictionary] = []
 	for i in range(entry_count):
-		if offset + 13 > packet.size():
+		if offset + 13 > end:
 			return {}
 		var id := packet.decode_u32(offset)
 		var x := packet.decode_u16(offset + 4)
@@ -95,7 +120,7 @@ static func _read_blasts(packet: PackedByteArray, offset: int, map_size: Vector2
 		var duration := packet.decode_u16(offset + 10)
 		var cell_count := packet[offset + 12]
 		offset += 13
-		if id == 0 or x >= map_size.x or y >= map_size.y or remaining == 0 or remaining > duration or cell_count == 0 or offset + cell_count * 4 > packet.size():
+		if id == 0 or x >= map_size.x or y >= map_size.y or remaining == 0 or remaining > duration or cell_count == 0 or offset + cell_count * 4 > end:
 			return {}
 		var cells: Array[Dictionary] = []
 		for j in range(cell_count):
@@ -113,15 +138,16 @@ static func _read_blasts(packet: PackedByteArray, offset: int, map_size: Vector2
 
 
 static func _read_player_states(
-		packet: PackedByteArray, offset: int, tick: int, roster: Array[Dictionary], players_by_slot: Dictionary
+		packet: PackedByteArray, offset: int, tick: int, roster: Array[Dictionary], players_by_slot: Dictionary,
+		end: int, collapse: bool
 ) -> bool:
-	if offset + 2 > packet.size():
+	if offset + 2 > end:
 		return false
 	var count := packet.decode_u16(offset)
 	offset += 2
 	var seen := {}
 	for i in range(count):
-		if offset + 10 > packet.size():
+		if offset + 10 > end:
 			return false
 		var slot := packet[offset]
 		var hp := packet[offset + 1]
@@ -134,17 +160,47 @@ static func _read_player_states(
 		player["invulnerableUntilMs"] = invulnerable_until
 		offset += 10
 		if hp == 0:
-			if offset + 9 > packet.size():
+			if offset + 9 > end:
 				return false
 			var knockout_tick := packet.decode_u32(offset)
 			var bomb_id := packet.decode_u32(offset + 4)
 			var owner_slot := packet[offset + 8]
-			if owner_slot >= roster.size() or bomb_id == 0 or knockout_tick > tick:
+			if knockout_tick > tick:
 				return false
-			var owner := roster[owner_slot]
-			player["knockout"] = {
-				"cause": "bomb", "tick": knockout_tick, "bombId": bomb_id,
-				"ownerPlayerId": owner.playerId, "ownerSquadId": owner.squadId,
-			}
+			if collapse and bomb_id == 0 and owner_slot == 255:
+				player["knockout"] = {"cause": "collapse", "tick": knockout_tick}
+			elif owner_slot < roster.size() and bomb_id > 0:
+				var owner := roster[owner_slot]
+				player["knockout"] = {
+					"cause": "bomb", "tick": knockout_tick, "bombId": bomb_id,
+					"ownerPlayerId": owner.playerId, "ownerSquadId": owner.squadId,
+				}
+			else:
+				return false
 			offset += 9
-	return offset == packet.size()
+	return offset == end
+
+
+static func _read_match_state(
+		packet: PackedByteArray, offset: int, map_size: Vector2i, roster: Array[Dictionary], snapshot: Dictionary
+) -> bool:
+	var current_inset := packet.decode_u16(offset + 4)
+	var next_inset := packet.decode_u16(offset + 6)
+	var final_stage := packet[offset + 8]
+	var reason := packet[offset + 9]
+	var winner_slot := packet[offset + 10]
+	if (final_stage > 1 or reason >= RESULT_REASONS.size()
+			or (reason == 1 and winner_slot >= roster.size()) or (reason != 1 and winner_slot != 255)
+			or (next_inset == 0 and current_inset != 0)
+			or (next_inset > 0 and (current_inset >= next_inset or next_inset * 2 >= mini(map_size.x, map_size.y)))):
+		return false
+	snapshot["remainingMs"] = packet.decode_u32(offset)
+	snapshot["finalStage"] = final_stage == 1
+	if next_inset > 0:
+		snapshot["collapseWarning"] = {"currentInset": current_inset, "nextInset": next_inset}
+	if reason > 0:
+		snapshot["result"] = {
+			"winnerSquadId": roster[winner_slot].squadId if reason == 1 else null,
+			"reason": RESULT_REASONS[reason],
+		}
+	return true

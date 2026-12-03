@@ -142,8 +142,29 @@ static func _read_snapshot(message: Dictionary, map_size: Vector2i) -> bool:
 	if not _read_effects(message.explosions, map_size, "explosionId", "remainingMs", "durationMs", "cells"):
 		return false
 	for change: Variant in message.tileChanges:
-		if not _read_cell(change, map_size) or not change.get("tile") is String or change.tile != ".":
+		if not _read_cell(change, map_size) or change.get("tile") not in [".", "~"]:
 			return false
+	if message.has("remainingMs") and not _read_ints(message, ["remainingMs"]):
+		return false
+	if message.has("finalStage") and not message.finalStage is bool:
+		return false
+	var warning: Variant = message.get("collapseWarning")
+	if warning != null and (
+		not warning is Dictionary or not _read_ints(warning, ["currentInset", "nextInset"])
+		or warning.nextInset <= warning.currentInset or warning.nextInset * 2 >= mini(map_size.x, map_size.y)
+	):
+		return false
+	var result: Variant = message.get("result")
+	if result != null:
+		if not result is Dictionary or not result.has("winnerSquadId"):
+			return false
+		match result.get("reason"):
+			"last_squad":
+				return _read_ints(result, ["winnerSquadId"], 1)
+			"all_eliminated", "time_limit":
+				return result.winnerSquadId == null
+			_:
+				return false
 	return true
 
 
@@ -164,12 +185,15 @@ static func _read_player(player: Variant, map_size: Vector2i) -> bool:
 	if not player.has("knockout"):
 		return true
 	var knockout: Variant = player.knockout
-	return (
-		knockout is Dictionary
-		and _non_empty_string(knockout.get("cause"))
-		and _read_ints(knockout, ["tick"])
-		and _read_ints(knockout, ["bombId", "ownerPlayerId", "ownerSquadId"], 1)
-	)
+	if not knockout is Dictionary or not _read_ints(knockout, ["tick"]):
+		return false
+	match knockout.get("cause"):
+		"collapse":
+			return true
+		"bomb":
+			return _read_ints(knockout, ["bombId", "ownerPlayerId", "ownerSquadId"], 1)
+		_:
+			return false
 
 
 static func _read_effects(entries: Array, map_size: Vector2i, id: String, remaining: String, duration: String, cells_key: String) -> bool:
