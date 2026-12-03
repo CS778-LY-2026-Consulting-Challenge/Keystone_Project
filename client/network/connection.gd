@@ -5,12 +5,11 @@ extends Node
 ## the WebSocket and sends the request. If the connection drops in the lobby, this
 ## script rejoins the room. Binary matches can resume with their server-issued token.
 ##
-## Every server message arrives through message_received as a Dictionary. Checking
-## its fields and turning it into game state belongs to #103.
+## Decoded server messages arrive through message_received as Dictionaries.
 
 ## Emitted when status changes. When it becomes OFFLINE, stop_reason says why.
 signal status_changed(new_status: Status)
-## Emitted for every message from the server, after the protocol version check.
+## Emitted after decoding a recognized JSON message or a binary snapshot.
 signal message_received(message: Dictionary)
 signal match_input_suspended
 
@@ -33,6 +32,7 @@ enum StopReason {
 
 const LIVE_URL := "wss://cs778.gaoharry.com/ws"
 const PROTOCOL_VERSION := 0
+const ProtocolV0 := preload("res://network/protocol_v0.gd")
 const SnapshotCodec := preload("res://network/snapshot_codec.gd")
 const ACK_INTERVAL_MSEC := 150
 const SYNC_INTERVAL_MSEC := 750
@@ -77,6 +77,7 @@ var _retry_at_msec := -1
 var _last_message_msec := 0
 var _match_id := ""
 var _match_map_size := Vector2i.ZERO
+var _last_json_snapshot_tick := -1
 var _match_roster: Array[Dictionary] = []
 var _tick_rate_hz := 20
 var _resume_token := ""
@@ -268,6 +269,8 @@ func _start(display_name: String, code: String, create_new_room: bool) -> void:
 	stop_reason = StopReason.NONE
 	_in_room = false
 	_in_match = false
+	_match_map_size = Vector2i.ZERO
+	_last_json_snapshot_tick = -1
 	_resume_token = ""
 	_resume_deadline_msec = 0
 	_retry_count = 0
@@ -315,13 +318,12 @@ func _send_room_request() -> void:
 
 
 func _handle_text(text: String) -> void:
-	_last_message_msec = Time.get_ticks_msec()
 	var message: Variant = JSON.parse_string(text)
 	if not (message is Dictionary):
 		push_warning("Connection: ignored a message that is not a JSON object.")
 		return
 	var version: Variant = message.get("v")
-	if not (version is int or version is float):
+	if not ProtocolV0.is_safe_int(version):
 		push_warning("Connection: ignored a message without a valid `v`.")
 		return
 	if version != PROTOCOL_VERSION:
@@ -330,7 +332,15 @@ func _handle_text(text: String) -> void:
 		_stop(StopReason.FATAL_ERROR)
 		return
 
-	var type: Variant = message.get("type")
+	if not ProtocolV0.decode_fields(message, _match_map_size):
+		return
+	message.v = PROTOCOL_VERSION
+	var type: String = message.type
+	if type == "snapshot":
+		if not _in_match or message.matchId != _match_id or message.tick <= _last_json_snapshot_tick:
+			return
+		_last_json_snapshot_tick = message.tick
+	_last_message_msec = Time.get_ticks_msec()
 	if type == "joined":
 		_on_joined(message)
 	elif type == "match_start":
@@ -360,6 +370,7 @@ func _on_match_start(message: Dictionary) -> void:
 	if not _in_match or match_id != _match_id:
 		_last_applied_tick = -1
 		_last_ack_tick = -1
+		_last_json_snapshot_tick = -1
 	_match_id = match_id
 	_in_match = true
 	_resume_token = str(message.get("resumeToken", ""))
@@ -367,19 +378,11 @@ func _on_match_start(message: Dictionary) -> void:
 	_joined_on_socket = true
 	_retry_count = 0
 	_match_roster.clear()
-	_match_map_size = Vector2i.ZERO
+	_match_map_size = Vector2i(message.map.width, message.map.height)
 	if _resume_token.is_empty():
 		return
-	var layout: Variant = message.get("map")
-	var roster: Variant = message.get("roster")
-	if not (layout is Dictionary) or not (roster is Array):
-		return
-	_match_map_size = Vector2i(int(layout.get("width", 0)), int(layout.get("height", 0)))
-	for member: Variant in roster:
-		if not (member is Dictionary) or not member.has("playerId") or not member.has("squadId"):
-			_match_roster.clear()
-			return
-		_match_roster.append({"playerId": int(member.playerId), "squadId": int(member.squadId)})
+	for member: Dictionary in message.roster:
+		_match_roster.append({"playerId": member.playerId, "squadId": member.squadId})
 
 
 func _invite_link(fallback: String) -> String:
@@ -444,6 +447,8 @@ func _stop(reason: StopReason) -> void:
 	_retry_at_msec = -1
 	_in_room = false
 	_in_match = false
+	_match_map_size = Vector2i.ZERO
+	_last_json_snapshot_tick = -1
 	_resume_token = ""
 	_resume_deadline_msec = 0
 	stop_reason = reason

@@ -136,7 +136,7 @@ There are 33 squads, too many to tell apart by colour, so every other squad shar
 [`network/connection.gd`](network/connection.gd) runs as the autoload `Connection`. It is the only code that talks to the server.
 
 - **Joining.** When the player enters the lobby, call `Connection.create_room(name)` or `Connection.join_room(code, name)`. This opens the connection and sends the request. Do not connect earlier: the server closes a connection that has not joined a room within 30 seconds.
-- **Receiving.** Each server message arrives through the `message_received(message)` signal as a Dictionary. Checking its fields belongs to #103.
+- **Receiving.** `Connection` validates recognized JSON v0 messages and converts their integer fields before emitting `message_received(message)` (#103). Binary snapshots use the [binary snapshot codec](../shared/binary-snapshots.md).
 - **Sending.** `Connection.send(message)` adds `v` and sends the message. For keys, use `Connection.send_input(move, place_bomb)`, which numbers `seq` for you (#98).
 - **Status.** The `status_changed(status)` signal reports `CONNECTING`, `ONLINE`, `RECONNECTING` and `OFFLINE`. When the status becomes `OFFLINE`, `Connection.stop_reason` says why, and `Connection.error_code` holds the server's error code if there was one.
 - `Connection.player_id` and `Connection.invite_code` come from the latest `joined` message. On the web, `Connection.invite_url` uses the current page and room code, and `Connection.invite_code_from_page()` reads the code from an invite URL. Native builds use the server-provided invite URL.

@@ -28,7 +28,6 @@ func _ready() -> void:
 	Connection.status_changed.connect(_on_status_changed)
 
 
-# Until #103 checks the server's messages, the walking skeleton trusts them as they arrive.
 func _on_message_received(message: Dictionary) -> void:
 	match message.get("type"):
 		"lobby_state":
