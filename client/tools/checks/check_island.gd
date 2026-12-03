@@ -100,7 +100,7 @@ func _check_fading(view: Node2D, map: Node2D) -> void:
 
 	view.apply_snapshot(_snapshot(3, behind, 0))
 	await create_timer(0.3).timeout
-	_check(sprite.modulate.a == 1.0, "a knocked-out player behind an object doesn't fade it")
+	_check(is_equal_approx(sprite.modulate.a, map.OVERHANG_ALPHA), "a knocked-out player behind an object still fades it")
 
 
 func _snapshot(tick: int, tile: Vector2i, hp: int = 3, match_id: String = "island") -> Dictionary:

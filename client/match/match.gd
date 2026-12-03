@@ -606,11 +606,10 @@ func _update_overlaps() -> void:
 
 	_overlap_badges.set_badges(badges)
 
-	# Only living players: a knocked-out player stays on their tile until the match ends.
+	# Knocked-out players too, so a grey body behind an object stays visible for the rest of the match.
 	var spots: Array[Vector2] = []
 	for player: PlayerView in _player_views.values():
-		if not player.is_knocked_out():
-			spots.append(player.position)
+		spots.append(player.position)
 	_map.fade_overhangs(spots)
 
 
