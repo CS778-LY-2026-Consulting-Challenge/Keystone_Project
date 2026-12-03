@@ -39,6 +39,8 @@ func _run() -> void:
 	_check(ProtocolV0.decode_fields(message, Vector2i.ZERO), "match_start with a name and terrain is valid")
 	view.start_match(start, 1)
 	_check(layer.get_used_cells().size() == tiles.count("+"), "only crates are drawn over the picture")
+	_check(map._picture.get_node("Overhang").z_index == 3, "the upper parts of objects are drawn above players and below bombs")
+	_check(_is_overhang_open(tiles, size), "players can walk behind everything that is drawn over them")
 
 	var crate := tiles.find("+")
 	@warning_ignore("integer_division")
@@ -67,6 +69,21 @@ func _run() -> void:
 	if _failures == 0:
 		print("All %d island checks passed." % _checks)
 	quit(1 if _failures else 0)
+
+
+## Every tile with art in overhang.png is open.
+func _is_overhang_open(tiles: String, size: Vector2i) -> bool:
+	var image := Island.OVERHANG.get_image()
+	var pixels := image.get_width() / size.x
+	var found := 0
+	for y in size.y:
+		for x in size.x:
+			if image.get_region(Rect2i(x * pixels, y * pixels, pixels, pixels)).is_invisible():
+				continue
+			found += 1
+			if tiles[y * size.x + x] != ".":
+				return false
+	return found > 0
 
 
 func _start(id: String, map: Dictionary) -> Dictionary:

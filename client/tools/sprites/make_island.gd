@@ -3,7 +3,8 @@ extends SceneTree
 ## Run from the repo root: godot --headless --script client/tools/sprites/make_island.gd
 ## Writes everything the server and the client need, so they always match:
 ## - server/src/maps/island.txt (Protocol v0 tile characters) and island_terrain.txt (see TERRAIN)
-## - client/assets/map/island/ground.png (the map without crates, 16 px per tile) and map_tiles.png
+## - client/assets/map/island/ground.png (the map without crates, 16 px per tile), overhang.png (the parts of it
+##   that players walk behind) and map_tiles.png
 ## - client/match/map/island_rows.gd (the walls that ground.png shows)
 ## - client/sandbox/xiln630/island/island_full.png (the map with crates, to look at)
 ## The same seed always gives the same map.
@@ -54,6 +55,9 @@ var _tiles := PackedStringArray()
 var _keep := PackedByteArray()  # 1: no big object. 2: nothing at all (gates, roads and bridges).
 var _terrain := PackedStringArray()
 var _crates: Array[Vector2i] = []
+## How many rows of an object stand on the ground, counted from the bottom. Objects not in here are solid all over.
+var _solid_rows: Dictionary[Image, int] = {}
+var _overhang: Image  # The rows above those, which the client draws over players.
 var _props: Array = []  # [image, pixel position], drawn from top to bottom.
 var _rng := RandomNumberGenerator.new()
 var _noise := FastNoiseLite.new()
@@ -68,6 +72,7 @@ func _init() -> void:
 	_sheets["Map"] = _load(ART + "map_tiles.png")
 	_out = Image.create(SIZE * T, SIZE * T, false, Image.FORMAT_RGBA8)
 	_out.fill(VOID)
+	_overhang = Image.create(SIZE * T, SIZE * T, false, Image.FORMAT_RGBA8)
 	for array in [_land, _zone, _keep]:
 		array.resize(SIZE * SIZE)
 	_tiles.resize(SIZE * SIZE)
@@ -90,6 +95,7 @@ func _init() -> void:
 	for folder in [SERVER_OUT, ASSETS_OUT, PICTURE_OUT]:
 		DirAccess.make_dir_recursive_absolute(folder)
 	_out.save_png(ASSETS_OUT + "ground.png")
+	_overhang.save_png(ASSETS_OUT + "overhang.png")
 	_save_tiles()
 	var crate := _without_floor(_cut("Map", 3, 0))
 	for cell in _crates:
@@ -398,27 +404,50 @@ func _place_objects() -> void:
 	var grey := [_cut("Nature", 15, 14, 2, 2), _cut("Nature", 16, 8, 2, 2), _cut("Nature", 18, 9), _cut("Nature", 17, 17)]
 	var brown := [_cut("Nature", 15, 10, 2, 2), _cut("Nature", 13, 8, 2, 2), _cut("Nature", 17, 13)]
 
-	_scatter(N, 9, [_cut("Nature", 8, 5, 4, 3), _cut("Nature", 10, 0, 2, 2), _cut("Nature", 8, 0, 2, 2), _cut("Nature", 4, 5, 4, 3), _cut("Nature", 2, 12, 2, 2)])
+	_scatter(N, 9, [_stands(_cut("Nature", 8, 5, 4, 3), 2), _stands(_cut("Nature", 10, 0, 2, 2)), _stands(_cut("Nature", 8, 0, 2, 2)),
+		_stands(_cut("Nature", 4, 5, 4, 3), 2), _cut("Nature", 2, 12, 2, 2)])
 
 	var lava := _pool(0.45, 0.65, [Color("d9541e"), Color("f08a24"), Color("f7b032")], NE)
 	_pools(NE, 4, lava)
-	_scatter(NE, 8, [_volcano(), _dark(_cut("Nature", 15, 14, 2, 2)), _volcano(), _dark(_cut("Nature", 21, 14, 2, 3))])
+	_scatter(NE, 8, [_stands(_volcano(), 2), _dark(_cut("Nature", 15, 14, 2, 2)), _stands(_volcano(), 2), _stands(_dark(_cut("Nature", 21, 14, 2, 3)), 2)])
 
-	_scatter(E, 2, [_cut("Desert", 0, 0, 3, 3), _cut("Desert", 0, 9, 2, 3)])
-	_scatter(E, 14, [_cactus(), _cut("Desert", 10, 10, 2, 2), _cactus(), _cut("Desert", 12, 10, 2, 2), brown[0]])
+	_scatter(E, 2, [_stands(_cut("Desert", 0, 0, 3, 3), 2), _stands(_cut("Desert", 0, 9, 2, 3), 2)])
+	_scatter(E, 14, [_stands(_cactus()), _stands(_cut("Desert", 10, 10, 2, 2)), _stands(_cactus()), _stands(_cut("Desert", 12, 10, 2, 2)), brown[0]])
 
-	_scatter(SE, 12, [_mushroom(48), _mushroom(32), _cut("Nature", 7, 16, 2, 2)])
+	_scatter(SE, 12, [_stands(_mushroom(48)), _stands(_mushroom(32)), _cut("Nature", 7, 16, 2, 2)])
 
 	_pools(S, 5, _pool(0.13, 0.4, [], S))
-	_scatter(S, 11, [_reeds(), _reeds(), _cut("Nature", 0, 12, 2, 2), _reeds(), _cut("Nature", 4, 0, 2, 2)])
+	_scatter(S, 11, [_stands(_reeds()), _stands(_reeds()), _stands(_cut("Nature", 0, 12, 2, 2)), _stands(_reeds()), _cut("Nature", 4, 0, 2, 2)])
 
-	_scatter(SW, 18, [_bamboo(1), _bamboo(3), _bamboo(1), _bamboo(2)])
+	_scatter(SW, 18, [_stands(_bamboo(1)), _stands(_bamboo(3)), _stands(_bamboo(1)), _stands(_bamboo(2))])
 
-	_scatter(W, 13, [_tint(big_tree, green[0], green[1], red), _cut("Nature", 9, 18, 3, 3), _tint(tree, green[0], green[1], amber),
-		_tint(tree, green[0], green[1], red)])
+	_scatter(W, 13, [_stands(_tint(big_tree, green[0], green[1], red)), _stands(_cut("Nature", 9, 18, 3, 3)),
+		_stands(_tint(tree, green[0], green[1], amber)), _stands(_tint(tree, green[0], green[1], red))])
 
-	_scatter(NW, 10, [_cut("VillageAbandoned", 8, 0, 3, 3), _cut("VillageAbandoned", 2, 3, 1, 3), _cut("VillageAbandoned", 11, 0, 3, 3),
-		_cut("VillageAbandoned", 3, 3, 1, 2), _cut("VillageAbandoned", 14, 0, 3, 5), _cut("VillageAbandoned", 9, 5, 2, 2), grey[0]])
+	_scatter(NW, 10, [_ruin(8, 0, 3, 3, 2), _ruin(2, 3, 1, 3, 1), _ruin(11, 0, 3, 3, 2), _ruin(3, 3, 1, 2, 1), _ruin(14, 0, 3, 5, 2),
+		_ruin(9, 5, 2, 2, 2), grey[0]])
+
+
+## Marks an object that stands up: only its bottom rows are solid, and players walk behind the rest.
+func _stands(image: Image, rows := 1) -> Image:
+	_solid_rows[image] = rows
+	return image
+
+
+## The ruins have no outline at the bottom and the colours of the grass, so their edge becomes an ink outline.
+func _ruin(x: int, y: int, w: int, h: int, rows: int) -> Image:
+	var image := _cut("VillageAbandoned", x, y, w, h)
+	var result: Image = image.duplicate()
+	var bounds := Rect2i(Vector2i.ZERO, image.get_size())
+	for py in image.get_height():
+		for px in image.get_width():
+			if image.get_pixel(px, py).a < 0.5:
+				continue
+			for side in [Vector2i.UP, Vector2i.DOWN, Vector2i.LEFT, Vector2i.RIGHT]:
+				var next: Vector2i = Vector2i(px, py) + side
+				if not bounds.has_point(next) or image.get_pixelv(next).a < 0.5:
+					result.set_pixel(px, py, INK)
+	return _stands(result, rows)
 
 
 ## One-tile solid blocks on every other row and column, as in Bomberman: they cut blasts short and
@@ -567,7 +596,7 @@ func _place_crates() -> void:
 			crates[cell] = true
 	if not BARRIERS:
 		_open_barriers(crates)
-	_open_empty_corners()
+	_open_behind_objects()
 	var changed := true
 	while changed:
 		changed = false
@@ -584,19 +613,28 @@ func _place_crates() -> void:
 		_crates.append(cell)
 
 
-## Objects are solid as a whole rectangle. This opens the tiles that their art leaves almost empty, such
-## as beside the stem of a big mushroom: they look like floor.
-func _open_empty_corners() -> void:
+## Objects are placed as solid rectangles. This opens the tiles where nothing touches the ground: the upper
+## rows of standing objects, where players walk behind them, and tiles that the art leaves almost empty,
+## such as beside the stem of a big mushroom.
+func _open_behind_objects() -> void:
 	for prop in _props:
 		var image: Image = prop[0]
+		var behind: int = image.get_height() / T - _solid_rows.get(image, image.get_height() / T)
 		for y in image.get_height() / T:
 			for x in image.get_width() / T:
-				var part := image.get_region(Rect2i(x * T, y * T, T, T))
-				var filled := 0
-				for i in T * T:
-					filled += int(part.get_pixel(i % T, i / T).a > 0.5)
-				if filled < T * T * EMPTY_SHARE:
-					_tiles[_index(prop[1] / T + Vector2i(x, y))] = "."
+				var part := Rect2i(x * T, y * T, T, T)
+				var cell: Vector2i = prop[1] / T + Vector2i(x, y)
+				if y < behind:
+					_overhang.blit_rect(image, part, cell * T)
+				if y < behind or _is_almost_empty(image.get_region(part)):
+					_tiles[_index(cell)] = "."
+
+
+func _is_almost_empty(tile: Image) -> bool:
+	var filled := 0
+	for i in T * T:
+		filled += int(tile.get_pixel(i % T, i / T).a > 0.5)
+	return filled < T * T * EMPTY_SHARE
 
 
 ## Whether a player who puts a bomb on this tile can walk to one its blast (one tile each way) misses.
@@ -805,7 +843,6 @@ func _volcano() -> Image:
 
 func _reeds() -> Image:
 	var image := _canvas(16, 32)
-	# Leaves fill both tiles, so the upper one doesn't look like floor.
 	const LEAF_TOPS := [13, 9, 11, 7, 10, 6, 9, 5, 8, 10, 6, 9, 7, 12]
 	for x in LEAF_TOPS.size():
 		var color: Color = [Color("5f9a35"), Color("3d7a30"), Color("86b84a")][x % 3]

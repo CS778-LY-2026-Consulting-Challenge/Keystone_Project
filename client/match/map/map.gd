@@ -10,6 +10,10 @@ const BREAKABLE_WALL := Vector2i(3, 0)
 const ATLAS_BY_CHAR := {".": FLOOR, "#": SOLID_WALL, "+": BREAKABLE_WALL}
 const Island = preload("res://match/map/island.gd")
 const MINIMAP_COLORS := {".": Color("ffcb8d"), "#": Color("5f7160"), "+": Color("e46d3a")}
+## Above players (0 to 2) and below bombs (4), so nobody can hide a bomb behind a tree.
+const OVERHANG_Z_INDEX := 3
+## The ground picture shows the same art underneath, so it only looks see-through where a player is behind it.
+const OVERHANG_ALPHA := 0.65
 const FRAME_WIDTH := 5.0
 const FRAME_COLOR := Color("38555b")
 
@@ -100,6 +104,14 @@ func _show_picture(shown: bool) -> void:
 	_picture.scale = Vector2(Island.size() * tile_size()) / Island.GROUND.get_size()
 	add_child(_picture)
 	move_child(_picture, 0)
+	var overhang := Sprite2D.new()
+	overhang.name = "Overhang"
+	overhang.texture = Island.OVERHANG
+	overhang.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	overhang.centered = false
+	overhang.z_index = OVERHANG_Z_INDEX
+	overhang.modulate.a = OVERHANG_ALPHA
+	_picture.add_child(overhang)
 	# Change a copy, so map_tiles.tres and other maps keep their own look.
 	_default_tile_set = _tiles.tile_set
 	var tile_set := _default_tile_set.duplicate(true) as TileSet

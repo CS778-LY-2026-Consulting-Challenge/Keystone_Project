@@ -3,6 +3,8 @@
 
 const NAME := "island"
 const GROUND := preload("res://assets/map/island/ground.png")
+## The upper parts of trees, columns and so on, again. They go over the players who walk behind them.
+const OVERHANG := preload("res://assets/map/island/overhang.png")
 const TILES := preload("res://assets/map/island/map_tiles.png")
 const Rows = preload("res://match/map/island_rows.gd")
 

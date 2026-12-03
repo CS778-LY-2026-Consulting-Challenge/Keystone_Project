@@ -6,9 +6,9 @@
 ## It prints each problem and exits with code 1 if there are any.
 extends SceneTree
 
-## The island's ground (#121) is one picture of the whole map, so it stays at 16 px per tile and the game scales it up.
-## Its biomes also use colours outside the palette. It is checked by eye.
-const SKIPPED: Array[String] = ["map/island/ground.png"]
+## The island's ground and overhang (#121) are pictures of the whole map, so they stay at 16 px per tile and the game
+## scales them up. Its biomes also use colours outside the palette. They are checked by eye.
+const SKIPPED: Array[String] = ["map/island/ground.png", "map/island/overhang.png"]
 const MakeSprites = preload("make_sprites.gd")
 
 
