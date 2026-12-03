@@ -1,18 +1,43 @@
 import { randomInt, randomUUID } from 'node:crypto';
+import { Combat, MAX_HEARTS } from './combat.js';
 import { directions } from './protocol.js';
 import { fillBots, shuffle, unusedId } from './roster.js';
 
 export const TICK_RATE = 20;
+const TICK_MS = 1000 / TICK_RATE;
 export const MAX_SEATS = 99;
 export const SQUAD_SIZE = 3;
 const COUNTDOWN_MS = 10_000;
 const INVITE_BASE_URL = 'https://cs778.gaoharry.com/dev/';
-// Temporary skeleton arena, not the production map from #101.
-export const MAP = Object.freeze({ width: 16, height: 12, tiles: Array.from({ length: 192 }, (_, i) => {
-  const x = i % 16, y = Math.floor(i / 16);
-  return x === 0 || y === 0 || x === 15 || y === 11 ? '#' : (x === 8 && y === 6 ? '+' : '.');
-}).join('') });
-const spawnTiles = Array.from(MAP.tiles).flatMap((tile, i) => tile === '.' ? [i] : []);
+const MAP_WIDTH = 100;
+const MAP_HEIGHT = 100;
+const ARENA_BLOCK_SIZE = 10;
+
+function isPassage(offset) {
+  return offset === 4 || offset === 5;
+}
+
+export const MAP = Object.freeze({
+  width: MAP_WIDTH,
+  height: MAP_HEIGHT,
+  tiles: Array.from({ length: MAP_WIDTH * MAP_HEIGHT }, (_, i) => {
+    const x = i % MAP_WIDTH;
+    const y = Math.floor(i / MAP_WIDTH);
+    if (x === 0 || y === 0 || x === MAP_WIDTH - 1 || y === MAP_HEIGHT - 1) return '#';
+    const blockX = x % ARENA_BLOCK_SIZE;
+    const blockY = y % ARENA_BLOCK_SIZE;
+    if ((blockX === 0 && !isPassage(blockY)) || (blockY === 0 && !isPassage(blockX))) return '#';
+    if ((blockX === 3 || blockX === 7) && (blockY === 3 || blockY === 7)) return '+';
+    return '.';
+  }).join('')
+});
+// The outer wall keeps every floor tile's cardinal neighbors within the map.
+const spawnTiles = Array.from(MAP.tiles).flatMap((tile, i) => {
+  if (tile !== '.') return [];
+  const neighbors = [i - 1, i + 1, i - MAP.width, i + MAP.width];
+  const exits = neighbors.filter(neighbor => MAP.tiles[neighbor] === '.').length;
+  return exits >= 2 ? [i] : [];
+});
 const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
 
 // Set iteration follows admission order, including after a lobby departure.
@@ -136,13 +161,15 @@ export class Game {
   start(room) {
     room.phase = 'playing';
     room.matchId = randomUUID();
+    room.combat = new Combat(MAP, TICK_MS);
     const humans = [...room.members].map(client => client.player);
     room.bots = fillBots(humans, room.playerIds, MAX_SEATS, SQUAD_SIZE);
     const players = [...humans, ...room.bots];
     const tiles = shuffle([...spawnTiles]);
     players.forEach((player, index) => {
       const tile = tiles[index];
-      Object.assign(player, { x: tile % MAP.width, y: Math.floor(tile / MAP.width), facing: 'down' });
+      Object.assign(player, { x: tile % MAP.width, y: Math.floor(tile / MAP.width), facing: 'down',
+        hp: MAX_HEARTS, invulnerableUntilMs: 0 });
     });
     // Keep participant IDs and wire order independent of human or bot status.
     room.players = shuffle(players);
@@ -153,10 +180,29 @@ export class Game {
     }
     this.snapshot(room);
   }
-  snapshot(room) {
-    const players = room.players.map(({ playerId, squadId, x, y, facing }) => ({ playerId, squadId, x, y, facing }));
+  snapshot(room, tileChanges = []) {
+    const players = room.players.map(({ playerId, squadId, x, y, facing, hp, invulnerableUntilMs, knockout }) => ({
+      playerId, squadId, x, y, facing, hp, invulnerableUntilMs, ...(knockout ? { knockout } : {})
+    }));
+    const combat = room.combat.snapshot(room.tick);
     for (const client of room.members) if (client.connected) client.send('snapshot', {
-      matchId: room.matchId, tick: room.tick, ackSeq: client.ackSeq, elapsedMs: room.tick * 50, players });
+      matchId: room.matchId, tick: room.tick, ackSeq: client.ackSeq, elapsedMs: room.tick * TICK_MS,
+      players, ...combat, tileChanges });
+  }
+  movePlayer(client, room) {
+    if (this.now() - client.lastInput >= 2000) client.move = 'none';
+    // Idle ticks expire old cooldowns without shortening a future one.
+    if (client.move === 'none') {
+      client.nextMoveTick = Math.max(client.nextMoveTick, room.tick + 1);
+      return;
+    }
+    client.player.facing = client.move;
+    if (room.tick < client.nextMoveTick) return;
+    client.nextMoveTick += TICK_RATE / this.movementSpeed;
+    const [dx, dy] = directions[client.move];
+    const x = client.player.x + dx, y = client.player.y + dy;
+    // Check the destination so players already on a bomb tile can leave it.
+    if (room.combat.isOpenFloor(x, y)) Object.assign(client.player, { x, y });
   }
   tick() {
     for (const room of this.rooms.values()) {
@@ -165,23 +211,21 @@ export class Game {
         continue;
       }
       room.tick++;
+      const bombPlacements = [];
       for (const client of room.members) {
-        if (client.pending) {
-          client.move = client.pending.move; client.ackSeq = client.pending.lastSeq; client.pending = null;
+        const pending = client.pending;
+        if (pending) {
+          client.move = pending.move;
+          client.ackSeq = pending.lastSeq;
+          client.pending = null;
         }
-        if (this.now() - client.lastInput >= 2000) client.move = 'none';
-        // Idle ticks expire old cooldowns without shortening a future one.
-        if (client.move === 'none') { client.nextMoveTick = Math.max(client.nextMoveTick, room.tick + 1); continue; }
-        client.player.facing = client.move;
-        if (room.tick < client.nextMoveTick) continue;
-        client.nextMoveTick += TICK_RATE / this.movementSpeed;
-        const [dx, dy] = directions[client.move];
-        const x = client.player.x + dx, y = client.player.y + dy;
-        if (x >= 0 && x < MAP.width && y >= 0 && y < MAP.height && MAP.tiles[y * MAP.width + x] === '.') {
-          Object.assign(client.player, { x, y });
-        }
+        if (!client.connected || client.player.hp === 0) continue;
+        this.movePlayer(client, room);
+        if (pending?.placeBomb) bombPlacements.push(client.player);
       }
-      this.snapshot(room);
+      bombPlacements.sort((a, b) => a.playerId - b.playerId);
+      for (const player of bombPlacements) room.combat.placeBomb(player, room.tick);
+      this.snapshot(room, room.combat.advance(room.tick, room.players));
     }
   }
   disconnect(client) {
@@ -198,7 +242,7 @@ export class Game {
       // Readiness and broadcasts are reconsidered on the next tick. Removal
       // itself is synchronous, even when disconnect happens during a send.
     }
-    // Preserve a disconnected match participant in snapshots; knockout/reconnect are later issues.
+    // A disconnected participant stays in the match and can still be hit.
     if (![...room.members].some((c) => c.connected)) this.rooms.delete(room.inviteCode);
   }
 }

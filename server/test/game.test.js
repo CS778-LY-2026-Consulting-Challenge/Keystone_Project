@@ -44,7 +44,9 @@ test('readiness, initial state and server-authoritative movement', () => {
     assert.deepEqual(c.messages.slice(-2).map((m) => m.type), ['match_start', 'snapshot']);
     assert.equal(c.messages.at(-1).tick, 0);
     assert.equal(c.messages.at(-1).ackSeq, 0);
-    assert.equal(c.messages.at(-2).map.tiles.length, MAP.width * MAP.height);
+    const { width, height, tiles } = c.messages.at(-2).map;
+    assert.deepEqual([width, height], [100, 100]);
+    assert.equal(tiles.length, width * height);
   }
   Object.assign(a.player, { x: 1, y: 1 });
   s.game.handle(a, { type: 'input', seq: 1, move: 'right', placeBomb: false, x: 999 });
@@ -84,12 +86,95 @@ test('non-string movement cannot crash validation through property-key coercion'
 });
 test('breakable walls block, key changes do not bypass movement cooldown', () => {
   const s=setup();s.start();const a=s.clients[0].client;
-  Object.assign(a.player,{x:7,y:6});
+  const wall = MAP.tiles.indexOf('+');
+  const x = wall % MAP.width - 1;
+  const y = Math.floor(wall / MAP.width);
+  Object.assign(a.player, { x, y });
   s.game.handle(a,{type:'input',seq:1,move:'right',placeBomb:false});s.game.tick();
-  assert.equal(a.player.x,7);assert.equal(a.player.facing,'right');
+  assert.equal(a.player.x,x);assert.equal(a.player.facing,'right');
   s.game.handle(a,{type:'input',seq:2,move:'down',placeBomb:false});s.game.tick();
-  assert.equal(a.player.y,6);
-  for(let i=0;i<3;i++)s.game.tick();assert.equal(a.player.y,7);
+  assert.equal(a.player.y,y);
+  for(let i=0;i<3;i++)s.game.tick();assert.equal(a.player.y,y+1);
+});
+test('detonating a bomb publishes the broken wall and clears it for the next movement tick', () => {
+  const s = setup({ movementSpeed: 20 });
+  const { client, messages } = s.clients[0];
+  s.start();
+  const latest = () => messages.at(-1);
+  const { players, bombs, explosions, tileChanges } = latest();
+  assert.deepEqual({ bombs, explosions, tileChanges }, { bombs: [], explosions: [], tileChanges: [] });
+  const owner = players.find(player => player.playerId === client.player.playerId);
+  assert.equal(owner.hp, 3);
+  assert.equal(owner.invulnerableUntilMs, 0);
+  assert.equal(Object.hasOwn(owner, 'knockout'), false);
+
+  const { width, tiles } = messages.find(message => message.type === 'match_start').map;
+  const wallTile = tiles.indexOf('+');
+  assert.ok(wallTile > 0 && tiles[wallTile - 1] === '.');
+  const wall = { x: wallTile % width, y: Math.floor(wallTile / width) };
+  Object.assign(client.player, { x: wall.x - 1, y: wall.y });
+  s.game.handle(client, { type: 'input', seq: 1, move: 'none', placeBomb: true });
+  for (let tick = 1; tick <= 60; tick++) s.game.tick();
+  assert.equal(latest().bombs.length, 1);
+  assert.deepEqual(latest().tileChanges, []);
+
+  s.game.handle(client, { type: 'input', seq: 2, move: 'right', placeBomb: false });
+  s.game.tick();
+  assert.equal(latest().tick, 61);
+  assert.equal(client.player.x, wall.x - 1);
+  assert.deepEqual(latest().bombs, []);
+  assert.ok(latest().explosions[0].cells.some(cell => cell.x === wall.x && cell.y === wall.y));
+  assert.deepEqual(latest().tileChanges, [{ ...wall, tile: '.' }]);
+
+  s.game.tick();
+  assert.equal(client.player.x, wall.x);
+  assert.deepEqual(latest().tileChanges, []);
+});
+test('players can leave a bomb tile but cannot enter it until the tick after detonation', () => {
+  const s = setup({ movementSpeed: 20 });
+  const [owner, teammate] = s.clients.map(({ client }) => client);
+  const newcomer = s.game.connect(() => {});
+  s.game.handle(newcomer, { type: 'join_room', requestId: 1, inviteCode: owner.room.inviteCode, displayName: 'C' });
+  s.game.handle(newcomer, { type: 'client_ready', ready: true });
+  s.start();
+  const latest = () => s.clients[0].messages.at(-1);
+  const input = (client, seq, move, placeBomb = false) => {
+    s.game.handle(client, { type: 'input', seq, move, placeBomb });
+  };
+  Object.assign(owner.player, { x: 5, y: 5 });
+  Object.assign(teammate.player, { x: 5, y: 5 });
+  Object.assign(newcomer.player, { x: 5, y: 6 });
+
+  input(owner, 1, 'none', true);
+  s.game.tick();
+  assert.equal(latest().bombs.length, 1);
+
+  input(owner, 2, 'left');
+  input(newcomer, 1, 'up');
+  s.game.tick();
+  assert.equal(owner.player.x, 4);
+  assert.equal(teammate.player.x, 5);
+  assert.equal(newcomer.player.y, 6);
+
+  input(owner, 3, 'right');
+  input(teammate, 1, 'right');
+  s.game.tick();
+  assert.equal(owner.player.x, 4);
+  assert.equal(owner.player.facing, 'right');
+  assert.equal(teammate.player.x, 6);
+
+  input(teammate, 2, 'left');
+  s.game.tick();
+  assert.equal(teammate.player.x, 6);
+
+  for (let tick = 5; tick <= 61; tick++) s.game.tick();
+  assert.equal(latest().tick, 61);
+  assert.equal(latest().bombs.length, 0);
+  assert.equal(latest().explosions.length, 1);
+  assert.equal(newcomer.player.y, 6);
+
+  s.game.tick();
+  assert.equal(newcomer.player.y, 5);
 });
 test('invite links admit three friends to the same squad and reject a fourth', () => {
   const { game, clients } = setup({ inviteBaseUrl: 'http://localhost:8000/dev/?mode=local' });
@@ -315,7 +400,12 @@ test('a ready solo player waits for friends and can start manually with 98 bots'
   assert.ok(ids.every(id => Number.isSafeInteger(id) && id > 0));
   assert.deepEqual(snapshot.players.map(player => player.playerId), ids);
   assert.equal(new Set(snapshot.players.map(({ x, y }) => y * MAP.width + x)).size, MAX_SEATS);
-  assert.ok(snapshot.players.every(({ x, y }) => MAP.tiles[y * MAP.width + x] === '.'));
+  for (const { x, y } of snapshot.players) {
+    const tile = y * MAP.width + x;
+    assert.equal(MAP.tiles[tile], '.');
+    const neighbors = [tile - 1, tile + 1, tile - MAP.width, tile + MAP.width];
+    assert.ok(neighbors.filter(neighbor => MAP.tiles[neighbor] === '.').length >= 2);
+  }
 
   const squads = new Map();
   for (const player of start.roster) {
