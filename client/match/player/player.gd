@@ -9,6 +9,13 @@ const FACING_FRAMES := {
 	"up": 3,
 }
 
+## The sheets have one row per walk frame (#119). Row 0 is the standing pose.
+## Frames per second of the walk cycle.
+const WALK_FPS := 8.0
+## Snapshots move a player one whole tile at a time. The walk cycle keeps playing this many seconds
+## after the last tile change, so a player who keeps walking animates without stopping between tiles.
+const WALK_HOLD := 0.5
+
 ## Marker shapes in pixels of 16 px art. They scale with the tile size, so they fit any TileSet.
 const RING_CENTER_Y := 6.0
 const RING_RADIUS := 8.0
@@ -37,12 +44,23 @@ var _art_scale := 1.0
 @export var local_texture: Texture2D
 @export var remote_texture: Texture2D
 
+var _facing_column := 0
+var _walk_rows := 1
+var _walk_time := 0.0
+var _walk_left := 0.0
+var _placed := false
+var _last_position := Vector2.ZERO
+
 @onready var _body: Sprite2D = $Body
 @onready var _name_label: Label = $NameLabel
 
 
 func configure(display_name: String, is_local: bool) -> void:
 	_body.texture = local_texture if is_local else remote_texture
+	# Square frames: 4 facings across, so the sheet is as many rows tall as it has walk frames.
+	var frame_size := _body.texture.get_width() / FACING_FRAMES.size()
+	_walk_rows = maxi(1, _body.texture.get_height() / frame_size)
+	_body.vframes = _walk_rows
 	_name_label.text = display_name
 	_name_label.z_index = NAME_LABEL_Z_INDEX
 
@@ -79,7 +97,45 @@ func set_facing(facing: String) -> void:
 			push_warning("Player.set_facing() ignored unknown facing '%s'." % facing)
 		return
 
-	_body.frame = FACING_FRAMES[facing]
+	_facing_column = FACING_FRAMES[facing]
+	_update_frame()
+
+
+func _ready() -> void:
+	# Walking is started by a change of position, so idle players need no _process.
+	set_notify_local_transform(true)
+	set_process(false)
+
+
+func _notification(what: int) -> void:
+	if what != NOTIFICATION_LOCAL_TRANSFORM_CHANGED:
+		return
+	# match.gd sets the position on every snapshot, so only a new tile counts as a step.
+	if _placed and position == _last_position:
+		return
+	var is_step := _placed
+	_placed = true
+	_last_position = position
+	# The first placement is the spawn, not a step.
+	if not is_step:
+		return
+	_walk_left = WALK_HOLD
+	set_process(true)
+
+
+func _process(delta: float) -> void:
+	_walk_left -= delta
+	if _walk_left <= 0.0:
+		_walk_time = 0.0
+		set_process(false)
+	else:
+		_walk_time += delta
+	_update_frame()
+
+
+func _update_frame() -> void:
+	var row := int(_walk_time * WALK_FPS) % _walk_rows if _walk_left > 0.0 else 0
+	_body.frame = row * FACING_FRAMES.size() + _facing_column
 
 
 func _draw() -> void:
