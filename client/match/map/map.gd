@@ -13,6 +13,8 @@ const BYTE_BREAKABLE := 43 # '+'
 const BYTE_HOLE := 126 # '~'
 const MAP_TILES_TEX := preload("res://assets/map/map_tiles.png")
 const COLLAPSE_STAGES_TEX := preload("res://assets/map/collapse_stages.png")
+const COLLAPSE_WARNING_SCENE := preload("res://match/map/collapse_warning.tscn")
+const CollapseWarningView = preload("res://match/map/collapse_warning.gd")
 const Island = preload("res://match/map/island.gd")
 ## Above players (0 to 2) and below bombs (4), so nobody can hide a bomb behind a tree.
 const OVERHANG_Z_INDEX := 3
@@ -25,11 +27,7 @@ const COLLAPSED_COLOR := Color("111822")
 const CLIFF_TOP_COLOR := Color("8c4a36")
 const CLIFF_MID_COLOR := Color("4c4852")
 const CLIFF_SIDE_COLOR := Color(0.298, 0.282, 0.322, 0.55)
-const WARNING_COLOR_EARLY := Color(1.0, 0.36, 0.12)
-const WARNING_COLOR_URGENT := Color(1.0, 0.14, 0.08)
-const WARNING_BORDER_COLOR := Color(1.0, 0.78, 0.25)
 const WALL_CRACK_COLOR := Color("1b1826")
-const WARNING_DURATION_SEC := 5.0
 const FALL_DURATION_SEC := 0.42
 const FALL_STEP_DELAY_SEC := 0.05
 const FALL_JITTER_DELAY_SEC := 0.06
@@ -68,16 +66,6 @@ var _size := Vector2i.ZERO
 var _tile_bytes := PackedByteArray()
 var _tile_void_visible := PackedByteArray()
 var _has_holes := false
-var _warning_active := false
-var _warning_current_inset := 0
-var _warning_next_inset := 0
-var _warning_start_ms := 0
-var _warning_target_progress := 0.0
-var _warning_progress := 0.0
-var _warning_anim_time := 0.0
-var _warning_pulse_phase := 0.0
-var _warning_rects: Array[Rect2] = []
-var _warning_inner_rect := Rect2()
 var _fall_x := PackedInt32Array()
 var _fall_y := PackedInt32Array()
 var _fall_kind := PackedByteArray()
@@ -88,7 +76,7 @@ var _fall_hash := PackedFloat32Array()
 var _last_void_bounds := Rect2i()
 var _void_overlay: Node2D
 var _collapse_overlay: Node2D
-var _warning_overlay: Node2D
+var _collapse_warning: CollapseWarningView
 ## The optional match_start.map.name and terrain (#121). "" if the server sends none.
 var _name := ""
 var _terrain := ""
@@ -119,10 +107,9 @@ func _ready() -> void:
 	_collapse_overlay.hide()
 	_collapse_overlay.draw.connect(_draw_collapse)
 
-	_warning_overlay = Node2D.new()
-	add_child(_warning_overlay)
-	_warning_overlay.hide()
-	_warning_overlay.draw.connect(_draw_warning)
+	# Instantiated from code so map.tscn stays untouched by #108.
+	_collapse_warning = COLLAPSE_WARNING_SCENE.instantiate() as CollapseWarningView
+	add_child(_collapse_warning)
 
 
 func _process(delta: float) -> void:
@@ -131,12 +118,6 @@ func _process(delta: float) -> void:
 		if bounds != _last_void_bounds:
 			_last_void_bounds = bounds
 			_void_overlay.queue_redraw()
-	if _warning_active:
-		_warning_anim_time += delta
-		_warning_progress = move_toward(_warning_progress, _warning_target_progress, delta / WARNING_DURATION_SEC * 2.0)
-		var pulse_freq := 1.4 + _warning_progress * 3.2
-		_warning_pulse_phase += delta * pulse_freq * TAU
-		_warning_overlay.queue_redraw()
 	if not _fall_x.is_empty():
 		var i := _fall_x.size() - 1
 		var void_needs_redraw := false
@@ -179,6 +160,10 @@ func _process(delta: float) -> void:
 
 ## Fills the board from a Protocol v0 map. Returns false and keeps the current board if the map is invalid.
 func set_layout(layout: Dictionary) -> bool:
+	return _apply_layout(layout, true)
+
+
+func _apply_layout(layout: Dictionary, reset_warning: bool) -> bool:
 	var raw_width: Variant = layout.get("width")
 	var raw_height: Variant = layout.get("height")
 	var tiles: Variant = layout.get("tiles", null)
@@ -201,7 +186,7 @@ func set_layout(layout: Dictionary) -> bool:
 	_name = map_name if map_name is String else ""
 	_terrain = terrain if terrain is String and terrain.length() == tiles.length() else ""
 	_show_picture(_name == Island.NAME and Vector2i(width, height) == Island.size())
-	_fill(_tiles, Vector2i(width, height), tiles)
+	_fill(_tiles, Vector2i(width, height), tiles, reset_warning)
 	_hide_collapsed_overhangs()
 	return true
 
@@ -299,7 +284,7 @@ func _fade(sprite: Sprite2D, alpha: float) -> void:
 
 
 ## Paints a checked map onto layer and keeps its size and tiles for the lookups below.
-func _fill(layer: TileMapLayer, size: Vector2i, tiles: String) -> void:
+func _fill(layer: TileMapLayer, size: Vector2i, tiles: String, reset_warning: bool = true) -> void:
 	layer.clear()
 	var bytes := tiles.to_ascii_buffer()
 	var void_vis := PackedByteArray()
@@ -320,15 +305,16 @@ func _fill(layer: TileMapLayer, size: Vector2i, tiles: String) -> void:
 	_tile_bytes = bytes
 	_tile_void_visible = void_vis
 	_has_holes = holes
-	_warning_active = false
 	_clear_collapse_animations()
 	_last_void_bounds = Rect2i()
 	if _void_overlay != null:
 		_void_overlay.visible = holes
 		if holes:
 			_void_overlay.queue_redraw()
-	if _warning_overlay != null:
-		_warning_overlay.hide()
+	if _collapse_warning != null:
+		_collapse_warning.set_board(_size, tile_size(), _tiles.position, _tile_bytes)
+		if reset_warning:
+			_collapse_warning.clear_warning()
 	if _collapse_overlay != null:
 		_collapse_overlay.hide()
 	queue_redraw()
@@ -349,46 +335,21 @@ func map_size() -> Vector2i:
 	return _size
 
 
-func show_collapse_warning(warning: Variant, elapsed_ms: int) -> void:
-	if not (warning is Dictionary) or _size == Vector2i.ZERO:
-		_warning_active = false
-		if _warning_overlay != null:
-			_warning_overlay.hide()
+func show_collapse_warning(warning: Variant, elapsed_ms: int = -1) -> void:
+	if _collapse_warning == null:
 		return
-	var current_inset := int(warning.currentInset)
-	var next_inset := int(warning.nextInset)
-	var is_new := (
-		not _warning_active
-		or current_inset != _warning_current_inset
-		or next_inset != _warning_next_inset
-	)
-	_warning_active = true
-	_warning_current_inset = current_inset
-	_warning_next_inset = next_inset
-	if is_new:
-		_warning_start_ms = elapsed_ms
-		_warning_target_progress = 0.0
-		_warning_progress = 0.0
-		_warning_anim_time = 0.0
-		_warning_pulse_phase = 0.0
-	else:
-		_warning_target_progress = clampf(float(elapsed_ms - _warning_start_ms) / (WARNING_DURATION_SEC * 1000.0), 0.0, 1.0)
+	if _size == Vector2i.ZERO:
+		_collapse_warning.clear_warning()
+		return
+	_collapse_warning.set_warning(warning, elapsed_ms)
 
-	var tile_pixels := Vector2(tile_size())
-	var board := board_rect()
-	var outer := board.grow(-current_inset * tile_pixels.x)
-	var inner := board.grow(-next_inset * tile_pixels.x)
-	var band := inner.position.x - outer.position.x
-	_warning_inner_rect = inner
-	_warning_rects.assign([
-		Rect2(outer.position, Vector2(outer.size.x, band)),
-		Rect2(outer.position.x, inner.end.y, outer.size.x, band),
-		Rect2(outer.position.x, inner.position.y, band, inner.size.y),
-		Rect2(inner.end.x, inner.position.y, band, inner.size.y),
-	])
-	if _warning_overlay != null:
-		_warning_overlay.show()
-		_warning_overlay.queue_redraw()
+
+func is_collapse_warning_active() -> bool:
+	return _collapse_warning != null and _collapse_warning.is_warning_active()
+
+
+func get_collapse_warning_view() -> CollapseWarningView:
+	return _collapse_warning
 
 
 func _draw_void() -> void:
@@ -439,89 +400,6 @@ func _draw_void() -> void:
 				_void_overlay.draw_rect(Rect2(px, py, side_shadow, ts.y), CLIFF_SIDE_COLOR)
 			if x + 1 < _size.x and _tile_void_visible[row_offset + x + 1] == 0:
 				_void_overlay.draw_rect(Rect2(px + ts.x - side_shadow, py, side_shadow, ts.y), CLIFF_SIDE_COLOR)
-
-
-func _draw_warning() -> void:
-	if not _warning_active or _size == Vector2i.ZERO:
-		return
-	var progress := _warning_progress
-	var ts := Vector2(tile_size())
-	var stage_w := float(COLLAPSE_STAGES_TEX.get_width()) / 3.0
-	var stage_h := float(COLLAPSE_STAGES_TEX.get_height())
-	var crack_src := Rect2(0.0 if progress < 0.45 else stage_w, 0.0, stage_w, stage_h)
-	var crack_alpha := clampf(_warning_anim_time / 0.35, 0.0, 1.0)
-	var crack_mod := Color(1.0, 1.0, 1.0, crack_alpha)
-	var tremor_amp := 0.0
-	if progress >= 0.55:
-		var t_shake := (progress - 0.55) / 0.45
-		tremor_amp = lerpf(1.2, 4.5, t_shake * t_shake)
-
-	var bounds := _visible_tile_bounds(1)
-	var outer_min := _warning_current_inset
-	var outer_max_x := _size.x - _warning_current_inset
-	var outer_max_y := _size.y - _warning_current_inset
-	var inner_min := _warning_next_inset
-	var inner_max_x := _size.x - _warning_next_inset
-	var inner_max_y := _size.y - _warning_next_inset
-
-	var x_start := maxi(bounds.position.x, outer_min)
-	var x_end := mini(bounds.end.x, outer_max_x)
-	var y_start := maxi(bounds.position.y, outer_min)
-	var y_end := mini(bounds.end.y, outer_max_y)
-	var origin := _tiles.position
-
-	# Pass 1: all textured floor cracks in one GPU batch.
-	for y in range(y_start, y_end):
-		var in_inner_y := y >= inner_min and y < inner_max_y
-		var row_offset := y * _size.x
-		var base_y := origin.y + y * ts.y
-		for x in range(x_start, x_end):
-			if in_inner_y and x >= inner_min and x < inner_max_x:
-				continue
-			if _tile_bytes[row_offset + x] != BYTE_FLOOR:
-				continue
-			var px := origin.x + x * ts.x
-			var py := base_y
-			if tremor_amp > 0.0:
-				var h := _tile_hash(x, y)
-				px += sin(_warning_anim_time * 48.0 + h * TAU) * tremor_amp
-				py += cos(_warning_anim_time * 54.0 + h * TAU * 1.7) * tremor_amp * 0.7
-			_warning_overlay.draw_texture_rect_region(
-				COLLAPSE_STAGES_TEX, Rect2(px, py, ts.x, ts.y), crack_src, crack_mod
-			)
-
-	# Pass 2: all untextured wall cracks, danger wash and safe-zone border in one GPU batch.
-	if progress >= 0.3:
-		var line_w := 4.0 if progress < 0.55 else 6.0
-		var line_color := Color(WALL_CRACK_COLOR, crack_alpha * 0.85)
-		var deep := progress >= 0.55
-		for y in range(y_start, y_end):
-			var in_inner_y := y >= inner_min and y < inner_max_y
-			var row_offset := y * _size.x
-			var base_y := origin.y + y * ts.y
-			for x in range(x_start, x_end):
-				if in_inner_y and x >= inner_min and x < inner_max_x:
-					continue
-				var b := _tile_bytes[row_offset + x]
-				if b != BYTE_SOLID and b != BYTE_BREAKABLE:
-					continue
-				var px := origin.x + x * ts.x
-				var py := base_y
-				var mid := Vector2(px + ts.x * 0.54, py + ts.y * 0.50)
-				_warning_overlay.draw_line(Vector2(px + ts.x * 0.22, py + ts.y * 0.25), mid, line_color, line_w)
-				_warning_overlay.draw_line(mid, Vector2(px + ts.x * 0.38, py + ts.y * 0.78), line_color, line_w)
-				if deep:
-					_warning_overlay.draw_line(mid, Vector2(px + ts.x * 0.80, py + ts.y * 0.66), line_color, line_w)
-
-	var pulse := 0.5 + 0.5 * sin(_warning_pulse_phase)
-	var wash := WARNING_COLOR_EARLY.lerp(WARNING_COLOR_URGENT, progress)
-	wash.a = lerpf(0.10, 0.28, progress) + pulse * lerpf(0.14, 0.24, progress)
-	for rect: Rect2 in _warning_rects:
-		_warning_overlay.draw_rect(rect, wash)
-
-	var border := WARNING_BORDER_COLOR.lerp(WARNING_COLOR_URGENT, progress)
-	border.a = 0.55 + 0.45 * pulse
-	_warning_overlay.draw_rect(_warning_inner_rect, border, false, 6.0)
 
 
 func _clear_collapse_animations() -> void:
@@ -877,12 +755,14 @@ func apply_tile_changes(changes: Variant) -> int:
 	if collapsed_count > 0:
 		_hide_collapsed_overhangs(changed)
 	if not changed.is_empty():
+		if _collapse_warning != null:
+			_collapse_warning.set_tile_bytes(_tile_bytes)
 		tiles_changed.emit(changed)
 	return collapsed_count
 
 
 func apply_full_tiles(tiles: String) -> bool:
-	if not set_layout({"width": _size.x, "height": _size.y, "tiles": tiles, "name": _name, "terrain": _terrain}):
+	if not _apply_layout({"width": _size.x, "height": _size.y, "tiles": tiles, "name": _name, "terrain": _terrain}, false):
 		return false
 	tiles_changed.emit([] as Array[Vector2i])
 	return true
