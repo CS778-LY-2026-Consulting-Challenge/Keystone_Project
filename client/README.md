@@ -15,6 +15,7 @@ Each part of the game has its own folder. The folder holds the part's scenes (`.
 |---|---|
 | `main/` | The first scene that runs when the game starts. Its script switches between the screens. |
 | `network/` | The connection to the server (#96) and reading its messages (#103). Scripts only, no scenes. They run as autoloads, so they keep running when the screen changes. |
+| `audio/` | Sound effects player (#143). Scripts only, no scenes; runs as an autoload so any screen or match part can trigger sounds. |
 | `screens/home/`, `screens/lobby/` | Creating or joining a squad, and the lobby (#100) |
 | `screens/results/` | The results screen (#109) |
 | `match/` | The match view, which holds the parts below (#97), the keyboard controls (#98) and the art style values (#117) |
@@ -189,3 +190,13 @@ For a smoke check, create a squad in one client and join from a second with its 
 `MatchView` creates its `Bombs` and `Explosions` layers from [`match.gd`](match/match.gd) (without editing `match.tscn`). Inside `BombView`, `BlastPreview` renders below players (`z_index = 0`) while the bomb body (`z_index = 4`) and upper-tile countdown badge (`z_index = 5`) render above all players (other `0`, squad `1`, self `2`) and clear of the squad ring and name label; active explosions render above both (`z_index = 6`). On every `apply_snapshot()`, `MatchView` synchronises `bombs` and `explosions` (treating omitted keys as empty arrays so v0 snapshots keep working and cleared bombs/explosions never linger), and clears all views on `start_match()`. Each bomb accepts `{bombId, x, y, fuseRemainingMs}` with optional `fuseDurationMs` and either explicit `blastCells` or `blastRange` (resolved against solid `#` and breakable `+` walls via `MapView.compute_blast_cells()`). Each explosion accepts `{explosionId}` with `cells` (or `blastCells`), or `{x, y, blastRange}`, plus optional `remainingMs` and `durationMs`.
 
 For a local smoke check, open [`bomb_display_preview.tscn`](sandbox/wwan509/bomb_display_preview.tscn) and press **F6**. Verify that bombs appear on the match map, fuse countdowns tick down smoothly, wall-blocked blast previews match solid and breakable walls, and detonations (including the right-hand chain explosion) switch cleanly to active blasts. Press **B** or **Space** to drop an extra bomb, **P** to pause, and **R** to restart the cycle.
+
+## Sound effects (#143)
+
+[`audio/sound_effects.gd`](audio/sound_effects.gd) runs as the autoload `SoundEffects`. It plays open-source CC0 sounds from `assets/sounds/` (logged in the [asset register](assets/README.md)) using a pool of `AudioStreamPlayer` nodes (`PLAYBACK_TYPE_STREAM`) routed through a dedicated `SFX` bus with an `AudioEffectLimiter`, unity max gain (`0 dB`), and per-sound cooldowns so overlapping chain explosions or collapse warnings do not clip on desktop or Web builds.
+
+- **Bomb sounds.** [`match.gd`](match/match.gd) triggers `SoundEffects.play_bomb_place()` when a new bomb spawns and `SoundEffects.play_bomb_explode()` when a new explosion appears on screen or within two tiles of the viewport edge, so distant combat across the 100×100 arena does not drown out local danger.
+- **Warning sound.** Call `SoundEffects.play_warning()` for danger alerts such as tile collapse warnings or final-stage notices (#106, #108).
+- **Controls.** `SoundEffects.set_muted(muted)`, `SoundEffects.toggle_mute()`, `SoundEffects.set_volume_db(db)` and `SoundEffects.stop_all()` control playback; `muted_changed(is_muted)` notifies UI controls.
+
+Open [`sound_effects_preview.tscn`](sandbox/wwan509/sound_effects_preview.tscn) and press F6 for a local smoke test. Use the buttons or keys `1`, `2`, `3`, `4` (chain explosion), `M` (mute) and `S` (stop all) to verify every sound.

@@ -18,6 +18,8 @@ const EXPLOSION_SCENE := preload("res://match/bomb/explosion.tscn")
 const CAMERA_DRAG_MARGIN := 0.2
 ## The camera stops this many tiles past the edge of the board, so the frame around it stays in view.
 const CAMERA_EDGE_TILES := 0.5
+## Play bomb and explosion sounds for events on screen or within this many tiles past the viewport edge.
+const AUDIO_MARGIN_TILES := 2.0
 ## Players shown in the Godot editor only, standing on the map's EDITOR_PREVIEW in map.gd, so match.tscn shows
 ## what a match looks like. Change them freely: the game always places players from snapshots.
 const EDITOR_PREVIEW_PLAYERS: Array[Dictionary] = [
@@ -296,7 +298,9 @@ func apply_bombs(bombs: Variant) -> void:
 
 	var tile_size := float(_map.tile_size().y)
 	var camera_zoom := _camera.zoom.y
+	var audible_rect := _audible_rect()
 	var present_bombs: Dictionary[int, bool] = {}
+	var spawned_audible_bomb := false
 
 	for entry: Variant in bombs:
 		if not (entry is Dictionary):
@@ -332,6 +336,8 @@ func apply_bombs(bombs: Variant) -> void:
 			var initial_duration := fuse_duration_ms if fuse_duration_ms > 0.0 else fuse_remaining_ms
 			bomb.configure(cell, fuse_remaining_ms, initial_duration, blast_cells, tile_size, camera_zoom)
 			_bomb_views[bomb_id] = bomb
+			if audible_rect.has_point(_map.to_global(bomb.position)):
+				spawned_audible_bomb = true
 		elif bomb.get_cell() != cell:
 			bomb.position = _map.tile_center(cell)
 			var next_duration := fuse_duration_ms if fuse_duration_ms > 0.0 else fuse_remaining_ms
@@ -346,6 +352,9 @@ func apply_bombs(bombs: Variant) -> void:
 			bomb.queue_free()
 			_bomb_views.erase(bomb_id)
 
+	if spawned_audible_bomb:
+		_play_sfx(&"play_bomb_place")
+
 
 ## Replaces the visible explosions for the active match (#105).
 ## Each entry expects {explosionId} plus cells (or blastCells), or {x, y, blastRange}, and optional remainingMs/durationMs.
@@ -357,7 +366,9 @@ func apply_explosions(explosions: Variant) -> void:
 		return
 
 	var tile_size := float(_map.tile_size().y)
+	var audible_rect := _audible_rect()
 	var present_explosions: Dictionary[int, bool] = {}
+	var spawned_audible_explosion := false
 
 	for entry: Variant in explosions:
 		if not (entry is Dictionary):
@@ -390,6 +401,8 @@ func apply_explosions(explosions: Variant) -> void:
 			explosion.position = _map.tile_center(origin_cell)
 			explosion.configure(origin_cell, blast_cells, tile_size, remaining_ms, duration_ms)
 			_explosion_views[explosion_id] = explosion
+			if not spawned_audible_explosion and _any_cell_in_rect(blast_cells, audible_rect):
+				spawned_audible_explosion = true
 		else:
 			explosion.position = _map.tile_center(origin_cell)
 			explosion.update_state(origin_cell, blast_cells, remaining_ms, duration_ms)
@@ -400,6 +413,9 @@ func apply_explosions(explosions: Variant) -> void:
 			_explosions.remove_child(explosion)
 			explosion.queue_free()
 			_explosion_views.erase(explosion_id)
+
+	if spawned_audible_explosion:
+		_play_sfx(&"play_bomb_explode")
 
 
 func _clear_bombs() -> void:
@@ -414,6 +430,34 @@ func _clear_explosions() -> void:
 		_explosions.remove_child(explosion)
 		explosion.queue_free()
 	_explosion_views.clear()
+
+
+func _audible_rect() -> Rect2:
+	var zoom := _camera.zoom
+	if zoom.x <= 0.0 or zoom.y <= 0.0:
+		zoom = Vector2.ONE
+	var view := get_viewport_rect().size / zoom
+	var me: PlayerView = _player_views.get(_local_player_id)
+	var center := _camera.get_screen_center_position() if _camera_on_player else (
+		me.global_position if me != null else _camera.global_position
+	)
+	var margin := AUDIO_MARGIN_TILES * float(_map.tile_size().y)
+	return Rect2(center - view / 2.0, view).grow(margin)
+
+
+func _any_cell_in_rect(cells: Array[Vector2i], rect: Rect2) -> bool:
+	for cell in cells:
+		if rect.has_point(_map.to_global(_map.tile_center(cell))):
+			return true
+	return false
+
+
+func _play_sfx(method_name: StringName) -> void:
+	if Engine.is_editor_hint():
+		return
+	var sfx := get_node_or_null("/root/SoundEffects")
+	if sfx != null and sfx.has_method(method_name):
+		sfx.call(method_name)
 
 
 func _resolve_bomb_blast_cells(entry: Dictionary, cell: Vector2i) -> Array[Vector2i]:
