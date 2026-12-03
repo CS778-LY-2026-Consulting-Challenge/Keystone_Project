@@ -77,7 +77,7 @@ export function encodeCombat(players, rosterSlots, { bombs, explosions }) {
 
 export function encodeSnapshot(snapshot, rosterSlots, map,
   playerBytes = encodePlayers(snapshot.players, rosterSlots), combatBytes = EMPTY_ENTITY_COUNTS, version = 1) {
-  const { tick, ackSeq, players, remainingMs, finalStage, collapseWarning, result, squadRank } = snapshot;
+  const { tick, ackSeq, players, remainingMs, finalStage, collapseWarning, result, squadRank, standings } = snapshot;
   const header = Buffer.alloc(HEADER_BYTES);
 
   header.writeUInt8(version, 0);
@@ -100,18 +100,34 @@ export function encodeSnapshot(snapshot, rosterSlots, map,
 
   const sections = [header, playerBytes, mapHeader, mapBytes, combatBytes];
   if (version >= 2) {
-    const state = Buffer.alloc(version === 3 ? 12 : 11);
+    const state = Buffer.alloc(11);
     state.writeUInt32LE(remainingMs, 0);
     state.writeUInt16LE(collapseWarning?.currentInset ?? 0, 4);
     state.writeUInt16LE(collapseWarning?.nextInset ?? 0, 6);
     state[8] = Number(finalStage);
     state[9] = RESULT_REASONS.indexOf(result?.reason ?? null);
     // Version 2 only accepts a winner for last_squad.
-    const winner = result?.winnerSquadId != null && (version === 3 || result.reason === 'last_squad')
+    const winner = result?.winnerSquadId != null && (version >= 3 || result.reason === 'last_squad')
       ? players.find(player => player.squadId === result.winnerSquadId) : null;
     state[10] = winner ? rosterSlots.get(winner.playerId) : 255;
-    if (version === 3) state[11] = squadRank ?? 0;
     sections.push(state);
+    if (version === 3) {
+      sections.push(Buffer.from([squadRank ?? 0]));
+    } else if (version === 4) {
+      const entries = result ? (standings ?? []) : [];
+      const rankSection = Buffer.alloc(1 + entries.length * 2 + 1);
+      rankSection[0] = squadRank ?? 0;
+      const squadSlots = new Map();
+      for (const player of players) {
+        if (!squadSlots.has(player.squadId)) squadSlots.set(player.squadId, rosterSlots.get(player.playerId));
+      }
+      for (const [index, entry] of entries.entries()) {
+        rankSection[1 + index * 2] = squadSlots.get(entry.squadId);
+        rankSection[2 + index * 2] = entry.rank;
+      }
+      rankSection[rankSection.length - 1] = entries.length;
+      sections.push(rankSection);
+    }
   }
   return Buffer.concat(sections);
 }

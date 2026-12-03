@@ -16,19 +16,19 @@ function readSnapshot(frame, match) {
   return snapshot;
 }
 
-function setup({ secondBinary = true, secondCollapse = false, collapseSnapshots = false, rankedSnapshots = false } = {}) {
+function setup({ secondBinary = true, secondCollapse = false, secondRanked = false, collapseSnapshots = false, rankedSnapshots = false, standingsSnapshots = false } = {}) {
   let now = 0;
   const game = new Game({ map, now: () => now });
-  function connect(binarySnapshots = true, collapse = false, ranked = false) {
+  function connect(binarySnapshots = true, collapse = false, ranked = false, standings = false) {
     const messages = [];
     const client = game.connect((type, fields) => messages.push([type, fields]),
-      { binarySnapshots, collapseSnapshots: collapse, rankedSnapshots: ranked });
+      { binarySnapshots, collapseSnapshots: collapse, rankedSnapshots: ranked, standingsSnapshots: standings });
     return { client, messages, send: fields => game.handle(client, fields),
       last: (type = 'snapshot') => messages.findLast(message => message[0] === type)?.[1] };
   }
-  const first = connect(true, collapseSnapshots, rankedSnapshots);
+  const first = connect(true, collapseSnapshots, rankedSnapshots, standingsSnapshots);
   first.send({ type: 'create_room', requestId: 1, displayName: 'First' });
-  const second = connect(secondBinary, secondCollapse);
+  const second = connect(secondBinary, secondCollapse, secondRanked);
   second.send({ type: 'join_room', requestId: 1, displayName: 'Second', inviteCode: first.last('joined').inviteCode });
   for (const member of [first, second]) member.send({ type: 'client_ready', ready: true });
   first.send({ type: 'start_match' });
@@ -81,6 +81,7 @@ test('binary v3 preserves the recipient rank and a time-limit winner on recovery
   assert.equal(first.last()[0], 3);
   assert.equal(second.last()[0], 2);
   assert.equal(readSnapshot(first.last(), start).squadRank, undefined);
+  assert.equal(readSnapshot(first.last(), start).standings, undefined);
   const badActiveRank = Uint8Array.from(first.last());
   badActiveRank[badActiveRank.length - 1] = 1;
   assert.equal(snapshotReader.decodeBinarySnapshot(badActiveRank.buffer, start), null);
@@ -98,11 +99,13 @@ test('binary v3 preserves the recipient rank and a time-limit winner on recovery
   const last = readSnapshot(first.last(), start);
   assert.deepEqual(last.result, { winnerSquadId: rival, reason: 'time_limit' });
   assert.equal(last.squadRank, 2);
+  assert.equal(last.standings, undefined);
 
   // Version 2 peers still decode cleanly with winnerRosterIndex masked to 255 for non-last_squad results.
   const v2Last = readSnapshot(second.last(), second.last('match_start'));
   assert.deepEqual(v2Last.result, { winnerSquadId: null, reason: 'time_limit' });
   assert.equal(v2Last.squadRank, undefined);
+  assert.equal(v2Last.standings, undefined);
 
   const resumed = connect(true, true, true);
   resumed.send({ type: 'resume_match', token: start.resumeToken });
@@ -114,6 +117,48 @@ test('binary v3 preserves the recipient rank and a time-limit winner on recovery
     invalid[invalid.length - 1] = badRank;
     assert.equal(snapshotReader.decodeBinarySnapshot(invalid.buffer, start), null);
   }
+});
+
+test('binary v4 preserves full squad standings on recovery while v3 peers stay compatible', () => {
+  const { first, second, connect, advance } = setup({
+    secondCollapse: true, secondRanked: true, collapseSnapshots: true, rankedSnapshots: true, standingsSnapshots: true
+  });
+  const start = first.last('match_start');
+  assert.equal(first.last()[0], 4);
+  assert.equal(second.last()[0], 3);
+  assert.equal(readSnapshot(first.last(), start).standings, undefined);
+  const badActiveRank = Uint8Array.from(first.last());
+  badActiveRank[badActiveRank.length - 2] = 1;
+  assert.equal(snapshotReader.decodeBinarySnapshot(badActiveRank.buffer, start), null);
+  const room = first.client.room;
+  const homeSquad = first.client.player.squadId;
+  for (const player of room.players) {
+    Object.assign(player, { x: 49, y: 49, hp: player.squadId === homeSquad ? 2 : 3 });
+  }
+  const rival = room.players.find(player => player.squadId !== homeSquad).squadId;
+  for (const player of room.players) {
+    if (player.squadId !== homeSquad && player.squadId !== rival) player.hp = 1;
+  }
+  room.tick = 4199;
+  advance(50);
+  const last = readSnapshot(first.last(), start);
+  assert.deepEqual(last.result, { winnerSquadId: rival, reason: 'time_limit' });
+  assert.equal(last.squadRank, 2);
+  assert.equal(last.standings.length, 33);
+  assert.deepEqual(last.standings.slice(0, 2), [{ squadId: rival, rank: 1 }, { squadId: homeSquad, rank: 2 }]);
+
+  const v3Last = readSnapshot(second.last(), second.last('match_start'));
+  assert.deepEqual(v3Last.result, last.result);
+  assert.equal(v3Last.squadRank, 2);
+  assert.equal(v3Last.standings, undefined);
+
+  const resumed = connect(true, true, true, true);
+  resumed.send({ type: 'resume_match', token: start.resumeToken });
+  const recovered = readSnapshot(resumed.last(), resumed.last('match_start'));
+  assert.deepEqual(recovered.standings, last.standings);
+  const missingStandings = Uint8Array.from(resumed.last());
+  missingStandings[missingStandings.length - 1] = 0;
+  assert.equal(snapshotReader.decodeBinarySnapshot(missingStandings.buffer, start), null);
 });
 
 test('binary snapshot reader rejects malformed v2 trailers, truncated frames and v1 collapse data', () => {
@@ -331,27 +376,34 @@ test('real WebSocket negotiates binary v3 with squadRank=1 and v2 without it', {
       }
     }
   }
+  const standings = await connect('snapshot=binary-v2&squadRank=1&standings=1');
+  standings.send('create_room', { requestId: 1, displayName: 'Standings' });
+  const joined = await next(standings, 'joined');
   const ranked = await connect('snapshot=binary-v2&squadRank=1');
-  ranked.send('create_room', { requestId: 1, displayName: 'Ranked' });
-  const joined = await next(ranked, 'joined');
+  ranked.send('join_room', { requestId: 1, displayName: 'Ranked', inviteCode: joined.inviteCode });
+  await next(ranked, 'joined');
   const plainV2 = await connect('snapshot=binary-v2');
   plainV2.send('join_room', { requestId: 1, displayName: 'PlainV2', inviteCode: joined.inviteCode });
   await next(plainV2, 'joined');
-  for (const client of [ranked, plainV2]) client.send('client_ready', { ready: true });
+  for (const client of [standings, ranked, plainV2]) client.send('client_ready', { ready: true });
   for (;;) {
-    const state = await next(ranked, 'lobby_state');
-    if (state.squadMembers.length === 2 && state.squadMembers.every(member => member.ready)) break;
+    const state = await next(standings, 'lobby_state');
+    if (state.squadMembers.length === 3 && state.squadMembers.every(member => member.ready)) break;
   }
-  ranked.send('start_match');
+  standings.send('start_match');
+  const standingsStart = await next(standings, 'match_start');
   const rankedStart = await next(ranked, 'match_start');
   const v2Start = await next(plainV2, 'match_start');
+  const standingsFrame = await next(standings, 'snapshot');
   const rankedFrame = await next(ranked, 'snapshot');
   const v2Frame = await next(plainV2, 'snapshot');
+  assert.equal(standingsFrame[0], 4);
   assert.equal(rankedFrame[0], 3);
   assert.equal(v2Frame[0], 2);
+  assert.equal(readSnapshot(standingsFrame, standingsStart).standings, undefined);
   assert.equal(readSnapshot(rankedFrame, rankedStart).squadRank, undefined);
   assert.equal(readSnapshot(v2Frame, v2Start).squadRank, undefined);
-  await Promise.all([ranked.stream.return(), plainV2.stream.return()]);
+  await Promise.all([standings.stream.return(), ranked.stream.return(), plainV2.stream.return()]);
 });
 
 test('resume seats expire and ACK messages validate their counters', () => {

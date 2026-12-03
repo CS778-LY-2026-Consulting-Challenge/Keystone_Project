@@ -44,6 +44,7 @@ function finishMatch(room, health, reason) {
     if (!previous || previous.tick !== squad.tick || previous.hp !== squad.hp) rank = index + 1;
     room.squadRanks.set(squad.squadId, rank);
   }
+  room.squadStandings = standings.map(({ squadId }) => ({ squadId, rank: room.squadRanks.get(squadId) }));
   const [first, second] = standings;
   const winnerSquadId = room.squadRanks.get(second?.squadId) === 1 ? null : first.squadId;
   room.result = { winnerSquadId, reason };
@@ -127,8 +128,8 @@ export class Game {
     this.rooms = new Map();
     this.resumeSeats = new Map();
   }
-  connect(send, { binarySnapshots = false, collapseSnapshots = false, rankedSnapshots = false, close } = {}) {
-    return { send, close, binarySnapshots, collapseSnapshots, rankedSnapshots, room: null, player: null, ready: false, startPending: false, highestSeq: 0, ackSeq: 0,
+  connect(send, { binarySnapshots = false, collapseSnapshots = false, rankedSnapshots = false, standingsSnapshots = false, close } = {}) {
+    return { send, close, binarySnapshots, collapseSnapshots, rankedSnapshots, standingsSnapshots, room: null, player: null, ready: false, startPending: false, highestSeq: 0, ackSeq: 0,
       pending: null, move: 'none', lastInput: 0, nextMoveTick: 1, connected: true, resumeToken: null, resumeUntil: 0,
       lastAckTick: -1, lastSentTick: -1, fullMapTick: -1, lastAckAt: 0, lastSyncAt: -SYNC_COOLDOWN_MS };
   }
@@ -256,6 +257,7 @@ export class Game {
     room.result = null;
     room.squadEliminations = new Map();
     room.squadRanks = new Map();
+    room.squadStandings = [];
     const humans = [...room.members].map(client => client.player);
     room.bots = fillBots(humans, room.playerIds, MAX_SEATS, SQUAD_SIZE);
     const players = [...humans, ...room.bots];
@@ -334,7 +336,10 @@ export class Game {
         finalStage: elapsedMs >= this.finalStageMs,
         collapseWarning: warning,
         result: room.result,
-        ...(room.result && { squadRank: room.squadRanks.get(client.player.squadId) }),
+        ...(room.result && {
+          squadRank: room.squadRanks.get(client.player.squadId),
+          standings: room.squadStandings,
+        }),
         players,
       };
       if (!client.binarySnapshots) {
@@ -365,7 +370,7 @@ export class Game {
         playerBytes ??= encodePlayers(players, room.rosterSlots);
         combatBytes ??= encodeCombat(players, room.rosterSlots, combat);
         client.send('snapshot', encodeSnapshot(snapshot, room.rosterSlots, map, playerBytes, combatBytes,
-          client.rankedSnapshots ? 3 : 2));
+          client.standingsSnapshots ? 4 : client.rankedSnapshots ? 3 : 2));
       } else {
         legacyPlayers ??= players.filter(player => player.knockout?.cause !== 'collapse');
         legacyPlayerBytes ??= encodePlayers(legacyPlayers, room.rosterSlots);

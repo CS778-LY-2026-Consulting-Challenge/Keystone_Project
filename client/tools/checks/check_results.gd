@@ -27,12 +27,25 @@ func _initialize() -> void:
 func _check_knockout_causes_and_spectate() -> void:
 	var view := await _start_match(1, [
 		{"playerId": 1, "squadId": 1, "displayName": "Me"},
-		{"playerId": 2, "squadId": 1, "displayName": "Mate"},
-		{"playerId": 3, "squadId": 2, "displayName": "Rival"},
+		{"playerId": 2, "squadId": 1, "displayName": "Mate1"},
+		{"playerId": 3, "squadId": 1, "displayName": "Mate2"},
+		{"playerId": 4, "squadId": 2, "displayName": "Rival1"},
+		{"playerId": 5, "squadId": 3, "displayName": "Rival2"},
 	])
 	var results: CanvasLayer = view._results
-	var title: Label = results.get_node("%Title")
+	var screen: Control = results.get_node("%Screen")
+	var dock: Control = results.get_node("%Dock")
+	var result_title: Label = results.get_node("%ResultTitle")
 	var rank: Label = results.get_node("%Rank")
+	var your_squad: Label = results.get_node("%YourSquad")
+	var summary: Label = results.get_node("%Summary")
+	var result_cause: Label = results.get_node("%ResultCause")
+	var standings_list: ItemList = results.get_node("%Standings")
+	var result_play_again: Button = results.get_node("%ResultPlayAgain")
+	var result_spectate: Button = results.get_node("%ResultSpectate")
+	var prev_target: Button = results.get_node("%PrevTarget")
+	var next_target: Button = results.get_node("%NextTarget")
+	var title: Label = results.get_node("%Title")
 	var cause: Label = results.get_node("%Cause")
 	var play_again: Button = results.get_node("%PlayAgain")
 	var spectate: Button = results.get_node("%Spectate")
@@ -40,50 +53,108 @@ func _check_knockout_causes_and_spectate() -> void:
 	_apply(view, 1, [
 		_player(1, 1, 1, 1, 3),
 		_player(2, 1, 2, 2, 3),
-		_player(3, 2, 8, 8, 3),
+		_player(3, 1, 3, 3, 3),
+		_player(4, 2, 8, 8, 3),
+		_player(5, 3, 7, 7, 3),
 	])
-	_check(not results.visible, "active match: results card hidden")
+	_check(not results.visible, "active match: results overlay hidden")
 
-	# Knocked out by another player's bomb: cause names the attacker and both actions are visible.
+	# Knocked out by another player's bomb: shows bottom dock (not full results screen) with both actions.
 	_apply(view, 2, [
-		_player(1, 1, 1, 1, 0, {"cause": "bomb", "tick": 2, "bombId": 1, "ownerPlayerId": 3, "ownerSquadId": 2}),
+		_player(1, 1, 1, 1, 0, {"cause": "bomb", "tick": 2, "bombId": 1, "ownerPlayerId": 4, "ownerSquadId": 2}),
 		_player(2, 1, 2, 2, 3),
-		_player(3, 2, 8, 8, 3),
+		_player(3, 1, 3, 3, 3),
+		_player(4, 2, 8, 8, 3),
+		_player(5, 3, 7, 7, 3),
 	])
-	_check(results.visible, "knockout: card shown")
+	_check(results.visible and dock.visible and not screen.visible, "knockout: bottom dock shown, results screen hidden")
 	_check(title.text == "Knocked out", "knockout: title")
-	_check(not rank.visible, "knockout: rank hidden before match ends")
-	_check(cause.visible and cause.text == "You were hit by a bomb placed by Rival.", "knockout: bomb attacker cause")
+	_check(cause.visible and cause.text == "You were hit by a bomb placed by Rival1.", "knockout: bomb attacker cause")
 	_check(play_again.visible and spectate.visible, "knockout: Play again and Spectate visible")
 
-	# Spectating prioritizes a living squadmate, then switches to a living rival once the squadmate falls.
+	# While squadmates are alive, cycling stays strictly within living squadmates.
 	spectate.button_pressed = true
 	view._process(0.016)
-	_check(view._camera_player_id == 2, "spectate: prefers living squadmate")
-	_check(title.text == "Watching Mate", "spectate: shows squadmate name")
-	_check(not rank.visible and not cause.visible, "spectate: hides rank and cause")
+	_check(view._camera_player_id == 2, "spectate: starts on first living squadmate")
+	_check(title.text == "Watching Mate1", "spectate: shows first squadmate name")
+	_check(cause.visible and cause.text == "Squadmate 1 / 2", "spectate: shows squadmate counter")
+	_check(prev_target.visible and next_target.visible, "spectate: shows switch buttons when multiple squadmates live")
 	_check(play_again.visible and spectate.visible, "spectate: Play again and Spectate stay visible")
 
+	next_target.pressed.emit()
+	view._process(0.016)
+	_check(view._camera_player_id == 3 and title.text == "Watching Mate2" and cause.text == "Squadmate 2 / 2",
+		"spectate: cycles to second squadmate")
+	next_target.pressed.emit()
+	view._process(0.016)
+	_check(view._camera_player_id == 2 and title.text == "Watching Mate1",
+		"spectate: wraps within squadmates without jumping to rivals")
+
+	# When only one squadmate remains, lock onto them and hide switch buttons.
 	_apply(view, 3, [
-		_player(1, 1, 1, 1, 0, {"cause": "bomb", "tick": 2, "bombId": 1, "ownerPlayerId": 3, "ownerSquadId": 2}),
+		_player(1, 1, 1, 1, 0, {"cause": "bomb", "tick": 2, "bombId": 1, "ownerPlayerId": 4, "ownerSquadId": 2}),
 		_player(2, 1, 2, 2, 0, {"cause": "collapse", "tick": 3}),
-		_player(3, 2, 8, 8, 3),
+		_player(3, 1, 3, 3, 3),
+		_player(4, 2, 8, 8, 3),
+		_player(5, 3, 7, 7, 3),
 	])
 	view._process(0.016)
-	_check(view._camera_player_id == 3, "spectate: falls back to living rival")
-	_check(title.text == "Watching Rival", "spectate: updates target name to rival")
+	_check(view._camera_player_id == 3 and title.text == "Watching Mate2", "spectate: switches to last living squadmate")
+	_check(cause.text == "Squadmate 1 / 1" and not prev_target.visible and not next_target.visible,
+		"spectate: single living squadmate hides switch buttons")
 
-	# Match finishes: shows squad result, squad rank, knockout cause and untoggles Spectate.
+	# Once all squadmates are eliminated, cycling opens up across all remaining living players.
 	_apply(view, 4, [
-		_player(1, 1, 1, 1, 0, {"cause": "bomb", "tick": 2, "bombId": 1, "ownerPlayerId": 3, "ownerSquadId": 2}),
+		_player(1, 1, 1, 1, 0, {"cause": "bomb", "tick": 2, "bombId": 1, "ownerPlayerId": 4, "ownerSquadId": 2}),
 		_player(2, 1, 2, 2, 0, {"cause": "collapse", "tick": 3}),
-		_player(3, 2, 8, 8, 3),
-	], {"winnerSquadId": 2, "reason": "last_squad"}, 2)
+		_player(3, 1, 3, 3, 0, {"cause": "collapse", "tick": 4}),
+		_player(4, 2, 8, 8, 3),
+		_player(5, 3, 7, 7, 3),
+	])
+	view._process(0.016)
+	_check(view._camera_player_id == 4 and title.text == "Watching Rival1", "spectate: falls back to living rivals after squad wipe")
+	_check(cause.text == "Survivor 1 / 2" and prev_target.visible and next_target.visible,
+		"spectate: enables switching across remaining survivors")
+	next_target.pressed.emit()
+	view._process(0.016)
+	_check(view._camera_player_id == 5 and title.text == "Watching Rival2" and cause.text == "Survivor 2 / 2",
+		"spectate: cycles to next remaining survivor")
+	prev_target.pressed.emit()
+	view._process(0.016)
+	_check(view._camera_player_id == 4 and title.text == "Watching Rival1",
+		"spectate: cycles back to previous remaining survivor")
+
+	# Match finishes: switches to dedicated full-screen results screen with rank, squads, member names and cause.
+	_apply(view, 5, [
+		_player(1, 1, 1, 1, 0, {"cause": "bomb", "tick": 2, "bombId": 1, "ownerPlayerId": 4, "ownerSquadId": 2}),
+		_player(2, 1, 2, 2, 0, {"cause": "collapse", "tick": 3}),
+		_player(3, 1, 3, 3, 0, {"cause": "collapse", "tick": 4}),
+		_player(4, 2, 8, 8, 3),
+		_player(5, 3, 7, 7, 0, {"cause": "collapse", "tick": 5}),
+	], {"winnerSquadId": 2, "reason": "last_squad"}, 3, [
+		{"squadId": 2, "rank": 1},
+		{"squadId": 3, "rank": 2},
+		{"squadId": 1, "rank": 3},
+	])
 	_check(not spectate.button_pressed, "results: resets Spectate toggle")
-	_check(title.text == "Another squad wins", "results: heading")
-	_check(rank.visible and rank.text == "Squad rank #2", "results: displays squad rank")
-	_check(cause.visible and cause.text == "You were hit by a bomb placed by Rival.", "results: keeps knockout cause")
-	_check(play_again.visible and spectate.visible, "results: Play again and Spectate visible")
+	_check(screen.visible and not dock.visible, "results: shows dedicated full-screen results page")
+	_check(result_title.text == "Another squad wins", "results: heading")
+	_check(rank.visible and rank.text == "Squad rank #3", "results: displays squad rank")
+	_check(your_squad.visible and your_squad.text == "Your squad: Me, Mate1, Mate2", "results: displays your squad members")
+	_check(summary.visible and summary.text == "Last squad standing.", "results: displays match end reason")
+	_check(result_cause.visible and result_cause.text == "You were hit by a bomb placed by Rival1.", "results: keeps knockout cause")
+	_check(standings_list.visible and standings_list.item_count == 3, "results: displays all ranked squads")
+	_check(standings_list.get_item_text(0) == "#1  Squad 1 — Rival1", "results: row 1 shows winning squad and member")
+	_check(standings_list.get_item_text(2) == "#3  Your squad — Me, Mate1, Mate2", "results: row 3 shows your squad and members")
+	_check(result_play_again.visible and result_spectate.visible, "results: Play again and Spectate visible")
+
+	# Clicking Spectate from the results screen temporarily inspects the board, and toggling off returns to results.
+	result_spectate.pressed.emit()
+	view._process(0.016)
+	_check(dock.visible and not screen.visible and spectate.button_pressed, "results -> spectate: switches to bottom dock")
+	_check(title.text == "Watching Rival1", "results -> spectate: watches surviving player")
+	spectate.button_pressed = false
+	_check(screen.visible and not dock.visible, "spectate -> results: returns to dedicated results screen")
 
 	# Collapse and self-bomb causes.
 	_check(view._describe_knockout({"cause": "collapse"}) == "The ground collapsed beneath you.", "cause: collapse text")
@@ -98,9 +169,11 @@ func _check_survivor_spectate_and_optional_rank() -> void:
 		{"playerId": 2, "squadId": 2, "displayName": "Rival"},
 	])
 	var results: CanvasLayer = view._results
-	var title: Label = results.get_node("%Title")
+	var screen: Control = results.get_node("%Screen")
+	var result_title: Label = results.get_node("%ResultTitle")
 	var rank: Label = results.get_node("%Rank")
-	var cause: Label = results.get_node("%Cause")
+	var result_cause: Label = results.get_node("%ResultCause")
+	var title: Label = results.get_node("%Title")
 	var spectate: Button = results.get_node("%Spectate")
 
 	# Local player wins as the sole survivor on an older server that omits squadRank.
@@ -109,9 +182,9 @@ func _check_survivor_spectate_and_optional_rank() -> void:
 		_player(2, 2, 8, 8, 0, {"cause": "collapse", "tick": 1}),
 	], {"winnerSquadId": 1, "reason": "last_squad"})
 	view._process(0.016)
-	_check(title.text == "Your squad wins", "winner: heading")
+	_check(screen.visible and result_title.text == "Your squad wins", "winner: full-screen results heading")
 	_check(not rank.visible, "older server without squadRank: hides rank label")
-	_check(not cause.visible, "survivor: hides knockout cause label")
+	_check(not result_cause.visible, "survivor: hides knockout cause label")
 
 	# Toggling Spectate as the sole survivor does not show "Watching <self>".
 	spectate.button_pressed = true
@@ -130,8 +203,13 @@ func _check_protocol_v0_results() -> void:
 		"bombs": [], "explosions": [], "tileChanges": [],
 	}
 
-	var time_winner := _round_trip(base.merged({"result": {"winnerSquadId": 2, "reason": "time_limit"}, "squadRank": 2}))
-	_check(ProtocolV0.decode_fields(time_winner, MAP_SIZE) and time_winner.squadRank == 2, "ProtocolV0: accepts time_limit winner and squadRank")
+	var time_winner := _round_trip(base.merged({
+		"result": {"winnerSquadId": 2, "reason": "time_limit"},
+		"squadRank": 2,
+		"standings": [{"squadId": 2, "rank": 1}, {"squadId": 1, "rank": 2}],
+	}))
+	_check(ProtocolV0.decode_fields(time_winner, MAP_SIZE) and time_winner.squadRank == 2 and time_winner.standings.size() == 2,
+		"ProtocolV0: accepts time_limit winner, squadRank and standings")
 
 	var all_elim_winner := _round_trip(base.merged({"result": {"winnerSquadId": 1, "reason": "all_eliminated"}, "squadRank": 1}))
 	_check(ProtocolV0.decode_fields(all_elim_winner, MAP_SIZE), "ProtocolV0: accepts all_eliminated winner")
@@ -152,7 +230,7 @@ func _check_binary_v3_codec() -> void:
 		{"playerId": 2, "squadId": 20},
 	]
 	var active_v3 := SnapshotCodec.decode(_binary_frame(3, 0, 255, 0), roster, MAP_SIZE)
-	_check(not active_v3.is_empty() and not active_v3.has("squadRank") and not active_v3.has("result"),
+	_check(not active_v3.is_empty() and not active_v3.has("squadRank") and not active_v3.has("standings") and not active_v3.has("result"),
 		"SnapshotCodec v3: decodes active frame with rank 0")
 
 	var bad_active_v3 := SnapshotCodec.decode(_binary_frame(3, 0, 255, 1), roster, MAP_SIZE)
@@ -160,13 +238,26 @@ func _check_binary_v3_codec() -> void:
 
 	var finished_v3 := SnapshotCodec.decode(_binary_frame(3, 3, 1, 2), roster, MAP_SIZE)
 	_check(not finished_v3.is_empty() and finished_v3.squadRank == 2 and finished_v3.result.winnerSquadId == 20
-		and finished_v3.result.reason == "time_limit", "SnapshotCodec v3: decodes time_limit winner and squadRank")
+		and not finished_v3.has("standings"), "SnapshotCodec v3: decodes time_limit winner and squadRank without standings")
 
-	var zero_rank_v3 := SnapshotCodec.decode(_binary_frame(3, 3, 1, 0), roster, MAP_SIZE)
-	_check(zero_rank_v3.is_empty(), "SnapshotCodec v3: rejects zero rank on finished frame")
+	var active_v4 := SnapshotCodec.decode(_binary_frame(4, 0, 255, 0), roster, MAP_SIZE)
+	_check(not active_v4.is_empty() and not active_v4.has("squadRank") and not active_v4.has("standings") and not active_v4.has("result"),
+		"SnapshotCodec v4: decodes active frame with rank 0 and no standings")
 
-	var high_rank_v3 := SnapshotCodec.decode(_binary_frame(3, 3, 1, 3), roster, MAP_SIZE)
-	_check(high_rank_v3.is_empty(), "SnapshotCodec v3: rejects rank above roster size")
+	var finished_v4 := SnapshotCodec.decode(_binary_frame(4, 3, 1, 2, [[1, 1], [0, 2]]), roster, MAP_SIZE)
+	_check(not finished_v4.is_empty() and finished_v4.squadRank == 2 and finished_v4.result.winnerSquadId == 20
+		and finished_v4.result.reason == "time_limit" and finished_v4.standings.size() == 2
+		and finished_v4.standings[0].squadId == 20 and finished_v4.standings[1].squadId == 10,
+		"SnapshotCodec v4: decodes time_limit winner, squadRank and standings")
+
+	var zero_rank_v4 := SnapshotCodec.decode(_binary_frame(4, 3, 1, 0, [[1, 1], [0, 2]]), roster, MAP_SIZE)
+	_check(zero_rank_v4.is_empty(), "SnapshotCodec v4: rejects zero rank on finished frame")
+
+	var high_rank_v4 := SnapshotCodec.decode(_binary_frame(4, 3, 1, 3, [[1, 1], [0, 2]]), roster, MAP_SIZE)
+	_check(high_rank_v4.is_empty(), "SnapshotCodec v4: rejects rank above roster size")
+
+	var missing_standings_v4 := SnapshotCodec.decode(_binary_frame(4, 3, 1, 2, []), roster, MAP_SIZE)
+	_check(missing_standings_v4.is_empty(), "SnapshotCodec v4: rejects finished frame without standings")
 
 	var v2_draw := SnapshotCodec.decode(_binary_frame(2, 3, 255), roster, MAP_SIZE)
 	_check(not v2_draw.is_empty() and v2_draw.result.winnerSquadId == null and not v2_draw.has("squadRank"),
@@ -176,9 +267,10 @@ func _check_binary_v3_codec() -> void:
 	_check(v2_time_winner.is_empty(), "SnapshotCodec v2: rejects non-last_squad winner")
 
 
-func _binary_frame(version: int, reason: int, winner_slot: int, rank: int = 0) -> PackedByteArray:
+func _binary_frame(version: int, reason: int, winner_slot: int, rank: int = 0, standings: Array = []) -> PackedByteArray:
 	var bytes := PackedByteArray()
-	bytes.resize(14 + 9 + 6 + 11 + (1 if version == 3 else 0))
+	var tail_bytes := 2 + standings.size() * 2 if version == 4 else (1 if version == 3 else 0)
+	bytes.resize(14 + 9 + 6 + 11 + tail_bytes)
 	bytes[0] = version
 	bytes.encode_u32(1, 10)
 	bytes.encode_u64(5, 0)
@@ -195,8 +287,13 @@ func _binary_frame(version: int, reason: int, winner_slot: int, rank: int = 0) -
 	bytes[37] = 0
 	bytes[38] = reason
 	bytes[39] = winner_slot
-	if version == 3:
+	if version >= 3:
 		bytes[40] = rank
+	if version == 4:
+		for i in range(standings.size()):
+			bytes[41 + i * 2] = standings[i][0]
+			bytes[42 + i * 2] = standings[i][1]
+		bytes[bytes.size() - 1] = standings.size()
 	return bytes
 
 
@@ -212,7 +309,7 @@ func _start_match(you_id: int, roster: Array[Dictionary]) -> Node2D:
 	return view
 
 
-func _apply(view: Node2D, tick: int, players: Array, result: Variant = null, squad_rank: int = 0) -> void:
+func _apply(view: Node2D, tick: int, players: Array, result: Variant = null, squad_rank: int = 0, standings: Array = []) -> void:
 	var snapshot := {
 		"matchId": "check", "tick": tick, "ackSeq": 0, "elapsedMs": tick * 50,
 		"players": players, "bombs": [], "explosions": [], "tileChanges": [],
@@ -221,6 +318,8 @@ func _apply(view: Node2D, tick: int, players: Array, result: Variant = null, squ
 		snapshot["result"] = result
 	if squad_rank > 0:
 		snapshot["squadRank"] = squad_rank
+	if not standings.is_empty():
+		snapshot["standings"] = standings
 	_check(view.apply_snapshot(snapshot), "snapshot %d applied" % tick)
 
 

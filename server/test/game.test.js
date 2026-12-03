@@ -123,6 +123,8 @@ test('time limit ranks survivors by total hearts and gives equal totals the same
   s.game.tick();
   assert.deepEqual(messages.at(-1).result, { winnerSquadId: homeSquad, reason: 'time_limit' });
   assert.equal(messages.at(-1).squadRank, 1);
+  assert.equal(messages.at(-1).standings.length, 33);
+  assert.deepEqual(messages.at(-1).standings[0], { squadId: homeSquad, rank: 1 });
   assert.equal(room.squadRanks.get(second), 2);
   assert.equal(room.squadRanks.get(third), 2);
   assert.equal([...room.squadRanks.values()].filter(rank => rank === 4).length, 30);

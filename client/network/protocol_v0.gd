@@ -162,6 +162,20 @@ static func _read_snapshot(message: Dictionary, map_size: Vector2i) -> bool:
 	var result: Variant = message.get("result")
 	if message.has("squadRank") and (result == null or not _read_ints(message, ["squadRank"], 1) or message.squadRank > message.players.size()):
 		return false
+	if message.has("standings"):
+		var standings: Variant = message.get("standings")
+		if result == null or not (standings is Array) or standings.is_empty() or standings.size() > message.players.size():
+			return false
+		var seen_squads := {}
+		for entry: Variant in standings:
+			if (
+				not (entry is Dictionary)
+				or not _read_ints(entry, ["squadId", "rank"], 1)
+				or entry.rank > message.players.size()
+				or seen_squads.has(entry.squadId)
+			):
+				return false
+			seen_squads[entry.squadId] = true
 	if result != null:
 		if not result is Dictionary or not result.has("winnerSquadId"):
 			return false
