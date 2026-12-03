@@ -59,13 +59,15 @@ Send movement changes and key releases (`move: "none"`). On browser focus loss o
 |---|---|---|
 | `joined` | `requestId: integer >= 1`, `roomId: string`, `inviteCode: string`, `inviteUrl: string`, `playerId: integer >= 1`, `squadId: integer >= 1`, `tickRateHz: integer >= 1` | Confirms identity and gives the shareable room/squad URL. |
 | `lobby_state` | `roomId: string`, `phase: "lobby"`, `seatCount: integer >= 0`, `maxSeats: integer >= 1`, `countdownMs: integer >= 0 or null`, `hostPlayerId: integer >= 1`, `squadId: integer >= 1`, `squadMembers: {playerId: integer >= 1, displayName: string, ready: boolean}[]` | Replaces the visible lobby state whenever it changes. |
-| `match_start` | `matchId: string`, `tick: integer >= 0`, `map: {width: integer >= 1, height: integer >= 1, tiles: string}`, `roster: {playerId: integer >= 1, squadId: integer >= 1, displayName: string}[]` | Initial map and names/squads. |
+| `match_start` | `matchId: string`, `tick: integer >= 0`, `map: {width: integer >= 1, height: integer >= 1, tiles: string, name?: string, terrain?: string}`, `roster: {playerId: integer >= 1, squadId: integer >= 1, displayName: string}[]` | Initial map and names/squads. |
 | `snapshot` | `matchId: string`, `tick: integer >= 0`, `ackSeq: integer >= 0`, `elapsedMs: integer >= 0`, `players: Player[]` | Full current player state, sent to each client. Servers with #101 also send the combat fields below. |
 | `error` | `code: string`, `message: string`, `fatal: boolean`, optional `requestId: integer >= 1` | Validation or action error. `requestId` links a failed create/join. Clients branch on `code`, not text. |
 
 `tickRateHz` is `20` and `maxSeats` is `99` in v0; clients read these values from the messages instead of hardcoding them. `seatCount` is the room-wide occupied seat count during the lobby. The full roster first appears in `match_start`. `lobby_state.squadId` and `squadMembers` describe only the recipient’s squad; send updates to that squad when its members or the room-wide seat count change.
 
 `map.tiles` is a row-major ASCII string of exactly `width * height` characters: `.` means floor, `#` means solid wall and `+` means breakable wall. No other characters are valid. Tile `(x, y)` is the character at index `y * width + x`. Both wall kinds block movement while present. `Player` is `{playerId: integer >= 1, squadId: integer >= 1, x: integer >= 0, y: integer >= 0, facing: "up" | "down" | "left" | "right"}` with `x < map.width` and `y < map.height`. `roster` maps IDs to names and squads. Neither IDs, roster ordering nor `lobby_state` may identify bots to players.
+
+`map.name` and `map.terrain` are optional (#121). `name` tells the client which art to draw; a client that doesn't know it draws plain tiles. `terrain` has one character per tile in the order of `tiles`: `.` plain, `i` ice, `m` mud, `q` quicksand, `v` vent, `g` cover. It never changes during a match and has no rules yet: every open tile behaves like floor. Both are sent in `match_start` with binary snapshots too.
 
 Each snapshot's `players` array contains every player and replaces the previous array. On `match_start` for a new `matchId`, reset the last accepted snapshot tick to `-1`. Compare incoming ticks only against the previous accepted `snapshot.tick`, never against `match_start.tick`, so the initial tick-0 snapshot is accepted. Ignore snapshots for other match IDs and snapshots whose tick is not newer. Tick gaps are allowed for slow clients; each v0 snapshot replaces the full player state. `elapsedMs` is simulation time derived from `floor(tick * 1000 / tickRateHz)` (50 ms per tick in v0), not wall-clock time.
 
@@ -108,7 +110,7 @@ Both are simulation times, like `elapsedMs`, so snapshots carry nothing new. A b
 
 | Setting | Value |
 |---|---|
-| Arena | 100 × 100 tiles with solid walls, two-tile passages, and breakable walls. Each spawn has at least two adjacent floor tiles. Read dimensions and the initial grid from `match_start.map`. |
+| Arena | 100 × 100 tiles with solid and breakable walls. Each spawn has at least two adjacent floor tiles. Read dimensions and the initial grid from `match_start.map`. |
 | Bomb fuse | 3000 ms (60 ticks) |
 | Blast reach | Up to 1 tile in each cardinal direction, plus the origin. An unobstructed blast covers 5 tiles. |
 | Active bombs per player | 1 |

@@ -61,7 +61,12 @@ export class Game {
         /[^.#+]/.test(map.tiles) || map.tiles.length !== map.width * map.height) {
       throw new Error('Invalid match map');
     }
-    this.map = { width: map.width, height: map.height, tiles: map.tiles };
+    if (map.terrain !== undefined && (typeof map.terrain !== 'string' || map.terrain.length !== map.tiles.length)) {
+      throw new Error('Invalid match map');
+    }
+    // name and terrain are optional. Clients use name to pick the art.
+    this.map = { width: map.width, height: map.height, tiles: map.tiles,
+      ...(map.name && { name: map.name }), ...(map.terrain && { terrain: map.terrain }) };
     this.spawnTiles = Array.from(map.tiles).flatMap((tile, index) => {
       if (tile !== '.') return [];
       const x = index % map.width;
@@ -224,7 +229,8 @@ export class Game {
   }
   sendMatchStart(client) {
     const { room } = client;
-    const map = client.binarySnapshots ? { width: this.map.width, height: this.map.height } : this.map;
+    const { tiles, ...withoutTiles } = this.map;
+    const map = client.binarySnapshots ? withoutTiles : this.map;
     client.send('match_start', { matchId: room.matchId, tick: room.tick, map, roster: room.roster,
       ...(client.resumeToken && { resumeToken: client.resumeToken }) });
   }
@@ -291,6 +297,15 @@ export class Game {
       client.send('snapshot', encodeSnapshot(snapshot, room.rosterSlots, map, playerBytes, combatBytes));
     }
   }
+  // The special ground at a tile: a key of TERRAIN in maps.js, or '.'.
+  terrainAt(x, y) {
+    return this.map.terrain?.[y * this.map.width + x] ?? '.';
+  }
+  // How long a step away from a tile takes. Ice and mud rules go here, using terrainAt(x, y).
+  // Keep the result a whole number of ticks. Today every tile is the same.
+  ticksPerStep(_x, _y) {
+    return TICK_RATE / this.movementSpeed;
+  }
   movePlayer(client, room) {
     if (this.now() - client.lastInput >= 2000) client.move = 'none';
     // Idle ticks expire old cooldowns without shortening a future one.
@@ -300,7 +315,7 @@ export class Game {
     }
     client.player.facing = client.move;
     if (room.tick < client.nextMoveTick) return;
-    client.nextMoveTick += TICK_RATE / this.movementSpeed;
+    client.nextMoveTick += this.ticksPerStep(client.player.x, client.player.y);
     const [dx, dy] = directions[client.move];
     const x = client.player.x + dx, y = client.player.y + dy;
     // Check the destination so players already on a bomb tile can leave it.

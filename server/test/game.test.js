@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Game, MAP, MAX_SEATS, SQUAD_SIZE } from '../src/game.js';
+import { getMap, TERRAIN } from '../src/maps.js';
 import { decode } from '../src/protocol.js';
 
 function setup(options = {}) {
@@ -557,4 +558,29 @@ test('a disconnect while notifying the host of a cancelled start skips the lobby
   game.tick();
   assert.equal(guest.messages.at(-1).hostPlayerId, guest.client.player.playerId);
   assert.equal(guest.messages.at(-1).seatCount, 1);
+});
+
+test('the island map loads, and match_start carries its name and terrain', () => {
+  const island = getMap('island');
+  assert.equal(island.width * island.height, island.tiles.length);
+  assert.equal(island.terrain.length, island.tiles.length);
+  assert.ok([...island.terrain].every(kind => kind === '.' || Object.hasOwn(TERRAIN, kind)));
+  const game = new Game({ map: island });
+  assert.ok(game.spawnTiles.length >= MAX_SEATS);
+  const ice = island.terrain.indexOf('i');
+  assert.equal(game.terrainAt(ice % island.width, Math.floor(ice / island.width)), 'i');
+  const sent = [];
+  const client = { room: { matchId: 'm', tick: 0, roster: [] }, send: (type, message) => sent.push(message) };
+  game.sendMatchStart(client);
+  game.sendMatchStart({ ...client, binarySnapshots: true });
+  assert.deepEqual(sent[0].map, { ...island });
+  const { tiles, ...withoutTiles } = island;
+  assert.deepEqual(sent[1].map, withoutTiles);
+});
+
+test('maps are picked by name, and bad terrain is refused', () => {
+  assert.equal(getMap('arena'), MAP);
+  assert.throws(() => getMap('toString'), /MAP_NAME/);
+  assert.throws(() => new Game({ map: { ...MAP, terrain: 'i' } }), /Invalid match map/);
+  assert.equal(new Game().terrainAt(5, 5), '.');
 });
