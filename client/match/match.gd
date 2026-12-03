@@ -25,6 +25,7 @@ const EDITOR_PREVIEW_PLAYERS: Array[Dictionary] = [
 	{"name": "Squadmate", "side": ArtStyle.Side.SQUAD, "tile": Vector2i(5, 7), "facing": "up"},
 	{"name": "Rival", "side": ArtStyle.Side.OTHER_SQUAD, "tile": Vector2i(11, 4), "facing": "left"},
 	{"name": "Rival", "side": ArtStyle.Side.OTHER_SQUAD, "tile": Vector2i(12, 8), "facing": "down"},
+	{"name": "Rival", "side": ArtStyle.Side.OTHER_SQUAD, "tile": Vector2i(4, 9), "facing": "down", "knocked_out": true},
 ]
 ## A bomb and an explosion shown in the editor only, like EDITOR_PREVIEW_PLAYERS. Each blast reaches range tiles and
 ## stops at the preview map's walls, as the server's does. The bomb's countdown stays at fuse_ms of fuse_duration_ms
@@ -128,6 +129,7 @@ func _show_editor_preview() -> void:
 		player.set_side(entry.side, tile_size, zoom)
 		player.set_facing(entry.facing)
 		player.move_to(_map.tile_center(entry.tile))
+		player.set_knocked_out(entry.get("knocked_out", false))
 
 	# In a match, bombs sit just before Players and explosions after it (see _ready()). Bombs added at the front of
 	# Players draw in the same order: blast area under the players, bomb and countdown above them.
@@ -259,6 +261,17 @@ func _apply_entities(snapshot: Dictionary) -> void:
 
 		player.set_facing(str(state.facing))
 		player.move_to(_map.tile_center(Vector2i(int(state.x), int(state.y))))
+		# Servers without combat send no hp: 3 hearts, never invulnerable (shared/protocol-v0.md).
+		var knocked_out := int(state.get("hp", 3)) == 0 or state.has("knockout")
+		if knocked_out != player.is_knocked_out():
+			player.set_knocked_out(knocked_out)
+			if knocked_out:
+				# First among the players, so living players on the same z_index draw over them.
+				_players.move_child(player, 0)
+		var invulnerable_ms := 0.0
+		if snapshot.has("elapsedMs"):
+			invulnerable_ms = float(state.get("invulnerableUntilMs", 0)) - float(snapshot.elapsedMs)
+		player.set_invulnerable(invulnerable_ms / 1000.0)
 
 	for player_id: int in _player_views.keys():
 		if not present_players.has(player_id):
@@ -448,7 +461,12 @@ func _read_cells(raw_cells: Array) -> Array[Vector2i]:
 func _update_overlaps() -> void:
 	var players_by_spot: Dictionary[Vector2, Array] = {}
 	for player_id: int in _player_views.keys():
-		var spot := _player_views[player_id].position
+		var player := _player_views[player_id]
+		if player.is_knocked_out():
+			# Knocked-out players lie under the living: always shown, never hiding anyone or counted on a badge.
+			player.visible = true
+			continue
+		var spot := player.position
 		var occupant_ids: Array = players_by_spot.get(spot, [])
 		occupant_ids.append(player_id)
 		players_by_spot[spot] = occupant_ids

@@ -33,8 +33,19 @@ const NAME_LABEL_TOP := 9.5
 ## Keep name labels above overlap badges (z_index 10) so a badge never cuts the name from the tile above.
 const NAME_LABEL_Z_INDEX := 20
 
+## Turns a knocked-out player's sprite grey. COLOR is already the texture colour times modulate.
+const GREY_SHADER := """
+shader_type canvas_item;
+
+void fragment() {
+	COLOR.rgb = vec3(dot(COLOR.rgb, vec3(0.299, 0.587, 0.114)));
+}
+"""
+
 ## Warnings already logged, so a bad facing or a missing animation logs once instead of on every snapshot.
 static var _warned: Dictionary[String, bool] = {}
+## Shared by every knocked-out player. Made on first use.
+static var _grey_material: ShaderMaterial
 
 var _side: int = ArtStyle.Side.OTHER_SQUAD
 var _has_side := false
@@ -71,6 +82,11 @@ var _placed := false
 var _path: Array[Vector2] = []
 ## Pixels per second, set by move_to() so the whole _path takes STEP_TIME.
 var _slide_speed := 0.0
+var _knocked_out := false
+## Seconds of invulnerability left, so of blinking. Each snapshot sets it again.
+var _invulnerable_left := 0.0
+## Seconds since the blink started, so the blink keeps its rhythm when a snapshot updates _invulnerable_left.
+var _blink_time := 0.0
 
 @onready var _body: AnimatedSprite2D = $Body
 @onready var _name_label: Label = $NameLabel
@@ -94,18 +110,48 @@ func set_side(side: int, tile_size: float, camera_zoom: float) -> void:
 	_name_label.scale = Vector2.ONE * label_scale
 	_name_label.position = Vector2(-_name_label.size.x * label_scale / 2.0, NAME_LABEL_TOP * _art_scale)
 	_name_label.add_theme_color_override("font_color", ArtStyle.side_name_color(_side))
-	match _side:
-		ArtStyle.Side.SELF:
-			z_index = 2
-		ArtStyle.Side.SQUAD:
-			z_index = 1
-		_:
-			z_index = 0
+	_update_z_index()
 	queue_redraw()
 
 
 func get_side() -> int:
 	return _side
+
+
+## A knocked-out player stays on their tile in grey at ArtStyle.KNOCKED_OUT_OPACITY, under the living players.
+## They have no ring, arrow or name: a name would show through the name of a living player on the same tile,
+## and your arrow over a squadmate standing on you would point at them.
+func set_knocked_out(knocked_out: bool) -> void:
+	if knocked_out == _knocked_out:
+		return
+	_knocked_out = knocked_out
+	_body.material = _grey() if knocked_out else null
+	modulate.a = ArtStyle.KNOCKED_OUT_OPACITY if knocked_out else 1.0
+	_name_label.visible = not knocked_out
+	if knocked_out:
+		set_invulnerable(0.0)
+	_update_z_index()
+	queue_redraw()
+
+
+func is_knocked_out() -> bool:
+	return _knocked_out
+
+
+## Blinks for the given seconds, the invulnerability left after losing a heart. 0 or less stops the blink.
+## A knocked-out player never blinks.
+func set_invulnerable(seconds: float) -> void:
+	var left := 0.0 if _knocked_out else maxf(seconds, 0.0)
+	if left > 0.0 and _invulnerable_left <= 0.0:
+		_blink_time = 0.0
+	_invulnerable_left = left
+	if left > 0.0:
+		set_process(true)
+	_show_blink()
+
+
+func is_blinking() -> bool:
+	return _invulnerable_left > 0.0
 
 
 ## Facing from the latest snapshot.
@@ -186,14 +232,40 @@ func _notification(what: int) -> void:
 
 
 func _process(delta: float) -> void:
+	if _invulnerable_left > 0.0:
+		_invulnerable_left = maxf(_invulnerable_left - delta, 0.0)
+		_blink_time += delta
+		_show_blink()
 	if not _path.is_empty():
 		_slide(delta)
 		_walk_left = WALK_HOLD
 		return
-	_walk_left -= delta
-	if _walk_left <= 0.0:
+	if _walk_left > 0.0:
+		_walk_left -= delta
+		if _walk_left <= 0.0:
+			_show_state()
+	if _walk_left <= 0.0 and _invulnerable_left <= 0.0:
 		set_process(false)
-		_show_state()
+
+
+## Dims Body in the first half of each BLINK_PERIOD while invulnerable, so a hit shows at once.
+func _show_blink() -> void:
+	var dim := _invulnerable_left > 0.0 and fmod(_blink_time, ArtStyle.BLINK_PERIOD) < ArtStyle.BLINK_PERIOD / 2.0
+	_body.modulate.a = ArtStyle.BLINK_OPACITY if dim else 1.0
+
+
+## Living players draw over the knocked-out, and your squad and you over everyone else.
+func _update_z_index() -> void:
+	if _knocked_out:
+		z_index = 0
+		return
+	match _side:
+		ArtStyle.Side.SELF:
+			z_index = 2
+		ArtStyle.Side.SQUAD:
+			z_index = 1
+		_:
+			z_index = 0
 
 
 ## Slides along _path through each tile in turn, so a turn goes round the corner instead of across it.
@@ -237,6 +309,15 @@ static func _facing_toward(offset: Vector2) -> String:
 	return "down" if offset.y > 0.0 else "up"
 
 
+static func _grey() -> ShaderMaterial:
+	if _grey_material == null:
+		var shader := Shader.new()
+		shader.code = GREY_SHADER
+		_grey_material = ShaderMaterial.new()
+		_grey_material.shader = shader
+	return _grey_material
+
+
 static func _warn_once(message: String) -> void:
 	if _warned.has(message):
 		return
@@ -246,7 +327,7 @@ static func _warn_once(message: String) -> void:
 
 func _draw() -> void:
 	# Drawn before the Body child, so the ring sits under the sprite.
-	if not _has_side:
+	if not _has_side or _knocked_out:
 		return
 	var color := ArtStyle.side_color(_side)
 	var s := _art_scale
