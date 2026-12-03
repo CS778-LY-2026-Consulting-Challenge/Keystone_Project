@@ -82,7 +82,9 @@ func _apply_snapshot(snapshot: Dictionary) -> void:
 		_show_match(start)
 		loaded_map = true
 	if _match_view != null and _match_view.apply_snapshot(snapshot, loaded_map) and snapshot.has("mapBaseTick"):
-		Connection.snapshot_applied(int(snapshot.tick), full_map)
+		var tile_changes: Variant = snapshot.get("tileChanges")
+		var has_changes: bool = (tile_changes is Dictionary and not tile_changes.is_empty()) or (tile_changes is Array and not tile_changes.is_empty())
+		Connection.snapshot_applied(int(snapshot.tick), full_map or has_changes)
 
 
 func _show_match(match_start: Dictionary) -> void:

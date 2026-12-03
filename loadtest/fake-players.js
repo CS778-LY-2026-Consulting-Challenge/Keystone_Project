@@ -113,22 +113,26 @@ class FakePlayer {
     this.position = null;
   }
 
-  connect({ inviteCode, isHost, groupSize, onJoined }) {
+  connect({ inviteCode, isHost, groupSize, onJoined, onMatchFinished }) {
     this.isHost = isHost;
     this.groupSize = groupSize;
     this.onJoined = onJoined;
+    this.onMatchFinished = onMatchFinished;
     this.state = 'connecting';
     const url = new URL(config.url);
-    if (!url.searchParams.has('snapshot')) url.searchParams.set('snapshot', 'binary');
-    this.ws = new WebSocket(url);
-    this.ws.binaryType = 'arraybuffer';
-    this.ws.addEventListener('open', () => {
+    if (!url.searchParams.has('snapshot')) url.searchParams.set('snapshot', 'binary-v2');
+    const ws = new WebSocket(url);
+    this.ws = ws;
+    ws.binaryType = 'arraybuffer';
+    ws.addEventListener('open', () => {
+      if (this.ws !== ws) return;
       this.state = 'joining';
       this.send(inviteCode
         ? { type: 'join_room', requestId: 1, inviteCode, displayName: this.name }
         : { type: 'create_room', requestId: 1, displayName: this.name });
     });
-    this.ws.addEventListener('message', ({ data }) => {
+    ws.addEventListener('message', ({ data }) => {
+      if (this.ws !== ws) return;
       if (typeof data === 'string') {
         this.receive(JSON.parse(data));
       } else if (this.match) {
@@ -137,13 +141,39 @@ class FakePlayer {
         else this.giveUp('invalid binary snapshot');
       }
     });
-    this.ws.addEventListener('error', () => this.fail('socket error'));
-    this.ws.addEventListener('close', (event) => {
+    ws.addEventListener('error', () => {
+      if (this.ws !== ws) return;
+      this.fail('socket error');
+    });
+    ws.addEventListener('close', (event) => {
+      if (this.ws !== ws) return;
       this.clearTimers();
       if (this.stopping) return;
       // Any close before the run ends is a failure, in the lobby or in the match.
       this.giveUp(`closed ${event.code}${event.reason ? ` ${event.reason}` : ''}`);
     });
+  }
+
+  prepareRestart() {
+    this.clearTimers();
+    const old = this.ws;
+    this.ws = null;
+    if (old && old.readyState <= WebSocket.OPEN) old.close(1000);
+    this.restarting = true;
+    this.matchFinished = false;
+    this.playerId = null;
+    this.seq = 0;
+    this.move = 'none';
+    this.sentAt.clear();
+    this.lastTick = -1;
+    this.position = null;
+    this.blockedSince = null;
+    this.match = null;
+    this.map = null;
+    this.matchId = null;
+    this.lastAckAt = undefined;
+    this.startSent = false;
+    this.lastSnapshotAt = performance.now();
   }
 
   send(message) {
@@ -160,6 +190,7 @@ class FakePlayer {
     if (this.failed) return;
     this.fail(reason);
     this.failed = true;
+    this.restarting = false;
     this.state = 'closed';
     this.clearTimers();
     if (this.isHost && !this.playerId) this.onJoined?.(null); // Guests stop waiting for an invite code.
@@ -169,7 +200,7 @@ class FakePlayer {
   // Like the Godot client (MATCH_SILENCE_LIMIT_MSEC): an open socket with no fresh
   // snapshots for this long counts as a dead connection.
   checkSilence(now) {
-    if (this.state !== 'playing' || now - this.lastSnapshotAt <= config.silenceMs) return;
+    if (this.state !== 'playing' || this.matchFinished || this.restarting || now - this.lastSnapshotAt <= config.silenceMs) return;
     this.stopping = true; // Closing it here is part of the failure, not a second one.
     this.giveUp(`no snapshot for ${config.silenceMs / 1000} s`);
     if (this.ws.readyState <= WebSocket.OPEN) this.ws.close(1000);
@@ -200,12 +231,14 @@ class FakePlayer {
       }
       case 'match_start':
         this.state = 'playing';
+        this.restarting = false;
+        this.matchFinished = false;
         this.matchId = message.matchId;
         this.match = message;
         this.map = message.map;
         this.lastTick = -1;
-        this.startedAt = performance.now();
-        this.lastSnapshotAt = this.startedAt;
+        this.startedAt ??= performance.now();
+        this.lastSnapshotAt = performance.now();
         this.lastSyncAt = -Infinity;
         this.sendInput(false); // Protocol: send the current held state on match_start.
         this.schedule(() => this.decide(), random(200, 800));
@@ -238,7 +271,8 @@ class FakePlayer {
     this.windowSnapshots++;
     const now = performance.now();
     this.lastSnapshotAt = now;
-    if (snapshot.mapBaseTick !== undefined && (snapshot.fullTiles !== undefined || this.lastAckAt === undefined || now - this.lastAckAt >= 150)) {
+    const hasTileChanges = snapshot.tileChanges instanceof Map ? snapshot.tileChanges.size > 0 : Boolean(snapshot.tileChanges?.length);
+    if (snapshot.mapBaseTick !== undefined && (snapshot.fullTiles !== undefined || hasTileChanges || this.lastAckAt === undefined || now - this.lastAckAt >= 150)) {
       this.lastAckAt = now;
       this.send({ type: 'snapshot_ack', tick: this.lastTick });
     }
@@ -247,6 +281,12 @@ class FakePlayer {
       this.stats.acks.push(now - at);
       measuring?.acks.push(now - at);
       this.sentAt.delete(seq);
+    }
+    if (snapshot.result) {
+      this.matchFinished = true;
+      this.clearTimers();
+      this.onMatchFinished?.();
+      return;
     }
     const me = snapshot.players.find((p) => p.playerId === this.playerId);
     if (!me) return;
@@ -359,7 +399,17 @@ function planSquads() {
 // the room, the rest join with its code. Each room becomes its own 99-seat match.
 async function startGroup(players) {
   const [host, ...guests] = players;
-  const joined = new Promise((resolve) => host.connect({ isHost: true, groupSize: players.length, onJoined: resolve }));
+  let restarted = false;
+  const onMatchFinished = () => {
+    if (stopping || restarted) return;
+    restarted = true;
+    for (const member of players) {
+      if (!member.failed) member.prepareRestart();
+    }
+    startGroup(players.filter((member) => !member.failed));
+  };
+  if (!host) return;
+  const joined = new Promise((resolve) => host.connect({ isHost: true, groupSize: players.length, onJoined: resolve, onMatchFinished }));
   const timeout = sleep(10000).then(() => null);
   const message = await Promise.race([joined, timeout]);
   if (!message) {
@@ -370,7 +420,7 @@ async function startGroup(players) {
   for (const guest of guests) {
     await sleep(config.rampMs);
     if (stopping) return; // The run ended during ramp-up; open no new sockets.
-    guest.connect({ inviteCode: message.inviteCode, isHost: false, groupSize: players.length });
+    guest.connect({ inviteCode: message.inviteCode, isHost: false, groupSize: players.length, onMatchFinished });
   }
 }
 
@@ -415,7 +465,7 @@ function closeStep(step, complete) {
     target: config.steps[step],
     complete,
     players: active.length,
-    playing: active.filter((p) => p.state === 'playing').length,
+    playing: active.filter((p) => p.state === 'playing' || p.restarting).length,
     failed: active.filter((p) => p.failed || p.stats.errors.length).length,
     setupSeconds: round(stepSetupMs[step] / 1000),
     windowSeconds: window ? round((now - window.startedAt) / 1000) : 0,
@@ -423,7 +473,7 @@ function closeStep(step, complete) {
     bombs: window?.bombs ?? 0
   };
   const seconds = window ? (now - window.startedAt) / 1000 : 0;
-  const rates = seconds > 0 ? active.filter((p) => p.state === 'playing').map((p) => p.windowSnapshots / seconds) : [];
+  const rates = seconds > 0 ? active.filter((p) => p.state === 'playing' || p.restarting).map((p) => p.windowSnapshots / seconds) : [];
   record.snapshotsPerSecond = { min: round(rates.length ? Math.min(...rates) : NaN),
     avg: round(rates.reduce((a, b) => a + b, 0) / rates.length) };
   const acks = (window?.acks ?? []).sort((a, b) => a - b);
@@ -565,7 +615,7 @@ watchdog = setInterval(() => {
   const now = performance.now();
   for (const p of players) {
     p.checkSilence(now);
-    if (p.state === 'playing' && p.match?.resumeToken && now - p.lastSnapshotAt >= SNAPSHOT_SYNC_INTERVAL_MS) {
+    if (p.state === 'playing' && !p.matchFinished && !p.restarting && p.match?.resumeToken && now - p.lastSnapshotAt >= SNAPSHOT_SYNC_INTERVAL_MS) {
       p.requestSync(p.lastTick, now);
     }
   }

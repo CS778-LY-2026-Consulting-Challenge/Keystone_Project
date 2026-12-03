@@ -26,6 +26,7 @@ const SNAPSHOT_VERSION = 1;
 const HEADER_BYTES = 14;
 const MAP_HEADER_BYTES = 9;
 const EMPTY_ENTITY_COUNTS = Buffer.alloc(6);
+const RESULT_REASONS = [null, 'last_squad', 'all_eliminated', 'time_limit'];
 
 function encodeBlasts(entries, idKey, remainingKey, durationKey, cellsKey) {
   const bytes = Buffer.alloc(2 + entries.reduce((size, entry) => size + 13 + entry[cellsKey].length * 4, 0));
@@ -63,8 +64,8 @@ export function encodeCombat(players, rosterSlots, { bombs, explosions }) {
     offset += 10;
     if (player.knockout) {
       states.writeUInt32LE(player.knockout.tick, offset);
-      states.writeUInt32LE(player.knockout.bombId, offset + 4);
-      states.writeUInt8(rosterSlots.get(player.knockout.ownerPlayerId), offset + 8);
+      states.writeUInt32LE(player.knockout.bombId ?? 0, offset + 4);
+      states.writeUInt8(rosterSlots.get(player.knockout.ownerPlayerId) ?? 255, offset + 8);
       offset += 9;
     }
   }
@@ -75,10 +76,12 @@ export function encodeCombat(players, rosterSlots, { bombs, explosions }) {
   ]);
 }
 
-export function encodeSnapshot({ tick, ackSeq, players }, rosterSlots, map, playerBytes = encodePlayers(players, rosterSlots), combatBytes = EMPTY_ENTITY_COUNTS) {
+export function encodeSnapshot(snapshot, rosterSlots, map,
+  playerBytes = encodePlayers(snapshot.players, rosterSlots), combatBytes = EMPTY_ENTITY_COUNTS, collapse = false) {
+  const { tick, ackSeq, players, remainingMs, finalStage, collapseWarning, result } = snapshot;
   const header = Buffer.alloc(HEADER_BYTES);
 
-  header.writeUInt8(SNAPSHOT_VERSION, 0);
+  header.writeUInt8(collapse ? 2 : SNAPSHOT_VERSION, 0);
   header.writeUInt32LE(tick, 1);
   header.writeBigUInt64LE(BigInt(ackSeq), 5);
   header.writeUInt8(players.length, 13);
@@ -96,5 +99,18 @@ export function encodeSnapshot({ tick, ackSeq, players }, rosterSlots, map, play
     }
   }
 
-  return Buffer.concat([header, playerBytes, mapHeader, mapBytes, combatBytes]);
+  const sections = [header, playerBytes, mapHeader, mapBytes, combatBytes];
+  if (collapse) {
+    const state = Buffer.alloc(11);
+    state.writeUInt32LE(remainingMs, 0);
+    state.writeUInt16LE(collapseWarning?.currentInset ?? 0, 4);
+    state.writeUInt16LE(collapseWarning?.nextInset ?? 0, 6);
+    state[8] = Number(finalStage);
+    state[9] = RESULT_REASONS.indexOf(result?.reason ?? null);
+    const winner = result?.winnerSquadId == null
+      ? null : players.find(player => player.squadId === result.winnerSquadId);
+    state[10] = winner ? rosterSlots.get(winner.playerId) : 255;
+    sections.push(state);
+  }
+  return Buffer.concat(sections);
 }

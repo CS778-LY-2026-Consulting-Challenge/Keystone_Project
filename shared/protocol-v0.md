@@ -80,14 +80,14 @@ Servers with combat enabled include all three snapshot arrays and both player fi
 | `Player` | `hp: integer 0–3`, `invulnerableUntilMs: integer >= 0` | A player starts with 3 hearts. A living player is invulnerable while `elapsedMs < invulnerableUntilMs`. |
 | `Player` | Optional `knockout: Knockout` | Present once `hp` reaches 0 and kept in subsequent snapshots. Knocked-out players can no longer move or place bombs. |
 | `snapshot` | `bombs: Bomb[]`, `explosions: Explosion[]` | Full current sets of bombs and visible explosions. Each array is empty when there are no entries of that kind. |
-| `snapshot` | `tileChanges: {x, y, tile: "."}[]` | Each breakable wall destroyed this tick appears once, even if multiple blasts hit it. The array is empty on other ticks. |
+| `snapshot` | `tileChanges: {x, y, tile: "." or "~"}[]` | A floor replaces each wall destroyed this tick. A hole replaces each cell that collapsed this tick. |
 
 | Type | Fields |
 |---|---|
 | `Bomb` | `bombId: integer >= 1`, `x`, `y`, `fuseRemainingMs: integer >= 1`, `fuseDurationMs: integer >= 1`, `blastCells: Cell[]` |
 | `Explosion` | `explosionId: integer >= 1`, `x`, `y`, `remainingMs: integer >= 1`, `durationMs: integer >= 1`, `cells: Cell[]` |
 | `Cell` | `{x: integer >= 0, y: integer >= 0}`, in bounds of the `match_start` map |
-| `Knockout` | `cause: "bomb"`, `tick: integer >= 0`, `bombId: integer >= 1`, `ownerPlayerId: integer >= 1`, `ownerSquadId: integer >= 1` |
+| `Knockout` | `cause: "bomb" or "collapse"`, `tick: integer >= 0`. Only bomb knockouts include `bombId`, `ownerPlayerId` and `ownerSquadId`. |
 
 The `Cell` bounds apply to `x` and `y` on bombs, explosions and tile changes. An explosion uses the detonated bomb's `bombId` as its `explosionId`. For bombs and explosions, `x` and `y` identify the blast origin.
 
@@ -104,7 +104,18 @@ Apply `tileChanges` from every received snapshot to the initial map before disca
 | `matchDurationMs: integer >= 1` | The match ends by this `elapsedMs` at the latest. The HUD counts down `matchDurationMs - elapsedMs`, rounded up to whole seconds, and stays at 0:00 once it runs out. |
 | `finalStageAtMs: integer >= 0` | The final stage starts at this `elapsedMs`, before `matchDurationMs`. The HUD shows a notice when a snapshot's `elapsedMs` first reaches it, and the timer changes colour. |
 
-Both are simulation times, like `elapsedMs`, so snapshots carry nothing new. A binary connection (#113) gets them in its JSON `match_start` too, with no change to the binary format.
+Both are simulation times, like `elapsedMs`, so snapshots carry nothing new for the HUD timer. A binary connection (#113) gets them in its JSON `match_start` too.
+
+#### Collapse and results (#107)
+
+| Snapshot field | Meaning |
+|---|---|
+| `remainingMs` | Simulation time left until `matchDurationMs` (default 210 seconds). |
+| `finalStage` | True once `elapsedMs` reaches `finalStageAtMs` (default 175 seconds). |
+| `collapseWarning` | Null outside warning windows. During a warning, `{currentInset, nextInset}` defines two rectangles inset from the map edges by those counts of tiles. Flash the cells inside the current rectangle and outside the next rectangle. |
+| `result` | Null while the match is running. The last snapshot carries `{winnerSquadId, reason}`. The reason is `last_squad`, `all_eliminated` or `time_limit`. A null winner means a draw. |
+
+Collapse warnings last 5 seconds and leave tiles passable. At 60 seconds and every 15 seconds through 180 seconds, the arena shrinks by 5 tiles from each edge. Each collapsed cell becomes impassable, stops blasts and loses any bomb on it. Any player still on that cell is knocked out. The server resolves all eliminations for the tick before deciding the result.
 
 #### Values and resolution
 

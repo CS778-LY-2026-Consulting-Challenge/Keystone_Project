@@ -62,6 +62,9 @@ var _map_overlay: MapOverlay
 var _camera_on_player := false
 ## Someone was sliding or blinking last frame, so overlaps still need updating this frame.
 var _was_animating := false
+var _last_warning_inset := 0
+var _match_status: Label
+var _leave_match: Button
 
 @onready var _map: MapView = $Map
 @onready var _players: Node2D = $Players
@@ -102,6 +105,34 @@ func _ready() -> void:
 	add_child(_hud)
 	_map_overlay = MapOverlay.new()
 	add_child(_map_overlay)
+
+	var hud := CanvasLayer.new()
+	hud.layer = 11
+	add_child(hud)
+	var top_center := CenterContainer.new()
+	hud.add_child(top_center)
+	top_center.set_anchors_and_offsets_preset(Control.PRESET_TOP_WIDE)
+	top_center.offset_top = 92
+	top_center.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_match_status = Label.new()
+	_match_status.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_match_status.add_theme_font_size_override("font_size", 30)
+	_match_status.add_theme_color_override("font_outline_color", Color("111822"))
+	_match_status.add_theme_constant_override("outline_size", 8)
+	top_center.add_child(_match_status)
+	var bottom_center := CenterContainer.new()
+	hud.add_child(bottom_center)
+	bottom_center.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_WIDE)
+	bottom_center.offset_top = -96
+	bottom_center.offset_bottom = -36
+	bottom_center.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_leave_match = Button.new()
+	_leave_match.text = "Back to lobby"
+	_leave_match.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	_leave_match.add_theme_font_size_override("font_size", 24)
+	_leave_match.pressed.connect(Connection.leave)
+	bottom_center.add_child(_leave_match)
+	_leave_match.hide()
 
 
 func _process(_delta: float) -> void:
@@ -229,6 +260,9 @@ func start_match(match_start: Dictionary, local_player_id: int) -> void:
 	_overlap_badges.configure(float(_map.tile_size().y), _camera.zoom.y)
 	_overlap_badges.set_badges([])
 	_hud.start(_optional_ms(match_start, "matchDurationMs", 1), _optional_ms(match_start, "finalStageAtMs", 0))
+	_last_warning_inset = 0
+	_match_status.text = ""
+	_leave_match.hide()
 	_map_overlay.start(_map)
 	_input_handler.start()
 
@@ -252,9 +286,12 @@ func apply_snapshot(snapshot: Dictionary, full_map_loaded: bool = false) -> bool
 	elif tick > _last_snapshot_tick and snapshot.has("tileChanges"):
 		_map.apply_tile_changes(snapshot.tileChanges)
 	if tick == _last_snapshot_tick:
+		if snapshot.has("fullTiles"):
+			_map.show_collapse_warning(snapshot.get("collapseWarning"), int(snapshot.get("elapsedMs", 0)))
 		return snapshot.has("fullTiles")
 
 	_last_snapshot_tick = tick
+	_map.show_collapse_warning(snapshot.get("collapseWarning"), int(snapshot.get("elapsedMs", 0)))
 	_apply_entities(snapshot)
 	_update_hud(snapshot)
 	_update_map_overlay(snapshot)
@@ -296,6 +333,7 @@ func _optional_ms(match_start: Dictionary, key: String, minimum: int) -> int:
 
 
 func _apply_entities(snapshot: Dictionary) -> void:
+	var local_knockout := false
 	var present_players: Dictionary[int, bool] = {}
 	for state: Dictionary in snapshot.players:
 		var player_id := int(state.playerId)
@@ -314,6 +352,8 @@ func _apply_entities(snapshot: Dictionary) -> void:
 		player.move_to(_map.tile_center(Vector2i(int(state.x), int(state.y))))
 		# Servers without combat send no hp: 3 hearts, never invulnerable (shared/protocol-v0.md).
 		var knocked_out := int(state.get("hp", 3)) == 0 or state.has("knockout")
+		if knocked_out and player_id == _local_player_id:
+			local_knockout = true
 		if knocked_out != player.is_knocked_out():
 			player.set_knocked_out(knocked_out)
 			# The knocked-out go first among the players, so living players on the same z_index draw over them.
@@ -333,6 +373,33 @@ func _apply_entities(snapshot: Dictionary) -> void:
 	_update_overlaps()
 	apply_bombs(snapshot.get("bombs", []))
 	apply_explosions(snapshot.get("explosions", []))
+	_update_match_status(snapshot, local_knockout)
+
+
+func _update_match_status(snapshot: Dictionary, local_knockout: bool) -> void:
+	var result: Variant = snapshot.get("result")
+	if result is Dictionary:
+		var winner: Variant = result.get("winnerSquadId")
+		if winner == null:
+			_match_status.text = "Draw"
+		elif int(winner) == _squad_ids.get(_local_player_id, 0):
+			_match_status.text = "Your squad wins"
+		else:
+			_match_status.text = "Another squad wins"
+		_input_handler.stop()
+		_leave_match.show()
+		return
+	var warning: Variant = snapshot.get("collapseWarning")
+	var warning_inset := int(warning.nextInset) if warning is Dictionary else 0
+	if warning_inset > 0 and warning_inset != _last_warning_inset:
+		_play_sfx(&"play_warning")
+	_last_warning_inset = warning_inset
+	if local_knockout:
+		_match_status.text = "Knocked out"
+		_input_handler.stop()
+		_leave_match.show()
+		return
+	_match_status.text = "Tiles collapsing — move inward" if warning_inset > 0 else ""
 
 
 ## Replaces the visible bombs for the active match (#105).

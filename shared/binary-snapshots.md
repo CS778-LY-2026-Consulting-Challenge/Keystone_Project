@@ -1,6 +1,6 @@
 # Binary match snapshots (#113)
 
-The Godot client and load tool request this format with `?snapshot=binary` on `/ws`. A connection without that option uses the JSON snapshot format in [Protocol v0](protocol-v0.md). This keeps older web builds working during rollout. Control messages, including input and `match_start`, remain JSON v0.
+The Godot client and load tool request version 2 with `?snapshot=binary-v2` on `/ws`. Previous clients can still request version 1 with `?snapshot=binary`. A connection without either option uses the JSON snapshot format in [Protocol v0](protocol-v0.md). Control messages, including input and `match_start`, remain JSON v0.
 
 For a binary connection, `match_start` includes the current tick, ordered roster, `map.width`, `map.height` and a private `resumeToken`. The first binary snapshot carries the map tiles. The roster order is fixed for the match, and the snapshot identifies players by their zero-based index in that roster. Godot takes `matchId` from `match_start` and calculates `elapsedMs` using the tick rate from `joined`.
 
@@ -10,16 +10,21 @@ Integers are unsigned, little-endian and packed without padding.
 
 | Section | Fields |
 |---|---|
-| Header (14 bytes) | `version: u8 = 1`, `tick: u32`, `ackSeq: u64`, `playerCount: u8` |
+| Header (14 bytes) | `version: u8` (1 or 2), `tick: u32`, `ackSeq: u64`, `playerCount: u8` |
 | Players (6 bytes each) | `rosterIndex: u8`, `x: u16`, `y: u16`, `facing: u8` (`0` up, `1` down, `2` left, `3` right) |
 | Map header (9 bytes) | `mode: u8` (`0` delta, `1` full), `baseTick: u32`, `tileCount: u32` |
-| Map data | A full map stores one row-major ASCII byte (`.`, `#`, `+`) per cell. A delta stores `index: u32, tile: u8` per changed cell and assigns the cell's current value. |
+| Map data | A full map stores one row-major ASCII byte (`.`, `#`, `+`, plus `~` in version 2) per cell. A delta stores `index: u32, tile: u8` per changed cell and assigns the cell's current value. |
 | Combat (at least 6 bytes) | Bomb, explosion and player combat state sections described below. |
+| Match state (11 bytes, version 2 only) | `remainingMs: u32`, `currentInset: u16`, `nextInset: u16`, `finalStage: u8`, `resultReason: u8`, `winnerRosterIndex: u8`. |
 
 The combat section has three consecutive lists. Each starts with a `u16` count.
 
 - **Bombs and explosions.** Each entry contains `id: u32, x: u16, y: u16, remainingMs: u16, durationMs: u16, cellCount: u8`, then `cellCount` pairs of `x: u16, y: u16`. Bomb entries describe the fuse and preview cells. Explosion entries describe the display duration and actual blast cells.
 - **Player combat state.** Each entry contains `rosterIndex: u8, hp: u8, invulnerableUntilMs: u64`. An entry with zero HP also carries `knockoutTick: u32, bombId: u32, ownerRosterIndex: u8`. The owner's player and squad IDs come from the roster. Players absent from this list have three hearts and an invulnerability deadline of zero. Each snapshot replaces all combat state.
+
+Version 2 uses `~` for holes in full maps and deltas. In a collapse knockout, `bombId` is 0 and `ownerRosterIndex` is 255. Version 1 clients receive holes as solid walls and skip players eliminated by collapse.
+
+In the match state section, `nextInset = 0` means there is no collapse warning. Otherwise the insets between the current and next rectangles describe the warning band as in Protocol v0. `finalStage` is 0 or 1. The result reason is 0 while playing, 1 for last squad, 2 for all eliminated, or 3 for time limit. The winner roster index identifies a player in the winning squad or is 255 when no squad won or the match is active.
 
 The player section replaces the previous state. `ackSeq` confirms processed player input. The client sends a separate `{"v":0,"type":"snapshot_ack","tick":n}` at least five times per second while applying snapshots. It sends the first full-map ACK immediately. A delta is usable once the client has applied a map at `baseTick` or later. A recipient's full map establishes a new baseline on its ordered WebSocket, so an ACK crossing that frame does not trigger another full map. For ordinary deltas, the server resends each cell changed after the acknowledged baseline with its latest value.
 
@@ -30,4 +35,4 @@ The player section replaces the previous state. `ackSeq` confirms processed play
 
 ## Size check
 
-The server test `binary-snapshots.test.js` measures application payloads with 99 players and a 100×100 map. A frame with no tile changes is **623 bytes**. A frame with one changed tile is **628 bytes**. A full-map frame is **10,623 bytes**. These sizes exclude WebSocket framing and assume no active bombs, explosions or non-default player combat state.
+The server test `binary-snapshots.test.js` measures application payloads with 99 players and a 100×100 map. For version 1, a frame with no tile changes is **623 bytes**, a frame with one changed tile is **628 bytes**, and a full-map frame is **10,623 bytes**. Version 2 adds the 11-byte match state section (**634**, **639**, and **10,634 bytes** respectively). These sizes exclude WebSocket framing and assume no active bombs, explosions or non-default player combat state.

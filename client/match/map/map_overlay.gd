@@ -74,16 +74,18 @@ func start(map: MapView) -> void:
 	_picture.texture = _texture
 
 
-## Keeps a minimap of tiles in step with the board: blown-up crates, and a full map after a resync. tiles is empty
-## after a full map.
+## Keeps the minimap in step with the board: blown-up crates and holes, and a full map after a resync. tiles is
+## empty after a full map.
 func _on_tiles_changed(tiles: Array[Vector2i]) -> void:
-	if not _map.minimap_shows_tiles():
-		return
 	if tiles.is_empty():
 		_image = _map.minimap()
 	else:
+		@warning_ignore("integer_division")
+		var pixels := _image.get_width() / _map.map_size().x
 		for tile in tiles:
-			_image.set_pixelv(tile, _map.minimap_color(tile))
+			var color := _map.minimap_color(tile)
+			if color.a > 0.0:
+				_image.fill_rect(Rect2i(tile * pixels, Vector2i.ONE * pixels), color)
 	if Vector2i(_texture.get_size()) == _image.get_size():
 		_texture.update(_image)
 	else:

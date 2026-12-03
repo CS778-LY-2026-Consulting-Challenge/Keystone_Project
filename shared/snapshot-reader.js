@@ -1,12 +1,12 @@
 // Shared by the standalone browser smoke page and the Node.js load-test client.
-function readBlasts(view, section, map, bomb) {
-  if (section.offset + 2 > view.byteLength) return null;
+function readBlasts(view, section, end, map, bomb) {
+  if (section.offset + 2 > end) return null;
   const count = view.getUint16(section.offset, true);
   section.offset += 2;
   const entries = [];
   for (let i = 0; i < count; i++) {
     const offset = section.offset;
-    if (offset + 13 > view.byteLength) return null;
+    if (offset + 13 > end) return null;
     const id = view.getUint32(offset, true);
     const x = view.getUint16(offset + 4, true), y = view.getUint16(offset + 6, true);
     const remaining = view.getUint16(offset + 8, true);
@@ -14,7 +14,7 @@ function readBlasts(view, section, map, bomb) {
     const count = view.getUint8(offset + 12);
     section.offset += 13;
     if (!id || x >= map.width || y >= map.height || !remaining || remaining > duration ||
-        !count || section.offset + count * 4 > view.byteLength) return null;
+        !count || section.offset + count * 4 > end) return null;
     const cells = [];
     for (let j = 0; j < count; j++) {
       const x = view.getUint16(section.offset, true), y = view.getUint16(section.offset + 2, true);
@@ -29,13 +29,13 @@ function readBlasts(view, section, map, bomb) {
   return entries;
 }
 
-function readPlayerStates(view, offset, tick, roster, playersBySlot) {
-  if (offset + 2 > view.byteLength) return false;
+function readPlayerStates(view, offset, end, tick, roster, playersBySlot, collapse) {
+  if (offset + 2 > end) return false;
   const count = view.getUint16(offset, true);
   offset += 2;
   const seen = new Set();
   for (let i = 0; i < count; i++) {
-    if (offset + 10 > view.byteLength) return false;
+    if (offset + 10 > end) return false;
     const slot = view.getUint8(offset);
     const player = playersBySlot.get(slot);
     const hp = view.getUint8(offset + 1);
@@ -45,16 +45,22 @@ function readPlayerStates(view, offset, tick, roster, playersBySlot) {
     Object.assign(player, { hp, invulnerableUntilMs });
     offset += 10;
     if (hp === 0) {
-      if (offset + 9 > view.byteLength) return false;
+      if (offset + 9 > end) return false;
       const knockoutTick = view.getUint32(offset, true), bombId = view.getUint32(offset + 4, true);
-      const owner = roster[view.getUint8(offset + 8)];
-      if (!owner || !bombId || knockoutTick > tick) return false;
-      player.knockout = { cause: 'bomb', tick: knockoutTick, bombId,
-        ownerPlayerId: owner.playerId, ownerSquadId: owner.squadId };
+      const slot = view.getUint8(offset + 8);
+      const owner = roster[slot];
+      if (knockoutTick > tick) return false;
+      if (collapse && !bombId && slot === 255) {
+        player.knockout = { cause: 'collapse', tick: knockoutTick };
+      } else {
+        if (!owner || !bombId) return false;
+        player.knockout = { cause: 'bomb', tick: knockoutTick, bombId,
+          ownerPlayerId: owner.playerId, ownerSquadId: owner.squadId };
+      }
       offset += 9;
     }
   }
-  return offset === view.byteLength;
+  return offset === end;
 }
 
 function decodeBinarySnapshot(bytes, match) {
@@ -62,19 +68,24 @@ function decodeBinarySnapshot(bytes, match) {
   const view = new DataView(bytes);
   const facings = ['up', 'down', 'left', 'right'];
   const headerBytes = 14, playerBytes = 6, mapHeaderBytes = 9, entityBytes = 6;
-  if (view.byteLength < headerBytes + mapHeaderBytes + entityBytes || view.getUint8(0) !== 1) return null;
+  if (view.byteLength < headerBytes + mapHeaderBytes + entityBytes) return null;
+  const version = view.getUint8(0);
+  if (version !== 1 && version !== 2) return null;
+  const collapse = version === 2;
+  const combatEnd = view.byteLength - (collapse ? 11 : 0);
+  if (combatEnd < headerBytes + mapHeaderBytes + entityBytes) return null;
   const count = view.getUint8(13);
   const tick = view.getUint32(1, true);
   const ackSeq = Number(view.getBigUint64(5, true));
   const mapOffset = headerBytes + count * playerBytes;
   const dataOffset = mapOffset + mapHeaderBytes;
-  if (!Number.isSafeInteger(ackSeq) || count > roster.length || dataOffset + entityBytes > view.byteLength) return null;
+  if (!Number.isSafeInteger(ackSeq) || count > roster.length || dataOffset + entityBytes > combatEnd) return null;
   const mode = view.getUint8(mapOffset);
   const mapBaseTick = view.getUint32(mapOffset + 1, true);
   const tileCount = view.getUint32(mapOffset + 5, true);
   const cells = map.width * map.height;
   const entityOffset = dataOffset + tileCount * (mode === 1 ? 1 : 5);
-  if (mode > 1 || mapBaseTick > tick || tileCount > cells || entityOffset + entityBytes > view.byteLength) return null;
+  if (mode > 1 || mapBaseTick > tick || tileCount > cells || entityOffset + entityBytes > combatEnd) return null;
 
   const players = [], playersBySlot = new Map();
   for (let i = 0; i < count; i++) {
@@ -90,13 +101,14 @@ function decodeBinarySnapshot(bytes, match) {
   }
 
   const section = { offset: entityOffset };
-  const bombs = readBlasts(view, section, map, true);
-  const explosions = readBlasts(view, section, map, false);
-  if (!bombs || !explosions || !readPlayerStates(view, section.offset, tick, roster, playersBySlot)) return null;
+  const bombs = readBlasts(view, section, combatEnd, map, true);
+  const explosions = readBlasts(view, section, combatEnd, map, false);
+  if (!bombs || !explosions || !readPlayerStates(view, section.offset, combatEnd, tick, roster, playersBySlot, collapse)) return null;
   const snapshot = { type: 'snapshot', matchId, tick, ackSeq, players, bombs, explosions, mapBaseTick };
   if (mode === 1) {
     const tiles = new TextDecoder().decode(new Uint8Array(bytes, dataOffset, tileCount));
-    if (tileCount !== cells || mapBaseTick !== tick || tiles.length !== tileCount || /[^.#+]/.test(tiles)) return null;
+    if (tileCount !== cells || mapBaseTick !== tick || tiles.length !== tileCount ||
+        (collapse ? /[^.#+~]/ : /[^.#+]/).test(tiles)) return null;
     snapshot.fullTiles = tiles;
   } else {
     const changes = new Map();
@@ -104,11 +116,24 @@ function decodeBinarySnapshot(bytes, match) {
       const offset = dataOffset + i * 5;
       const index = view.getUint32(offset, true);
       const tile = String.fromCharCode(view.getUint8(offset + 4));
-      if (index >= cells || changes.has(index) || !'.#+'.includes(tile)) return null;
+      if (index >= cells || changes.has(index) || !(collapse ? '.#+~' : '.#+').includes(tile)) return null;
       changes.set(index, tile);
     }
     snapshot.tileChanges = changes;
   }
+  if (!collapse) return snapshot;
+  const currentInset = view.getUint16(combatEnd + 4, true);
+  const nextInset = view.getUint16(combatEnd + 6, true);
+  const finalStage = view.getUint8(combatEnd + 8);
+  const reason = view.getUint8(combatEnd + 9);
+  const slot = view.getUint8(combatEnd + 10);
+  if (finalStage > 1 || reason > 3 || (reason === 1 ? !roster[slot] : slot !== 255) ||
+      (nextInset === 0 ? currentInset !== 0 : currentInset >= nextInset || nextInset * 2 >= Math.min(map.width, map.height))) return null;
+  snapshot.remainingMs = view.getUint32(combatEnd, true);
+  snapshot.finalStage = finalStage === 1;
+  if (nextInset) snapshot.collapseWarning = { currentInset, nextInset };
+  if (reason) snapshot.result = { winnerSquadId: reason === 1 ? roster[slot].squadId : null,
+    reason: [null, 'last_squad', 'all_eliminated', 'time_limit'][reason] };
   return snapshot;
 }
 

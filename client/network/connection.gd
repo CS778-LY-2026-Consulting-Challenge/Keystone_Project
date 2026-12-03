@@ -76,6 +76,7 @@ var _create_new_room := false
 var _display_name := ""
 var _in_room := false
 var _in_match := false
+var _match_finished := false
 var _next_request_id := 1
 var _pending_request_id := 0
 var _input_seq := 0
@@ -212,7 +213,7 @@ func _process(_delta: float) -> void:
 	elif state == WebSocketPeer.STATE_OPEN:
 		if not _request_sent:
 			_send_room_request()
-		elif _in_match and _joined_on_socket and _page_visible:
+		elif _in_match and not _match_finished and _joined_on_socket and _page_visible:
 			if now - _last_message_msec > MATCH_SILENCE_LIMIT_MSEC:
 				_close_socket()
 				_on_closed(-1)
@@ -235,6 +236,8 @@ func _handle_binary(packet: PackedByteArray) -> void:
 	_last_message_msec = Time.get_ticks_msec()
 	snapshot["matchId"] = _match_id
 	snapshot["elapsedMs"] = floori(int(snapshot.tick) * 1000.0 / _tick_rate_hz)
+	if snapshot.has("result"):
+		_match_finished = true
 	message_received.emit(snapshot)
 
 
@@ -253,7 +256,7 @@ func _ack_snapshot() -> void:
 
 
 func _request_snapshot(immediate: bool = true, full_map: bool = false) -> void:
-	if not _in_match or not _joined_on_socket or _resume_token.is_empty() or not _page_visible:
+	if not _in_match or _match_finished or not _joined_on_socket or _resume_token.is_empty() or not _page_visible:
 		return
 	var now := Time.get_ticks_msec()
 	if not immediate and now - _last_sync_msec < SYNC_INTERVAL_MSEC:
@@ -277,6 +280,7 @@ func _start(display_name: String, code: String, create_new_room: bool) -> void:
 	stop_reason = StopReason.NONE
 	_in_room = false
 	_in_match = false
+	_match_finished = false
 	_match_map_size = Vector2i.ZERO
 	_last_json_snapshot_tick = -1
 	_resume_token = ""
@@ -300,7 +304,7 @@ func _open_socket() -> void:
 	_socket_opened_msec = Time.get_ticks_msec()
 	var url := server_url
 	if not url.contains("snapshot="):
-		url += ("&" if url.contains("?") else "?") + "snapshot=binary"
+		url += ("&" if url.contains("?") else "?") + "snapshot=binary-v2"
 	var err := _socket.connect_to_url(url)
 	if err != OK:
 		push_warning("Connection: could not open %s (error %d)." % [server_url, err])
@@ -353,6 +357,8 @@ func _handle_text(text: String) -> void:
 		_on_joined(message)
 	elif type == "match_start":
 		_on_match_start(message)
+	elif _in_match and type == "snapshot" and message.get("result") is Dictionary:
+		_match_finished = true
 	message_received.emit(message)
 	if type == "error":
 		_on_error(message)
@@ -376,6 +382,7 @@ func _on_joined(message: Dictionary) -> void:
 func _on_match_start(message: Dictionary) -> void:
 	var match_id := str(message.get("matchId", ""))
 	if not _in_match or match_id != _match_id:
+		_match_finished = false
 		_last_applied_tick = -1
 		_last_ack_tick = -1
 		_last_json_snapshot_tick = -1
@@ -424,6 +431,10 @@ func _is_reply_to_request(message: Dictionary) -> bool:
 
 
 func _on_closed(code: int) -> void:
+	if _match_finished:
+		_retry_at_msec = -1
+		_resume_deadline_msec = 0
+		return
 	if code in NO_RETRY_CLOSE_CODES:
 		_stop(StopReason.REFUSED)
 	elif _in_match:
@@ -455,6 +466,7 @@ func _stop(reason: StopReason) -> void:
 	_retry_at_msec = -1
 	_in_room = false
 	_in_match = false
+	_match_finished = false
 	_match_map_size = Vector2i.ZERO
 	_last_json_snapshot_tick = -1
 	_resume_token = ""

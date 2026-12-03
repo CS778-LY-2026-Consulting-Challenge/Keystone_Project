@@ -7,9 +7,13 @@ const FLOOR := Vector2i(0, 0)
 const FLOOR_ALT := Vector2i(1, 0)
 const SOLID_WALL := Vector2i(2, 0)
 const BREAKABLE_WALL := Vector2i(3, 0)
-const ATLAS_BY_CHAR := {".": FLOOR, "#": SOLID_WALL, "+": BREAKABLE_WALL}
+const BYTE_FLOOR := 46 # '.'
+const BYTE_SOLID := 35 # '#'
+const BYTE_BREAKABLE := 43 # '+'
+const BYTE_HOLE := 126 # '~'
+const MAP_TILES_TEX := preload("res://assets/map/map_tiles.png")
+const COLLAPSE_STAGES_TEX := preload("res://assets/map/collapse_stages.png")
 const Island = preload("res://match/map/island.gd")
-const MINIMAP_COLORS := {".": Color("ffcb8d"), "#": Color("5f7160"), "+": Color("e46d3a")}
 ## Above players (0 to 2) and below bombs (4), so nobody can hide a bomb behind a tree.
 const OVERHANG_Z_INDEX := 3
 ## How solid an object looks while a player is behind it, and how long it takes to change. Otherwise it is opaque.
@@ -17,6 +21,20 @@ const OVERHANG_ALPHA := 0.5
 const OVERHANG_FADE_SECONDS := 0.12
 const FRAME_WIDTH := 5.0
 const FRAME_COLOR := Color("38555b")
+const COLLAPSED_COLOR := Color("111822")
+const CLIFF_TOP_COLOR := Color("8c4a36")
+const CLIFF_MID_COLOR := Color("4c4852")
+const CLIFF_SIDE_COLOR := Color(0.298, 0.282, 0.322, 0.55)
+const WARNING_COLOR_EARLY := Color(1.0, 0.36, 0.12)
+const WARNING_COLOR_URGENT := Color(1.0, 0.14, 0.08)
+const WARNING_BORDER_COLOR := Color(1.0, 0.78, 0.25)
+const WALL_CRACK_COLOR := Color("1b1826")
+const WARNING_DURATION_SEC := 5.0
+const FALL_DURATION_SEC := 0.42
+const FALL_STEP_DELAY_SEC := 0.05
+const FALL_JITTER_DELAY_SEC := 0.06
+const FALL_CULL_PAD_TILES := 5
+const MINIMAP_COLORS := {".": Color("ffcb8d"), "#": Color("5f7160"), "+": Color("e46d3a"), "~": COLLAPSED_COLOR}
 
 const BLAST_DIRECTIONS: Array[Vector2i] = [
 	Vector2i.UP,
@@ -47,7 +65,30 @@ const EDITOR_PREVIEW: Array[String] = [
 signal tiles_changed(tiles: Array[Vector2i])
 
 var _size := Vector2i.ZERO
-var _tile_chars := ""
+var _tile_bytes := PackedByteArray()
+var _tile_void_visible := PackedByteArray()
+var _has_holes := false
+var _warning_active := false
+var _warning_current_inset := 0
+var _warning_next_inset := 0
+var _warning_start_ms := 0
+var _warning_target_progress := 0.0
+var _warning_progress := 0.0
+var _warning_anim_time := 0.0
+var _warning_pulse_phase := 0.0
+var _warning_rects: Array[Rect2] = []
+var _warning_inner_rect := Rect2()
+var _fall_x := PackedInt32Array()
+var _fall_y := PackedInt32Array()
+var _fall_kind := PackedByteArray()
+var _fall_started := PackedByteArray()
+var _fall_delay := PackedFloat32Array()
+var _fall_elapsed := PackedFloat32Array()
+var _fall_hash := PackedFloat32Array()
+var _last_void_bounds := Rect2i()
+var _void_overlay: Node2D
+var _collapse_overlay: Node2D
+var _warning_overlay: Node2D
 ## The optional match_start.map.name and terrain (#121). "" if the server sends none.
 var _name := ""
 var _terrain := ""
@@ -64,7 +105,76 @@ var _fade_tweens: Dictionary[Sprite2D, Tween] = {}
 
 func _ready() -> void:
 	if Engine.is_editor_hint():
+		set_process(false)
 		_show_editor_preview()
+		return
+	# Drawn above Tiles so collapsing tiles never need TileMapLayer quadrant rebuilds.
+	_void_overlay = Node2D.new()
+	add_child(_void_overlay)
+	_void_overlay.hide()
+	_void_overlay.draw.connect(_draw_void)
+
+	_collapse_overlay = Node2D.new()
+	add_child(_collapse_overlay)
+	_collapse_overlay.hide()
+	_collapse_overlay.draw.connect(_draw_collapse)
+
+	_warning_overlay = Node2D.new()
+	add_child(_warning_overlay)
+	_warning_overlay.hide()
+	_warning_overlay.draw.connect(_draw_warning)
+
+
+func _process(delta: float) -> void:
+	if _has_holes:
+		var bounds := _visible_tile_bounds(1)
+		if bounds != _last_void_bounds:
+			_last_void_bounds = bounds
+			_void_overlay.queue_redraw()
+	if _warning_active:
+		_warning_anim_time += delta
+		_warning_progress = move_toward(_warning_progress, _warning_target_progress, delta / WARNING_DURATION_SEC * 2.0)
+		var pulse_freq := 1.4 + _warning_progress * 3.2
+		_warning_pulse_phase += delta * pulse_freq * TAU
+		_warning_overlay.queue_redraw()
+	if not _fall_x.is_empty():
+		var i := _fall_x.size() - 1
+		var void_needs_redraw := false
+		while i >= 0:
+			var next_elapsed := _fall_elapsed[i] + delta
+			var delay := _fall_delay[i]
+			if _fall_started[i] == 0 and next_elapsed >= delay:
+				_fall_started[i] = 1
+				var idx := _fall_y[i] * _size.x + _fall_x[i]
+				if _tile_bytes[idx] == BYTE_HOLE:
+					_tile_void_visible[idx] = 1
+				void_needs_redraw = true
+			if next_elapsed >= delay + FALL_DURATION_SEC:
+				var last := _fall_x.size() - 1
+				if i != last:
+					_fall_x[i] = _fall_x[last]
+					_fall_y[i] = _fall_y[last]
+					_fall_kind[i] = _fall_kind[last]
+					_fall_started[i] = _fall_started[last]
+					_fall_delay[i] = _fall_delay[last]
+					_fall_elapsed[i] = _fall_elapsed[last]
+					_fall_hash[i] = _fall_hash[last]
+				_fall_x.resize(last)
+				_fall_y.resize(last)
+				_fall_kind.resize(last)
+				_fall_started.resize(last)
+				_fall_delay.resize(last)
+				_fall_elapsed.resize(last)
+				_fall_hash.resize(last)
+			else:
+				_fall_elapsed[i] = next_elapsed
+			i -= 1
+		if void_needs_redraw and _has_holes:
+			_void_overlay.queue_redraw()
+		if _fall_x.is_empty():
+			_collapse_overlay.hide()
+		else:
+			_collapse_overlay.queue_redraw()
 
 
 ## Fills the board from a Protocol v0 map. Returns false and keeps the current board if the map is invalid.
@@ -73,7 +183,7 @@ func set_layout(layout: Dictionary) -> bool:
 	var raw_height: Variant = layout.get("height")
 	var tiles: Variant = layout.get("tiles", null)
 	if not _is_positive_int(raw_width) or not _is_positive_int(raw_height):
-		push_error("Map.set_layout() requires positive integer dimensions and one tile character (., #, or +) per cell.")
+		push_error("Map.set_layout() requires positive integer dimensions and one tile character (., #, +, or ~) per cell.")
 		return false
 
 	var width := int(raw_width)
@@ -81,9 +191,9 @@ func set_layout(layout: Dictionary) -> bool:
 	if (
 		not (tiles is String)
 		or tiles.length() != width * height
-		or tiles.count(".") + tiles.count("#") + tiles.count("+") != tiles.length()
+		or tiles.count(".") + tiles.count("#") + tiles.count("+") + tiles.count("~") != tiles.length()
 	):
-		push_error("Map.set_layout() requires positive integer dimensions and one tile character (., #, or +) per cell.")
+		push_error("Map.set_layout() requires positive integer dimensions and one tile character (., #, +, or ~) per cell.")
 		return false
 
 	var map_name: Variant = layout.get("name")
@@ -92,12 +202,16 @@ func set_layout(layout: Dictionary) -> bool:
 	_terrain = terrain if terrain is String and terrain.length() == tiles.length() else ""
 	_show_picture(_name == Island.NAME and Vector2i(width, height) == Island.size())
 	_fill(_tiles, Vector2i(width, height), tiles)
+	_hide_collapsed_overhangs()
 	return true
 
 
-## Puts the island's picture under the tiles, or takes it away.
+## Puts the island's picture under the tiles, or takes it away. It goes first among the children, so the tiles,
+## holes and collapse warnings are drawn over it.
 func _show_picture(shown: bool) -> void:
 	if shown == (_picture != null):
+		for sprite: Sprite2D in _overhangs.values():
+			sprite.show()
 		return
 	if not shown:
 		_picture.queue_free()
@@ -141,6 +255,19 @@ func _add_overhangs() -> void:
 				_overhangs[Vector2i(x, y)] = sprite
 
 
+## Hides the upper part of an object once any tile under it has collapsed, so it doesn't float over the hole.
+func _hide_collapsed_overhangs(changed: Array[Vector2i] = []) -> void:
+	if _overhangs.is_empty() or not _has_holes:
+		return
+	var tiles: Array[Vector2i] = changed
+	if tiles.is_empty():
+		tiles.assign(_overhangs.keys())
+	for tile in tiles:
+		var sprite: Sprite2D = _overhangs.get(tile)
+		if sprite != null and _tile_bytes[tile.y * _size.x + tile.x] == BYTE_HOLE:
+			sprite.hide()
+
+
 ## Makes the objects with a player behind them see-through, and the others opaque. spots are the players'
 ## positions in this node's coordinates.
 func fade_overhangs(spots: Array[Vector2]) -> void:
@@ -174,12 +301,36 @@ func _fade(sprite: Sprite2D, alpha: float) -> void:
 ## Paints a checked map onto layer and keeps its size and tiles for the lookups below.
 func _fill(layer: TileMapLayer, size: Vector2i, tiles: String) -> void:
 	layer.clear()
+	var bytes := tiles.to_ascii_buffer()
+	var void_vis := PackedByteArray()
+	void_vis.resize(bytes.size())
+	var holes := false
 	for y in range(size.y):
+		var row_offset := y * size.x
 		for x in range(size.x):
-			_set_cell(layer, Vector2i(x, y), tiles[y * size.x + x])
+			var idx := row_offset + x
+			var b := bytes[idx]
+			if b == BYTE_HOLE:
+				holes = true
+				void_vis[idx] = 1
+			else:
+				_set_cell_byte(layer, Vector2i(x, y), b)
 
 	_size = size
-	_tile_chars = tiles
+	_tile_bytes = bytes
+	_tile_void_visible = void_vis
+	_has_holes = holes
+	_warning_active = false
+	_clear_collapse_animations()
+	_last_void_bounds = Rect2i()
+	if _void_overlay != null:
+		_void_overlay.visible = holes
+		if holes:
+			_void_overlay.queue_redraw()
+	if _warning_overlay != null:
+		_warning_overlay.hide()
+	if _collapse_overlay != null:
+		_collapse_overlay.hide()
 	queue_redraw()
 
 
@@ -198,15 +349,340 @@ func map_size() -> Vector2i:
 	return _size
 
 
+func show_collapse_warning(warning: Variant, elapsed_ms: int) -> void:
+	if not (warning is Dictionary) or _size == Vector2i.ZERO:
+		_warning_active = false
+		if _warning_overlay != null:
+			_warning_overlay.hide()
+		return
+	var current_inset := int(warning.currentInset)
+	var next_inset := int(warning.nextInset)
+	var is_new := (
+		not _warning_active
+		or current_inset != _warning_current_inset
+		or next_inset != _warning_next_inset
+	)
+	_warning_active = true
+	_warning_current_inset = current_inset
+	_warning_next_inset = next_inset
+	if is_new:
+		_warning_start_ms = elapsed_ms
+		_warning_target_progress = 0.0
+		_warning_progress = 0.0
+		_warning_anim_time = 0.0
+		_warning_pulse_phase = 0.0
+	else:
+		_warning_target_progress = clampf(float(elapsed_ms - _warning_start_ms) / (WARNING_DURATION_SEC * 1000.0), 0.0, 1.0)
+
+	var tile_pixels := Vector2(tile_size())
+	var board := board_rect()
+	var outer := board.grow(-current_inset * tile_pixels.x)
+	var inner := board.grow(-next_inset * tile_pixels.x)
+	var band := inner.position.x - outer.position.x
+	_warning_inner_rect = inner
+	_warning_rects.assign([
+		Rect2(outer.position, Vector2(outer.size.x, band)),
+		Rect2(outer.position.x, inner.end.y, outer.size.x, band),
+		Rect2(outer.position.x, inner.position.y, band, inner.size.y),
+		Rect2(inner.end.x, inner.position.y, band, inner.size.y),
+	])
+	if _warning_overlay != null:
+		_warning_overlay.show()
+		_warning_overlay.queue_redraw()
+
+
+func _draw_void() -> void:
+	if not _has_holes or _size == Vector2i.ZERO:
+		return
+	var bounds := _visible_tile_bounds(1)
+	_last_void_bounds = bounds
+	var ts := Vector2(tile_size())
+	var lip_top := ts.y * 0.22
+	var lip_mid := ts.y * 0.14
+	var side_shadow := ts.x * 0.10
+	var origin := _tiles.position
+	var x0 := bounds.position.x
+	var x1 := bounds.end.x
+
+	# Draw merged horizontal runs of collapsed void + rocky cliff lips in one GPU batch.
+	for y in range(bounds.position.y, bounds.end.y):
+		var row_offset := y * _size.x
+		var py := origin.y + y * ts.y
+		var run_start := -1
+		for x in range(x0, x1):
+			if _tile_void_visible[row_offset + x] == 1:
+				if run_start < 0:
+					run_start = x
+			elif run_start >= 0:
+				_void_overlay.draw_rect(
+					Rect2(origin.x + run_start * ts.x, py, (x - run_start) * ts.x, ts.y),
+					COLLAPSED_COLOR
+				)
+				run_start = -1
+		if run_start >= 0:
+			_void_overlay.draw_rect(
+				Rect2(origin.x + run_start * ts.x, py, (x1 - run_start) * ts.x, ts.y),
+				COLLAPSED_COLOR
+			)
+
+	for y in range(bounds.position.y, bounds.end.y):
+		var row_offset := y * _size.x
+		var py := origin.y + y * ts.y
+		for x in range(x0, x1):
+			if _tile_void_visible[row_offset + x] == 0:
+				continue
+			var px := origin.x + x * ts.x
+			if y > 0 and _tile_void_visible[row_offset - _size.x + x] == 0:
+				_void_overlay.draw_rect(Rect2(px, py, ts.x, lip_top), CLIFF_TOP_COLOR)
+				_void_overlay.draw_rect(Rect2(px, py + lip_top, ts.x, lip_mid), CLIFF_MID_COLOR)
+			if x > 0 and _tile_void_visible[row_offset + x - 1] == 0:
+				_void_overlay.draw_rect(Rect2(px, py, side_shadow, ts.y), CLIFF_SIDE_COLOR)
+			if x + 1 < _size.x and _tile_void_visible[row_offset + x + 1] == 0:
+				_void_overlay.draw_rect(Rect2(px + ts.x - side_shadow, py, side_shadow, ts.y), CLIFF_SIDE_COLOR)
+
+
+func _draw_warning() -> void:
+	if not _warning_active or _size == Vector2i.ZERO:
+		return
+	var progress := _warning_progress
+	var ts := Vector2(tile_size())
+	var stage_w := float(COLLAPSE_STAGES_TEX.get_width()) / 3.0
+	var stage_h := float(COLLAPSE_STAGES_TEX.get_height())
+	var crack_src := Rect2(0.0 if progress < 0.45 else stage_w, 0.0, stage_w, stage_h)
+	var crack_alpha := clampf(_warning_anim_time / 0.35, 0.0, 1.0)
+	var crack_mod := Color(1.0, 1.0, 1.0, crack_alpha)
+	var tremor_amp := 0.0
+	if progress >= 0.55:
+		var t_shake := (progress - 0.55) / 0.45
+		tremor_amp = lerpf(1.2, 4.5, t_shake * t_shake)
+
+	var bounds := _visible_tile_bounds(1)
+	var outer_min := _warning_current_inset
+	var outer_max_x := _size.x - _warning_current_inset
+	var outer_max_y := _size.y - _warning_current_inset
+	var inner_min := _warning_next_inset
+	var inner_max_x := _size.x - _warning_next_inset
+	var inner_max_y := _size.y - _warning_next_inset
+
+	var x_start := maxi(bounds.position.x, outer_min)
+	var x_end := mini(bounds.end.x, outer_max_x)
+	var y_start := maxi(bounds.position.y, outer_min)
+	var y_end := mini(bounds.end.y, outer_max_y)
+	var origin := _tiles.position
+
+	# Pass 1: all textured floor cracks in one GPU batch.
+	for y in range(y_start, y_end):
+		var in_inner_y := y >= inner_min and y < inner_max_y
+		var row_offset := y * _size.x
+		var base_y := origin.y + y * ts.y
+		for x in range(x_start, x_end):
+			if in_inner_y and x >= inner_min and x < inner_max_x:
+				continue
+			if _tile_bytes[row_offset + x] != BYTE_FLOOR:
+				continue
+			var px := origin.x + x * ts.x
+			var py := base_y
+			if tremor_amp > 0.0:
+				var h := _tile_hash(x, y)
+				px += sin(_warning_anim_time * 48.0 + h * TAU) * tremor_amp
+				py += cos(_warning_anim_time * 54.0 + h * TAU * 1.7) * tremor_amp * 0.7
+			_warning_overlay.draw_texture_rect_region(
+				COLLAPSE_STAGES_TEX, Rect2(px, py, ts.x, ts.y), crack_src, crack_mod
+			)
+
+	# Pass 2: all untextured wall cracks, danger wash and safe-zone border in one GPU batch.
+	if progress >= 0.3:
+		var line_w := 4.0 if progress < 0.55 else 6.0
+		var line_color := Color(WALL_CRACK_COLOR, crack_alpha * 0.85)
+		var deep := progress >= 0.55
+		for y in range(y_start, y_end):
+			var in_inner_y := y >= inner_min and y < inner_max_y
+			var row_offset := y * _size.x
+			var base_y := origin.y + y * ts.y
+			for x in range(x_start, x_end):
+				if in_inner_y and x >= inner_min and x < inner_max_x:
+					continue
+				var b := _tile_bytes[row_offset + x]
+				if b != BYTE_SOLID and b != BYTE_BREAKABLE:
+					continue
+				var px := origin.x + x * ts.x
+				var py := base_y
+				var mid := Vector2(px + ts.x * 0.54, py + ts.y * 0.50)
+				_warning_overlay.draw_line(Vector2(px + ts.x * 0.22, py + ts.y * 0.25), mid, line_color, line_w)
+				_warning_overlay.draw_line(mid, Vector2(px + ts.x * 0.38, py + ts.y * 0.78), line_color, line_w)
+				if deep:
+					_warning_overlay.draw_line(mid, Vector2(px + ts.x * 0.80, py + ts.y * 0.66), line_color, line_w)
+
+	var pulse := 0.5 + 0.5 * sin(_warning_pulse_phase)
+	var wash := WARNING_COLOR_EARLY.lerp(WARNING_COLOR_URGENT, progress)
+	wash.a = lerpf(0.10, 0.28, progress) + pulse * lerpf(0.14, 0.24, progress)
+	for rect: Rect2 in _warning_rects:
+		_warning_overlay.draw_rect(rect, wash)
+
+	var border := WARNING_BORDER_COLOR.lerp(WARNING_COLOR_URGENT, progress)
+	border.a = 0.55 + 0.45 * pulse
+	_warning_overlay.draw_rect(_warning_inner_rect, border, false, 6.0)
+
+
+func _clear_collapse_animations() -> void:
+	_fall_x.clear()
+	_fall_y.clear()
+	_fall_kind.clear()
+	_fall_started.clear()
+	_fall_delay.clear()
+	_fall_elapsed.clear()
+	_fall_hash.clear()
+
+
+func _draw_collapse() -> void:
+	var count := _fall_x.size()
+	if count == 0 or _size == Vector2i.ZERO:
+		return
+	var bounds := _visible_tile_bounds(1)
+	var bx0 := bounds.position.x
+	var by0 := bounds.position.y
+	var bx1 := bounds.end.x
+	var by1 := bounds.end.y
+	var ts := Vector2(tile_size())
+	var origin := _tiles.position
+	var stage_w := float(COLLAPSE_STAGES_TEX.get_width()) / 3.0
+	var stage_h := float(COLLAPSE_STAGES_TEX.get_height())
+	var deep_crack_src := Rect2(stage_w, 0.0, stage_w, stage_h)
+	var map_w := float(MAP_TILES_TEX.get_width()) / 4.0
+	var map_h := float(MAP_TILES_TEX.get_height())
+	var solid_src := Rect2(map_w * 2.0, 0.0, map_w, map_h)
+	var breakable_src := Rect2(map_w * 3.0, 0.0, map_w, map_h)
+
+	# Pass 1: all falling floor tiles (COLLAPSE_STAGES_TEX) in one GPU batch.
+	for i in range(count):
+		if _fall_started[i] == 0 or _fall_kind[i] != 0:
+			continue
+		var tx := _fall_x[i]
+		var ty := _fall_y[i]
+		if tx < bx0 or tx >= bx1 or ty < by0 or ty >= by1:
+			continue
+		var t := clampf((_fall_elapsed[i] - _fall_delay[i]) / FALL_DURATION_SEC, 0.0, 1.0)
+		var fall := t * t
+		var scale_f := lerpf(1.0, 0.28, fall)
+		var draw_size := ts * scale_f
+		var cx := origin.x + (tx + 0.5) * ts.x
+		var cy := origin.y + (ty + 0.5) * ts.y + fall * ts.y * 0.65
+		var shade := lerpf(1.0, 0.28, fall)
+		var alpha := clampf(1.0 - maxf(0.0, (t - 0.55) / 0.45), 0.0, 1.0)
+		_collapse_overlay.draw_texture_rect_region(
+			COLLAPSE_STAGES_TEX,
+			Rect2(cx - draw_size.x * 0.5, cy - draw_size.y * 0.5, draw_size.x, draw_size.y),
+			deep_crack_src,
+			Color(shade, shade, minf(1.0, shade * 1.15), alpha)
+		)
+
+	# Pass 2: all falling wall tiles (MAP_TILES_TEX) in one GPU batch.
+	for i in range(count):
+		if _fall_started[i] == 0:
+			continue
+		var kind := _fall_kind[i]
+		if kind == 0:
+			continue
+		var tx := _fall_x[i]
+		var ty := _fall_y[i]
+		if tx < bx0 or tx >= bx1 or ty < by0 or ty >= by1:
+			continue
+		var t := clampf((_fall_elapsed[i] - _fall_delay[i]) / FALL_DURATION_SEC, 0.0, 1.0)
+		var fall := t * t
+		var scale_f := lerpf(1.0, 0.28, fall)
+		var draw_size := ts * scale_f
+		var cx := origin.x + (tx + 0.5) * ts.x
+		var cy := origin.y + (ty + 0.5) * ts.y + fall * ts.y * 0.65
+		var shade := lerpf(1.0, 0.28, fall)
+		var alpha := clampf(1.0 - maxf(0.0, (t - 0.55) / 0.45), 0.0, 1.0)
+		_collapse_overlay.draw_texture_rect_region(
+			MAP_TILES_TEX,
+			Rect2(cx - draw_size.x * 0.5, cy - draw_size.y * 0.5, draw_size.x, draw_size.y),
+			solid_src if kind == 1 else breakable_src,
+			Color(shade, shade, minf(1.0, shade * 1.15), alpha)
+		)
+
+	# Pass 3: all untextured pre-drop outlines and falling debris in one GPU batch.
+	var pre_outline := Color(WALL_CRACK_COLOR, 0.72)
+	for i in range(count):
+		var tx := _fall_x[i]
+		var ty := _fall_y[i]
+		if tx < bx0 or tx >= bx1 or ty < by0 or ty >= by1:
+			continue
+		var bx := origin.x + tx * ts.x
+		var by := origin.y + ty * ts.y
+		if _fall_started[i] == 0:
+			_collapse_overlay.draw_rect(Rect2(bx, by, ts.x, ts.y), pre_outline, false, 4.0)
+			continue
+		var t := clampf((_fall_elapsed[i] - _fall_delay[i]) / FALL_DURATION_SEC, 0.0, 1.0)
+		var alpha := clampf(1.0 - maxf(0.0, (t - 0.55) / 0.45), 0.0, 1.0)
+		var kind := _fall_kind[i]
+		var debris := CLIFF_TOP_COLOR if kind == 0 else (CLIFF_MID_COLOR if kind == 1 else Color("d3865f"))
+		debris.a = alpha
+		var h := _fall_hash[i]
+		var chunk := maxf(4.0, ts.x * 0.13 * (1.0 - t * 0.7))
+		var half := chunk * 0.5
+		var grav := ts.y * 1.45 * t * t
+		for p in range(2):
+			var ph := fposmod(h * 7.13 + float(p) * 0.47, 1.0)
+			var vx := (ph - 0.5) * ts.x * 0.9
+			var vy0 := -ts.y * (0.28 + fposmod(ph * 3.1, 0.32))
+			var px := bx + ts.x * (0.3 + float(p) * 0.4) + vx * t
+			var py := by + ts.y * 0.35 + vy0 * t + grav
+			_collapse_overlay.draw_rect(Rect2(px - half, py - half, chunk, chunk), debris)
+
+
+func _visible_tile_bounds(pad: int = 1) -> Rect2i:
+	var viewport := get_viewport()
+	if viewport == null:
+		return Rect2i(Vector2i.ZERO, _size)
+	var inv := get_global_transform_with_canvas().affine_inverse()
+	var vp_size := viewport.get_visible_rect().size
+	var top_left := inv * Vector2.ZERO
+	var bottom_right := inv * vp_size
+	var ts := Vector2(tile_size())
+	var x0 := clampi(floori((top_left.x - _tiles.position.x) / ts.x) - pad, 0, _size.x)
+	var y0 := clampi(floori((top_left.y - _tiles.position.y) / ts.y) - pad, 0, _size.y)
+	var x1 := clampi(ceili((bottom_right.x - _tiles.position.x) / ts.x) + pad, 0, _size.x)
+	var y1 := clampi(ceili((bottom_right.y - _tiles.position.y) / ts.y) + pad, 0, _size.y)
+	return Rect2i(x0, y0, maxi(0, x1 - x0), maxi(0, y1 - y0))
+
+
+static func _tile_hash(x: int, y: int) -> float:
+	var n := ((x * 73856093) ^ (y * 19349663)) & 0x7fffffff
+	return float(n % 1024) / 1024.0
+
+
+static func _char_to_byte(value: String) -> int:
+	if value == ".":
+		return BYTE_FLOOR
+	if value == "#":
+		return BYTE_SOLID
+	if value == "+":
+		return BYTE_BREAKABLE
+	if value == "~":
+		return BYTE_HOLE
+	return -1
+
+
 func is_in_bounds(tile: Vector2i) -> bool:
 	return tile.x >= 0 and tile.y >= 0 and tile.x < _size.x and tile.y < _size.y
 
 
-## Returns the tile character (".", "#", or "+") at tile, or "" if out of bounds.
+## Returns the tile character at tile, or "" if out of bounds.
 func tile_at(tile: Vector2i) -> String:
 	if not is_in_bounds(tile):
 		return ""
-	return _tile_chars[tile.y * _size.x + tile.x]
+	var b := _tile_bytes[tile.y * _size.x + tile.x]
+	if b == BYTE_FLOOR:
+		return "."
+	if b == BYTE_SOLID:
+		return "#"
+	if b == BYTE_BREAKABLE:
+		return "+"
+	if b == BYTE_HOLE:
+		return "~"
+	return ""
 
 
 ## Returns the special ground at tile, as in Protocol v0's map.terrain ("i", "m", "q", "v" or "g"), or "." for plain
@@ -222,34 +698,42 @@ func area_name(tile: Vector2i) -> String:
 	return Island.area_name(tile) if _picture != null and is_in_bounds(tile) else ""
 
 
-## A small picture of the map: the island's own, or one pixel per tile. It shows the map as it is now.
+## A small picture of the map as it is now: the island's own picture with its holes, or one pixel per tile.
 func minimap() -> Image:
+	var image: Image
 	if _picture != null:
-		var image := Island.GROUND.get_image()
+		image = Island.GROUND.get_image()
+		image.convert(Image.FORMAT_RGBA8)
 		image.resize(_size.x * 2, _size.y * 2, Image.INTERPOLATE_BILINEAR)
-		return image
-	var pixels := Image.create(_size.x, _size.y, false, Image.FORMAT_RGBA8)
+	else:
+		image = Image.create(_size.x, _size.y, false, Image.FORMAT_RGBA8)
+	@warning_ignore("integer_division")
+	var pixels := image.get_width() / _size.x
 	for y in _size.y:
 		for x in _size.x:
-			pixels.set_pixel(x, y, minimap_color(Vector2i(x, y)))
-	return pixels
+			var color := minimap_color(Vector2i(x, y))
+			if color.a > 0.0:
+				image.fill_rect(Rect2i(x * pixels, y * pixels, pixels, pixels), color)
+	return image
 
 
-## True if minimap() has one pixel per tile, so it changes when the tiles do. The island's picture has no crates.
-func minimap_shows_tiles() -> bool:
-	return _picture == null
-
-
-## The colour of tile in a minimap of tiles.
+## The colour of tile in minimap(), or a clear colour where the island's picture shows it as it is: the island's
+## minimap only marks holes.
 func minimap_color(tile: Vector2i) -> Color:
-	return MINIMAP_COLORS[_tile_chars[tile.y * _size.x + tile.x]]
+	var value := tile_at(tile)
+	if _picture != null and value != "~":
+		return Color.TRANSPARENT
+	return MINIMAP_COLORS.get(value, Color.TRANSPARENT)
 
 
 ## Returns the cells reached by a cross-shaped blast from origin up to blast_range tiles in each direction.
 ## Solid walls ("#") block the blast; breakable walls ("+") are included and stop the blast behind them.
 func compute_blast_cells(origin: Vector2i, blast_range: int) -> Array[Vector2i]:
 	var cells: Array[Vector2i] = []
-	if not is_in_bounds(origin) or tile_at(origin) == "#":
+	if not is_in_bounds(origin):
+		return cells
+	var origin_byte := _tile_bytes[origin.y * _size.x + origin.x]
+	if origin_byte == BYTE_SOLID or origin_byte == BYTE_HOLE:
 		return cells
 
 	cells.append(origin)
@@ -259,31 +743,70 @@ func compute_blast_cells(origin: Vector2i, blast_range: int) -> Array[Vector2i]:
 	for direction in BLAST_DIRECTIONS:
 		for step in range(1, blast_range + 1):
 			var cell := origin + direction * step
-			var tile_char := tile_at(cell)
-			if tile_char.is_empty() or tile_char == "#":
+			if not is_in_bounds(cell):
+				break
+			var b := _tile_bytes[cell.y * _size.x + cell.x]
+			if b == BYTE_SOLID or b == BYTE_HOLE:
 				break
 			cells.append(cell)
-			if tile_char == "+":
+			if b == BYTE_BREAKABLE:
 				break
 
 	return cells
 
 
-func apply_tile_changes(changes: Variant) -> void:
+func apply_tile_changes(changes: Variant) -> int:
 	if _size.x <= 0 or _size.y <= 0:
-		return
+		return 0
+	var vis := _visible_tile_bounds(FALL_CULL_PAD_TILES)
+	var vx0 := vis.position.x
+	var vy0 := vis.position.y
+	var vx1 := vis.end.x
+	var vy1 := vis.end.y
+	var collapsed_count := 0
+	var void_dirty := false
+	var min_edge := _size.x + _size.y
+	var vis_x := PackedInt32Array()
+	var vis_y := PackedInt32Array()
+	var vis_kind := PackedByteArray()
 	var changed: Array[Vector2i] = []
+
 	if changes is Dictionary:
 		@warning_ignore("integer_division")
 		for index: Variant in changes:
-			if not (index is int) or index < 0 or index >= _tile_chars.length():
+			if not (index is int) or index < 0 or index >= _tile_bytes.size():
 				continue
 			var value: Variant = changes[index]
-			if not (value is String) or not ATLAS_BY_CHAR.has(value):
+			if not (value is String):
 				continue
-			_tile_chars[index] = value
-			changed.append(Vector2i(index % _size.x, index / _size.x))
-			_set_cell(_tiles, changed.back(), value)
+			var next_byte := _char_to_byte(value)
+			if next_byte < 0:
+				continue
+			var idx := int(index)
+			var prev_byte := _tile_bytes[idx]
+			if prev_byte == next_byte:
+				continue
+			var tx := idx % _size.x
+			var ty := idx / _size.x
+			_tile_bytes[idx] = next_byte
+			changed.append(Vector2i(tx, ty))
+			if next_byte == BYTE_HOLE:
+				collapsed_count += 1
+				var edge := mini(mini(tx, _size.x - 1 - tx), mini(ty, _size.y - 1 - ty))
+				if edge < min_edge:
+					min_edge = edge
+				if tx >= vx0 and tx < vx1 and ty >= vy0 and ty < vy1:
+					vis_x.append(tx)
+					vis_y.append(ty)
+					vis_kind.append(0 if prev_byte == BYTE_FLOOR else (1 if prev_byte == BYTE_SOLID else 2))
+				else:
+					_tile_void_visible[idx] = 1
+					void_dirty = true
+			else:
+				if prev_byte == BYTE_HOLE:
+					_tile_void_visible[idx] = 0
+					void_dirty = true
+				_set_cell_byte(_tiles, Vector2i(tx, ty), next_byte)
 	elif changes is Array:
 		for entry: Variant in changes:
 			if not (entry is Dictionary):
@@ -297,15 +820,65 @@ func apply_tile_changes(changes: Variant) -> void:
 				or raw_x >= _size.x
 				or raw_y >= _size.y
 				or not (value is String)
-				or not ATLAS_BY_CHAR.has(value)
 			):
 				continue
-			var tile := Vector2i(int(raw_x), int(raw_y))
-			_tile_chars[tile.y * _size.x + tile.x] = value
-			changed.append(tile)
-			_set_cell(_tiles, tile, value)
+			var next_byte := _char_to_byte(value)
+			if next_byte < 0:
+				continue
+			var tx := int(raw_x)
+			var ty := int(raw_y)
+			var idx := ty * _size.x + tx
+			var prev_byte := _tile_bytes[idx]
+			if prev_byte == next_byte:
+				continue
+			_tile_bytes[idx] = next_byte
+			changed.append(Vector2i(tx, ty))
+			if next_byte == BYTE_HOLE:
+				collapsed_count += 1
+				var edge := mini(mini(tx, _size.x - 1 - tx), mini(ty, _size.y - 1 - ty))
+				if edge < min_edge:
+					min_edge = edge
+				if tx >= vx0 and tx < vx1 and ty >= vy0 and ty < vy1:
+					vis_x.append(tx)
+					vis_y.append(ty)
+					vis_kind.append(0 if prev_byte == BYTE_FLOOR else (1 if prev_byte == BYTE_SOLID else 2))
+				else:
+					_tile_void_visible[idx] = 1
+					void_dirty = true
+			else:
+				if prev_byte == BYTE_HOLE:
+					_tile_void_visible[idx] = 0
+					void_dirty = true
+				_set_cell_byte(_tiles, Vector2i(tx, ty), next_byte)
+
+	if collapsed_count > 0:
+		_has_holes = true
+		if _void_overlay != null:
+			_void_overlay.show()
+	if void_dirty and _void_overlay != null:
+		_void_overlay.queue_redraw()
+
+	if not vis_x.is_empty():
+		for i in range(vis_x.size()):
+			var tx := vis_x[i]
+			var ty := vis_y[i]
+			var edge := mini(mini(tx, _size.x - 1 - tx), mini(ty, _size.y - 1 - ty))
+			var h := _tile_hash(tx, ty)
+			_fall_x.append(tx)
+			_fall_y.append(ty)
+			_fall_kind.append(vis_kind[i])
+			_fall_started.append(0)
+			_fall_delay.append(float(edge - min_edge) * FALL_STEP_DELAY_SEC + h * FALL_JITTER_DELAY_SEC)
+			_fall_elapsed.append(0.0)
+			_fall_hash.append(h)
+		if _collapse_overlay != null:
+			_collapse_overlay.show()
+			_collapse_overlay.queue_redraw()
+	if collapsed_count > 0:
+		_hide_collapsed_overhangs(changed)
 	if not changed.is_empty():
 		tiles_changed.emit(changed)
+	return collapsed_count
 
 
 func apply_full_tiles(tiles: String) -> bool:
@@ -315,14 +888,20 @@ func apply_full_tiles(tiles: String) -> bool:
 	return true
 
 
-## Paints one tile character onto layer: Tiles in a match, or the editor preview's layer.
-func _set_cell(layer: TileMapLayer, tile: Vector2i, value: String) -> void:
-	if _picture != null and value == Island.drawn_tile(tile):
+## Paints one tile onto layer: Tiles in a match, or the editor preview's layer. Holes are drawn by the void overlay,
+## and on the island, tiles its picture already shows are left out.
+func _set_cell_byte(layer: TileMapLayer, tile: Vector2i, tile_byte: int) -> void:
+	if tile_byte == BYTE_HOLE or (_picture != null and String.chr(tile_byte) == Island.drawn_tile(tile)):
 		layer.erase_cell(tile)
 		return
-	var atlas: Vector2i = ATLAS_BY_CHAR[value]
-	if atlas == FLOOR and (tile.x + tile.y) % 2 == 1:
-		atlas = FLOOR_ALT
+	var atlas := FLOOR
+	if tile_byte == BYTE_FLOOR:
+		if (tile.x + tile.y) % 2 == 1:
+			atlas = FLOOR_ALT
+	elif tile_byte == BYTE_SOLID:
+		atlas = SOLID_WALL
+	else:
+		atlas = BREAKABLE_WALL
 	layer.set_cell(tile, SOURCE_ID, atlas)
 
 
@@ -345,11 +924,14 @@ func center() -> Vector2:
 
 
 func _draw() -> void:
-	# Only the frame around the board. Drawn under the Tiles child.
-	if _size == Vector2i.ZERO or _picture != null:
+	# Draw behind the tiles so the frame surrounds the board and collapse texture warms up at start.
+	if _size == Vector2i.ZERO:
 		return
 	var board := board_rect()
-	draw_rect(board.grow(FRAME_WIDTH / 2.0), FRAME_COLOR, false, FRAME_WIDTH)
+	draw_rect(board, COLLAPSED_COLOR)
+	if _picture == null:
+		draw_rect(board.grow(FRAME_WIDTH / 2.0), FRAME_COLOR, false, FRAME_WIDTH)
+	draw_texture_rect_region(COLLAPSE_STAGES_TEX, Rect2(board.position, Vector2.ONE), Rect2(0, 0, 1, 1), Color(1, 1, 1, 0))
 
 
 func _is_positive_int(value: Variant) -> bool:

@@ -16,16 +16,16 @@ function readSnapshot(frame, match) {
   return snapshot;
 }
 
-function setup({ secondBinary = true } = {}) {
+function setup({ secondBinary = true, collapseSnapshots = false } = {}) {
   let now = 0;
   const game = new Game({ map, now: () => now });
-  function connect(binarySnapshots = true) {
+  function connect(binarySnapshots = true, collapse = false) {
     const messages = [];
-    const client = game.connect((type, fields) => messages.push([type, fields]), { binarySnapshots });
+    const client = game.connect((type, fields) => messages.push([type, fields]), { binarySnapshots, collapseSnapshots: collapse });
     return { client, messages, send: fields => game.handle(client, fields),
       last: (type = 'snapshot') => messages.findLast(message => message[0] === type)?.[1] };
   }
-  const first = connect();
+  const first = connect(true, collapseSnapshots);
   first.send({ type: 'create_room', requestId: 1, displayName: 'First' });
   const second = connect(secondBinary);
   second.send({ type: 'join_room', requestId: 1, displayName: 'Second', inviteCode: first.last('joined').inviteCode });
@@ -34,6 +34,82 @@ function setup({ secondBinary = true } = {}) {
   game.tick();
   return { game, first, second, connect, advance: ms => { now += ms; game.tick(); } };
 }
+
+test('binary v2 carries collapse warnings, hole deltas, knockouts and the result after reconnect', () => {
+  const { first, second, connect, advance } = setup({ collapseSnapshots: true });
+  const start = first.last('match_start');
+  assert.equal(start.matchDurationMs, 210_000);
+  assert.equal(start.finalStageAtMs, 175_000);
+  assert.equal(first.last()[0], 2);
+  assert.equal(readSnapshot(first.last(), start).remainingMs, 210_000);
+
+  const room = first.client.room;
+  const winner = room.players.find(player => player.squadId !== first.client.player.squadId);
+  for (const player of room.players) Object.assign(player, { x: 1, y: 1 });
+  Object.assign(winner, { x: 50, y: 50 });
+  room.tick = 1099;
+  advance(50);
+  const warning = readSnapshot(first.last(), start);
+  assert.deepEqual(warning.collapseWarning, { currentInset: 0, nextInset: 5 });
+  for (const client of [first, second]) client.send({ type: 'snapshot_ack', tick: warning.tick });
+
+  room.tick = 1199;
+  advance(50);
+  const result = { winnerSquadId: winner.squadId, reason: 'last_squad' };
+  const last = readSnapshot(first.last(), start);
+  assert.equal(last.tileChanges.get(101), '~');
+  assert.equal(last.players.find(player => player.playerId === first.client.player.playerId).knockout.cause, 'collapse');
+  assert.deepEqual(last.result, result);
+  const legacy = readSnapshot(second.last(), second.last('match_start'));
+  assert.equal(legacy.tileChanges.get(101), '#');
+  assert.deepEqual(legacy.players.map(player => player.playerId), [winner.playerId]);
+
+  const resumed = connect(true, true);
+  resumed.send({ type: 'resume_match', token: start.resumeToken });
+  const resumedStart = resumed.last('match_start');
+  assert.equal(resumedStart.matchDurationMs, 210_000);
+  assert.equal(resumedStart.finalStageAtMs, 175_000);
+  const recovered = readSnapshot(resumed.last(), resumedStart);
+  assert.deepEqual(recovered.result, result);
+  assert.equal(recovered.fullTiles[101], '~');
+});
+
+test('binary snapshot reader rejects malformed v2 trailers, truncated frames and v1 collapse data', () => {
+  const { first, second, advance } = setup({ collapseSnapshots: true });
+  const startV2 = first.last('match_start');
+  const startV1 = second.last('match_start');
+  first.send({ type: 'snapshot_ack', tick: 0 });
+  second.send({ type: 'snapshot_ack', tick: 0 });
+  advance(50);
+
+  const validV2 = first.last();
+  assert.equal(validV2.length, 634);
+  const decodeRaw = (buf, match) => snapshotReader.decodeBinarySnapshot(buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength), match);
+  assert.ok(decodeRaw(validV2, startV2));
+
+  // Truncated v2 frame shorter than header + map + entity + 11-byte match state trailer.
+  assert.equal(decodeRaw(validV2.subarray(0, validV2.length - 1), startV2), null);
+
+  // Invalid finalStage (> 1), invalid reason (> 3), invalid winnerSlot and invalid warning insets.
+  const mutate = (offsetFromEnd, fn) => {
+    const copy = Buffer.from(validV2);
+    fn(copy, copy.length - offsetFromEnd);
+    return decodeRaw(copy, startV2);
+  };
+  assert.equal(mutate(3, (b, o) => b.writeUInt8(2, o)), null); // finalStage = 2
+  assert.equal(mutate(2, (b, o) => b.writeUInt8(4, o)), null); // reason = 4
+  assert.equal(mutate(1, (b, o) => b.writeUInt8(0, o)), null); // winnerSlot = 0 while reason = 0
+  assert.equal(mutate(2, (b, o) => { b.writeUInt8(1, o); b.writeUInt8(255, o + 1); }), null); // last_squad without winner
+  assert.equal(mutate(7, (b, o) => b.writeUInt16LE(5, o)), null); // currentInset = 5 while nextInset = 0
+  assert.equal(mutate(7, (b, o) => { b.writeUInt16LE(5, o); b.writeUInt16LE(5, o + 2); }), null); // currentInset >= nextInset
+  assert.equal(mutate(5, (b, o) => b.writeUInt16LE(50, o)), null); // nextInset * 2 >= map width
+
+  // Version 1 must reject '~' in full map and delta frames.
+  const fullV1 = Buffer.from(second.messages.find(m => m[0] === 'snapshot')[1]);
+  const fullTilesOffset = 14 + fullV1[13] * 6 + 9;
+  fullV1[fullTilesOffset] = '~'.charCodeAt(0);
+  assert.equal(decodeRaw(fullV1, startV1), null);
+});
 
 test('100×100 map and 99 players: sends full state once, then resends tile updates per ACK', () => {
   const { game, first, second, advance } = setup();
