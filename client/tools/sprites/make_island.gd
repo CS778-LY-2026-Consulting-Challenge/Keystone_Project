@@ -1,0 +1,852 @@
+extends SceneTree
+## Draws the 100x100 island map with a centre arena and 8 biomes (#121).
+## Run from the repo root: godot --headless --script client/tools/sprites/make_island.gd
+## Writes everything the server and the client need, so they always match:
+## - server/src/maps/island.txt (Protocol v0 tile characters) and island_terrain.txt (see TERRAIN)
+## - client/assets/map/island/ground.png (the map without crates, 16 px per tile) and map_tiles.png
+## - client/match/map/island_rows.gd (the walls that ground.png shows)
+## - client/sandbox/xiln630/island/island_full.png (the map with crates, to look at)
+## The same seed always gives the same map.
+
+const SIZE := 100
+const T := 16
+const CENTER := Vector2(49.5, 49.5)
+const SEED := 121
+const ARENA := 18.5  # Half the width of the centre octagon, in tiles. The half puts its straight sides on tile centres.
+const SERVER_OUT := "server/src/maps/"
+const ASSETS_OUT := "client/assets/map/island/"
+const PICTURE_OUT := "client/sandbox/xiln630/island/"
+const ART := "client/tools/sprites/"
+const INK := Color("1b1826")
+const VOID := Color("101a3c")
+const CYAN := Color("74dff0")
+
+## Blue barriers and locked gates between the biomes. Off for now. Turning them on changes only the
+## tiles on and next to them.
+const BARRIERS := false
+const ROAD_RADIUS := 31.0  # The ring road, in tiles from the centre.
+const ROAD_HALF := 1.2
+const CRATE_SHARE := 0.36  # Of the open tiles away from roads and gates.
+## Special ground. Only a proposal: the server has no rules for it, so today it is all plain floor.
+const TERRAIN := {"i": "ice", "m": "mud", "q": "quicksand", "v": "vent", "g": "cover"}
+
+enum { N, NE, E, SE, S, SW, W, NW, MID }
+const SAND := Color("ecc7a4")
+## Ground, darker detail and cliff colour of each biome, in the order of the enum.
+const GROUND := [
+	[Color("eef4f8"), Color("c3d7e3"), Color("8da9bd")],
+	[Color("a8404a"), Color("7f2d3f"), Color("4d2233")],
+	[Color("f0cb72"), Color("d3a44f"), Color("9a6a3f")],
+	[Color("8d4fb8"), Color("6d3a98"), Color("4a2a6b")],
+	[Color("3f9d85"), Color("2c7b6c"), Color("23544f")],
+	[Color("4b9440"), Color("33722f"), Color("2c4f2b")],
+	[Color("ee8a3c"), Color("cc6526"), Color("85402a")],
+	[Color("8fae3c"), Color("6f8c30"), Color("535f36")],
+	[SAND, Color("d9ac86"), Color("8f6350")],
+]
+
+var _out: Image
+var _sheets := {}
+var _land := PackedByteArray()
+var _zone := PackedByteArray()
+var _tiles := PackedStringArray()
+var _keep := PackedByteArray()  # 1: no big object. 2: nothing at all (gates, roads and bridges).
+var _terrain := PackedStringArray()
+var _crates: Array[Vector2i] = []
+var _props: Array = []  # [image, pixel position], drawn from top to bottom.
+var _rng := RandomNumberGenerator.new()
+var _noise := FastNoiseLite.new()
+
+
+func _init() -> void:
+	_rng.seed = SEED
+	_noise.seed = SEED
+	_noise.frequency = 0.05
+	for sheet in ["Nature", "Desert", "VillageAbandoned", "Water"]:
+		_sheets[sheet] = _load(ART + "ninja/Tileset%s.png" % sheet)
+	_sheets["Map"] = _load(ART + "map_tiles.png")
+	_out = Image.create(SIZE * T, SIZE * T, false, Image.FORMAT_RGBA8)
+	_out.fill(VOID)
+	for array in [_land, _zone, _keep]:
+		array.resize(SIZE * SIZE)
+	_tiles.resize(SIZE * SIZE)
+	_terrain.resize(SIZE * SIZE)
+	_terrain.fill(".")
+	_shape_island()
+	_draw_ground()
+	_draw_compass()
+	_place_barriers()
+	_place_objects()
+	_place_pillars()
+	_place_terrain()
+	_place_crates()
+	_props.sort_custom(func(a, b): return a[1].y + a[0].get_height() < b[1].y + b[0].get_height())
+	for prop in _props:
+		_out.blend_rect(prop[0], Rect2i(Vector2i.ZERO, prop[0].get_size()), prop[1])
+	if BARRIERS:
+		_draw_barriers()
+	var ok := _check()
+	for folder in [SERVER_OUT, ASSETS_OUT, PICTURE_OUT]:
+		DirAccess.make_dir_recursive_absolute(folder)
+	_out.save_png(ASSETS_OUT + "ground.png")
+	_save_tiles()
+	var crate := _without_floor(_cut("Map", 3, 0))
+	for cell in _crates:
+		_out.blend_rect(crate, Rect2i(0, 0, T, T), cell * T)
+	_out.save_png(PICTURE_OUT + "island_full.png")
+	_save_rows(SERVER_OUT + "island.txt", _tiles)
+	_save_rows(SERVER_OUT + "island_terrain.txt", _terrain)
+	_save_walls()
+	quit(0 if ok else 1)
+
+
+## The four tiles of assets/map/map_tiles.png, with nothing around the crate so it stands on any ground.
+func _save_tiles() -> void:
+	var strip: Image = _sheets["Map"].duplicate()
+	strip.blit_rect(_without_floor(_cut("Map", 3, 0)), Rect2i(0, 0, T, T), Vector2i(3 * T, 0))
+	strip.resize(strip.get_width() * 6, strip.get_height() * 6, Image.INTERPOLATE_NEAREST)
+	strip.save_png(ASSETS_OUT + "map_tiles.png")
+
+
+func _save_rows(path: String, tiles: PackedStringArray) -> void:
+	var file := FileAccess.open(path, FileAccess.WRITE)
+	for y in SIZE:
+		file.store_line("".join(tiles.slice(y * SIZE, (y + 1) * SIZE)))
+	file.close()
+
+
+func _save_walls() -> void:
+	var file := FileAccess.open("client/match/map/island_rows.gd", FileAccess.WRITE)
+	file.store_line("## The walls that assets/map/island/ground.png shows. Written by tools/sprites/make_island.gd: do not edit.")
+	file.store_line("const ROWS: Array[String] = [")
+	for y in SIZE:
+		file.store_line("\t\"%s\"," % "".join(_tiles.slice(y * SIZE, (y + 1) * SIZE)).replace("+", "."))
+	file.store_line("]")
+	file.close()
+
+
+func _load(path: String) -> Image:
+	var image := Image.load_from_file(path)
+	image.convert(Image.FORMAT_RGBA8)
+	return image
+
+
+# ---- Shape -------------------------------------------------------------------------------------
+
+func _index(cell: Vector2i) -> int:
+	return cell.y * SIZE + cell.x
+
+
+func _sector(offset: Vector2) -> int:
+	return posmod(roundi((offset.angle() + PI / 2) / (PI / 4)), 8)
+
+
+func _octagon(offset: Vector2) -> float:
+	return maxf(maxf(absf(offset.x), absf(offset.y)), (absf(offset.x) + absf(offset.y)) / sqrt(2.0))
+
+
+func _shape_island() -> void:
+	for y in SIZE:
+		for x in SIZE:
+			var offset := Vector2(x, y) - CENTER
+			var edge := 46.0 + _noise.get_noise_2d(offset.normalized().x * 90, offset.normalized().y * 90) * 6.0
+			var i := _index(Vector2i(x, y))
+			var inside := offset.length() < edge and x > 0 and y > 0 and x < SIZE - 1 and y < SIZE - 1
+			_land[i] = 1 if inside else 0
+			_zone[i] = MID if _octagon(offset) < ARENA else _sector(offset)
+	for step in 3:
+		_smooth_coast()
+	for i in SIZE * SIZE:
+		_tiles[i] = "." if _land[i] else "#"
+
+
+## Cuts off spikes and fills notches one tile wide.
+func _smooth_coast() -> void:
+	var before := _land.duplicate()
+	for y in range(1, SIZE - 1):
+		for x in range(1, SIZE - 1):
+			var count := 0
+			for dy in range(-1, 2):
+				for dx in range(-1, 2):
+					count += before[_index(Vector2i(x + dx, y + dy))]
+			_land[_index(Vector2i(x, y))] = 1 if count >= 5 else 0
+
+
+func _is_land(cell: Vector2i) -> bool:
+	return Rect2i(0, 0, SIZE, SIZE).has_point(cell) and _land[_index(cell)] == 1
+
+
+# ---- Ground ------------------------------------------------------------------------------------
+
+## The biome whose ground shows here. Edges are ragged, and sand reaches out of the arena.
+func _ground_at(point: Vector2) -> int:
+	var offset := point - CENTER
+	var ragged := _noise.get_noise_2d(point.x * 5, point.y * 5) * 9.0
+	if _octagon(offset) + ragged < ARENA + 4.0:
+		return MID
+	var side := _noise.get_noise_2d(point.x * 4 + 500, point.y * 4) * 5.0
+	return _sector(offset + offset.normalized().orthogonal() * side)
+
+
+## A ring road through the gates between the biomes, and a road from each biome into the arena.
+func _is_road(point: Vector2, half := ROAD_HALF) -> bool:
+	var offset := point - CENTER
+	if _octagon(offset) < ARENA:
+		return false
+	var along := Vector2.from_angle(_sector(offset) * PI / 4 - PI / 2)
+	var on_spoke := absf(offset.cross(along)) < half and offset.length() < ROAD_RADIUS
+	return absf(offset.length() - ROAD_RADIUS) < half or on_spoke
+
+
+func _draw_ground() -> void:
+	const B := 4  # Pixels per ground block.
+	for y in SIZE:
+		for x in SIZE:
+			var cell := Vector2i(x, y)
+			if not _is_land(cell):
+				continue
+			for by in T / B:
+				for bx in T / B:
+					var point := Vector2(x, y) - Vector2(0.5, 0.5) + Vector2(bx + 0.5, by + 0.5) * B / T
+					var color: Color = GROUND[_ground_at(point)][0]
+					if _is_road(point, ROAD_HALF + 0.3 + _noise.get_noise_2d(point.x * 9, point.y * 9)):
+						color = SAND.lerp(color, 0.25)
+					if (x + y) % 2:
+						color = color.darkened(0.035)
+					_out.fill_rect(Rect2i(x * T + bx * B, y * T + by * B, B, B), color)
+			_draw_tuft(cell)
+	for y in SIZE:
+		for x in SIZE:
+			var cell := Vector2i(x, y)
+			if _is_land(cell):
+				_draw_edge(cell)
+
+
+## Small marks in the ground, so big open areas are not flat.
+func _draw_tuft(cell: Vector2i) -> void:
+	if _rng.randf() > 0.16:
+		return
+	var color: Color = GROUND[_ground_at(cell)][1]
+	var at := cell * T + Vector2i(_rng.randi_range(2, 8), _rng.randi_range(3, 10))
+	for mark in [Vector2i(0, 1), Vector2i(1, 2), Vector2i(3, 0), Vector2i(3, 1), Vector2i(5, 2), Vector2i(6, 1)]:
+		_out.set_pixelv(at + mark, color)
+
+
+func _draw_edge(cell: Vector2i) -> void:
+	var colors: Array = GROUND[_ground_at(cell)]
+	var at := cell * T
+	if not _is_land(cell + Vector2i.UP):
+		_out.fill_rect(Rect2i(at, Vector2i(T, 2)), colors[0].lightened(0.35))
+	if not _is_land(cell + Vector2i.LEFT):
+		_out.fill_rect(Rect2i(at, Vector2i(2, T)), colors[1])
+	if not _is_land(cell + Vector2i.RIGHT):
+		_out.fill_rect(Rect2i(at + Vector2i(T - 2, 0), Vector2i(2, T)), colors[1])
+	if not _is_land(cell + Vector2i.DOWN):
+		_out.fill_rect(Rect2i(at + Vector2i(0, T - 2), Vector2i(T, 2)), colors[1])
+		if cell.y + 1 < SIZE:
+			_out.fill_rect(Rect2i(at + Vector2i(0, T), Vector2i(T, 11)), colors[2])
+			_out.fill_rect(Rect2i(at + Vector2i(0, T + 9), Vector2i(T, 2)), colors[2].darkened(0.35))
+			for i in 3:
+				_out.fill_rect(Rect2i(at + Vector2i(_rng.randi_range(0, 13), T + i * 3), Vector2i(3, 1)), colors[2].lightened(0.2))
+
+
+func _draw_compass() -> void:
+	var gold := Color("d99a2b")
+	var light := Color("f2c14e")
+	for y in range(-160, 160, 2):
+		for x in range(-160, 160, 2):
+			var point := Vector2(x + 1, y + 1)
+			var length := point.length()
+			var angle := fposmod(point.angle(), PI / 4)
+			var ring := absf(length - 128) < 4 and minf(angle, PI / 4 - angle) > 0.06
+			var ray := _in_ray(point, 112, 15) or _in_ray(point.rotated(PI / 4), 72, 10)
+			var dot := absf(absf(point.x) - 148) + absf(point.y) < 9 or absf(absf(point.y) - 148) + absf(point.x) < 9
+			if ring or ray or dot:
+				var color := light if ray and (point.x > 0) == (point.y > 0) else gold
+				_out.fill_rect(Rect2i(SIZE * T / 2 + x, SIZE * T / 2 + y, 2, 2), color)
+
+
+func _in_ray(point: Vector2, length: float, width: float) -> bool:
+	var along := maxf(absf(point.x), absf(point.y))
+	return minf(absf(point.x), absf(point.y)) < width * (1.0 - along / length)
+
+
+# ---- Barriers and gates ------------------------------------------------------------------------
+
+var _lines: Array = []  # [from, to, gate middle], in tiles.
+var _barrier_cells: Array[Vector2i] = []
+var _gates: Array = []  # [post, middle, post] tiles.
+
+
+func _place_barriers() -> void:
+	var corner := ARENA / cos(PI / 8)
+	for k in 8:
+		var a := Vector2.from_angle(PI / 8 + k * PI / 4)
+		var b := Vector2.from_angle(PI / 8 + (k + 1) * PI / 4)
+		_lines.append([CENTER + a * corner, CENTER + b * corner, CENTER + (a + b) * corner / 2])
+		_lines.append([CENTER + a * corner, CENTER + a * 54.0, CENTER + a * ROAD_RADIUS])
+	for i in SIZE * SIZE:
+		if _is_road(Vector2(i % SIZE, i / SIZE)):
+			_keep[i] = 2
+	for line in _lines:
+		var cells := _cells_on(line[0], line[1])
+		var gate := 0
+		for i in cells.size():
+			if Vector2(cells[i]).distance_to(line[2]) < Vector2(cells[gate]).distance_to(line[2]):
+				gate = i
+		for i in cells.size():
+			if not _is_land(cells[i]):
+				continue
+			_barrier_cells.append(cells[i])
+			_tiles[_index(cells[i])] = "+" if absi(i - gate) <= 1 else "#"
+			for dy in range(-1, 2):
+				for dx in range(-1, 2):
+					_reserve(cells[i] + Vector2i(dx, dy))
+		for dy in range(-4, 5):
+			for dx in range(-4, 5):
+				_reserve(cells[gate] + Vector2i(dx, dy), 2 if maxi(absi(dx), absi(dy)) <= 2 else 1)
+		_gates.append([cells[gate - 2], cells[gate], cells[gate + 2]])
+
+
+func _reserve(cell: Vector2i, level := 1) -> void:
+	if Rect2i(0, 0, SIZE, SIZE).has_point(cell):
+		_keep[_index(cell)] = maxi(_keep[_index(cell)], level)
+
+
+## One tile for every step along the longer axis. Players can't slip through: they never move diagonally.
+func _cells_on(from: Vector2, to: Vector2) -> Array[Vector2i]:
+	var cells: Array[Vector2i] = []
+	var steps := ceili(maxf(absf(to.x - from.x), absf(to.y - from.y)))
+	for i in steps + 1:
+		var cell := Vector2i(from.lerp(to, float(i) / steps).round())
+		if cells.is_empty() or cells[-1] != cell:
+			cells.append(cell)
+	return cells
+
+
+func _draw_barriers() -> void:
+	for i in _lines.size():
+		var gate: Array = _gates[i]
+		for cell in _cells_on(_lines[i][0], _lines[i][1]):
+			if _is_land(cell) and _tiles[_index(cell)] == "#":
+				_blend(Rect2i(cell * T, Vector2i(T, T)), Color(CYAN, 0.3))
+		_draw_dashes(_lines[i][0], _lines[i][1], gate)
+		_draw_dashes(gate[0], gate[2], [], 1)
+		for post in [gate[0], gate[2]]:
+			var at: Vector2i = post * T
+			_out.fill_rect(Rect2i(at + Vector2i(2, -6), Vector2i(12, 21)), INK)
+			_out.fill_rect(Rect2i(at + Vector2i(3, -5), Vector2i(10, 4)), Color("eef4f8"))
+			_out.fill_rect(Rect2i(at + Vector2i(3, -1), Vector2i(10, 3)), CYAN)
+			_out.fill_rect(Rect2i(at + Vector2i(3, 2), Vector2i(10, 12)), Color("5d6675"))
+			_out.fill_rect(Rect2i(at + Vector2i(3, 2), Vector2i(3, 12)), Color("8a94a3"))
+		var lock: Vector2i = gate[1] * T + Vector2i(2, 0)
+		_out.fill_rect(Rect2i(lock + Vector2i(2, 0), Vector2i(8, 8)), INK)
+		_out.fill_rect(Rect2i(lock + Vector2i(3, 1), Vector2i(6, 6)), Color("f2c14e"))
+		_out.fill_rect(Rect2i(lock + Vector2i(5, 3), Vector2i(2, 4)), INK)
+		_out.fill_rect(Rect2i(lock + Vector2i(0, 5), Vector2i(12, 10)), INK)
+		_out.fill_rect(Rect2i(lock + Vector2i(1, 6), Vector2i(10, 8)), Color("f2c14e"))
+		_out.fill_rect(Rect2i(lock + Vector2i(1, 12), Vector2i(10, 2)), Color("d99a2b"))
+		_out.fill_rect(Rect2i(lock + Vector2i(5, 8), Vector2i(2, 4)), INK)
+
+
+func _draw_dashes(from: Vector2, to: Vector2, gate: Array, always := 0) -> void:
+	var length := from.distance_to(to) * T
+	for step in int(length):
+		var point := from.lerp(to, step / length)
+		var dashed := always == 1 or step % 18 < 11
+		if not dashed or not _is_land(Vector2i(point.round())):
+			continue
+		if gate and point.distance_to(gate[1]) < Vector2(gate[0]).distance_to(gate[1]):
+			continue
+		var at := Vector2i(point * T) + Vector2i(T / 2, T / 2)
+		_blend(Rect2i(at - Vector2i(3, 3), Vector2i(6, 6)), Color(CYAN, 0.12))
+		_out.fill_rect(Rect2i(at - Vector2i(1, 1), Vector2i(3, 3)), Color("e6fbff") if always == 0 else CYAN)
+
+
+func _blend(rect: Rect2i, color: Color) -> void:
+	var patch := Image.create(rect.size.x, rect.size.y, false, Image.FORMAT_RGBA8)
+	patch.fill(color)
+	_out.blend_rect(patch, Rect2i(Vector2i.ZERO, rect.size), rect.position)
+
+
+# ---- Objects -----------------------------------------------------------------------------------
+
+func _cut(sheet: String, x: int, y: int, w := 1, h := 1) -> Image:
+	return _sheets[sheet].get_region(Rect2i(x * T, y * T, w * T, h * T))
+
+
+## Moves the pixels whose hue (0-1) is inside the range onto ramp, dark to light.
+func _tint(image: Image, from: float, to: float, ramp: Array, min_saturation := 0.12) -> Image:
+	var result: Image = image.duplicate()
+	for y in image.get_height():
+		for x in image.get_width():
+			var color := image.get_pixel(x, y)
+			if color.a < 0.5 or color.s < min_saturation or color.v < 0.2 or color.h < from or color.h > to:
+				continue
+			var level := clampi(int((color.get_luminance() - 0.2) / 0.55 * ramp.size()), 0, ramp.size() - 1)
+			result.set_pixel(x, y, ramp[level])
+	return result
+
+
+func _place_objects() -> void:
+	var green := [0.13, 0.5]
+	var tree := _cut("Nature", 0, 0, 2, 2)
+	var big_tree := _cut("Nature", 3, 18, 3, 3)
+	var red := [Color("7c2236"), Color("b3303f"), Color("d94a45"), Color("ee6c55")]
+	var amber := [Color("a3541f"), Color("d67a22"), Color("f0a030"), Color("f7c04d")]
+	var grey := [_cut("Nature", 15, 14, 2, 2), _cut("Nature", 16, 8, 2, 2), _cut("Nature", 18, 9), _cut("Nature", 17, 17)]
+	var brown := [_cut("Nature", 15, 10, 2, 2), _cut("Nature", 13, 8, 2, 2), _cut("Nature", 17, 13)]
+
+	_scatter(N, 9, [_cut("Nature", 8, 5, 4, 3), _cut("Nature", 10, 0, 2, 2), _cut("Nature", 8, 0, 2, 2), _cut("Nature", 4, 5, 4, 3), _cut("Nature", 2, 12, 2, 2)])
+
+	var lava := _pool(0.45, 0.65, [Color("d9541e"), Color("f08a24"), Color("f7b032")], NE)
+	_pools(NE, 4, lava)
+	_scatter(NE, 8, [_volcano(), _dark(_cut("Nature", 15, 14, 2, 2)), _volcano(), _dark(_cut("Nature", 21, 14, 2, 3))])
+
+	_scatter(E, 2, [_cut("Desert", 0, 0, 3, 3), _cut("Desert", 0, 9, 2, 3)])
+	_scatter(E, 14, [_cactus(), _cut("Desert", 10, 10, 2, 2), _cactus(), _cut("Desert", 12, 10, 2, 2), brown[0]])
+
+	_scatter(SE, 12, [_mushroom(48), _mushroom(32), _cut("Nature", 7, 16, 2, 2)])
+
+	_pools(S, 5, _pool(0.13, 0.4, [], S))
+	_scatter(S, 11, [_reeds(), _reeds(), _cut("Nature", 0, 12, 2, 2), _reeds(), _cut("Nature", 4, 0, 2, 2)])
+
+	_scatter(SW, 18, [_bamboo(1), _bamboo(3), _bamboo(1), _bamboo(2)])
+
+	_scatter(W, 13, [_tint(big_tree, green[0], green[1], red), _cut("Nature", 9, 18, 3, 3), _tint(tree, green[0], green[1], amber),
+		_tint(tree, green[0], green[1], red)])
+
+	_scatter(NW, 10, [_cut("VillageAbandoned", 8, 0, 3, 3), _cut("VillageAbandoned", 2, 3, 1, 3), _cut("VillageAbandoned", 11, 0, 3, 3),
+		_cut("VillageAbandoned", 3, 3, 1, 2), _cut("VillageAbandoned", 14, 0, 3, 5), _cut("VillageAbandoned", 9, 5, 2, 2), grey[0]])
+
+
+## One-tile solid blocks on every other row and column, as in Bomberman: they cut blasts short and
+## turn open ground into corridors. A pillar never touches another solid tile, so it closes nothing off.
+func _place_pillars() -> void:
+	for y in range(2, SIZE - 2, 2):
+		for x in range(2, SIZE - 2, 2):
+			var cell := Vector2i(x, y)
+			# The compass stays readable: one pillar in four.
+			if _zone[_index(cell)] == MID and Vector2(cell).distance_to(CENTER) < 10.5 and (x % 4 or y % 4):
+				continue
+			if _keep[_index(cell)] != 2 and _is_clear_around(cell):
+				_add_pillar(cell)
+
+
+func _add_pillar(cell: Vector2i) -> void:
+	var rock := _cut("Nature", 18, 9)
+	var boulder := _cut("Nature", 17, 17)
+	var kinds := [
+		[_cut("Nature", 1, 16), _cut("Nature", 4, 12), _cut("Nature", 1, 16)],
+		[_dark(boulder), _dark(_cut("Nature", 18, 17)), _dark(rock)],
+		[_cut("Nature", 15, 9), _cut("Nature", 17, 13), _cut("Nature", 18, 13)],
+		[_mushroom(16), _cut("Nature", 2, 16), _mushroom(16)],
+		[_cut("Nature", 8, 12), _cut("Nature", 7, 12), rock],
+		[_cut("Nature", 4, 8), _cut("Nature", 10, 8), _cut("Nature", 10, 8)],
+		[rock, boulder, rock],
+		[rock, boulder, _cut("Nature", 18, 17)],
+		[rock, boulder, rock],
+	]
+	_tiles[_index(cell)] = "#"
+	_props.append([kinds[_zone[_index(cell)]][_rng.randi() % 3], cell * T])
+
+
+## Takes the barriers and gates out again, and fills the gap like the ground around it.
+func _open_barriers(crates: Dictionary) -> void:
+	for cell in _barrier_cells:
+		_tiles[_index(cell)] = "."
+	for cell in _barrier_cells:
+		for dy in range(-1, 2):
+			for dx in range(-1, 2):
+				var near := cell + Vector2i(dx, dy)
+				if near.x % 2 == 0 and near.y % 2 == 0 and _is_land(near) and _keep[_index(near)] != 2 and not crates.has(near) and _is_clear_around(near, ".+"):
+					_add_pillar(near)
+	for cell in _barrier_cells:
+		if _tiles[_index(cell)] == "." and _keep[_index(cell)] != 2 and _rng.randf() < CRATE_SHARE:
+			_tiles[_index(cell)] = "+"
+			crates[cell] = true
+
+
+func _is_clear_around(cell: Vector2i, open := ".") -> bool:
+	for dy in range(-1, 2):
+		for dx in range(-1, 2):
+			if not open.contains(_tiles[_index(cell + Vector2i(dx, dy))]):
+				return false
+	return true
+
+
+## Patches of special ground. Crates can stand on them.
+func _place_terrain() -> void:
+	const KINDS := ["i", "v", "q", "m", "m", "g", "g", ".", "."]
+	for i in SIZE * SIZE:
+		var kind: String = KINDS[_zone[i]]
+		if _tiles[i] != "." or _keep[i] == 2 or kind == ".":
+			continue
+		var cell := Vector2i(i % SIZE, i / SIZE)
+		if kind == "v":
+			if _rng.randf() < 0.07 and _is_clear_of_vents(cell):
+				_terrain[i] = kind
+		elif _noise.get_noise_2d(cell.x * 2.4 + 900, cell.y * 2.4 - 300) > 0.16:
+			_terrain[i] = kind
+	for i in SIZE * SIZE:
+		if _terrain[i] != ".":
+			_draw_terrain(Vector2i(i % SIZE, i / SIZE))
+
+
+func _is_clear_of_vents(cell: Vector2i) -> bool:
+	for dy in range(-2, 3):
+		for dx in range(-2, 3):
+			if _terrain[_index(cell + Vector2i(dx, dy))] == "v":
+				return false
+	return true
+
+
+func _draw_terrain(cell: Vector2i) -> void:
+	var kind := _terrain[_index(cell)]
+	var at := cell * T
+	if kind == "v":
+		for y in T:
+			for x in T:
+				var length := Vector2(x - 7.5, y - 7.5).length()
+				if length < 6.5:
+					var color := INK if length > 5.5 else (Color("4b2d40") if length > 4.0 else (Color("f08a24") if length > 2.0 else Color("f7d560")))
+					_out.set_pixelv(at + Vector2i(x, y), color)
+		return
+	var colors: Array = {
+		"i": [Color("a9dcec"), Color("e2f6fb"), Color("7fc0d8")],
+		"q": [Color("c99a4e"), Color("b07f3c"), Color("a37235")],
+		"m": [Color("5a4a3c"), Color("75614d"), Color("44372f")],
+		"g": [Color("2f6e2e"), Color("6cae45"), Color("24552a")],
+	}[kind]
+	if kind == "g" and _zone[_index(cell)] == W:
+		colors = [Color("b5482a"), Color("f0b04a"), Color("8a3322")]
+	if kind == "m" and _zone[_index(cell)] == SE:
+		colors = [Color("54306f"), Color("7446a0"), Color("41245a")]
+	_out.fill_rect(Rect2i(at, Vector2i(T, T)), colors[0])
+	match kind:
+		"i":
+			for i in 7:
+				_out.set_pixelv(at + Vector2i(3 + i, 10 - i), colors[1])
+				_out.set_pixelv(at + Vector2i(4 + i, 10 - i), colors[1])
+			for i in 3:
+				_out.set_pixelv(at + Vector2i(10 + i, 12 - i), colors[1])
+		"q":
+			for y in T:
+				for x in T:
+					if int(Vector2(x - 7.5, y - 7.5).length()) % 4 == 2:
+						_out.set_pixelv(at + Vector2i(x, y), colors[1])
+		"m":
+			for spot in [Vector2i(3, 4), Vector2i(9, 9), Vector2i(4, 12), Vector2i(11, 3)]:
+				_out.fill_rect(Rect2i(at + spot, Vector2i(3, 1)), colors[1])
+				_out.fill_rect(Rect2i(at + spot + Vector2i(0, 1), Vector2i(2, 1)), colors[2])
+		"g":
+			for spot in [Vector2i(2, 2), Vector2i(7, 1), Vector2i(12, 3), Vector2i(4, 7), Vector2i(10, 8), Vector2i(2, 12), Vector2i(7, 12), Vector2i(13, 12)]:
+				_out.fill_rect(Rect2i(at + spot, Vector2i(1, 3)), colors[1])
+				_out.fill_rect(Rect2i(at + spot + Vector2i(1, 1), Vector2i(1, 2)), colors[2])
+	for side in [Vector2i.UP, Vector2i.DOWN, Vector2i.LEFT, Vector2i.RIGHT]:
+		if _terrain[_index(cell + side)] == kind:
+			continue
+		var corner := Vector2i(0 if side.x < 1 else T - 1, 0 if side.y < 1 else T - 1)
+		_out.fill_rect(Rect2i(at + corner, Vector2i(T, 1) if side.y else Vector2i(1, T)), colors[2])
+
+
+## Crates in clumps, thinner in the arena. Then every open tile gets a way out of a bomb placed on it:
+## the server can spawn a player on almost any of them.
+func _place_crates() -> void:
+	var crates := {}
+	for i in SIZE * SIZE:
+		var cell := Vector2i(i % SIZE, i / SIZE)
+		if _tiles[i] != "." or _keep[i] == 2:
+			continue
+		if _zone[i] == MID and Vector2(cell).distance_to(CENTER) < 10.5:
+			continue
+		var clump := _noise.get_noise_2d(cell.x * 3.5 - 700, cell.y * 3.5 + 100) * 0.7
+		if _rng.randf() < (CRATE_SHARE if _zone[i] != MID else CRATE_SHARE * 0.6) + clump:
+			_tiles[i] = "+"
+			crates[cell] = true
+	if not BARRIERS:
+		_open_barriers(crates)
+	var changed := true
+	while changed:
+		changed = false
+		for i in SIZE * SIZE:
+			var cell := Vector2i(i % SIZE, i / SIZE)
+			while _tiles[i] == "." and not _can_escape(cell):
+				var next := _crate_near(cell, crates)
+				if next == Vector2i.ZERO:
+					break
+				crates.erase(next)
+				_tiles[_index(next)] = "."
+				changed = true
+	for cell: Vector2i in crates:
+		_crates.append(cell)
+
+
+## Whether a player who puts a bomb on this tile can walk to one its blast (one tile each way) misses.
+func _can_escape(bomb: Vector2i) -> bool:
+	for side in [Vector2i.UP, Vector2i.DOWN, Vector2i.LEFT, Vector2i.RIGHT]:
+		var first: Vector2i = bomb + side
+		if _tiles[_index(first)] != ".":
+			continue
+		for turn in [Vector2i.UP, Vector2i.DOWN, Vector2i.LEFT, Vector2i.RIGHT]:
+			if first + turn != bomb and _tiles[_index(first + turn)] == ".":
+				return true
+	return false
+
+
+## A crate next to this tile, or next to an open tile beside it. Vector2i.ZERO if there is none.
+func _crate_near(cell: Vector2i, crates: Dictionary) -> Vector2i:
+	for side in [Vector2i.UP, Vector2i.DOWN, Vector2i.LEFT, Vector2i.RIGHT]:
+		if _tiles[_index(cell + side)] == ".":
+			for turn in [Vector2i.UP, Vector2i.DOWN, Vector2i.LEFT, Vector2i.RIGHT]:
+				if crates.has(cell + side + turn):
+					return cell + side + turn
+	for side in [Vector2i.UP, Vector2i.DOWN, Vector2i.LEFT, Vector2i.RIGHT]:
+		if crates.has(cell + side):
+			return cell + side
+	return Vector2i.ZERO
+
+
+## Places count objects of one biome, taking the kinds in turn. Every object keeps one free tile
+## around it, so nobody can be walled in.
+func _scatter(zone: int, count: int, kinds: Array) -> Vector2i:
+	var last := Vector2i.ZERO
+	for n in count:
+		var image: Image = kinds[n % kinds.size()]
+		var size := Vector2i(image.get_width() / T, image.get_height() / T)
+		for attempt in 400:
+			var at := Vector2i(_rng.randi_range(1, SIZE / 2 - 1), _rng.randi_range(1, SIZE / 2 - 1)) * 2  # In line with the pillars.
+			if _fits(at, size, zone):
+				_put(at, size, "#")
+				_props.append([image, at * T])
+				last = at
+				break
+	return last
+
+
+func _fits(at: Vector2i, size: Vector2i, zone: int) -> bool:
+	for y in range(at.y - 1, at.y + size.y + 1):
+		for x in range(at.x - 1, at.x + size.x + 1):
+			var cell := Vector2i(x, y)
+			if not _is_land(cell) or _tiles[_index(cell)] != ".":
+				return false
+			if Rect2i(at, size).has_point(cell) and (_keep[_index(cell)] > 0 or _zone[_index(cell)] != zone):
+				return false
+	return true
+
+
+func _put(at: Vector2i, size: Vector2i, tile: String) -> void:
+	for y in size.y:
+		for x in size.x:
+			_tiles[_index(at + Vector2i(x, y))] = tile
+
+
+## The 3x3 pond of the water tileset, with its grass in the colours of the biome.
+func _pool(from: float, to: float, ramp: Array, zone: int) -> Image:
+	var pond := _tint(_cut("Water", 0, 6, 3, 3), 0.13, 0.4, [GROUND[zone][1], GROUND[zone][1], GROUND[zone][0]])
+	if ramp.is_empty():
+		return pond
+	var lava := _tint(pond, from, to, ramp)
+	for y in lava.get_height():
+		for x in lava.get_width():
+			if lava.get_pixel(x, y).s < 0.12:  # The white rim of the water.
+				lava.set_pixel(x, y, Color("f7d560"))
+	return lava
+
+
+func _pools(zone: int, count: int, pond: Image) -> void:
+	for n in count:
+		var size: Vector2i = [Vector2i(7, 3), Vector2i(5, 3), Vector2i(3, 5), Vector2i(7, 5), Vector2i(3, 3)][n % 5]
+		var bridge := size.x / 2 if size.x == 7 else -1
+		var image := Image.create(size.x * T, size.y * T, false, Image.FORMAT_RGBA8)
+		for y in size.y:
+			for x in size.x:
+				var part := Vector2i(0 if x == 0 else (2 if x == size.x - 1 else 1), 0 if y == 0 else (2 if y == size.y - 1 else 1))
+				image.blit_rect(pond, Rect2i(part * T, Vector2i(T, T)), Vector2i(x, y) * T)
+				if zone == S and part == Vector2i(1, 1) and _rng.randf() < 0.5:
+					image.blit_rect(_cut("Water", 11, 3), Rect2i(0, 0, T, T), Vector2i(x, y) * T)
+				if zone == NE and part == Vector2i(1, 1):
+					for i in 3:  # Crust floating on the lava.
+						var crust := Vector2i(_rng.randi_range(4, 8), _rng.randi_range(4, 10))
+						image.fill_rect(Rect2i(Vector2i(x, y) * T + crust, Vector2i(_rng.randi_range(2, 5), 2)), Color("d9541e"))
+		if bridge >= 0:
+			for y in size.y:
+				var planks := Rect2i(bridge * T, y * T, T, T)
+				image.fill_rect(planks, INK)
+				for i in 4:
+					image.fill_rect(Rect2i(planks.position + Vector2i(1, i * 4), Vector2i(T - 2, 3)), Color("c98548") if zone == S else Color("8a8f9c"))
+					image.fill_rect(Rect2i(planks.position + Vector2i(1, i * 4), Vector2i(T - 2, 1)), Color("e8ab68") if zone == S else Color("b3b8c4"))
+		var at := _scatter(zone, 1, [image])
+		if bridge >= 0 and at != Vector2i.ZERO:
+			for y in size.y:
+				_tiles[_index(at + Vector2i(bridge, y))] = "."
+				_reserve(at + Vector2i(bridge, y), 2)
+
+
+func _dark(image: Image) -> Image:
+	return _tint(image, 0.0, 1.0, [Color("33202f"), Color("4b2d40"), Color("654055"), Color("86586c")], 0.0)
+
+
+## Clears everything outside the ink outline, so the crate stands on any ground.
+func _without_floor(image: Image) -> Image:
+	var bounds := Rect2i(Vector2i.ZERO, image.get_size())
+	var queue := [Vector2i.ZERO, Vector2i(T - 1, 0), Vector2i(0, T - 1), Vector2i(T - 1, T - 1)]
+	var floor_color := image.get_pixel(0, 0)
+	while queue:
+		var pixel: Vector2i = queue.pop_back()
+		if not bounds.has_point(pixel) or image.get_pixelv(pixel) != floor_color:
+			continue
+		image.set_pixelv(pixel, Color.TRANSPARENT)
+		for side in [Vector2i.UP, Vector2i.DOWN, Vector2i.LEFT, Vector2i.RIGHT]:
+			queue.append(pixel + side)
+	return image
+
+
+func _bamboo(stems: int) -> Image:
+	var image := Image.create(stems * T, 3 * T, false, Image.FORMAT_RGBA8)
+	for i in stems:
+		image.blend_rect(_cut("Nature", 11, 8, 1, 3), Rect2i(0, 0, T, 3 * T), Vector2i(i * T, 0))
+	return image
+
+
+# The pack has no cactus, big mushroom, volcano or reeds, so these are drawn here.
+
+func _canvas(width: int, height: int) -> Image:
+	return Image.create(width, height, false, Image.FORMAT_RGBA8)
+
+
+## Adds a one-pixel ink outline inside the canvas.
+func _outline(image: Image) -> Image:
+	var result: Image = image.duplicate()
+	var bounds := Rect2i(Vector2i.ZERO, image.get_size())
+	for y in image.get_height():
+		for x in image.get_width():
+			if image.get_pixel(x, y).a > 0:
+				continue
+			for side in [Vector2i.UP, Vector2i.DOWN, Vector2i.LEFT, Vector2i.RIGHT]:
+				var next: Vector2i = Vector2i(x, y) + side
+				if bounds.has_point(next) and image.get_pixelv(next).a > 0:
+					result.set_pixel(x, y, INK)
+	return result
+
+
+func _cactus() -> Image:
+	var image := _canvas(16, 32)
+	var dark := Color("2f7436")
+	var mid := Color("4b9440")
+	var light := Color("86b84a")
+	for part in [Rect2i(5, 6, 6, 25), Rect2i(1, 12, 3, 8), Rect2i(1, 18, 5, 3), Rect2i(12, 9, 3, 9), Rect2i(10, 16, 5, 3)]:
+		image.fill_rect(part, mid)
+		image.fill_rect(Rect2i(part.position, Vector2i(1, part.size.y)), light)
+		image.fill_rect(Rect2i(part.end.x - 1, part.position.y, 1, part.size.y), dark)
+	for y in range(9, 30, 4):
+		image.set_pixel(8, y, light)
+	image.fill_rect(Rect2i(6, 2, 4, 4), Color("ee7fb5"))
+	image.fill_rect(Rect2i(7, 3, 2, 2), Color("fbd3e4"))
+	return _outline(image)
+
+
+func _mushroom(size: int) -> Image:
+	var image := _canvas(size, size)
+	var middle := size / 2.0
+	var cap := size * 0.58
+	var unit := maxi(1, size / 16)
+	for y in range(1, size - 1):
+		for x in range(1, size - 1):
+			var dx := (x + 0.5 - middle) / (middle - 1)
+			var dy := (y + 0.5 - cap) / (cap - 1)
+			if y < cap and dx * dx + dy * dy < 1.0:
+				var color := Color("e05fc4")
+				if dy > -0.28:
+					color = Color("b23fa4")
+				elif dx < -0.1 and dy < -0.55:
+					color = Color("f291dc")
+				image.set_pixel(x, y, color)
+			elif y >= cap and absf(dx) < 0.36:
+				image.set_pixel(x, y, Color("f6ead9") if dx < 0.12 else Color("cdb6bd"))
+	for spot in [Vector2(0.27, 0.3), Vector2(0.55, 0.16), Vector2(0.74, 0.34), Vector2(0.46, 0.42)]:
+		image.fill_rect(Rect2i(Vector2i(spot * size), Vector2i(2 * unit, 2 * unit) if size > 16 else Vector2i(2, 2)), Color("fbe9f7"))
+	return _outline(image)
+
+
+func _volcano() -> Image:
+	var image := _canvas(64, 48)
+	for y in range(4, 47):
+		var half := 10.0 + (y - 4) * 0.46 + (y / 5 % 2) * 1.5
+		for x in range(1, 63):
+			var dx := x + 0.5 - 32
+			if absf(dx) > half:
+				continue
+			var color := Color("654055") if dx < -half * 0.35 else (Color("33202f") if dx > half * 0.45 else Color("4b2d40"))
+			if y < 10 and absf(dx) < half - 3:
+				color = Color("f7b032") if y < 8 else Color("f08a24")
+			elif absf(dx + 5) < 2.5 and y < 30 or absf(dx - 5) < 2 and y < 22 or absf(dx) < 1.5 and y < 38:
+				color = Color("f08a24") if (x + y) % 5 else Color("f7b032")
+			image.set_pixel(x, y, color)
+	return _outline(image)
+
+
+func _reeds() -> Image:
+	var image := _canvas(16, 32)
+	for stem in [Vector2i(3, 12), Vector2i(7, 4), Vector2i(11, 9)]:
+		image.fill_rect(Rect2i(stem.x, stem.y, 2, 31 - stem.y), Color("5f9a35"))
+		image.fill_rect(Rect2i(stem.x, stem.y, 3, 9), Color("c9692e"))
+		image.fill_rect(Rect2i(stem.x, stem.y, 1, 9), Color("ee9a4d"))
+	image.fill_rect(Rect2i(2, 25, 12, 6), Color("3d7a30"))
+	for x in range(2, 14, 3):
+		image.fill_rect(Rect2i(x, 22, 1, 5), Color("86b84a"))
+	return _outline(image)
+
+
+# ---- Check -------------------------------------------------------------------------------------
+
+## With the gates and crates gone, everything must be one area. No open tile may trap a player with
+## their own bomb, and the server needs 99 spawn tiles.
+func _check() -> bool:
+	var counts := {}
+	var land := 0
+	var trapped := 0
+	var spawns := 0
+	for i in SIZE * SIZE:
+		counts[_tiles[i]] = counts.get(_tiles[i], 0) + 1
+		land += _land[i]
+		if _tiles[i] != ".":
+			continue
+		var cell := Vector2i(i % SIZE, i / SIZE)
+		var beside := 0
+		for side in [Vector2i.UP, Vector2i.DOWN, Vector2i.LEFT, Vector2i.RIGHT]:
+			beside += int(_tiles[_index(cell + side)] == ".")
+		spawns += int(beside >= 2)
+		trapped += int(not _can_escape(cell))
+	var terrain := {}
+	for kind: String in TERRAIN:
+		terrain[TERRAIN[kind]] = _terrain.count(kind)
+	var areas := _areas(".+")
+	print("Land: %d. Tiles: %s. Special ground: %s" % [land, counts, terrain])
+	print("Spawn tiles: %d. Tiles with no way out of a bomb: %d. Areas with the gates and crates gone: %s" % [spawns, trapped, areas])
+	if areas.size() != 1 or trapped or spawns < 99:
+		push_error("The map has a closed-off area, a trap or too few spawn tiles.")
+		return false
+	return true
+
+
+func _areas(open: String) -> Array[int]:
+	var seen := PackedByteArray()
+	seen.resize(SIZE * SIZE)
+	var sizes: Array[int] = []
+	for start in SIZE * SIZE:
+		if seen[start] or not open.contains(_tiles[start]):
+			continue
+		var queue := [Vector2i(start % SIZE, start / SIZE)]
+		seen[start] = 1
+		var count := 0
+		while queue:
+			var cell: Vector2i = queue.pop_back()
+			count += 1
+			for side in [Vector2i.UP, Vector2i.DOWN, Vector2i.LEFT, Vector2i.RIGHT]:
+				var next: Vector2i = cell + side
+				if _is_land(next) and not seen[_index(next)] and open.contains(_tiles[_index(next)]):
+					seen[_index(next)] = 1
+					queue.append(next)
+		sizes.append(count)
+	return sizes

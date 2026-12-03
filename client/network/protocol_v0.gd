@@ -98,6 +98,11 @@ static func _read_match_start(message: Dictionary) -> bool:
 		return false
 	if message.has("finalStageAtMs") and not _read_ints(message, ["finalStageAtMs"]):
 		return false
+	# Optional look and special ground of the map (#121).
+	if layout.has("name") and not _non_empty_string(layout.name):
+		return false
+	if layout.has("terrain") and not (layout.terrain is String and layout.terrain.length() == layout.width * layout.height):
+		return false
 	if layout.has("tiles"):
 		var tiles: Variant = layout.tiles
 		if (

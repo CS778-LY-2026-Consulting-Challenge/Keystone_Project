@@ -23,6 +23,8 @@ It writes two versions of each file:
 
 The script moves every pixel to the nearest palette colour, so source art with a few other colours still fits. To change a sprite, change `make_sprites.gd` and run it again. Then update the asset register in `assets/README.md` if the change is new.
 
+`make_island.gd` builds the island map (#121) the same way, for the client and the server at once. Its first lines list the files it writes.
+
 ## Checking
 
 ```bash
