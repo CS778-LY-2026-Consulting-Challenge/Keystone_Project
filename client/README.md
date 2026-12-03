@@ -13,7 +13,7 @@ Each part of the game has its own folder. The folder holds the part's scenes (`.
 
 | Folder | What goes there |
 |---|---|
-| `main/` | The first scene that runs when the game starts. Its script switches between the screens. |
+| `main/` | The first scene that runs when the game starts. Its script switches between the screens, and shows the reconnecting notice during a match (#114). |
 | `network/` | The connection to the server (#96) and reading its messages (#103). Scripts only, no scenes. They run as autoloads, so they keep running when the screen changes. |
 | `audio/` | Sound effects player (#143). Scripts only, no scenes; runs as an autoload so any screen or match part can trigger sounds. |
 | `screens/home/`, `screens/lobby/` | Creating or joining a squad, and the lobby (#100) |
@@ -27,7 +27,7 @@ Each part of the game has its own folder. The folder holds the part's scenes (`.
 | `match/ghost/` | Ghosts and the ghost bomb cooldown (#112) |
 | `assets/` | Art, fonts and sounds (#83). Log every file in the [asset register](assets/README.md) (#120). |
 | `sandbox/` | Practice scenes (#95) and experiments. Put yours in `sandbox/<your-github-name>/`, in lowercase, for example `sandbox/huiyugao26/`. This folder is not part of the game, so the web build leaves it out. |
-| `tools/` | Scripts that build files for the game, run by hand. `tools/sprites/` builds and checks the map tiles, player, bomb and explosion sprites (#118, #119, #121). `tools/checks/` checks how the match view shows players (#104), the HUD (#106) and the island map (#121). Each tool folder has a `.gdignore`, so Godot doesn't import it and the web build leaves it out. |
+| `tools/` | Scripts that build files for the game, run by hand. `tools/sprites/` builds and checks the map tiles, player, bomb and explosion sprites (#118, #119, #121). `tools/checks/` checks how the match view shows players (#104), the HUD (#106), the reconnecting notice (#114) and the island map (#121). Each tool folder has a `.gdignore`, so Godot doesn't import it and the web build leaves it out. |
 | `web/` | The page around the web build, with the loading screen (#92). See [Web build](#web-build-92). |
 
 If your work needs a folder that is not listed here, add the folder and a row in this table in the same PR.
@@ -145,6 +145,7 @@ There are 33 squads, too many to tell apart by colour, so every other squad shar
 - **Receiving.** `Connection` validates recognized JSON v0 messages and converts their integer fields before emitting `message_received(message)` (#103). Binary snapshots use the [binary snapshot codec](../shared/binary-snapshots.md).
 - **Sending.** `Connection.send(message)` adds `v` and sends the message. For keys, use `Connection.send_input(move, place_bomb)`, which numbers `seq` for you (#98).
 - **Status.** The `status_changed(status)` signal reports `CONNECTING`, `ONLINE`, `RECONNECTING` and `OFFLINE`. When the status becomes `OFFLINE`, `Connection.stop_reason` says why, and `Connection.error_code` holds the server's error code if there was one.
+- **Stalls in a match.** `match_stalled_changed(stalled)` reports `true` when no message has arrived for `STALL_NOTICE_MSEC` (1 second) during a match, and `false` when one arrives again or the match is left. A hidden browser tab never counts as stalled, because it ignores snapshots on purpose. Meanwhile [`main.gd`](main/main.gd) shows [`reconnecting_notice.gd`](main/reconnecting_notice.gd) at the top of the screen, below the HUD timer and clear of your player: a Wi-Fi sign whose arcs light up one by one, drawn in code like the hearts, next to **Connection lost. Reconnecting…** (#114). To check it without a server, run [`check_reconnecting.gd`](tools/checks/check_reconnecting.gd) as its first lines explain.
 - `Connection.player_id` and `Connection.invite_code` come from the latest `joined` message. On the web, `Connection.invite_url` uses the current page and room code, and `Connection.invite_code_from_page()` reads the code from an invite URL. Native builds use the server-provided invite URL.
 
 If the connection drops:
@@ -152,7 +153,7 @@ If the connection drops:
 | When | What the client does |
 |---|---|
 | In the lobby | Reconnects after 1, 2, 4 and 8 seconds, then every 10 seconds, and joins the same room again. The player gets a new `playerId`. If the room no longer exists, for example because the server restarted or nobody else was in it, the client stops with `REJOIN_FAILED`. |
-| During a match | Stops with `LOST_IN_MATCH`, because protocol v0 has no way back into a running match. The client also stops if no message arrives for 10 seconds. |
+| During a match | Shows **Connection lost. Reconnecting…** once no message has arrived for 1 second (#114). When the connection closes, or after 10 seconds without a message, it reconnects at once and then with the delays above, and gets back into the match with its resume token (#113). If it is not back within 30 seconds, it stops with `LOST_IN_MATCH`. |
 | The server closes with code 1007, 1008 or 1009, or sends a fatal error | Stops and waits for the player to try again, as protocol v0 requires. |
 
 **Using a local server.** The client connects to `wss://cs778.gaoharry.com/ws`. To use a server on your own machine, start it as described in [server/README.md](../server/README.md) and pass `--server-url=ws://localhost:3000/ws`. In the editor, open **Debug > Customize Run Instances...**, turn on **Enable Multiple Instances**, and put the argument under **Launch Arguments** for each instance. With two instances you can play both sides of a room. Do not use **Main Run Args**, because it is saved in `project.godot`.

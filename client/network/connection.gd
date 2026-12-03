@@ -12,6 +12,9 @@ signal status_changed(new_status: Status)
 ## Emitted after decoding a recognized JSON message or a binary snapshot.
 signal message_received(message: Dictionary)
 signal match_input_suspended
+## Emitted with true when no message has arrived for STALL_NOTICE_MSEC during a match, and with false when one
+## arrives again or the match is left. The screen shows a reconnecting notice in between (#114).
+signal match_stalled_changed(stalled: bool)
 
 enum Status {
 	OFFLINE, ## Not connected and not trying to connect.
@@ -49,6 +52,8 @@ const RETRY_MAX_SEC := 10.0
 const ATTEMPT_TIMEOUT_MSEC := 10000
 ## The server sends 20 snapshots a second during a match, so this much silence means the connection is dead.
 const MATCH_SILENCE_LIMIT_MSEC := 10000
+## This much silence during a match shows the reconnecting notice. Snapshots normally arrive every 50 ms.
+const STALL_NOTICE_MSEC := 1000
 
 ## Set with the command-line argument `--server-url=ws://localhost:3000/ws`.
 var server_url := LIVE_URL
@@ -60,6 +65,8 @@ var error_code := ""
 var player_id := 0
 var invite_code := ""
 var invite_url := ""
+## What match_stalled_changed last reported.
+var match_stalled := false
 
 var _socket: WebSocketPeer
 var _socket_opened_msec := 0
@@ -171,6 +178,7 @@ func send_input(move: String, place_bomb: bool) -> bool:
 
 
 func _process(_delta: float) -> void:
+	_update_match_stalled()
 	if _resume_deadline_msec > 0 and Time.get_ticks_msec() >= _resume_deadline_msec:
 		_stop(StopReason.LOST_IN_MATCH)
 		return
@@ -452,7 +460,16 @@ func _stop(reason: StopReason) -> void:
 	_resume_token = ""
 	_resume_deadline_msec = 0
 	stop_reason = reason
+	_update_match_stalled()
 	_set_status(Status.OFFLINE)
+
+
+func _update_match_stalled() -> void:
+	# A hidden page ignores snapshots on purpose, so it never counts as stalled.
+	var stalled := _in_match and _page_visible and Time.get_ticks_msec() - _last_message_msec > STALL_NOTICE_MSEC
+	if stalled != match_stalled:
+		match_stalled = stalled
+		match_stalled_changed.emit(stalled)
 
 
 func _close_socket() -> void:
