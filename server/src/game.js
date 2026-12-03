@@ -25,6 +25,31 @@ const MATCH_DURATION_MS = 210_000;
 const COLLAPSE_WAVE_COUNT = 9;
 const COLLAPSE_STEP = ARENA_BLOCK_SIZE / 2;
 
+function squadHealth(players) {
+  const totals = new Map();
+  for (const { squadId, hp } of players) {
+    totals.set(squadId, (totals.get(squadId) ?? 0) + hp);
+  }
+  return totals;
+}
+
+function finishMatch(room, health, reason) {
+  const standings = Array.from(health, ([squadId, hp]) => ({
+    squadId, hp, tick: Infinity, ...room.squadEliminations.get(squadId)
+  }));
+  standings.sort((a, b) => (a.tick === b.tick ? b.hp - a.hp : b.tick - a.tick));
+  let rank = 0;
+  for (const [index, squad] of standings.entries()) {
+    const previous = standings[index - 1];
+    if (!previous || previous.tick !== squad.tick || previous.hp !== squad.hp) rank = index + 1;
+    room.squadRanks.set(squad.squadId, rank);
+  }
+  const [first, second] = standings;
+  const winnerSquadId = room.squadRanks.get(second?.squadId) === 1 ? null : first.squadId;
+  room.result = { winnerSquadId, reason };
+  room.phase = 'finished';
+}
+
 function isPassage(offset) {
   return offset === 4 || offset === 5;
 }
@@ -102,8 +127,8 @@ export class Game {
     this.rooms = new Map();
     this.resumeSeats = new Map();
   }
-  connect(send, { binarySnapshots = false, collapseSnapshots = false, close } = {}) {
-    return { send, close, binarySnapshots, collapseSnapshots, room: null, player: null, ready: false, startPending: false, highestSeq: 0, ackSeq: 0,
+  connect(send, { binarySnapshots = false, collapseSnapshots = false, rankedSnapshots = false, close } = {}) {
+    return { send, close, binarySnapshots, collapseSnapshots, rankedSnapshots, room: null, player: null, ready: false, startPending: false, highestSeq: 0, ackSeq: 0,
       pending: null, move: 'none', lastInput: 0, nextMoveTick: 1, connected: true, resumeToken: null, resumeUntil: 0,
       lastAckTick: -1, lastSentTick: -1, fullMapTick: -1, lastAckAt: 0, lastSyncAt: -SYNC_COOLDOWN_MS };
   }
@@ -229,6 +254,8 @@ export class Game {
     room.lastMapChangeTick = -1;
     room.collapseWave = 0;
     room.result = null;
+    room.squadEliminations = new Map();
+    room.squadRanks = new Map();
     const humans = [...room.members].map(client => client.player);
     room.bots = fillBots(humans, room.playerIds, MAX_SEATS, SQUAD_SIZE);
     const players = [...humans, ...room.bots];
@@ -307,6 +334,7 @@ export class Game {
         finalStage: elapsedMs >= this.finalStageMs,
         collapseWarning: warning,
         result: room.result,
+        ...(room.result && { squadRank: room.squadRanks.get(client.player.squadId) }),
         players,
       };
       if (!client.binarySnapshots) {
@@ -336,7 +364,8 @@ export class Game {
       if (client.collapseSnapshots) {
         playerBytes ??= encodePlayers(players, room.rosterSlots);
         combatBytes ??= encodeCombat(players, room.rosterSlots, combat);
-        client.send('snapshot', encodeSnapshot(snapshot, room.rosterSlots, map, playerBytes, combatBytes, true));
+        client.send('snapshot', encodeSnapshot(snapshot, room.rosterSlots, map, playerBytes, combatBytes,
+          client.rankedSnapshots ? 3 : 2));
       } else {
         legacyPlayers ??= players.filter(player => player.knockout?.cause !== 'collapse');
         legacyPlayerBytes ??= encodePlayers(legacyPlayers, room.rosterSlots);
@@ -413,6 +442,7 @@ export class Game {
       bombPlacements.sort((a, b) => a.playerId - b.playerId);
       for (const player of bombPlacements) room.combat.placeBomb(player, room.tick);
       const elapsedMs = room.tick * TICK_MS;
+      const healthBefore = squadHealth(room.players);
       while (this.collapseWaves[room.collapseWave]?.atMs <= elapsedMs) {
         const wave = this.collapseWaves[room.collapseWave++];
         for (const change of room.combat.collapse(wave.inset, room.tick, room.players)) {
@@ -430,12 +460,18 @@ export class Game {
       for (const [index, changedAt] of room.mapChanges) {
         if (room.tick - changedAt >= MAP_HISTORY_TICKS) room.mapChanges.delete(index);
       }
-      const survivingSquads = new Set(room.players.filter(player => player.hp > 0).map(player => player.squadId));
-      if (survivingSquads.size <= 1 || elapsedMs >= this.matchDurationMs) {
-        const winnerSquadId = survivingSquads.size === 1 ? survivingSquads.values().next().value : null;
-        room.result = { winnerSquadId, reason: winnerSquadId !== null ? 'last_squad'
-          : survivingSquads.size === 0 ? 'all_eliminated' : 'time_limit' };
-        room.phase = 'finished';
+      const health = squadHealth(room.players);
+      let survivingSquads = 0;
+      for (const [squadId, hp] of health) {
+        if (hp > 0) {
+          survivingSquads++;
+        } else if (!room.squadEliminations.has(squadId)) {
+          room.squadEliminations.set(squadId, { tick: room.tick, hp: healthBefore.get(squadId) });
+        }
+      }
+      if (survivingSquads <= 1 || elapsedMs >= this.matchDurationMs) {
+        finishMatch(room, health, survivingSquads === 1 ? 'last_squad'
+          : survivingSquads === 0 ? 'all_eliminated' : 'time_limit');
       }
       this.snapshot(room, room.members, { tileChanges: [...tileChanges.values()] });
     }

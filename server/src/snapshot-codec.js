@@ -22,7 +22,6 @@ export function encodePlayers(players, rosterSlots) {
   return bytes;
 }
 
-const SNAPSHOT_VERSION = 1;
 const HEADER_BYTES = 14;
 const MAP_HEADER_BYTES = 9;
 const EMPTY_ENTITY_COUNTS = Buffer.alloc(6);
@@ -77,11 +76,11 @@ export function encodeCombat(players, rosterSlots, { bombs, explosions }) {
 }
 
 export function encodeSnapshot(snapshot, rosterSlots, map,
-  playerBytes = encodePlayers(snapshot.players, rosterSlots), combatBytes = EMPTY_ENTITY_COUNTS, collapse = false) {
-  const { tick, ackSeq, players, remainingMs, finalStage, collapseWarning, result } = snapshot;
+  playerBytes = encodePlayers(snapshot.players, rosterSlots), combatBytes = EMPTY_ENTITY_COUNTS, version = 1) {
+  const { tick, ackSeq, players, remainingMs, finalStage, collapseWarning, result, squadRank } = snapshot;
   const header = Buffer.alloc(HEADER_BYTES);
 
-  header.writeUInt8(collapse ? 2 : SNAPSHOT_VERSION, 0);
+  header.writeUInt8(version, 0);
   header.writeUInt32LE(tick, 1);
   header.writeBigUInt64LE(BigInt(ackSeq), 5);
   header.writeUInt8(players.length, 13);
@@ -100,16 +99,18 @@ export function encodeSnapshot(snapshot, rosterSlots, map,
   }
 
   const sections = [header, playerBytes, mapHeader, mapBytes, combatBytes];
-  if (collapse) {
-    const state = Buffer.alloc(11);
+  if (version >= 2) {
+    const state = Buffer.alloc(version === 3 ? 12 : 11);
     state.writeUInt32LE(remainingMs, 0);
     state.writeUInt16LE(collapseWarning?.currentInset ?? 0, 4);
     state.writeUInt16LE(collapseWarning?.nextInset ?? 0, 6);
     state[8] = Number(finalStage);
     state[9] = RESULT_REASONS.indexOf(result?.reason ?? null);
-    const winner = result?.winnerSquadId == null
-      ? null : players.find(player => player.squadId === result.winnerSquadId);
+    // Version 2 only accepts a winner for last_squad.
+    const winner = result?.winnerSquadId != null && (version === 3 || result.reason === 'last_squad')
+      ? players.find(player => player.squadId === result.winnerSquadId) : null;
     state[10] = winner ? rosterSlots.get(winner.playerId) : 255;
+    if (version === 3) state[11] = squadRank ?? 0;
     sections.push(state);
   }
   return Buffer.concat(sections);

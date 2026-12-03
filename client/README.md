@@ -17,13 +17,12 @@ Each part of the game has its own folder. The folder holds the part's scenes (`.
 | `network/` | The connection to the server (#96) and reading its messages (#103). Scripts only, no scenes. They run as autoloads, so they keep running when the screen changes. |
 | `audio/` | Sound effects player (#143). Scripts only, no scenes; runs as an autoload so any screen or match part can trigger sounds. |
 | `screens/home/`, `screens/lobby/` | Creating or joining a squad, and the lobby (#100) |
-| `screens/results/` | The results screen (#109) |
+| `screens/results/` | Knockout notice, spectating controls and squad results (#109) |
 | `match/` | The match view, which holds the parts below (#97), the keyboard controls (#98) and the art style values (#117) |
 | `match/map/` | The tiles (#97), and the flash before a tile collapses (#108) |
 | `match/player/` | One player, used for you and for everyone else (#97, #104) |
 | `match/bomb/` | Bombs, fuses and blasts (#105) |
 | `match/hud/` | Hearts, the match timer and the final stage notice (#106) |
-| `match/knockout/` | The message that tells you how you were knocked out (#109) |
 | `match/ghost/` | Ghosts and the ghost bomb cooldown (#112) |
 | `assets/` | Art, fonts and sounds (#83). Log every file in the [asset register](assets/README.md) (#120). |
 | `sandbox/` | Practice scenes (#95) and experiments. Put yours in `sandbox/<your-github-name>/`, in lowercase, for example `sandbox/huiyugao26/`. This folder is not part of the game, so the web build leaves it out. |
@@ -42,7 +41,7 @@ Git cannot merge Godot scene files (`.tscn`) well. So each scene has one owner, 
 | `screens/home/home.tscn` | #100 | chenjunxi424 |
 | `screens/lobby/lobby.tscn` | #100 | chenjunxi424 |
 | `screens/squad_theme.tres` | #100 | chenjunxi424 |
-| `screens/results/results.tscn` | #109 | — |
+| `screens/results/results.tscn` | #109 | chenjunxi424 |
 | `match/match.tscn` | #97 | chenjunxi424 |
 | `match/map/map.tscn` | #97 | chenjunxi424 |
 | `match/map/map_tiles.tres` | #97 | chenjunxi424 |
@@ -51,7 +50,6 @@ Git cannot merge Godot scene files (`.tscn`) well. So each scene has one owner, 
 | `match/bomb/bomb.tscn` | #105 | wwan509 |
 | `match/bomb/explosion.tscn` | #105 | wwan509 |
 | `match/hud/hud.tscn` | #106 | HuiyuGao26 |
-| `match/knockout/knockout.tscn` | #109 | — |
 | `match/ghost/ghost.tscn` | #112 | — |
 | `match/ghost/ghost_cooldown.tscn` | #112 | — |
 
