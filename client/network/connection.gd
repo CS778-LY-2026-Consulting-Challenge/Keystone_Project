@@ -12,8 +12,8 @@ signal status_changed(new_status: Status)
 ## Emitted after decoding a recognized JSON message or a binary snapshot.
 signal message_received(message: Dictionary)
 signal match_input_suspended
-## Emitted with true when no message has arrived for STALL_NOTICE_MSEC during a match, and with false when one
-## arrives again or the match is left. The screen shows a reconnecting notice in between (#114).
+## Emitted with true when no message has arrived for STALL_NOTICE_MSEC during an active match, and with false
+## when one arrives again or the match ends or is left. The screen shows a reconnecting notice in between (#114).
 signal match_stalled_changed(stalled: bool)
 
 enum Status {
@@ -477,8 +477,11 @@ func _stop(reason: StopReason) -> void:
 
 
 func _update_match_stalled() -> void:
-	# A hidden page ignores snapshots on purpose, so it never counts as stalled.
-	var stalled := _in_match and _page_visible and Time.get_ticks_msec() - _last_message_msec > STALL_NOTICE_MSEC
+	# Finished matches stop sending snapshots, and hidden pages ignore them.
+	var stalled := (
+		_in_match and not _match_finished and _page_visible
+		and Time.get_ticks_msec() - _last_message_msec > STALL_NOTICE_MSEC
+	)
 	if stalled != match_stalled:
 		match_stalled = stalled
 		match_stalled_changed.emit(stalled)
