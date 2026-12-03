@@ -59,6 +59,20 @@ func _initialize() -> void:
 	connection._stop(connection.StopReason.LOST_IN_MATCH)
 	_check(_reports == [true, false, true, false] and not notice.visible, "match left: notice hides")
 
+	_reports.clear()
+	connection._in_match = true
+	connection._update_match_stalled()
+	_check(_reports == [true] and notice.visible, "active match: notice still shows after a stall")
+
+	connection._match_finished = true
+	connection._last_message_msec = Time.get_ticks_msec()
+	connection._update_match_stalled()
+	_check(_reports == [true, false] and not notice.visible, "match finished: the result clears the notice")
+
+	connection._last_message_msec = Time.get_ticks_msec() - limit * 5
+	connection._update_match_stalled()
+	_check(_reports == [true, false] and not notice.visible, "match finished: no stall while waiting at the result")
+
 	main.free()
 	if _failures == 0:
 		print("All %d reconnecting notice checks passed." % _checks)
