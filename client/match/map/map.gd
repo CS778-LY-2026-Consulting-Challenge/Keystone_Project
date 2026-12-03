@@ -75,10 +75,7 @@ func _fill(layer: TileMapLayer, size: Vector2i, tiles: String) -> void:
 	layer.clear()
 	for y in range(size.y):
 		for x in range(size.x):
-			var atlas: Vector2i = ATLAS_BY_CHAR[tiles[y * size.x + x]]
-			if atlas == FLOOR and (x + y) % 2 == 1:
-				atlas = FLOOR_ALT
-			layer.set_cell(Vector2i(x, y), SOURCE_ID, atlas)
+			_set_cell(layer, Vector2i(x, y), tiles[y * size.x + x])
 
 	_size = size
 	_tile_chars = tiles
@@ -135,6 +132,52 @@ func compute_blast_cells(origin: Vector2i, blast_range: int) -> Array[Vector2i]:
 	return cells
 
 
+func apply_tile_changes(changes: Variant) -> void:
+	if _size.x <= 0 or _size.y <= 0:
+		return
+	if changes is Dictionary:
+		@warning_ignore("integer_division")
+		for index: Variant in changes:
+			if not (index is int) or index < 0 or index >= _tile_chars.length():
+				continue
+			var value: Variant = changes[index]
+			if not (value is String) or not ATLAS_BY_CHAR.has(value):
+				continue
+			_tile_chars[index] = value
+			_set_cell(_tiles, Vector2i(index % _size.x, index / _size.x), value)
+	elif changes is Array:
+		for entry: Variant in changes:
+			if not (entry is Dictionary):
+				continue
+			var raw_x: Variant = entry.get("x")
+			var raw_y: Variant = entry.get("y")
+			var value: Variant = entry.get("tile")
+			if (
+				not _is_non_negative_int(raw_x)
+				or not _is_non_negative_int(raw_y)
+				or raw_x >= _size.x
+				or raw_y >= _size.y
+				or not (value is String)
+				or not ATLAS_BY_CHAR.has(value)
+			):
+				continue
+			var tile := Vector2i(int(raw_x), int(raw_y))
+			_tile_chars[tile.y * _size.x + tile.x] = value
+			_set_cell(_tiles, tile, value)
+
+
+func apply_full_tiles(tiles: String) -> bool:
+	return set_layout({"width": _size.x, "height": _size.y, "tiles": tiles})
+
+
+## Paints one tile character onto layer: Tiles in a match, or the editor preview's layer.
+func _set_cell(layer: TileMapLayer, tile: Vector2i, value: String) -> void:
+	var atlas: Vector2i = ATLAS_BY_CHAR[value]
+	if atlas == FLOOR and (tile.x + tile.y) % 2 == 1:
+		atlas = FLOOR_ALT
+	layer.set_cell(tile, SOURCE_ID, atlas)
+
+
 func tile_center(tile: Vector2i) -> Vector2:
 	return _tiles.position + _tiles.map_to_local(tile)
 
@@ -166,4 +209,12 @@ func _is_positive_int(value: Variant) -> bool:
 		return value >= 1
 	if value is float:
 		return is_finite(value) and value >= 1.0 and value == floor(value)
+	return false
+
+
+func _is_non_negative_int(value: Variant) -> bool:
+	if value is int:
+		return value >= 0
+	if value is float:
+		return is_finite(value) and value >= 0.0 and value == floor(value)
 	return false

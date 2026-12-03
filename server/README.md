@@ -1,6 +1,6 @@
 # Server
 
-Node.js implementation of the [JSON v0 protocol](../shared/protocol-v0.md) with invite links, three-player squads, server-owned grid movement and combat, with snapshots at 20 Hz.
+Node.js game service with [JSON v0 control messages](../shared/protocol-v0.md), [binary match snapshots and recovery](../shared/binary-snapshots.md), invite squads, server-owned movement and [bomb combat](../shared/bomb-rules.md) at 20 Hz. Connections without binary negotiation receive JSON snapshots.
 
 ## Run locally
 
@@ -31,7 +31,7 @@ What to do when a deploy fails is in the [deployment guide](../DEPLOYMENT.md).
 
 `INVITE_BASE_URL` sets the absolute HTTP(S) fallback page for `joined.inviteUrl`. It defaults to `https://cs778.gaoharry.com/dev/`. The server appends the room code as `?invite=CODE`. The Godot Web client builds its invite from the current page so a link shared from `/play/` opens `/play/`.
 
-A room accepts up to three people via its invite link. A 10-second countdown starts when all three seats are occupied and everyone is ready. The host can start immediately once the current players are ready, even with one or two people. If the host leaves, the earliest remaining member becomes host. A departure or readiness withdrawal cancels the automatic countdown. At match start, the server fills the invite squad and the rest of the 99 seats with bots, in squads of three. The server tracks bot identity internally. The roster and snapshots use the same fields for all players. Movement, avoidance and bomb placement for bots are tracked in #110. The room is released when its last connected player leaves.
+A room accepts up to three people via its invite link. A 10-second countdown starts when all three seats are occupied and everyone is ready. The host can start immediately once the current players are ready, even with one or two players. If the host leaves, the earliest remaining member becomes host. A departure or readiness withdrawal cancels the automatic countdown. At match start, the server fills the invite squad and the rest of the 99 seats with bots, in squads of three. The server tracks bot identity internally. The roster and snapshots use the same fields for all players. Movement, avoidance and bomb placement for bots are tracked in #110. A running room is released after its last connection leaves and any seats with binary resume tokens expire.
 
 ## Bomb rules (#101)
 
@@ -61,7 +61,7 @@ For a local Godot Web check, export the Web preset and serve `build/web` at `htt
 - Maximum inbound message: 4 KiB. Token bucket: 60 messages/second with a 240-message burst allowance, including invalid requests. Oversize closes with 1009, sustained rate violations with 1008; UTF-8 failures are handled by `ws` with 1007.
 - Admission deadline: 30 seconds; ping interval/pong deadline: 30 seconds. Admission expiry closes with 1008. Fatal version errors are sent before closing with 1008. Clients must not automatically reconnect on 1007/1008/1009.
 - Slow receivers exceeding 256 KiB of queued outgoing data close with 1008. These local-test limits need measurement before 99-player deployment; they are not load-test results.
-- Disconnected match participants remain stationary in the roster until the room is discarded. Reconnection during a match is tracked separately.
+- Disconnected match participants remain stationary in the roster until the room is discarded. Binary clients can resume their seat within 30 seconds of disconnecting.
 
 The automated tests use Node's test runner, deterministic simulation steps and actual loopback WebSockets. They cover invite capacity, countdown cancellation and restart, 99-seat filling, distinct floor spawns, authoritative movement, 20 Hz delivery, burst folding, stale sequences, timeout, walls, lobby cleanup, version/type errors, retrying on the same connection, admission/rate/size limits, invalid UTF-8, missing pongs in both lobby and match phases, readiness withdrawal, empty/control-character names, version-error precedence, idempotent disconnect cleanup and mixed-case keyboard releases. They do not establish Godot Web compatibility, live deployment or 99-player performance; those require integration and load tests.
 

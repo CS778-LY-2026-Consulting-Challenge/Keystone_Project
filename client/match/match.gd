@@ -217,20 +217,32 @@ func start_match(match_start: Dictionary, local_player_id: int) -> void:
 
 
 ## Apply a validated full snapshot from the current match.
-func apply_snapshot(snapshot: Dictionary) -> void:
+func apply_snapshot(snapshot: Dictionary, full_map_loaded: bool = false) -> bool:
 	if not is_inside_tree() or not is_node_ready():
 		push_error("MatchView.apply_snapshot() must be called while the node is ready in the scene tree.")
-		return
+		return false
 
 	var match_id: Variant = snapshot.get("matchId")
 	if _match_id.is_empty() or not (match_id is String) or match_id != _match_id:
-		return
+		return false
 
 	var tick := int(snapshot.tick)
-	if tick <= _last_snapshot_tick:
-		return
+	if tick < _last_snapshot_tick:
+		return false
+	if snapshot.has("fullTiles"):
+		if not full_map_loaded and not _map.apply_full_tiles(snapshot.fullTiles):
+			return false
+	elif tick > _last_snapshot_tick and snapshot.has("tileChanges"):
+		_map.apply_tile_changes(snapshot.tileChanges)
+	if tick == _last_snapshot_tick:
+		return snapshot.has("fullTiles")
 
 	_last_snapshot_tick = tick
+	_apply_entities(snapshot)
+	return true
+
+
+func _apply_entities(snapshot: Dictionary) -> void:
 	var present_players: Dictionary[int, bool] = {}
 	for state: Dictionary in snapshot.players:
 		var player_id := int(state.playerId)
