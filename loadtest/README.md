@@ -54,4 +54,4 @@ node loadtest/merge-results.js results-*.json --csv > results.csv
 
 Each room is still one squad of up to three, and the server fills each room's match to 99 with bots. So 99 fake players make 33 matches of 99, not one match of 99 players. With `--steps 10,30,60,99` it is 34 matches, because each step's new players form their own squads.
 
-The server accepts `placeBomb` but does not place bombs yet, because combat is a later issue. Bomb presses are sent so the load matches a real client once bombs exist.
+The script requests binary snapshots by default and requests a sync if snapshots go quiet. Use a URL ending in `?snapshot=json` to test legacy clients.
