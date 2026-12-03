@@ -54,4 +54,6 @@ node loadtest/merge-results.js results-*.json --csv > results.csv
 
 Each room is still one squad of up to three, and the server fills each room's match to 99 with bots. So 99 fake players make 33 matches of 99, not one match of 99 players. With `--steps 10,30,60,99` it is 34 matches, because each step's new players form their own squads.
 
-The server places real bombs, so fake players can be knocked out. A knocked-out fake player stays connected, still gets snapshots and keeps sending inputs, which the server acknowledges, so it still counts as playing. It no longer moves or places bombs, so in a long step fewer players move and place bombs. The `bombs` numbers count key presses, not bombs placed.
+The script requests binary snapshots by default and requests a sync if snapshots go quiet. Use a URL ending in `?snapshot=json` to test legacy clients.
+
+Fake players can be knocked out, but only by their own bombs: teammates' bombs don't hurt them and bots don't place any. A knocked-out fake player stays connected and still counts as playing, but it no longer moves or places bombs. The `bombs` numbers count key presses, not bombs placed.

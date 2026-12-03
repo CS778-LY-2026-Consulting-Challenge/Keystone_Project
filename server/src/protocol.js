@@ -19,6 +19,14 @@ export function decode(data, binary = false) {
     return { message };
   }
   if (type === 'start_match') return { message };
+  if (type === 'snapshot_ack' || type === 'snapshot_sync') {
+    const minimum = type === 'snapshot_ack' ? 0 : -1;
+    return Number.isSafeInteger(message.tick) && message.tick >= minimum ? { message } : fail();
+  }
+  if (type === 'resume_match') {
+    return typeof message.token === 'string' && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(message.token)
+      ? { message } : fail();
+  }
   if (type === 'client_ready') return typeof message.ready === 'boolean' ? { message } : fail();
   if (!['create_room', 'join_room'].includes(type) || !positive(message.requestId) ||
       typeof message.displayName !== 'string' || (type === 'join_room' && typeof message.inviteCode !== 'string')) return fail();

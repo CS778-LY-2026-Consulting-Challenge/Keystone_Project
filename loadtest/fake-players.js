@@ -17,8 +17,10 @@
 import { writeFileSync } from 'node:fs';
 import { hostname } from 'node:os';
 import { parseArgs } from 'node:util';
+import snapshotReader from '../shared/snapshot-reader.js';
 
 const DIRECTIONS = ['up', 'down', 'left', 'right'];
+const SNAPSHOT_SYNC_INTERVAL_MS = 750;
 const HEARTBEAT_MS = 1000; // Same as client/match/input_handler.gd; the server drops a held key after 2 s.
 const MAX_PLAYERS = 1000;
 
@@ -116,14 +118,25 @@ class FakePlayer {
     this.groupSize = groupSize;
     this.onJoined = onJoined;
     this.state = 'connecting';
-    this.ws = new WebSocket(config.url);
+    const url = new URL(config.url);
+    if (!url.searchParams.has('snapshot')) url.searchParams.set('snapshot', 'binary');
+    this.ws = new WebSocket(url);
+    this.ws.binaryType = 'arraybuffer';
     this.ws.addEventListener('open', () => {
       this.state = 'joining';
       this.send(inviteCode
         ? { type: 'join_room', requestId: 1, inviteCode, displayName: this.name }
         : { type: 'create_room', requestId: 1, displayName: this.name });
     });
-    this.ws.addEventListener('message', (event) => this.receive(JSON.parse(event.data)));
+    this.ws.addEventListener('message', ({ data }) => {
+      if (typeof data === 'string') {
+        this.receive(JSON.parse(data));
+      } else if (this.match) {
+        const snapshot = snapshotReader.decodeBinarySnapshot(data, this.match);
+        if (snapshot) this.onSnapshot(snapshot);
+        else this.giveUp('invalid binary snapshot');
+      }
+    });
     this.ws.addEventListener('error', () => this.fail('socket error'));
     this.ws.addEventListener('close', (event) => {
       this.clearTimers();
@@ -162,6 +175,12 @@ class FakePlayer {
     if (this.ws.readyState <= WebSocket.OPEN) this.ws.close(1000);
   }
 
+  requestSync(tick, now) {
+    if (now - this.lastSyncAt < SNAPSHOT_SYNC_INTERVAL_MS) return;
+    this.lastSyncAt = now;
+    this.send({ type: 'snapshot_sync', tick });
+  }
+
   receive(message) {
     switch (message.type) {
       case 'joined':
@@ -182,10 +201,12 @@ class FakePlayer {
       case 'match_start':
         this.state = 'playing';
         this.matchId = message.matchId;
+        this.match = message;
         this.map = message.map;
         this.lastTick = -1;
         this.startedAt = performance.now();
         this.lastSnapshotAt = this.startedAt;
+        this.lastSyncAt = -Infinity;
         this.sendInput(false); // Protocol: send the current held state on match_start.
         this.schedule(() => this.decide(), random(200, 800));
         this.onChange();
@@ -204,11 +225,23 @@ class FakePlayer {
 
   onSnapshot(snapshot) {
     if (snapshot.matchId !== this.matchId || snapshot.tick <= this.lastTick) return;
+    if (snapshot.mapBaseTick !== undefined && !snapshotReader.applySnapshotMap(this.map, snapshot, this.lastTick)) {
+      this.requestSync(-1, performance.now());
+      return;
+    }
+    if (Array.isArray(snapshot.tileChanges) && snapshot.tileChanges.length) {
+      if (typeof this.map.tiles === 'string') this.map.tiles = Array.from(this.map.tiles);
+      for (const { x, y, tile } of snapshot.tileChanges) this.map.tiles[y * this.map.width + x] = tile;
+    }
     this.lastTick = snapshot.tick;
     this.stats.snapshots++;
     this.windowSnapshots++;
     const now = performance.now();
     this.lastSnapshotAt = now;
+    if (snapshot.mapBaseTick !== undefined && (snapshot.fullTiles !== undefined || this.lastAckAt === undefined || now - this.lastAckAt >= 150)) {
+      this.lastAckAt = now;
+      this.send({ type: 'snapshot_ack', tick: this.lastTick });
+    }
     for (const [seq, at] of this.sentAt) {
       if (seq > snapshot.ackSeq) break;
       this.stats.acks.push(now - at);
@@ -528,7 +561,15 @@ if (startAtMs !== null) {
 startedAtIso = new Date().toISOString();
 // Count from the agreed time, not from when this computer woke up.
 t0 = performance.now() - (startAtMs === null ? 0 : Date.now() - startAtMs);
-watchdog = setInterval(() => { const now = performance.now(); for (const p of players) p.checkSilence(now); }, 1000);
+watchdog = setInterval(() => {
+  const now = performance.now();
+  for (const p of players) {
+    p.checkSilence(now);
+    if (p.state === 'playing' && p.match?.resumeToken && now - p.lastSnapshotAt >= SNAPSHOT_SYNC_INTERVAL_MS) {
+      p.requestSync(p.lastTick, now);
+    }
+  }
+}, 250);
 reporter = config.reportMs ? setInterval(() => report(), config.reportMs) : null;
 for (let step = 0; step < config.steps.length; step++) {
   if (!(await runStep(step))) break;
