@@ -1,6 +1,6 @@
 import { createServer } from 'node:http';
 import { WebSocket, WebSocketServer } from 'ws';
-import { Game } from './game.js';
+import { Game, TICK_RATE } from './game.js';
 import { decode } from './protocol.js';
 
 export function createGameServer({ movementSpeed = 5, countdownMs, inviteBaseUrl, map, admissionMs = 30000, pingMs = 30000,
@@ -11,6 +11,43 @@ export function createGameServer({ movementSpeed = 5, countdownMs, inviteBaseUrl
     res.end(JSON.stringify(req.url === '/health' ? { status: 'ok' } : { error: 'not found' }));
   });
   const wss = new WebSocketServer({ server: http, path: '/ws', maxPayload, perMessageDeflate: false });
+  const metrics = {
+    tickDurationMs: 0,
+    cpuPercent: 0,
+    outgoingBytesPerSecond: 0,
+    get connections() { return wss.clients.size; }
+  };
+
+  const sockets = new Set();
+  let closedSocketBytes = 0;
+  http.on('connection', socket => {
+    sockets.add(socket);
+    socket.once('close', () => {
+      closedSocketBytes += socket.bytesWritten;
+      sockets.delete(socket);
+    });
+  });
+
+  let previousSampleAt = performance.now();
+  let previousCpu = process.cpuUsage();
+  let previousBytes = 0;
+  const sampleMetrics = setInterval(() => {
+    const now = performance.now();
+    const elapsedMs = now - previousSampleAt;
+    const cpu = process.cpuUsage();
+    const cpuMicros = (cpu.user - previousCpu.user) + (cpu.system - previousCpu.system);
+    let bytes = closedSocketBytes;
+    for (const socket of sockets) {
+      // Pending writes can be discarded when a socket is destroyed.
+      bytes += Math.max(0, socket.bytesWritten - socket.writableLength);
+    }
+
+    metrics.cpuPercent = 100 * cpuMicros / (elapsedMs * 1000);
+    metrics.outgoingBytesPerSecond = 1000 * Math.max(0, bytes - previousBytes) / elapsedMs;
+    previousSampleAt = now;
+    previousCpu = cpu;
+    previousBytes = bytes;
+  }, 1000);
   // ws forwards HTTP errors; report each error once and retain both listeners.
   const reported = new WeakSet();
   const reportError = (error) => {
@@ -64,13 +101,18 @@ export function createGameServer({ movementSpeed = 5, countdownMs, inviteBaseUrl
     socket.on('error', () => { game.disconnect(client); });
     socket.on('close', () => { stopping = true; clearTimeout(admission); clearInterval(heartbeat); game.disconnect(client); });
   });
-  const tick = setInterval(() => game.tick(), 50);
-  return { http, game,
+  const tick = setInterval(() => {
+    const start = performance.now();
+    game.tick();
+    metrics.tickDurationMs = performance.now() - start;
+  }, 1000 / TICK_RATE);
+  return { http, game, metrics,
     listen(port = 3000, host = '127.0.0.1') { return new Promise((resolve, reject) => {
       http.once('error', reject); http.listen(port, host, () => { http.off('error', reject); resolve(http.address()); });
     }); },
     async close() {
       clearInterval(tick);
+      clearInterval(sampleMetrics);
       for (const timer of timers) clearTimeout(timer);
       for (const socket of wss.clients) socket.terminate();
       await new Promise((resolve) => wss.close(resolve));

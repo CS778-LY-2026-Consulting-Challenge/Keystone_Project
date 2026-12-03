@@ -34,6 +34,66 @@ function openStep(client, playerId) {
   assert.fail('Player spawned without a walkable neighbor');
 }
 
+test('metrics count connected WebSockets and sample CPU, tick time and closed HTTP traffic', async t => {
+  t.mock.timers.enable({ apis: ['setInterval'] });
+  const { server, connect, address } = await fixture(t);
+  const { metrics } = server;
+  assert.equal(metrics.connections, 0);
+
+  const serverSockets = [];
+  server.http.on('connection', socket => serverSockets.push(socket));
+  const clients = [await connect(), await connect()];
+  assert.equal(metrics.connections, 2);
+  for (const [index, { socket }] of clients.entries()) {
+    const closed = Promise.all([once(socket, 'close'), once(serverSockets[index], 'close')]);
+    socket.close();
+    await closed;
+  }
+  assert.equal(metrics.connections, 0);
+
+  // Sample the WebSocket traffic first so the next sample measures only HTTP.
+  t.mock.timers.tick(1000);
+  const responseClosed = once(server.http, 'connection').then(([socket]) => once(socket, 'close'));
+  const response = await fetch(`http://127.0.0.1:${address.port}/health`, {
+    headers: { Connection: 'close' }
+  });
+  assert.deepEqual(await response.json(), { status: 'ok' });
+  await responseClosed;
+
+  t.mock.timers.tick(1000);
+  assert.ok(Number.isFinite(metrics.tickDurationMs) && metrics.tickDurationMs > 0);
+  assert.ok(Number.isFinite(metrics.cpuPercent) && metrics.cpuPercent > 0);
+  assert.ok(Number.isFinite(metrics.outgoingBytesPerSecond) && metrics.outgoingBytesPerSecond > 0);
+
+  t.mock.timers.tick(1000);
+  assert.equal(metrics.outgoingBytesPerSecond, 0);
+});
+
+test('metrics exclude queued TCP writes even when the socket is destroyed before they drain', async t => {
+  t.mock.timers.enable({ apis: ['setInterval'] });
+  const { server, connect } = await fixture(t);
+  const accepted = once(server.http, 'connection');
+  const client = await connect();
+  const [socket] = await accepted;
+  t.mock.timers.tick(1000);
+
+  // Keep a write in Node's buffer without depending on the OS socket buffer size.
+  socket.cork();
+  const pending = Buffer.alloc(4096);
+  socket.write(pending);
+  assert.equal(socket.writableLength, pending.length);
+  t.mock.timers.tick(1000);
+  const queuedThroughput = server.metrics.outgoingBytesPerSecond;
+
+  const closed = Promise.all([once(socket, 'close'), once(client.socket, 'close')]);
+  socket.destroy();
+  await closed;
+  t.mock.timers.tick(1000);
+
+  assert.equal(queuedThroughput, 0, 'pending writes must not count as throughput');
+  assert.equal(server.metrics.outgoingBytesPerSecond, 0, 'discarded writes must not make throughput negative');
+});
+
 test('two actual WebSockets join, ready, receive 20 Hz state and move together',async t=>{
   const {connect,address}=await fixture(t);const a=await connect(),b=await connect();
   assert.equal((await fetch(`http://127.0.0.1:${address.port}/health`)).status,200);
