@@ -1,7 +1,7 @@
 import { directions } from './protocol.js';
 
 const FUSE_MS = 3000;
-const BLAST_RANGE = 2;
+const BLAST_RANGE = 1;
 const MAX_ACTIVE_BOMBS = 1;
 const INVULNERABILITY_MS = 1000;
 const EXPLOSION_DURATION_MS = 650;

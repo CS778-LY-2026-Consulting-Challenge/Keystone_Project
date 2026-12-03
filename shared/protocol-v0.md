@@ -99,7 +99,7 @@ Apply `tileChanges` from every received snapshot to the initial map before disca
 |---|---|
 | Arena | 100 × 100 tiles with solid walls, two-tile passages, and breakable walls. Each spawn has at least two adjacent floor tiles. Read dimensions and the initial grid from `match_start.map`. |
 | Bomb fuse | 3000 ms (60 ticks) |
-| Blast reach | Up to 2 tiles in each cardinal direction, plus the origin. An unobstructed blast covers 9 tiles. |
+| Blast reach | Up to 1 tile in each cardinal direction, plus the origin. An unobstructed blast covers 5 tiles. |
 | Active bombs per player | 1 |
 | Health | 3 hearts at spawn, 1 heart lost per damaging tick |
 | Invulnerability after surviving a hit | 1000 ms (20 ticks) |

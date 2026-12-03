@@ -35,7 +35,7 @@ A room accepts up to three people via its invite link. A 10-second countdown sta
 
 ## Bomb rules (#101)
 
-The 100×100 arena has solid walls with two-tile passages between areas and breakable walls inside each area. Every spawn has at least two adjacent floor tiles. Bombs have a 3-second fuse and reach 2 tiles per direction. Each player can have one active bomb and gains 1 second of invulnerability after surviving a hit.
+The 100×100 arena has solid walls with two-tile passages between areas and breakable walls inside each area. Every spawn has at least two adjacent floor tiles. Bombs have a 3-second fuse and reach 1 tile in each cardinal direction. Each player can have one active bomb and gains 1 second of invulnerability after surviving a hit.
 
 - The server applies movement, attempts placements in ascending `playerId` order, then resolves explosions. Successful placements receive increasing `bombId` values. A floor tile can hold one active bomb, so the eligible player with the lowest `playerId` gets the tile when several players request it in the same tick. Players can walk through bombs.
 - A blast reaches its own tile and extends in four cardinal directions. A solid wall stops it before the wall. A breakable wall stops it at the wall and becomes floor for the next tick. Bombs in the blast detonate in the same tick, and all blasts in that tick see the same walls.
