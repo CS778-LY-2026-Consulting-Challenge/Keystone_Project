@@ -17,13 +17,12 @@ Each part of the game has its own folder. The folder holds the part's scenes (`.
 | `network/` | The connection to the server (#96) and reading its messages (#103). Scripts only, no scenes. They run as autoloads, so they keep running when the screen changes. |
 | `audio/` | Sound effects player (#143). Scripts only, no scenes; runs as an autoload so any screen or match part can trigger sounds. |
 | `screens/home/`, `screens/lobby/` | Creating or joining a squad, and the lobby (#100) |
-| `screens/results/` | The results screen (#109) |
+| `screens/results/` | Knockout notice, spectating controls and squad results (#109) |
 | `match/` | The match view, which holds the parts below (#97), the keyboard controls (#98) and the art style values (#117) |
 | `match/map/` | The tiles (#97), and the flash before a tile collapses (#108) |
 | `match/player/` | One player, used for you and for everyone else (#97, #104) |
 | `match/bomb/` | Bombs, fuses and blasts (#105) |
 | `match/hud/` | Hearts, the match timer and the final stage notice (#106) |
-| `match/knockout/` | The message that tells you how you were knocked out (#109) |
 | `match/ghost/` | Ghosts and the ghost bomb cooldown (#112) |
 | `assets/` | Art, fonts and sounds (#83). Log every file in the [asset register](assets/README.md) (#120). |
 | `sandbox/` | Practice scenes (#95) and experiments. Put yours in `sandbox/<your-github-name>/`, in lowercase, for example `sandbox/huiyugao26/`. This folder is not part of the game, so the web build leaves it out. |
@@ -42,7 +41,7 @@ Git cannot merge Godot scene files (`.tscn`) well. So each scene has one owner, 
 | `screens/home/home.tscn` | #100 | chenjunxi424 |
 | `screens/lobby/lobby.tscn` | #100 | chenjunxi424 |
 | `screens/squad_theme.tres` | #100 | chenjunxi424 |
-| `screens/results/results.tscn` | #109 | — |
+| `screens/results/results.tscn` | #109 | chenjunxi424 |
 | `match/match.tscn` | #97 | chenjunxi424 |
 | `match/map/map.tscn` | #97 | chenjunxi424 |
 | `match/map/map_tiles.tres` | #97 | chenjunxi424 |
@@ -51,7 +50,6 @@ Git cannot merge Godot scene files (`.tscn`) well. So each scene has one owner, 
 | `match/bomb/bomb.tscn` | #105 | wwan509 |
 | `match/bomb/explosion.tscn` | #105 | wwan509 |
 | `match/hud/hud.tscn` | #106 | HuiyuGao26 |
-| `match/knockout/knockout.tscn` | #109 | — |
 | `match/ghost/ghost.tscn` | #112 | — |
 | `match/ghost/ghost_cooldown.tscn` | #112 | — |
 
@@ -91,7 +89,7 @@ Git cannot merge Godot scene files (`.tscn`) well. So each scene has one owner, 
 
 ## Match view (#97)
 
-Open [`match_preview.tscn`](sandbox/chenjunxi424/match_preview.tscn) and press F6 for a local smoke test. The preview plays timed simulated snapshots for three players on a small map. The preview does not read the keyboard; see [Keyboard controls (#98)](#keyboard-controls-98) for match input. Check that the three tile types are distinct and players slide from tile to tile. The small map fits on screen, so the camera stays still. On the large map (below), the camera follows the green player once they walk out of the middle of the screen, and stops at the edges of the map. To check frame time at real sizes without editing the scene, press **L** while the preview is running (or pass `-- --large-map` on the command line) to toggle a 100×100 map with 40 players and an on-screen FPS overlay.
+Open [`match_preview.tscn`](sandbox/chenjunxi424/match_preview.tscn) and press F6 for a local smoke test. The preview plays timed simulated snapshots on a small map: two players walk a loop, and 18 more stand in groups on three tiles to show overlapping players. The preview does not read the keyboard; see [Keyboard controls (#98)](#keyboard-controls-98) for match input. Check that the three tile types are distinct and players slide from tile to tile. The small map fits on screen, so the camera stays still. On the large map (below), the camera follows the green player once they walk out of the middle of the screen, and stops at the edges of the map. To check frame time at real sizes without editing the scene, press **L** while the preview is running (or pass `-- --large-map` on the command line) to toggle a 100×100 map with 40 players and an on-screen FPS overlay.
 
 To integrate the view, add an instance of [`match.tscn`](match/match.tscn) to the tree. Pass the validated `match_start` dictionary and `joined.playerId` to `start_match(match_start, local_player_id)`, then call `apply_snapshot(snapshot)` with each validated full snapshot. The map reads `map.tiles` in row-major order using the [Protocol v0](../shared/protocol-v0.md) characters `.` for floor, `#` for solid walls and `+` for breakable walls. Each snapshot updates player positions, facing, hearts and knockouts.
 
@@ -156,7 +154,7 @@ If the connection drops:
 | During a match | Shows **Connection lost. Reconnecting…** once no message has arrived for 1 second (#114). When the connection closes, or after 10 seconds without a message, it reconnects at once and then with the delays above, and gets back into the match with its resume token (#113). If it is not back within 30 seconds, it stops with `LOST_IN_MATCH`. |
 | The server closes with code 1007, 1008 or 1009, or sends a fatal error | Stops and waits for the player to try again, as protocol v0 requires. |
 
-**Using a local server.** The client connects to `wss://cs778.gaoharry.com/ws`. To use a server on your own machine, start it as described in [server/README.md](../server/README.md) and pass `--server-url=ws://localhost:3000/ws`. In the editor, open **Debug > Customize Run Instances...**, turn on **Enable Multiple Instances**, and put the argument under **Launch Arguments** for each instance. With two instances you can play both sides of a room. Do not use **Main Run Args**, because it is saved in `project.godot`.
+**Using a local server.** The client connects to `wss://cs778.gaoharry.com/ws`. To use a server on your own machine, start it as described in [server/README.md](../server/README.md) and pass `--server-url=ws://127.0.0.1:3000/ws`. In the editor, open **Debug > Customize Run Instances...**, turn on **Enable Multiple Instances**, and put the argument under **Launch Arguments** for each instance. With two instances you can play both sides of a room. Do not use **Main Run Args**, because it is saved in `project.godot`. The full steps are in [TESTING.md](../TESTING.md).
 
 ## Keyboard controls (#98)
 

@@ -160,6 +160,12 @@ func leave() -> void:
 	if status != Status.OFFLINE:
 		_stop(StopReason.LEFT)
 
+## Leave the match and open a fresh squad lobby with the same display name.
+func play_again() -> void:
+	if _in_match:
+		leave()
+		create_room(_display_name)
+
 
 ## Sends one message and adds `v`. Returns false if the connection is not open.
 func send(message: Dictionary) -> bool:
@@ -304,7 +310,7 @@ func _open_socket() -> void:
 	_socket_opened_msec = Time.get_ticks_msec()
 	var url := server_url
 	if not url.contains("snapshot="):
-		url += ("&" if url.contains("?") else "?") + "snapshot=binary-v2"
+		url += ("&" if url.contains("?") else "?") + "snapshot=binary-v2&squadRank=1"
 	var err := _socket.connect_to_url(url)
 	if err != OK:
 		push_warning("Connection: could not open %s (error %d)." % [server_url, err])

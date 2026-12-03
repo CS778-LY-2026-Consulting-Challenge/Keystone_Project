@@ -1,0 +1,68 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://screens/results/results.gd" id="1_results"]
+[ext_resource type="Theme" path="res://screens/squad_theme.tres" id="2_theme"]
+
+[node name="Results" type="CanvasLayer"]
+layer = 12
+visible = false
+script = ExtResource("1_results")
+
+[node name="Dock" type="CenterContainer" parent="."]
+anchors_preset = 12
+anchor_right = 1.0
+anchor_top = 1.0
+anchor_bottom = 1.0
+offset_top = -44.0
+offset_bottom = -44.0
+grow_horizontal = 2
+grow_vertical = 0
+mouse_filter = 2
+theme = ExtResource("2_theme")
+
+[node name="Card" type="PanelContainer" parent="Dock"]
+custom_minimum_size = Vector2(560, 0)
+layout_mode = 2
+mouse_filter = 1
+
+[node name="Content" type="VBoxContainer" parent="Dock/Card"]
+layout_mode = 2
+theme_override_constants/separation = 12
+
+[node name="Title" type="Label" parent="Dock/Card/Content"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_font_sizes/font_size = 38
+horizontal_alignment = 1
+
+[node name="Rank" type="Label" parent="Dock/Card/Content"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_type_variation = &"Metric"
+horizontal_alignment = 1
+
+[node name="Cause" type="Label" parent="Dock/Card/Content"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(510, 0)
+layout_mode = 2
+theme_type_variation = &"Muted"
+horizontal_alignment = 1
+autowrap_mode = 2
+
+[node name="Actions" type="HBoxContainer" parent="Dock/Card/Content"]
+layout_mode = 2
+theme_override_constants/separation = 12
+
+[node name="PlayAgain" type="Button" parent="Dock/Card/Content/Actions"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
+theme_type_variation = &"PrimaryButton"
+text = "Play again"
+
+[node name="Spectate" type="Button" parent="Dock/Card/Content/Actions"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
+toggle_mode = true
+text = "Spectate"

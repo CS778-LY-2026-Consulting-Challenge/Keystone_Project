@@ -114,6 +114,9 @@ Both are simulation times, like `elapsedMs`, so snapshots carry nothing new for 
 | `finalStage` | True once `elapsedMs` reaches `finalStageAtMs` (default 175 seconds). |
 | `collapseWarning` | Null outside warning windows. During a warning, `{currentInset, nextInset}` defines two rectangles inset from the map edges by those counts of tiles. Flash the cells inside the current rectangle and outside the next rectangle. |
 | `result` | Null while the match is running. The last snapshot carries `{winnerSquadId, reason}`. The reason is `last_squad`, `all_eliminated` or `time_limit`. A null winner means a draw. |
+| `squadRank` | Final snapshots carry the recipient's squad rank as a positive integer. Older servers may omit it. |
+
+The last surviving squad wins. At the time limit, rank surviving squads by total remaining hearts. Eliminated squads rank below survivors. Later elimination ticks rank higher. For squads eliminated on the same tick, compare their total hearts at the start of that tick, before collapse or bomb damage. Equal totals within the same group share a rank and subsequent ranks skip the occupied places (1, 1, 3). A tie for first is a draw.
 
 Collapse warnings last 5 seconds and leave tiles passable. At 60 seconds and every 15 seconds through 180 seconds, the arena shrinks by 5 tiles from each edge. Each collapsed cell becomes impassable, stops blasts and loses any bomb on it. Any player still on that cell is knocked out. The server resolves all eliminations for the tick before deciding the result.
 
