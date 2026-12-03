@@ -11,7 +11,7 @@
 // Usage: node loadtest/fake-players.js [--url ws://localhost:3000/ws] [--players 10]
 //        [--steps 10,30,60,99] [--step-hold 60] [--machine 1/1] [--start-at 14:30]
 //        [--out results.json] [--duration 60] [--squad-size 3] [--ramp-ms 100]
-//        [--setup-timeout 60] [--silence-timeout 10] [--report-every 5]
+//        [--setup-timeout SECONDS] [--silence-timeout 10] [--report-every 5]
 // Needs Node.js 22 or newer (built-in WebSocket); no npm install.
 
 import { writeFileSync } from 'node:fs';
@@ -33,7 +33,7 @@ const { values: opts } = parseArgs({ options: {
   duration: { type: 'string', default: '60' },
   'squad-size': { type: 'string', default: '3' },
   'ramp-ms': { type: 'string', default: '100' },
-  'setup-timeout': { type: 'string', default: '60' },
+  'setup-timeout': { type: 'string' },
   'silence-timeout': { type: 'string', default: '10' },
   'report-every': { type: 'string', default: '5' },
   help: { type: 'boolean', short: 'h', default: false }
@@ -52,32 +52,40 @@ const int = (name, min, max) => toInt(opts[name], name, min, max);
 
 if (opts.players !== undefined && opts.steps !== undefined) usage('Use --players or --steps, not both.');
 // Each step is the total number of fake players across every computer once that step has started.
-const steps = (opts.steps ?? opts.players ?? '10').split(',').map((s) => toInt(s.trim(), opts.steps ? 'steps' : 'players', 1, MAX_PLAYERS));
+const steps = opts.steps !== undefined
+  ? opts.steps.split(',').map((s) => toInt(s.trim(), 'steps', 1, MAX_PLAYERS))
+  : [toInt(opts.players ?? '10', 'players', 1, MAX_PLAYERS)];
 if (steps.some((n, i) => i > 0 && n <= steps[i - 1])) usage('--steps must go up, for example 10,30,60,99');
 
 const machineMatch = /^(\d+)\/(\d+)$/.exec(opts.machine);
 if (!machineMatch) usage('--machine must look like 1/3 (this computer / number of computers)');
 const machine = { index: Number(machineMatch[1]), count: Number(machineMatch[2]) };
 if (machine.count < 1 || machine.index < 1 || machine.index > machine.count) usage('--machine K/M needs 1 <= K <= M');
+const shared = machine.count > 1; // Several computers follow one timetable, so they need the same start time.
+if (shared && opts['start-at'] === undefined) usage('--machine with several computers needs the same --start-at on each one, for example --start-at 14:30');
+// Several computers always wait out the setup time before measuring, so it is shorter by default.
+opts['setup-timeout'] ??= shared ? '20' : '60';
 
 const config = { url: opts.url, steps, stepHoldMs: int('step-hold', 1, 86400) * 1000,
   durationMs: int('duration', 1, 86400) * 1000, squadSize: int('squad-size', 1, 3),
   rampMs: int('ramp-ms', 0, 60000), setupMs: int('setup-timeout', 1, 3600) * 1000,
   silenceMs: int('silence-timeout', 1, 3600) * 1000, reportMs: int('report-every', 0, 3600) * 1000 };
+if (shared && steps.length > 1 && config.setupMs >= config.stepHoldMs) usage('--setup-timeout must be shorter than --step-hold when several computers share a run');
 if (typeof WebSocket !== 'function') usage('Node.js 22 or newer is needed (global WebSocket).');
 
 // Lets several computers start together: each waits for the same clock time.
-function startDelay(text) {
-  if (text === undefined) return 0;
+// Returns that time in milliseconds since 1970, or null to start right away.
+function startTime(text) {
+  if (text === undefined) return null;
   const m = /^(\d{1,2}):(\d{2})(?::(\d{2}))?$/.exec(text);
   if (!m) usage('--start-at must look like 14:30 or 14:30:15 (local time today)');
+  if (Number(m[1]) > 23 || Number(m[2]) > 59 || Number(m[3] ?? 0) > 59) usage(`--start-at ${text} is not a time of day`);
   const at = new Date();
   at.setHours(Number(m[1]), Number(m[2]), Number(m[3] ?? 0), 0);
-  const ms = at.getTime() - Date.now();
-  if (ms < 0) usage(`--start-at ${text} has already passed`);
-  return ms;
+  if (at.getTime() < Date.now()) usage(`--start-at ${text} has already passed`);
+  return at.getTime();
 }
-const startDelayMs = startDelay(opts['start-at']);
+const startAtMs = startTime(opts['start-at']);
 
 const random = (min, max) => min + Math.random() * (max - min);
 const pick = (list) => list[Math.floor(Math.random() * list.length)];
@@ -362,8 +370,9 @@ function report(final = false) {
   }
 }
 
-// One step's numbers, measured from the moment all its players are in a match until the step ends.
-function closeStep(step) {
+// One step's numbers, measured from openWindow() until the step ends.
+// complete is false when the step was cut short (setup timeout, Ctrl+C).
+function closeStep(step, complete) {
   const now = performance.now();
   const window = measuring;
   measuring = null;
@@ -371,6 +380,7 @@ function closeStep(step) {
   const record = {
     step: step + 1,
     target: config.steps[step],
+    complete,
     players: active.length,
     playing: active.filter((p) => p.state === 'playing').length,
     failed: active.filter((p) => p.failed || p.stats.errors.length).length,
@@ -390,7 +400,7 @@ function closeStep(step) {
   stepRecords.push(record);
   const a = record.ackMs, s = record.snapshotsPerSecond;
   console.log(`Step ${record.step} (${record.target} total): ${record.playing}/${record.players} here playing, ${record.failed} failed | ` +
-    `snapshots/s min=${fmt(s.min)} avg=${fmt(s.avg)} | ack ms p50=${fmt(a.p50)} p95=${fmt(a.p95)} p99=${fmt(a.p99)} max=${fmt(a.max)} (${a.count} inputs)`);
+    `snapshots/s min=${fmt(s.min)} avg=${fmt(s.avg)} | ack ms p50=${fmt(a.p50)} p95=${fmt(a.p95)} p99=${fmt(a.p99)} max=${fmt(a.max)} (${a.count} acks)`);
 }
 
 function openWindow() {
@@ -406,6 +416,7 @@ plan.forEach((squads, step) => {
 const stepRecords = [];
 const stepSetupMs = [];
 let t0, currentStep = -1, stepStartedAt = 0, stepReady = null, setupTimedOut = false, stopping = false;
+let startedAtIso = null, interrupted = false;
 let setupTimer, holdTimer, stepEnd = null, watchdog, reporter;
 
 // A step's setup ends once each of its players is in a match or has failed.
@@ -415,9 +426,15 @@ function onPlayerChange() {
   if (mine.every((p) => p.startedAt || p.failed)) { const resolve = stepReady; stepReady = null; resolve(); }
 }
 
+// Waits until a performance.now() time, or until finish() ends the run.
+async function waitUntil(time) {
+  await new Promise((resolve) => { holdTimer = setTimeout(resolve, Math.max(0, time - performance.now())); stepEnd = resolve; });
+  stepEnd = null;
+}
+
 async function runStep(step) {
   currentStep = step;
-  stepStartedAt = performance.now();
+  stepStartedAt = t0 + step * config.stepHoldMs; // A fixed timetable, the same on every computer.
   const squads = plan[step];
   const target = config.steps[step];
   const here = squads.reduce((n, s) => n + s.length, 0);
@@ -444,30 +461,31 @@ async function runStep(step) {
     setupTimedOut = true;
     stepReady = null;
     console.log(`Step ${step + 1}: setup did not finish within ${limit / 1000}s.`);
-    closeStep(step);
+    closeStep(step, false);
     return false;
   }
   const mine = players.filter((p) => p.step === step);
-  if (here && mine.every((p) => p.failed)) { console.log(`Step ${step + 1}: every new fake player failed during setup.`); closeStep(step); return false; }
+  if (here && mine.every((p) => p.failed)) { console.log(`Step ${step + 1}: every new fake player failed during setup.`); closeStep(step, false); return false; }
   console.log(`Step ${step + 1}: setup took ${(stepSetupMs[step] / 1000).toFixed(1)}s.`);
+  // Several computers open the window together, once the setup time is over, and the last step ends
+  // at the same time on all of them. So the players they report were all online at once.
+  if (shared) await waitUntil(stepStartedAt + config.setupMs);
+  if (stopping) return false;
   openWindow();
-  // Steps start on a fixed timetable, so computers that started together stay in step.
-  // The last step plays for --duration after its setup.
-  const holdMs = step < config.steps.length - 1 ? stepStartedAt + config.stepHoldMs - performance.now() : config.durationMs;
-  await new Promise((resolve) => { holdTimer = setTimeout(resolve, Math.max(0, holdMs)); stepEnd = resolve; });
-  stepEnd = null;
+  const last = step === config.steps.length - 1;
+  await waitUntil(last ? measuring.startedAt + config.durationMs : stepStartedAt + config.stepHoldMs);
   if (!measuring) return false; // finish() already closed this step.
-  closeStep(step);
+  closeStep(step, true);
   return !stopping;
 }
 
 function writeResults(reached, failed) {
   if (!opts.out) return;
   const errors = Object.fromEntries(players.filter((p) => p.stats.errors.length).map((p) => [p.name, p.stats.errors]));
-  const result = { version: 1, host: hostname(), machine: `${machine.index}/${machine.count}`, url: config.url,
-    startedAt: startedAtIso, squadSize: config.squadSize, steps: config.steps,
+  const result = { version: 2, host: hostname(), machine: `${machine.index}/${machine.count}`, url: config.url,
+    startAt: startAtMs === null ? null : new Date(startAtMs).toISOString(), startedAt: startedAtIso, squadSize: config.squadSize, steps: config.steps,
     stepHoldSeconds: config.stepHoldMs / 1000, durationSeconds: config.durationMs / 1000,
-    players: players.length, reached, failed, setupTimedOut, stepResults: stepRecords, errors };
+    setupTimeoutSeconds: config.setupMs / 1000, players: players.length, reached, failed, setupTimedOut, interrupted, stepResults: stepRecords, errors };
   writeFileSync(opts.out, `${JSON.stringify(result, null, 2)}\n`);
   console.log(`Saved results to ${opts.out}`);
 }
@@ -481,7 +499,7 @@ async function finish() {
   clearTimeout(holdTimer);
   const now = performance.now();
   for (const p of players) p.checkSilence(now);
-  if (measuring) closeStep(currentStep); // Stopped early (Ctrl+C): keep what the step measured.
+  if (measuring) closeStep(currentStep, false); // Stopped early (Ctrl+C): keep what the step measured.
   stepEnd?.();
   report(true);
   const reached = players.filter((p) => p.startedAt).length;
@@ -492,18 +510,24 @@ async function finish() {
   await sleep(300);
   writeResults(reached, failed);
   console.log(`${reached}/${players.length} fake players reached a match; ${failed} disconnected or got an error.`);
-  process.exit(!setupTimedOut && reached === players.length && started === players.length && failed === 0 ? 0 : 1);
+  process.exit(!interrupted && !setupTimedOut && reached === players.length && started === players.length && failed === 0 ? 0 : 1);
 }
-process.once('SIGINT', () => finish());
+process.once('SIGINT', () => {
+  if (startedAtIso === null) { console.log('Stopped before the run started. Nothing was saved.'); process.exit(1); }
+  if (!stopping) interrupted = true; // Ctrl+C after the last step ended changes nothing.
+  finish();
+});
 
 console.log(`Fake players against ${config.url}: steps ${config.steps.join(' → ')} in total, computer ${machine.index}/${machine.count} ` +
   `runs ${players.length}, squads of ${config.squadSize}, ${config.stepHoldMs / 1000}s per step, ${config.durationMs / 1000}s for the last.`);
-if (startDelayMs) {
-  console.log(`Waiting ${(startDelayMs / 1000).toFixed(0)}s until ${opts['start-at']}.`);
-  await sleep(startDelayMs);
+if (startAtMs !== null) {
+  const delayMs = Math.max(0, startAtMs - Date.now());
+  console.log(`Waiting ${(delayMs / 1000).toFixed(0)}s until ${opts['start-at']}.`);
+  await sleep(delayMs);
 }
-const startedAtIso = new Date().toISOString();
-t0 = performance.now();
+startedAtIso = new Date().toISOString();
+// Count from the agreed time, not from when this computer woke up.
+t0 = performance.now() - (startAtMs === null ? 0 : Date.now() - startAtMs);
 watchdog = setInterval(() => { const now = performance.now(); for (const p of players) p.checkSilence(now); }, 1000);
 reporter = config.reportMs ? setInterval(() => report(), config.reportMs) : null;
 for (let step = 0; step < config.steps.length; step++) {
