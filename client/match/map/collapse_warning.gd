@@ -2,17 +2,22 @@ class_name CollapseWarningView
 extends Node2D
 ## Flashes tiles in the next arena collapse band during the 5-second warning (#108).
 ##
-## Instantiated by map.gd (without editing map.tscn). Draws transparent-keyed cracks from
-## assets/map/collapse_stages.png so both the island map and plain tiles stay readable,
-## paired with a high-contrast per-tile flash and safe-zone border.
+## Instantiated by map.gd (without editing map.tscn). Draws varied 16x16 pixel-art fractures
+## in the shared #1B1826 ink so both the island map and plain tiles stay readable, paired with
+## a high-contrast per-tile flash and safe-zone contour border. On the island map, the warning
+## band and border follow the island's organic coastline using exact integer squared Euclidean
+## distance matching server/src/combat.js.
 
 const ArtStyle = preload("res://match/art_style.gd")
-const COLLAPSE_STAGES_TEX := preload("res://assets/map/collapse_stages.png")
 
 const BYTE_FLOOR := 46 # '.'
 const BYTE_SOLID := 35 # '#'
 const BYTE_BREAKABLE := 43 # '+'
 const BYTE_HOLE := 126 # '~'
+
+## Exact integer scale matching server/src/combat.js ISLAND_INSET_SCALE:
+## land tile collapses when distSq * 10000 <= (inset * ISLAND_INSET_SCALE)^2.
+const ISLAND_INSET_SCALE := 87
 
 const WARNING_DURATION_SEC := 5.0
 const DEEP_CRACK_PROGRESS := 0.45
@@ -34,18 +39,102 @@ const SAFE_BORDER_EARLY := Color("ffd84a")
 const SAFE_BORDER_URGENT := Color("ff3b30")
 const WALL_CRACK_COLOR := ArtStyle.MARKER_OUTLINE_COLOR
 
-## Copy of collapse_stages.png with the uniform floor background keyed to transparent,
-## so cracks overlay cleanly on the island map without painting tan boxes over terrain.
+## Four 16x16 pixel-art fracture patterns ('1' = early hairline crack, '2' = deeper branch),
+## pre-baked across all 4 flip orientations (16 total columns) so every draw call uses a strictly
+## positive Rect2 inside the tile with zero bleed onto neighboring tiles.
+const CRACK_VARIANTS := 4
+const CRACK_ORIENTATIONS := 4
+const CRACK_COLUMNS := CRACK_VARIANTS * CRACK_ORIENTATIONS
+const CRACK_PATTERNS: Array = [
+	[
+		"................",
+		"..2.............",
+		"...2............",
+		"....1...........",
+		"....11..........",
+		".....11..2......",
+		"......1.2.......",
+		"......12........",
+		".......11.......",
+		".....22.1.......",
+		"....2...11......",
+		".........1......",
+		"..........12....",
+		"...........22...",
+		"............2...",
+		"................",
+	],
+	[
+		"................",
+		"...........2....",
+		"..........2.....",
+		".........1......",
+		"........11......",
+		".......1........",
+		".....211........",
+		"....2..1........",
+		"...2...11.......",
+		"..2.....1.......",
+		"........11......",
+		"......22.1......",
+		".....2...2......",
+		"..........2.....",
+		"...........2....",
+		"................",
+	],
+	[
+		"................",
+		"................",
+		".......2........",
+		".......2........",
+		"......2.........",
+		"..2..1..........",
+		"...1111.........",
+		"......111.......",
+		"........1111....",
+		".....2....1.2...",
+		"....2......22...",
+		"....2...........",
+		"...2............",
+		"................",
+		"................",
+		"................",
+	],
+	[
+		"................",
+		"................",
+		"....2...........",
+		".....2....2.....",
+		"......1..2......",
+		"......1.1.......",
+		".......11.......",
+		"....111112......",
+		"...2...1..22....",
+		"..2....1....2...",
+		".......1........",
+		"......2.2.......",
+		".....2...2......",
+		"..........2.....",
+		"................",
+		"................",
+	],
+]
+
+## Procedural 16x16 pixel-art crack atlas: 4 variants (columns) x 2 stages (rows: hairline, deep).
 var _crack_texture: Texture2D
 
 var _map_size := Vector2i.ZERO
 var _tile_size := Vector2(96.0, 96.0)
 var _origin := Vector2.ZERO
 var _tile_bytes := PackedByteArray()
+## Empty on rectangular maps; holds exact integer squared distance from exterior ocean on the island map.
+var _island_dist_sq := PackedInt32Array()
 
 var _active := false
 var _current_inset := 0
 var _next_inset := 0
+var _current_threshold_sq := 0
+var _next_threshold_sq := 0
 var _start_elapsed_ms := -1
 var _has_server_clock := false
 var _target_progress := 0.0
@@ -53,6 +142,8 @@ var _progress := 0.0
 var _anim_time := 0.0
 var _flash_phase := 0.0
 var _inner_rect := Rect2()
+## Packed pairs of endpoints (start, end) forming the safe-zone contour on the island map.
+var _contour_segments := PackedVector2Array()
 
 
 func _ready() -> void:
@@ -83,16 +174,25 @@ func step_animation(delta: float) -> void:
 
 
 ## Updates the board geometry and tile data used when culling and drawing warning tiles.
-func set_board(map_size: Vector2i, tile_size: Vector2i, origin: Vector2, tile_bytes: PackedByteArray) -> void:
+## Pass a non-empty island_dist_sq array to follow the island's coastline shape instead of a square.
+func set_board(
+		map_size: Vector2i,
+		tile_size: Vector2i,
+		origin: Vector2,
+		tile_bytes: PackedByteArray,
+		island_dist_sq: PackedInt32Array = PackedInt32Array()
+) -> void:
 	_map_size = map_size
 	_tile_size = Vector2(maxf(float(tile_size.x), 1.0), maxf(float(tile_size.y), 1.0))
 	_origin = origin
 	_tile_bytes = tile_bytes
+	_island_dist_sq = island_dist_sq if island_dist_sq.size() == map_size.x * map_size.y else PackedInt32Array()
 	if _active:
 		if not _is_valid_band(_current_inset, _next_inset):
 			clear_warning()
 		else:
-			_update_inner_rect()
+			_update_thresholds()
+			_update_border_geometry()
 			queue_redraw()
 
 
@@ -128,7 +228,9 @@ func set_warning(warning: Variant, elapsed_ms: int = -1) -> void:
 	_active = true
 	_current_inset = current_inset
 	_next_inset = next_inset
-	_update_inner_rect()
+	_update_thresholds()
+	if is_new or (_inner_rect.size == Vector2.ZERO and _contour_segments.is_empty()):
+		_update_border_geometry()
 
 	if is_new:
 		_start_elapsed_ms = elapsed_ms
@@ -161,6 +263,8 @@ func clear_warning() -> void:
 	_active = false
 	_current_inset = 0
 	_next_inset = 0
+	_current_threshold_sq = 0
+	_next_threshold_sq = 0
 	_start_elapsed_ms = -1
 	_has_server_clock = false
 	_target_progress = 0.0
@@ -168,12 +272,29 @@ func clear_warning() -> void:
 	_anim_time = 0.0
 	_flash_phase = 0.0
 	_inner_rect = Rect2()
+	_contour_segments.clear()
 	hide()
 	set_process(false)
 
 
 func is_warning_active() -> bool:
 	return _active
+
+
+func is_island_shaped() -> bool:
+	return not _island_dist_sq.is_empty()
+
+
+func get_island_dist_sq() -> PackedInt32Array:
+	return _island_dist_sq
+
+
+func get_current_threshold_sq() -> int:
+	return _current_threshold_sq
+
+
+func get_next_threshold_sq() -> int:
+	return _next_threshold_sq
 
 
 func get_current_inset() -> int:
@@ -186,6 +307,11 @@ func get_next_inset() -> int:
 
 func get_progress() -> float:
 	return _progress
+
+
+func get_contour_segment_count() -> int:
+	@warning_ignore("integer_division")
+	return _contour_segments.size() / 2
 
 
 ## Returns the shaped flash intensity in [0.0, 1.0] for the current animation frame.
@@ -204,25 +330,44 @@ func is_flash_on() -> bool:
 func is_tile_warning(tile: Vector2i) -> bool:
 	if not _active:
 		return false
-	if tile.x < _current_inset or tile.y < _current_inset:
+	if tile.x < 0 or tile.y < 0 or tile.x >= _map_size.x or tile.y >= _map_size.y:
 		return false
-	if tile.x >= _map_size.x - _current_inset or tile.y >= _map_size.y - _current_inset:
+	var idx := tile.y * _map_size.x + tile.x
+	if idx < 0 or idx >= _tile_bytes.size() or _tile_bytes[idx] == BYTE_HOLE:
 		return false
-	if (
+	return _is_index_in_band(tile.x, tile.y, idx)
+
+
+## Returns true if tile will remain safe after the active warning wave collapses.
+func is_tile_safe_after_wave(tile: Vector2i) -> bool:
+	if not _active or tile.x < 0 or tile.y < 0 or tile.x >= _map_size.x or tile.y >= _map_size.y:
+		return false
+	var idx := tile.y * _map_size.x + tile.x
+	if is_island_shaped():
+		var d_sq := _island_dist_sq[idx]
+		return d_sq > 0 and d_sq * 10000 > _next_threshold_sq
+	return (
 		tile.x >= _next_inset
 		and tile.y >= _next_inset
 		and tile.x < _map_size.x - _next_inset
 		and tile.y < _map_size.y - _next_inset
-	):
-		return false
-	var idx := tile.y * _map_size.x + tile.x
-	if idx < 0 or idx >= _tile_bytes.size():
-		return false
-	return _tile_bytes[idx] != BYTE_HOLE
+	)
 
 
 func get_crack_texture() -> Texture2D:
 	return _ensure_crack_texture()
+
+
+func _is_index_in_band(x: int, y: int, idx: int) -> bool:
+	if is_island_shaped():
+		var d_sq := _island_dist_sq[idx]
+		if d_sq <= 0:
+			return false
+		var scaled := d_sq * 10000
+		return scaled > _current_threshold_sq and scaled <= _next_threshold_sq
+	if x < _current_inset or y < _current_inset or x >= _map_size.x - _current_inset or y >= _map_size.y - _current_inset:
+		return false
+	return not (x >= _next_inset and y >= _next_inset and x < _map_size.x - _next_inset and y < _map_size.y - _next_inset)
 
 
 func _draw() -> void:
@@ -235,42 +380,42 @@ func _draw() -> void:
 	var art_scale := ts.y / float(ArtStyle.TILE_SIZE)
 
 	var bounds := _visible_tile_bounds(1)
-	var outer_min := _current_inset
-	var outer_max_x := _map_size.x - _current_inset
-	var outer_max_y := _map_size.y - _current_inset
-	var inner_min := _next_inset
-	var inner_max_x := _map_size.x - _next_inset
-	var inner_max_y := _map_size.y - _next_inset
-
-	var x_start := maxi(bounds.position.x, outer_min)
-	var x_end := mini(bounds.end.x, outer_max_x)
-	var y_start := maxi(bounds.position.y, outer_min)
-	var y_end := mini(bounds.end.y, outer_max_y)
+	var x_start := bounds.position.x
+	var x_end := bounds.end.x
+	var y_start := bounds.position.y
+	var y_end := bounds.end.y
+	var island_shaped := is_island_shaped()
+	if not island_shaped:
+		x_start = maxi(x_start, _current_inset)
+		x_end = mini(x_end, _map_size.x - _current_inset)
+		y_start = maxi(y_start, _current_inset)
+		y_end = mini(y_end, _map_size.y - _current_inset)
 	if x_start >= x_end or y_start >= y_end:
 		_draw_safe_border(progress, flash, art_scale)
 		return
 
 	var crack_tex := _ensure_crack_texture()
-	var stage_w := float(crack_tex.get_width()) / 3.0
-	var stage_h := float(crack_tex.get_height())
-	var crack_src := Rect2(0.0 if progress < DEEP_CRACK_PROGRESS else stage_w, 0.0, stage_w, stage_h)
-	var crack_alpha := clampf(_anim_time / 0.30, 0.35, 1.0)
+	var cell_px := float(ArtStyle.TILE_SIZE)
+	var stage_row := 0.0 if progress < DEEP_CRACK_PROGRESS else cell_px
+	var crack_alpha := clampf(_anim_time / 0.30, 0.40, 0.92)
 	var crack_mod := Color(1.0, 1.0, 1.0, crack_alpha)
 
 	var tremor_amp := 0.0
 	if progress >= TREMOR_START_PROGRESS:
 		var t_shake := (progress - TREMOR_START_PROGRESS) / (1.0 - TREMOR_START_PROGRESS)
-		tremor_amp = lerpf(0.2, 0.75, t_shake * t_shake) * art_scale
+		tremor_amp = lerpf(0.15, 0.45, t_shake * t_shake) * art_scale
 
-	# Pass 1: transparent-keyed pixel-art cracks on floor tiles in one GPU batch.
+	# Pass 1: varied 16x16 pixel-art cracks on floor and wall tiles in one GPU batch.
+	var show_wall_cracks := progress >= WALL_CRACK_PROGRESS
 	for y in range(y_start, y_end):
-		var in_inner_y := y >= inner_min and y < inner_max_y
 		var row_offset := y * _map_size.x
 		var base_y := _origin.y + y * ts.y
 		for x in range(x_start, x_end):
-			if in_inner_y and x >= inner_min and x < inner_max_x:
+			var idx := row_offset + x
+			var b := _tile_bytes[idx]
+			if b == BYTE_HOLE or not _is_index_in_band(x, y, idx):
 				continue
-			if _tile_bytes[row_offset + x] != BYTE_FLOOR:
+			if b != BYTE_FLOOR and not show_wall_cracks:
 				continue
 			var px := _origin.x + x * ts.x
 			var py := base_y
@@ -278,42 +423,31 @@ func _draw() -> void:
 				var h := _tile_hash(x, y)
 				px += sin(_anim_time * 48.0 + h * TAU) * tremor_amp
 				py += cos(_anim_time * 54.0 + h * TAU * 1.7) * tremor_amp * 0.7
-			draw_texture_rect_region(crack_tex, Rect2(px, py, ts.x, ts.y), crack_src, crack_mod)
+			var col := crack_variant_for(x, y)
+			var src := Rect2(float(col) * cell_px, stage_row, cell_px, cell_px)
+			draw_texture_rect_region(crack_tex, Rect2(px, py, ts.x, ts.y), src, crack_mod)
 
-	# Pass 2: per-tile danger tint, high-contrast flash pulse and wall cracks in one untextured batch.
+	# Pass 2: per-tile danger flash tint and subtle corner/edge highlight in one untextured batch.
 	var fill := FLASH_COLOR_EARLY.lerp(FLASH_COLOR_URGENT, progress)
-	fill.a = lerpf(0.14, 0.24, progress) + flash * lerpf(0.32, 0.44, progress)
+	fill.a = lerpf(0.06, 0.14, progress) + flash * lerpf(0.30, 0.36, progress)
 
-	var show_highlight := flash > 0.35
+	var show_highlight := flash > 0.45
 	var highlight := FLASH_HIGHLIGHT_EARLY.lerp(FLASH_HIGHLIGHT_URGENT, progress)
-	highlight.a = clampf((flash - 0.35) / 0.65, 0.0, 1.0) * lerpf(0.65, 0.92, progress)
-	var tile_inset := 0.75 * art_scale
+	highlight.a = clampf((flash - 0.45) / 0.55, 0.0, 1.0) * lerpf(0.32, 0.58, progress)
+	var tile_inset := 0.5 * art_scale
 	var tile_inner_w := maxf(ts.x - tile_inset * 2.0, 1.0)
 	var tile_inner_h := maxf(ts.y - tile_inset * 2.0, 1.0)
-	var highlight_w := maxf(0.75 * art_scale, 1.0)
-
-	var draw_wall_cracks := progress >= WALL_CRACK_PROGRESS
-	var deep_wall_cracks := progress >= TREMOR_START_PROGRESS
-	var wall_line_w := (0.7 if not deep_wall_cracks else 1.0) * art_scale
-	var wall_line_color := Color(WALL_CRACK_COLOR, crack_alpha * 0.85)
+	var highlight_w := maxf(0.45 * art_scale, 1.0)
 
 	for y in range(y_start, y_end):
-		var in_inner_y := y >= inner_min and y < inner_max_y
 		var row_offset := y * _map_size.x
 		var py := _origin.y + y * ts.y
 		for x in range(x_start, x_end):
-			if in_inner_y and x >= inner_min and x < inner_max_x:
-				continue
-			var b := _tile_bytes[row_offset + x]
-			if b == BYTE_HOLE:
+			var idx := row_offset + x
+			var b := _tile_bytes[idx]
+			if b == BYTE_HOLE or not _is_index_in_band(x, y, idx):
 				continue
 			var px := _origin.x + x * ts.x
-			if draw_wall_cracks and (b == BYTE_SOLID or b == BYTE_BREAKABLE):
-				var mid := Vector2(px + ts.x * 0.54, py + ts.y * 0.50)
-				draw_line(Vector2(px + ts.x * 0.22, py + ts.y * 0.25), mid, wall_line_color, wall_line_w)
-				draw_line(mid, Vector2(px + ts.x * 0.38, py + ts.y * 0.78), wall_line_color, wall_line_w)
-				if deep_wall_cracks:
-					draw_line(mid, Vector2(px + ts.x * 0.80, py + ts.y * 0.66), wall_line_color, wall_line_w)
 			draw_rect(Rect2(px, py, ts.x, ts.y), fill, true)
 			if show_highlight:
 				draw_rect(
@@ -328,18 +462,59 @@ func _draw() -> void:
 
 
 func _draw_safe_border(progress: float, flash: float, art_scale: float) -> void:
-	if _inner_rect.size.x <= 0.0 or _inner_rect.size.y <= 0.0:
-		return
 	var outer_w := maxf(1.6 * art_scale, 2.0)
 	var inner_w := maxf(0.95 * art_scale, 1.0)
 	var casing := Color(WALL_CRACK_COLOR, 0.72 + 0.22 * flash)
 	var border := SAFE_BORDER_EARLY.lerp(SAFE_BORDER_URGENT, progress)
 	border.a = 0.62 + 0.38 * flash
+	if is_island_shaped():
+		if _contour_segments.is_empty():
+			return
+		draw_multiline(_contour_segments, casing, outer_w)
+		draw_multiline(_contour_segments, border, inner_w)
+		return
+	if _inner_rect.size.x <= 0.0 or _inner_rect.size.y <= 0.0:
+		return
 	draw_rect(_inner_rect, casing, false, outer_w)
 	draw_rect(_inner_rect, border, false, inner_w)
 
 
-func _update_inner_rect() -> void:
+func _update_thresholds() -> void:
+	var cur := _current_inset * ISLAND_INSET_SCALE
+	var nxt := _next_inset * ISLAND_INSET_SCALE
+	_current_threshold_sq = cur * cur
+	_next_threshold_sq = nxt * nxt
+
+
+func _update_border_geometry() -> void:
+	_contour_segments.clear()
+	if is_island_shaped():
+		_inner_rect = Rect2()
+		var w := _map_size.x
+		var h := _map_size.y
+		var ts := _tile_size
+		for y in range(h):
+			var row_offset := y * w
+			var py := _origin.y + y * ts.y
+			for x in range(w):
+				var d_sq := _island_dist_sq[row_offset + x]
+				if d_sq <= 0 or d_sq * 10000 <= _next_threshold_sq:
+					continue
+				var px := _origin.x + x * ts.x
+				# Emit an edge wherever this safe land tile touches a non-safe tile.
+				if y == 0 or _island_dist_sq[row_offset - w + x] * 10000 <= _next_threshold_sq:
+					_contour_segments.append(Vector2(px, py))
+					_contour_segments.append(Vector2(px + ts.x, py))
+				if y + 1 >= h or _island_dist_sq[row_offset + w + x] * 10000 <= _next_threshold_sq:
+					_contour_segments.append(Vector2(px, py + ts.y))
+					_contour_segments.append(Vector2(px + ts.x, py + ts.y))
+				if x == 0 or _island_dist_sq[row_offset + x - 1] * 10000 <= _next_threshold_sq:
+					_contour_segments.append(Vector2(px, py))
+					_contour_segments.append(Vector2(px, py + ts.y))
+				if x + 1 >= w or _island_dist_sq[row_offset + x + 1] * 10000 <= _next_threshold_sq:
+					_contour_segments.append(Vector2(px + ts.x, py))
+					_contour_segments.append(Vector2(px + ts.x, py + ts.y))
+		return
 	var board := Rect2(_origin, Vector2(_map_size) * _tile_size)
 	var inset_px := Vector2(_next_inset * _tile_size.x, _next_inset * _tile_size.y)
 	_inner_rect = Rect2(board.position + inset_px, board.size - inset_px * 2.0)
@@ -381,23 +556,166 @@ func _ensure_crack_texture() -> Texture2D:
 	return _crack_texture
 
 
+static func crack_variant_for(x: int, y: int) -> int:
+	var pattern := posmod((x * 37) ^ (y * 17), CRACK_VARIANTS)
+	var orient := (((x * 13 + y * 29) & 1) | (((x * 31 + y * 7) & 2)))
+	return pattern * CRACK_ORIENTATIONS + orient
+
+
 static func build_crack_texture() -> Texture2D:
-	var source_image := COLLAPSE_STAGES_TEX.get_image()
-	if source_image == null or source_image.is_empty():
-		return COLLAPSE_STAGES_TEX
-	var img := source_image.duplicate() as Image
-	img.convert(Image.FORMAT_RGBA8)
-	var bg := img.get_pixel(0, 0)
-	var width := img.get_width()
-	var height := img.get_height()
-	@warning_ignore("integer_division")
-	var cracks_end_x := (width * 2) / 3
-	for y in range(height):
-		for x in range(cracks_end_x):
-			var c := img.get_pixel(x, y)
-			if absf(c.r - bg.r) < 0.01 and absf(c.g - bg.g) < 0.01 and absf(c.b - bg.b) < 0.01:
-				img.set_pixel(x, y, Color(0.0, 0.0, 0.0, 0.0))
+	var cell := ArtStyle.TILE_SIZE
+	var img := Image.create(cell * CRACK_COLUMNS, cell * 2, false, Image.FORMAT_RGBA8)
+	var ink_early := Color(WALL_CRACK_COLOR, 0.78)
+	var ink_deep := Color(WALL_CRACK_COLOR, 0.94)
+	var bevel := Color(1.0, 0.98, 0.92, 0.26)
+	for variant in range(CRACK_VARIANTS):
+		var rows: Array = CRACK_PATTERNS[variant]
+		for orient in range(CRACK_ORIENTATIONS):
+			var flip_h := (orient & 1) != 0
+			var flip_v := (orient & 2) != 0
+			var ox := (variant * CRACK_ORIENTATIONS + orient) * cell
+			for stage in range(2):
+				var oy := stage * cell
+				var ink := ink_early if stage == 0 else ink_deep
+				# Subtle 1 px chipped bevel on the bottom-right so fissures stay legible on dark biomes too.
+				for y in range(cell):
+					var sy := cell - 1 - y if flip_v else y
+					var row: String = rows[sy]
+					for x in range(cell):
+						var sx := cell - 1 - x if flip_h else x
+						var ch := row[sx]
+						if ch == "1" or (stage == 1 and ch == "2"):
+							if x + 1 < cell and y + 1 < cell:
+								img.set_pixel(ox + x + 1, oy + y + 1, bevel)
+				for y in range(cell):
+					var sy := cell - 1 - y if flip_v else y
+					var row: String = rows[sy]
+					for x in range(cell):
+						var sx := cell - 1 - x if flip_h else x
+						var ch := row[sx]
+						if ch == "1" or (stage == 1 and ch == "2"):
+							img.set_pixel(ox + x, oy + y, ink)
 	return ImageTexture.create_from_image(img)
+
+
+## Exact integer squared Euclidean distance from exterior ocean ('#' connected to map borders).
+## Matches server/src/combat.js buildIslandDistSq() bit-for-bit using pure integer arithmetic.
+static func build_island_dist_sq(rows: Array[String]) -> PackedInt32Array:
+	if rows.is_empty() or rows[0].is_empty():
+		return PackedInt32Array()
+	var h := rows.size()
+	var w := rows[0].length()
+	var total := w * h
+	var solid := PackedByteArray()
+	solid.resize(total)
+	for y in range(h):
+		var row := rows[y]
+		var offset := y * w
+		for x in range(w):
+			if row.unicode_at(x) == BYTE_SOLID:
+				solid[offset + x] = 1
+
+	var ocean := PackedByteArray()
+	ocean.resize(total)
+	var queue := PackedInt32Array()
+	for x in range(w):
+		if solid[x] == 1:
+			ocean[x] = 1
+			queue.append(x)
+		var bottom := (h - 1) * w + x
+		if solid[bottom] == 1 and ocean[bottom] == 0:
+			ocean[bottom] = 1
+			queue.append(bottom)
+	for y in range(1, h - 1):
+		var left := y * w
+		if solid[left] == 1 and ocean[left] == 0:
+			ocean[left] = 1
+			queue.append(left)
+		var right := left + w - 1
+		if solid[right] == 1 and ocean[right] == 0:
+			ocean[right] = 1
+			queue.append(right)
+
+	var head := 0
+	while head < queue.size():
+		var idx := queue[head]
+		head += 1
+		var x := idx % w
+		@warning_ignore("integer_division")
+		var y := idx / w
+		if x > 0 and ocean[idx - 1] == 0 and solid[idx - 1] == 1:
+			ocean[idx - 1] = 1
+			queue.append(idx - 1)
+		if x + 1 < w and ocean[idx + 1] == 0 and solid[idx + 1] == 1:
+			ocean[idx + 1] = 1
+			queue.append(idx + 1)
+		if y > 0 and ocean[idx - w] == 0 and solid[idx - w] == 1:
+			ocean[idx - w] = 1
+			queue.append(idx - w)
+		if y + 1 < h and ocean[idx + w] == 0 and solid[idx + w] == 1:
+			ocean[idx + w] = 1
+			queue.append(idx + w)
+
+	var inf := w + h
+	var g := PackedInt32Array()
+	g.resize(total)
+	for x in range(w):
+		g[x] = 0 if ocean[x] == 1 else inf
+		for y in range(1, h):
+			var idx := y * w + x
+			g[idx] = 0 if ocean[idx] == 1 else g[idx - w] + 1
+		for y in range(h - 2, -1, -1):
+			var idx := y * w + x
+			var below := g[idx + w] + 1
+			if below < g[idx]:
+				g[idx] = below
+
+	var dist_sq := PackedInt32Array()
+	dist_sq.resize(total)
+	var s := PackedInt32Array()
+	s.resize(w)
+	var t := PackedInt32Array()
+	t.resize(w)
+	for y in range(h):
+		var row_offset := y * w
+		var k := 0
+		s[0] = 0
+		t[0] = 0
+		for u in range(1, w):
+			var gu := g[row_offset + u]
+			while k >= 0:
+				var i := s[k]
+				var gi := g[row_offset + i]
+				var tk := t[k]
+				if (tk - i) * (tk - i) + gi * gi > (tk - u) * (tk - u) + gu * gu:
+					k -= 1
+				else:
+					break
+			if k < 0:
+				k = 0
+				s[0] = u
+				t[0] = 0
+			else:
+				var i := s[k]
+				var gi := g[row_offset + i]
+				var num := u * u - i * i + gu * gu - gi * gi
+				var den := 2 * (u - i)
+				@warning_ignore("integer_division")
+				var q := num / den
+				if num < 0 and num % den != 0:
+					q -= 1
+				var wsep := 1 + q
+				if wsep < w:
+					k += 1
+					s[k] = u
+					t[k] = wsep
+		for u in range(w - 1, -1, -1):
+			var i := s[k]
+			var gi := g[row_offset + i]
+			dist_sq[row_offset + u] = (u - i) * (u - i) + gi * gi
+			if u == t[k]:
+				k -= 1
+	return dist_sq
 
 
 static func _tile_hash(x: int, y: int) -> float:

@@ -3,6 +3,7 @@ extends Node
 ## Press F6 in Godot to watch waves flash for 5 seconds and then collapse on both the plain arena and the island map.
 
 const Island = preload("res://match/map/island.gd")
+const CollapseWarningView = preload("res://match/map/collapse_warning.gd")
 
 const PLAIN_SIZE := Vector2i(20, 16)
 const LOCAL_PLAYER_ID := 12
@@ -35,6 +36,7 @@ var _map_size := PLAIN_SIZE
 var _tiles := ""
 var _island_tiles := ""
 var _island_terrain := ""
+var _island_dist_sq := PackedInt32Array()
 var _status_label: Label
 
 @onready var _match: MatchView = $Match
@@ -180,11 +182,28 @@ func _focus_tile() -> Vector2i:
 		return Vector2i(PLAIN_SIZE.x / 2, PLAIN_SIZE.y / 2)
 	var waves := _current_waves()
 	var safe_inset := waves[mini(_wave_index, waves.size() - 1)].y
-	return Vector2i(safe_inset + 2, safe_inset + 4)
+	# Place the camera along the south-west Bamboo Forest coastline so the organic curve is clearly in view.
+	var offset := int(round(safe_inset * 0.87)) + 6
+	return Vector2i(clampi(18 + offset, 20, 48), clampi(82 - offset, 52, 82))
 
 
 func _collapse_band(current_inset: int, next_inset: int) -> Array[Dictionary]:
 	var changes: Array[Dictionary] = []
+	if _use_island and not _island_dist_sq.is_empty():
+		var cur_thr := current_inset * CollapseWarningView.ISLAND_INSET_SCALE
+		var nxt_thr := next_inset * CollapseWarningView.ISLAND_INSET_SCALE
+		var cur_sq := cur_thr * cur_thr
+		var nxt_sq := nxt_thr * nxt_thr
+		for y in range(_map_size.y):
+			var row_offset := y * _map_size.x
+			for x in range(_map_size.x):
+				var d_sq := _island_dist_sq[row_offset + x]
+				if d_sq <= 0:
+					continue
+				var scaled := d_sq * 10000
+				if scaled > cur_sq and scaled <= nxt_sq:
+					changes.append({"x": x, "y": y, "tile": "~"})
+		return changes
 	for y in range(current_inset, _map_size.y - current_inset):
 		var in_inner_y := y >= next_inset and y < _map_size.y - next_inset
 		for x in range(current_inset, _map_size.x - current_inset):
@@ -219,6 +238,7 @@ func _load_island_files() -> void:
 	var base := ProjectSettings.globalize_path("res://").path_join("../server/src/maps/").simplify_path()
 	if FileAccess.file_exists(base.path_join("island.txt")):
 		_island_tiles = FileAccess.get_file_as_string(base.path_join("island.txt")).replace("\r", "").replace("\n", "")
+		_island_dist_sq = CollapseWarningView.build_island_dist_sq(Island.Rows.ROWS)
 	if FileAccess.file_exists(base.path_join("island_terrain.txt")):
 		_island_terrain = FileAccess.get_file_as_string(base.path_join("island_terrain.txt")).replace("\r", "").replace("\n", "")
 

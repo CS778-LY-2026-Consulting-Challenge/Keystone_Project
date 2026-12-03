@@ -19,6 +19,9 @@ const AREA_FADE_TIME := 0.5
 var _map: MapView
 var _area := ""
 var _warning_active := false
+var _warning_mask_key := Vector2i(-1, -1)
+var _warning_mask_tex: ImageTexture
+var _warning_border_tex: ImageTexture
 ## Positions on the map, in tiles, and the colour of each dot. Yours is last, so it is on top.
 var _dots: Array[Dictionary] = []
 var _tween: Tween
@@ -79,6 +82,9 @@ func start(map: MapView) -> void:
 	_map.tiles_changed.connect(_on_tiles_changed)
 	_area = ""
 	_warning_active = false
+	_warning_mask_key = Vector2i(-1, -1)
+	_warning_mask_tex = null
+	_warning_border_tex = null
 	set_process(false)
 	_dots.clear()
 	_marks.queue_redraw()
@@ -154,22 +160,69 @@ func _draw_dots() -> void:
 		var warning_view := _map.get_collapse_warning_view()
 		var flash := warning_view.get_flash_strength()
 		var progress := warning_view.get_progress()
-		var cur := float(warning_view.get_current_inset()) * tile_size
-		var nxt := float(warning_view.get_next_inset()) * tile_size
 		var board := Rect2(corner, map_size * tile_size)
-		var outer := Rect2(board.position + Vector2(cur, cur), board.size - Vector2(cur, cur) * 2.0)
-		var inner := Rect2(board.position + Vector2(nxt, nxt), board.size - Vector2(nxt, nxt) * 2.0)
-		var band := inner.position.x - outer.position.x
 		var tint := CollapseWarningView.FLASH_COLOR_EARLY.lerp(CollapseWarningView.FLASH_COLOR_URGENT, progress)
-		tint.a = 0.22 + flash * 0.55
-		_marks.draw_rect(Rect2(outer.position, Vector2(outer.size.x, band)), tint)
-		_marks.draw_rect(Rect2(outer.position.x, inner.end.y, outer.size.x, band), tint)
-		_marks.draw_rect(Rect2(outer.position.x, inner.position.y, band, inner.size.y), tint)
-		_marks.draw_rect(Rect2(inner.end.x, inner.position.y, band, inner.size.y), tint)
+		tint.a = 0.28 + flash * 0.58
 		var border := CollapseWarningView.SAFE_BORDER_EARLY.lerp(CollapseWarningView.SAFE_BORDER_URGENT, progress)
 		border.a = 0.65 + flash * 0.35
-		_marks.draw_rect(inner, border, false, 1.5)
+		if warning_view.is_island_shaped():
+			_ensure_island_warning_masks(warning_view)
+			if _warning_mask_tex != null:
+				_marks.draw_texture_rect(_warning_mask_tex, board, false, tint)
+			if _warning_border_tex != null:
+				_marks.draw_texture_rect(_warning_border_tex, board, false, border)
+		else:
+			var cur := float(warning_view.get_current_inset()) * tile_size
+			var nxt := float(warning_view.get_next_inset()) * tile_size
+			var outer := Rect2(board.position + Vector2(cur, cur), board.size - Vector2(cur, cur) * 2.0)
+			var inner := Rect2(board.position + Vector2(nxt, nxt), board.size - Vector2(nxt, nxt) * 2.0)
+			var band := inner.position.x - outer.position.x
+			_marks.draw_rect(Rect2(outer.position, Vector2(outer.size.x, band)), tint)
+			_marks.draw_rect(Rect2(outer.position.x, inner.end.y, outer.size.x, band), tint)
+			_marks.draw_rect(Rect2(outer.position.x, inner.position.y, band, inner.size.y), tint)
+			_marks.draw_rect(Rect2(inner.end.x, inner.position.y, band, inner.size.y), tint)
+			_marks.draw_rect(inner, border, false, 1.5)
 	for dot in _dots:
 		var at := corner + (Vector2(dot.tile) + Vector2.ONE / 2.0) * tile_size
 		_marks.draw_circle(at, DOT_RADIUS + 2.0, ArtStyle.MARKER_OUTLINE_COLOR)
 		_marks.draw_circle(at, DOT_RADIUS, dot.color)
+
+
+func _ensure_island_warning_masks(warning_view: CollapseWarningView) -> void:
+	var key := Vector2i(warning_view.get_current_inset(), warning_view.get_next_inset())
+	if key == _warning_mask_key and _warning_mask_tex != null:
+		return
+	_warning_mask_key = key
+	var size := _map.map_size()
+	var dist_sq := warning_view.get_island_dist_sq()
+	if size.x <= 0 or size.y <= 0 or dist_sq.size() != size.x * size.y:
+		_warning_mask_tex = null
+		_warning_border_tex = null
+		return
+	var w := size.x
+	var h := size.y
+	var cur_thr := warning_view.get_current_threshold_sq()
+	var nxt_thr := warning_view.get_next_threshold_sq()
+	var band_img := Image.create(w, h, false, Image.FORMAT_RGBA8)
+	var border_img := Image.create(w, h, false, Image.FORMAT_RGBA8)
+	for y in range(h):
+		var row := y * w
+		for x in range(w):
+			var idx := row + x
+			var d := dist_sq[idx]
+			if d <= 0:
+				continue
+			var scaled := d * 10000
+			if scaled > cur_thr and scaled <= nxt_thr:
+				band_img.set_pixel(x, y, Color.WHITE)
+			elif scaled > nxt_thr:
+				var touches_edge := (
+					x == 0 or dist_sq[idx - 1] * 10000 <= nxt_thr
+					or x + 1 >= w or dist_sq[idx + 1] * 10000 <= nxt_thr
+					or y == 0 or dist_sq[idx - w] * 10000 <= nxt_thr
+					or y + 1 >= h or dist_sq[idx + w] * 10000 <= nxt_thr
+				)
+				if touches_edge:
+					border_img.set_pixel(x, y, Color.WHITE)
+	_warning_mask_tex = ImageTexture.create_from_image(band_img)
+	_warning_border_tex = ImageTexture.create_from_image(border_img)

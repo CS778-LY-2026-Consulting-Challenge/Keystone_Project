@@ -717,3 +717,40 @@ test('maps are picked by name, and bad terrain is refused', () => {
   assert.throws(() => new Game({ map: { ...MAP, terrain: 'i' } }), /Invalid match map/);
   assert.equal(new Game().terrainAt(5, 5), '.');
 });
+
+test('island collapse follows the island coastline and preserves the central compass arena', () => {
+  const island = getMap('island');
+  const s = setup({ map: island });
+  s.start();
+  const room = s.clients[0].client.room;
+  const centerIdx = 50 * island.width + 50;
+  const oceanCornerIdx = 0;
+  // Move everyone to the center so the match runs through all 9 collapse waves.
+  for (const player of room.players) Object.assign(player, { x: 50, y: 50, hp: 3 });
+
+  // Advance to Wave 1 collapse (60 s = tick 1200).
+  for (let tick = 1; tick <= 1200; tick++) {
+    s.advance(50);
+    s.game.tick();
+  }
+  assert.equal(room.combat.tiles[oceanCornerIdx], '#', 'exterior ocean tiles stay solid instead of collapsing into void');
+  assert.equal(room.combat.tiles[centerIdx], '.', 'center compass tile stays open after Wave 1');
+  const wave1Holes = room.combat.tiles.filter(t => t === '~').length;
+  assert.ok(wave1Holes > 1000 && wave1Holes < 1400, `expected ~1234 coastal tiles collapsed on Wave 1, got ${wave1Holes}`);
+
+  // Advance through Wave 9 collapse (180 s = tick 3600).
+  for (let tick = 1201; tick <= 3600; tick++) {
+    s.advance(50);
+    s.game.tick();
+  }
+  assert.equal(room.combat.tiles[oceanCornerIdx], '#', 'ocean stays solid through Wave 9');
+  assert.equal(room.combat.tiles[centerIdx], '.', 'central compass arena survives after Wave 9');
+  const remainingLand = room.combat.tiles.reduce((acc, tile, i) => acc + (tile !== '~' && room.combat.islandDistSq[i] > 0 ? 1 : 0), 0);
+  assert.equal(remainingLand, 99, 'Wave 9 leaves the 99-tile central showdown arena');
+
+  // Non-100x100 maps named 'island' fall back to rectangular collapse to stay aligned with the client.
+  const smallIsland = { width: 20, height: 20, name: 'island', tiles: '.'.repeat(400) };
+  const s2 = setup({ map: smallIsland });
+  s2.start();
+  assert.equal(s2.clients[0].client.room.combat.islandDistSq, null);
+});

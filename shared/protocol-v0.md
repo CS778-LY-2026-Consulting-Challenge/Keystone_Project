@@ -112,13 +112,13 @@ Both are simulation times, like `elapsedMs`, so snapshots carry nothing new for 
 |---|---|
 | `remainingMs` | Simulation time left until `matchDurationMs` (default 210 seconds). |
 | `finalStage` | True once `elapsedMs` reaches `finalStageAtMs` (default 175 seconds). |
-| `collapseWarning` | Null outside warning windows. During a warning, `{currentInset, nextInset}` defines two rectangles inset from the map edges by those counts of tiles. Flash the cells inside the current rectangle and outside the next rectangle. |
+| `collapseWarning` | Null outside warning windows. During a warning, `{currentInset, nextInset}` defines the band of tiles about to collapse. On standard maps it is the cells inside the `currentInset` rectangle and outside the `nextInset` rectangle. On the 100 × 100 `island` map it is the land cells whose squared Euclidean distance `distSq` from the exterior ocean (`#` connected to the map border) satisfies `(currentInset * 87)^2 < distSq * 10000 <= (nextInset * 87)^2`. |
 | `result` | Null while the match is running. The last snapshot carries `{winnerSquadId, reason}`. The reason is `last_squad`, `all_eliminated` or `time_limit`. A null winner means a draw. |
 | `squadRank` | Final snapshots carry the recipient's squad rank as a positive integer. Older servers may omit it. |
 
 The last surviving squad wins. At the time limit, rank surviving squads by total remaining hearts. Eliminated squads rank below survivors. Later elimination ticks rank higher. For squads eliminated on the same tick, compare their total hearts at the start of that tick, before collapse or bomb damage. Equal totals within the same group share a rank and subsequent ranks skip the occupied places (1, 1, 3). A tie for first is a draw.
 
-Collapse warnings last 5 seconds and leave tiles passable. At 60 seconds and every 15 seconds through 180 seconds, the arena shrinks by 5 tiles from each edge. Each collapsed cell becomes impassable, stops blasts and loses any bomb on it. Any player still on that cell is knocked out. The server resolves all eliminations for the tick before deciding the result.
+Collapse warnings last 5 seconds and leave tiles passable. At 60 seconds and every 15 seconds through 180 seconds, the arena shrinks by 5 inset steps (5 tiles from each edge on rectangular maps, or inward from the coastline on the 100 × 100 `island` map while leaving exterior ocean tiles as `#`). Each collapsed cell becomes impassable, stops blasts and loses any bomb on it. Any player still on that cell is knocked out. The server resolves all eliminations for the tick before deciding the result.
 
 #### Values and resolution
 
