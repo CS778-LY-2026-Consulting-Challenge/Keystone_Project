@@ -32,8 +32,8 @@ services:
       # Caddy, which connects from its own container, would get a 502.
       HOST: 0.0.0.0
       PORT: '3000'
-      # arena or island. See "Maps" in README.md.
-      MAP_NAME: ${MAP_NAME:-arena}
+      # island or arena. See "Maps" in README.md.
+      MAP_NAME: ${MAP_NAME:-island}
       INVITE_BASE_URL: ${INVITE_BASE_URL:-https://cs778.gaoharry.com/dev/}
 
     # `docker compose up --wait` waits until this passes.

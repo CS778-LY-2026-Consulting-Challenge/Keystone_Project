@@ -18,7 +18,7 @@ The server listens on `127.0.0.1:3000`: WebSocket at `/ws`, HTTP health check at
 
 ## Maps (#121)
 
-`MAP_NAME` picks the map: `arena` (the default) or `island`. To play the island on a local server, run `MAP_NAME=island npm start --prefix server`. To switch the live server, change the default in `compose.yaml`.
+`MAP_NAME` picks the map: `island` (the default) or `arena`. To play the arena on a local server, run `MAP_NAME=arena npm start --prefix server`. To switch the live server, change the default in `compose.yaml`.
 
 - Maps are listed in [`src/maps.js`](src/maps.js). The island's files in `src/maps/` are written by [`make_island.gd`](../client/tools/sprites/make_island.gd), together with the client's picture of it, so change the script and not the files.
 - `match_start.map` carries the map's optional `name` and `terrain`, as [Protocol v0](../shared/protocol-v0.md) describes.
