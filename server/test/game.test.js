@@ -106,6 +106,28 @@ test('collapse warns five seconds early, applies tile deltas and preserves the f
   assert.deepEqual(stepAt(210_000).result, { winnerSquadId: null, reason: 'time_limit' });
 });
 
+test('time limit ranks survivors by total hearts and gives equal totals the same rank', () => {
+  const s = setup();
+  s.start();
+  const { client, messages } = s.clients[0];
+  const room = client.room;
+  const homeSquad = client.player.squadId;
+  const squads = new Set(room.players.map(player => player.squadId));
+  squads.delete(homeSquad);
+  const [second, third] = squads;
+  const health = new Map([[homeSquad, [1, 1, 2]], [second, [3, 0, 0]], [third, [2, 1, 0]]]);
+  for (const player of room.players) {
+    Object.assign(player, { x: 49, y: 49, hp: health.get(player.squadId)?.shift() ?? 0 });
+  }
+  room.tick = 4199;
+  s.game.tick();
+  assert.deepEqual(messages.at(-1).result, { winnerSquadId: homeSquad, reason: 'time_limit' });
+  assert.equal(messages.at(-1).squadRank, 1);
+  assert.equal(room.squadRanks.get(second), 2);
+  assert.equal(room.squadRanks.get(third), 2);
+  assert.equal([...room.squadRanks.values()].filter(rank => rank === 4).length, 30);
+});
+
 test('collapse settles both surviving squads together and freezes the match', () => {
   for (const survivorEscapes of [true, false]) {
     const s = setup();
@@ -122,6 +144,8 @@ test('collapse settles both surviving squads together and freezes the match', ()
     assert.deepEqual(messages.at(-1).result, survivorEscapes
       ? { winnerSquadId: other.squadId, reason: 'last_squad' }
       : { winnerSquadId: null, reason: 'all_eliminated' });
+    assert.equal(room.squadRanks.get(first.squadId), survivorEscapes ? 2 : 1);
+    assert.equal(room.squadRanks.get(other.squadId), 1);
     const messageCount = messages.length;
     s.game.tick();
     assert.equal(messages.length, messageCount);
@@ -146,7 +170,9 @@ test('collapse and bomb eliminations on the same tick settle together and honor 
   s.game.tick();
   assert.equal(collapseVictim.knockout.cause, 'collapse');
   assert.equal(bombVictim.knockout.cause, 'bomb');
-  assert.deepEqual(messages.at(-1).result, { winnerSquadId: null, reason: 'all_eliminated' });
+  assert.deepEqual(messages.at(-1).result, { winnerSquadId: collapseVictim.squadId, reason: 'all_eliminated' });
+  assert.equal(room.squadRanks.get(collapseVictim.squadId), 1);
+  assert.equal(room.squadRanks.get(bombVictim.squadId), 2);
 
   // Custom collapse schedule and validation.
   assert.throws(() => new Game({ collapseStartMs: 4000 }));

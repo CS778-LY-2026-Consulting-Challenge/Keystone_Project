@@ -160,16 +160,15 @@ static func _read_snapshot(message: Dictionary, map_size: Vector2i) -> bool:
 	):
 		return false
 	var result: Variant = message.get("result")
+	if message.has("squadRank") and (result == null or not _read_ints(message, ["squadRank"], 1) or message.squadRank > message.players.size()):
+		return false
 	if result != null:
 		if not result is Dictionary or not result.has("winnerSquadId"):
 			return false
-		match result.get("reason"):
-			"last_squad":
-				return _read_ints(result, ["winnerSquadId"], 1)
-			"all_eliminated", "time_limit":
-				return result.winnerSquadId == null
-			_:
-				return false
+		var reason: Variant = result.get("reason")
+		if reason not in ["last_squad", "all_eliminated", "time_limit"]:
+			return false
+		return reason != "last_squad" if result.winnerSquadId == null else _read_ints(result, ["winnerSquadId"], 1)
 	return true
 
 

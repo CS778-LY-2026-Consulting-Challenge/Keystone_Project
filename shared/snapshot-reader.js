@@ -70,9 +70,10 @@ function decodeBinarySnapshot(bytes, match) {
   const headerBytes = 14, playerBytes = 6, mapHeaderBytes = 9, entityBytes = 6;
   if (view.byteLength < headerBytes + mapHeaderBytes + entityBytes) return null;
   const version = view.getUint8(0);
-  if (version !== 1 && version !== 2) return null;
-  const collapse = version === 2;
-  const combatEnd = view.byteLength - (collapse ? 11 : 0);
+  if (version !== 1 && version !== 2 && version !== 3) return null;
+  const collapse = version >= 2;
+  const ranked = version === 3;
+  const combatEnd = view.byteLength - (ranked ? 12 : collapse ? 11 : 0);
   if (combatEnd < headerBytes + mapHeaderBytes + entityBytes) return null;
   const count = view.getUint8(13);
   const tick = view.getUint32(1, true);
@@ -127,13 +128,18 @@ function decodeBinarySnapshot(bytes, match) {
   const finalStage = view.getUint8(combatEnd + 8);
   const reason = view.getUint8(combatEnd + 9);
   const slot = view.getUint8(combatEnd + 10);
-  if (finalStage > 1 || reason > 3 || (reason === 1 ? !roster[slot] : slot !== 255) ||
+  if (finalStage > 1 || reason > 3 || (slot === 255 ? reason === 1 : !roster[slot] || !reason || (!ranked && reason !== 1)) ||
       (nextInset === 0 ? currentInset !== 0 : currentInset >= nextInset || nextInset * 2 >= Math.min(map.width, map.height))) return null;
   snapshot.remainingMs = view.getUint32(combatEnd, true);
   snapshot.finalStage = finalStage === 1;
   if (nextInset) snapshot.collapseWarning = { currentInset, nextInset };
-  if (reason) snapshot.result = { winnerSquadId: reason === 1 ? roster[slot].squadId : null,
+  if (reason) snapshot.result = { winnerSquadId: slot === 255 ? null : roster[slot].squadId,
     reason: [null, 'last_squad', 'all_eliminated', 'time_limit'][reason] };
+  if (ranked) {
+    const rank = view.getUint8(combatEnd + 11);
+    if (reason ? !rank || rank > roster.length : rank !== 0) return null;
+    if (reason) snapshot.squadRank = rank;
+  }
   return snapshot;
 }
 

@@ -2,6 +2,7 @@ extends RefCounted
 
 const VERSION := 1
 const COLLAPSE_VERSION := 2
+const RANKED_VERSION := 3
 const MATCH_STATE_BYTES := 11
 const HEADER_BYTES := 14
 const PLAYER_BYTES := 6
@@ -15,10 +16,14 @@ const RESULT_REASONS := ["", "last_squad", "all_eliminated", "time_limit"]
 static func decode(packet: PackedByteArray, roster: Array[Dictionary], map_size: Vector2i) -> Dictionary:
 	if map_size.x <= 0 or map_size.y <= 0 or roster.is_empty():
 		return {}
-	if packet.size() < HEADER_BYTES + MAP_HEADER_BYTES + ENTITY_COUNT_BYTES or packet[0] not in [VERSION, COLLAPSE_VERSION]:
+	if packet.size() < HEADER_BYTES + MAP_HEADER_BYTES + ENTITY_COUNT_BYTES:
 		return {}
-	var collapse := packet[0] == COLLAPSE_VERSION
-	var combat_end := packet.size() - (MATCH_STATE_BYTES if collapse else 0)
+	var version := packet[0]
+	if version not in [VERSION, COLLAPSE_VERSION, RANKED_VERSION]:
+		return {}
+	var collapse := version >= COLLAPSE_VERSION
+	var ranked := version == RANKED_VERSION
+	var combat_end := packet.size() - (MATCH_STATE_BYTES if collapse else 0) - int(ranked)
 	if combat_end < HEADER_BYTES + MAP_HEADER_BYTES + ENTITY_COUNT_BYTES:
 		return {}
 	var player_count := packet[13]
@@ -100,7 +105,7 @@ static func decode(packet: PackedByteArray, roster: Array[Dictionary], map_size:
 			if changes.size() == prev_size:
 				return {}
 		snapshot["tileChanges"] = changes
-	if collapse and not _read_match_state(packet, combat_end, map_size, roster, snapshot):
+	if collapse and not _read_match_state(packet, combat_end, map_size, roster, snapshot, ranked):
 		return {}
 	return snapshot
 
@@ -182,15 +187,17 @@ static func _read_player_states(
 
 
 static func _read_match_state(
-		packet: PackedByteArray, offset: int, map_size: Vector2i, roster: Array[Dictionary], snapshot: Dictionary
+		packet: PackedByteArray, offset: int, map_size: Vector2i, roster: Array[Dictionary], snapshot: Dictionary, ranked: bool
 ) -> bool:
 	var current_inset := packet.decode_u16(offset + 4)
 	var next_inset := packet.decode_u16(offset + 6)
 	var final_stage := packet[offset + 8]
 	var reason := packet[offset + 9]
 	var winner_slot := packet[offset + 10]
+	var has_winner := winner_slot != 255
 	if (final_stage > 1 or reason >= RESULT_REASONS.size()
-			or (reason == 1 and winner_slot >= roster.size()) or (reason != 1 and winner_slot != 255)
+			or (reason == 1 and not has_winner)
+			or (has_winner and (winner_slot >= roster.size() or reason == 0 or (not ranked and reason != 1)))
 			or (next_inset == 0 and current_inset != 0)
 			or (next_inset > 0 and (current_inset >= next_inset or next_inset * 2 >= mini(map_size.x, map_size.y)))):
 		return false
@@ -200,7 +207,13 @@ static func _read_match_state(
 		snapshot["collapseWarning"] = {"currentInset": current_inset, "nextInset": next_inset}
 	if reason > 0:
 		snapshot["result"] = {
-			"winnerSquadId": roster[winner_slot].squadId if reason == 1 else null,
+			"winnerSquadId": roster[winner_slot].squadId if has_winner else null,
 			"reason": RESULT_REASONS[reason],
 		}
+	if ranked:
+		var rank := packet[offset + MATCH_STATE_BYTES]
+		if (reason == 0 and rank != 0) or (reason > 0 and (rank == 0 or rank > roster.size())):
+			return false
+		if reason > 0:
+			snapshot["squadRank"] = rank
 	return true
