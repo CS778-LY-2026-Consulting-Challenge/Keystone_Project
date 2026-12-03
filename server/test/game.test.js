@@ -96,6 +96,40 @@ test('breakable walls block, key changes do not bypass movement cooldown', () =>
   assert.equal(a.player.y,y);
   for(let i=0;i<3;i++)s.game.tick();assert.equal(a.player.y,y+1);
 });
+test('detonating a bomb publishes the broken wall and clears it for the next movement tick', () => {
+  const s = setup({ movementSpeed: 20 });
+  const { client, messages } = s.clients[0];
+  s.start();
+  const latest = () => messages.at(-1);
+  const { players, bombs, explosions, tileChanges } = latest();
+  assert.deepEqual({ bombs, explosions, tileChanges }, { bombs: [], explosions: [], tileChanges: [] });
+  const owner = players.find(player => player.playerId === client.player.playerId);
+  assert.equal(owner.hp, 3);
+  assert.equal(owner.invulnerableUntilMs, 0);
+  assert.equal(Object.hasOwn(owner, 'knockout'), false);
+
+  const { width, tiles } = messages.find(message => message.type === 'match_start').map;
+  const wallTile = tiles.indexOf('+');
+  assert.ok(wallTile > 0 && tiles[wallTile - 1] === '.');
+  const wall = { x: wallTile % width, y: Math.floor(wallTile / width) };
+  Object.assign(client.player, { x: wall.x - 1, y: wall.y });
+  s.game.handle(client, { type: 'input', seq: 1, move: 'none', placeBomb: true });
+  for (let tick = 1; tick <= 60; tick++) s.game.tick();
+  assert.equal(latest().bombs.length, 1);
+  assert.deepEqual(latest().tileChanges, []);
+
+  s.game.handle(client, { type: 'input', seq: 2, move: 'right', placeBomb: false });
+  s.game.tick();
+  assert.equal(latest().tick, 61);
+  assert.equal(client.player.x, wall.x - 1);
+  assert.deepEqual(latest().bombs, []);
+  assert.ok(latest().explosions[0].cells.some(cell => cell.x === wall.x && cell.y === wall.y));
+  assert.deepEqual(latest().tileChanges, [{ ...wall, tile: '.' }]);
+
+  s.game.tick();
+  assert.equal(client.player.x, wall.x);
+  assert.deepEqual(latest().tileChanges, []);
+});
 test('players can leave a bomb tile but cannot enter it until the tick after detonation', () => {
   const s = setup({ movementSpeed: 20 });
   const [owner, teammate] = s.clients.map(({ client }) => client);
