@@ -12,6 +12,12 @@ const PLAYER_SCENE := preload("res://match/player/player.tscn")
 const BOMB_SCENE := preload("res://match/bomb/bomb.tscn")
 const EXPLOSION_SCENE := preload("res://match/bomb/explosion.tscn")
 
+## Your player can walk this far from the middle of the screen before the camera follows: a share of half the
+## screen on each side (Camera2D drag margins). 0 keeps your player in the middle.
+const CAMERA_DRAG_MARGIN := 0.2
+## The camera stops this many tiles past the edge of the board, so the frame around it stays in view.
+const CAMERA_EDGE_TILES := 0.5
+
 var _match_id := ""
 var _local_player_id := 0
 var _last_snapshot_tick := -1
@@ -25,6 +31,7 @@ var _bombs: Node2D
 var _explosions: Node2D
 var _input_handler: InputHandler
 var _overlap_badges: OverlapBadges
+var _camera_on_player := false
 
 @onready var _map: MapView = $Map
 @onready var _players: Node2D = $Players
@@ -32,7 +39,13 @@ var _overlap_badges: OverlapBadges
 
 
 func _ready() -> void:
+	# Run after the players, so the camera follows where they are this frame, not the last one.
+	process_priority = 1
 	_camera.make_current()
+	_camera.drag_horizontal_enabled = true
+	_camera.drag_vertical_enabled = true
+	for side: Side in [SIDE_LEFT, SIDE_TOP, SIDE_RIGHT, SIDE_BOTTOM]:
+		_camera.set_drag_margin(side, CAMERA_DRAG_MARGIN)
 	# Add bomb and explosion layers from code so match.tscn stays untouched by #105.
 	_bombs = Node2D.new()
 	_bombs.name = "Bombs"
@@ -49,6 +62,18 @@ func _ready() -> void:
 	add_child(_input_handler)
 	_overlap_badges = OverlapBadges.new()
 	add_child(_overlap_badges)
+
+
+func _process(_delta: float) -> void:
+	# Follow your player as they slide. The drag margins and limits decide when the view moves.
+	var me: PlayerView = _player_views.get(_local_player_id)
+	if me == null:
+		return
+	_camera.global_position = me.global_position
+	if not _camera_on_player:
+		# Start with your player in the middle, not at the edge of the drag margins.
+		_camera.align()
+		_camera_on_player = true
 
 
 ## Call after adding the scene to the tree, with the validated match_start and joined.playerId.
@@ -81,6 +106,7 @@ func start_match(match_start: Dictionary, local_player_id: int) -> void:
 	_match_id = match_id
 	_local_player_id = local_player_id
 	_last_snapshot_tick = -1
+	_camera_on_player = false
 	for player: PlayerView in _player_views.values():
 		_players.remove_child(player)
 		player.queue_free()
@@ -92,7 +118,9 @@ func start_match(match_start: Dictionary, local_player_id: int) -> void:
 
 	_camera.zoom = Vector2.ONE * _camera_zoom()
 	_camera.make_current()
+	_set_camera_limits()
 	_camera.global_position = _map.to_global(_map.center())
+	_camera.align()
 	_overlap_badges.configure(float(_map.tile_size().y), _camera.zoom.y)
 	_overlap_badges.set_badges([])
 	_input_handler.start()
@@ -153,10 +181,8 @@ func apply_snapshot(snapshot: Dictionary) -> void:
 		for slot in range(count):
 			var player_id: int = occupant_ids[slot]
 			var player := _player_views[player_id]
-			player.position = tile_center
+			player.move_to(tile_center)
 			player.visible = slot == 0
-			if player_id == _local_player_id:
-				_camera.global_position = _players.to_global(tile_center)
 			var side := player.get_side()
 			match side:
 				ArtStyle.Side.SELF:
@@ -406,6 +432,22 @@ func _read_squads(roster: Variant) -> Dictionary[int, int]:
 		var squad_id: Variant = member.get("squadId")
 		squad_ids[int(member.playerId)] = int(squad_id) if _is_positive_int(squad_id) else 0
 	return squad_ids
+
+
+## Stops the camera at the edges of the board. On an axis where the board is smaller than the screen,
+## the camera stays on the middle of the board instead.
+func _set_camera_limits() -> void:
+	var board := _map.board_rect()
+	var area := Rect2(_map.to_global(board.position), board.size).grow(CAMERA_EDGE_TILES * float(_map.tile_size().y))
+	var view := get_viewport_rect().size / _camera.zoom
+	if area.size.x < view.x:
+		area = Rect2(area.get_center().x - view.x / 2.0, area.position.y, view.x, area.size.y)
+	if area.size.y < view.y:
+		area = Rect2(area.position.x, area.get_center().y - view.y / 2.0, area.size.x, view.y)
+	_camera.limit_left = floori(area.position.x)
+	_camera.limit_top = floori(area.position.y)
+	_camera.limit_right = ceili(area.end.x)
+	_camera.limit_bottom = ceili(area.end.y)
 
 
 ## Zoom that shows one tile at ArtStyle.SCREEN_TILE_SIZE, whatever size the current TileSet uses (#117).

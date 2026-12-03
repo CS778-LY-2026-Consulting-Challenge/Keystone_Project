@@ -1,20 +1,20 @@
+@tool
 extends Node2D
 
 const ArtStyle = preload("res://match/art_style.gd")
-## Frame order in the player sprite sheets. Keep this order when replacing them.
-const FACING_FRAMES := {
-	"down": 0,
-	"left": 1,
-	"right": 2,
-	"up": 3,
-}
+## Facings a snapshot can send. Every character's SpriteFrames has idle_<facing> and walk_<facing>
+## for each of them. How many frames each one has, and how fast it plays, is up to that SpriteFrames.
+const FACINGS: Array[String] = ["down", "left", "right", "up"]
 
-## The sheets have one row per walk frame (#119). Row 0 is the standing pose.
-## Frames per second of the walk cycle.
-const WALK_FPS := 8.0
-## Snapshots move a player one whole tile at a time. The walk cycle keeps playing this many seconds
-## after the last tile change, so a player who keeps walking animates without stopping between tiles.
-const WALK_HOLD := 0.5
+## Snapshots move a player one whole tile at a time. On screen the player slides to the new tile over this
+## many seconds: the time the server takes per tile at its default MOVEMENT_SPEED of 5 tiles a second.
+const STEP_TIME := 0.2
+## A move longer than this many tiles, or not in a straight line, jumps instead of sliding, so a spawn or a
+## gap in snapshots never slides through walls.
+const MAX_SLIDE_TILES := 2.0
+## The walk keeps playing this many seconds after a slide ends, so a player who keeps walking does not flash
+## the standing pose while the next snapshot is on its way.
+const WALK_HOLD := 0.1
 
 ## Marker shapes in pixels of 16 px art. They scale with the tile size, so they fit any TileSet.
 const RING_CENTER_Y := 6.0
@@ -33,34 +33,51 @@ const NAME_LABEL_TOP := 9.5
 ## Keep name labels above overlap badges (z_index 10) so a badge never cuts the name from the tile above.
 const NAME_LABEL_Z_INDEX := 20
 
-## Unknown facings already warned about, so a bad value logs once instead of on every snapshot.
-static var _warned_facings: Dictionary[String, bool] = {}
+## Warnings already logged, so a bad facing or a missing animation logs once instead of on every snapshot.
+static var _warned: Dictionary[String, bool] = {}
 
 var _side: int = ArtStyle.Side.OTHER_SQUAD
 var _has_side := false
 ## How many TileSet pixels one pixel of 16 px art covers: 1 for 16 px tiles, 6 for the 96 px placeholders.
 var _art_scale := 1.0
+## TileSet tile height in pixels, from set_side().
+var _tile_size := float(ArtStyle.TILE_SIZE)
 
-@export var local_texture: Texture2D
-@export var remote_texture: Texture2D
+## Your animations.
+@export var me: SpriteFrames:
+	set(value):
+		me = value
+		_apply_frames()
+## The animations every other player shares.
+@export var others: SpriteFrames:
+	set(value):
+		others = value
+		_apply_frames()
+## On: this player is you and uses me. Off: someone else, using others.
+## configure() sets it in a match. In the editor, untick it to watch the others' walk instead of yours.
+@export var is_me := true:
+	set(value):
+		is_me = value
+		_apply_frames()
 
-var _facing_column := 0
-var _walk_rows := 1
-var _walk_time := 0.0
+## Facing from the latest snapshot. Shown while the player stands still.
+var _facing := "down"
+## Direction of the current or last slide. Shown while walking, so a player never slides one way facing
+## another, for example when a key is tapped during the server's move cooldown.
+var _walk_facing := "down"
 var _walk_left := 0.0
 var _placed := false
-var _last_position := Vector2.ZERO
+## Tile centres still to slide to, oldest first. The last one is where the latest snapshot put the player.
+var _path: Array[Vector2] = []
+## Pixels per second, set by move_to() so the whole _path takes STEP_TIME.
+var _slide_speed := 0.0
 
-@onready var _body: Sprite2D = $Body
+@onready var _body: AnimatedSprite2D = $Body
 @onready var _name_label: Label = $NameLabel
 
 
 func configure(display_name: String, is_local: bool) -> void:
-	_body.texture = local_texture if is_local else remote_texture
-	# Square frames: 4 facings across, so the sheet is as many rows tall as it has walk frames.
-	var frame_size := _body.texture.get_width() / FACING_FRAMES.size()
-	_walk_rows = maxi(1, _body.texture.get_height() / frame_size)
-	_body.vframes = _walk_rows
+	is_me = is_local
 	_name_label.text = display_name
 	_name_label.z_index = NAME_LABEL_Z_INDEX
 
@@ -70,6 +87,7 @@ func configure(display_name: String, is_local: bool) -> void:
 func set_side(side: int, tile_size: float, camera_zoom: float) -> void:
 	_side = side
 	_has_side = true
+	_tile_size = tile_size
 	_art_scale = tile_size / float(ArtStyle.TILE_SIZE)
 	_body.position.y = -BODY_LIFT * _art_scale
 	var label_scale := 1.0 / camera_zoom
@@ -90,52 +108,130 @@ func get_side() -> int:
 	return _side
 
 
+## Moves the player to target, the centre of the tile in the latest snapshot. The first call places the player.
+## After that, a step to a nearby tile slides there over STEP_TIME and plays the walk.
+func move_to(target: Vector2) -> void:
+	var last: Vector2 = _path.back() if not _path.is_empty() else position
+	if _placed and target == last:
+		return
+	var offset := target - last
+	var straight := is_zero_approx(offset.x) or is_zero_approx(offset.y)
+	var slide := _placed and straight and offset.length() <= MAX_SLIDE_TILES * _tile_size
+	_placed = true
+	if not slide:
+		_path.clear()
+		position = target
+		_walk_left = 0.0
+		_show_state()
+		return
+	if _path.is_empty():
+		_walk_facing = _facing_toward(target - position)
+	_path.append(target)
+	# One tile normally takes STEP_TIME. If the last slide has not ended, go faster, so the player
+	# always reaches the latest tile STEP_TIME after its snapshot and never falls further behind.
+	var length := position.distance_to(_path[0])
+	for i in range(1, _path.size()):
+		length += _path[i - 1].distance_to(_path[i])
+	_slide_speed = length / STEP_TIME
+	_walk_left = WALK_HOLD
+	set_process(true)
+	_show_state()
+
+
 func set_facing(facing: String) -> void:
-	if not FACING_FRAMES.has(facing):
-		if not _warned_facings.has(facing):
-			_warned_facings[facing] = true
-			push_warning("Player.set_facing() ignored unknown facing '%s'." % facing)
+	if not FACINGS.has(facing):
+		_warn_once("Player.set_facing() ignored unknown facing '%s'." % facing)
 		return
 
-	_facing_column = FACING_FRAMES[facing]
-	_update_frame()
+	_facing = facing
+	_show_state()
 
 
 func _ready() -> void:
-	# Walking is started by a change of position, so idle players need no _process.
-	set_notify_local_transform(true)
+	_apply_frames()
+	# Only sliding and the walk after it need _process, so players standing still cost nothing per frame.
 	set_process(false)
 
 
+## Gives Body the animations that is_me picks.
+func _apply_frames() -> void:
+	# Exported values are set before the Body child is ready; _ready() applies them then.
+	if not is_node_ready():
+		return
+	_body.sprite_frames = me if is_me else others
+	if Engine.is_editor_hint():
+		# Editor preview: Body plays the animation set on it in player.tscn (walk_down) or the one you pick.
+		# A new SpriteFrames stops Body, so play again, and ticking Is Me shows both characters moving.
+		if _body.sprite_frames != null and _body.sprite_frames.has_animation(_body.animation):
+			_body.play()
+		return
+	_show_state()
+	queue_redraw()
+
+
 func _notification(what: int) -> void:
-	if what != NOTIFICATION_LOCAL_TRANSFORM_CHANGED:
-		return
-	# match.gd sets the position on every snapshot, so only a new tile counts as a step.
-	if _placed and position == _last_position:
-		return
-	var is_step := _placed
-	_placed = true
-	_last_position = position
-	# The first placement is the spawn, not a step.
-	if not is_step:
-		return
-	_walk_left = WALK_HOLD
-	set_process(true)
+	if what == NOTIFICATION_EDITOR_PRE_SAVE:
+		# Save Body on its first frame, so the preview playing in the editor does not change player.tscn.
+		_body.set_frame_and_progress(0, 0.0)
 
 
 func _process(delta: float) -> void:
+	if not _path.is_empty():
+		_slide(delta)
+		_walk_left = WALK_HOLD
+		return
 	_walk_left -= delta
 	if _walk_left <= 0.0:
-		_walk_time = 0.0
 		set_process(false)
-	else:
-		_walk_time += delta
-	_update_frame()
+		_show_state()
 
 
-func _update_frame() -> void:
-	var row := int(_walk_time * WALK_FPS) % _walk_rows if _walk_left > 0.0 else 0
-	_body.frame = row * FACING_FRAMES.size() + _facing_column
+## Slides along _path through each tile in turn, so a turn goes round the corner instead of across it.
+func _slide(delta: float) -> void:
+	var step := _slide_speed * delta
+	while not _path.is_empty():
+		var to_next := position.distance_to(_path[0])
+		if step < to_next:
+			position = position.move_toward(_path[0], step)
+			return
+		step -= to_next
+		position = _path.pop_front()
+		if not _path.is_empty():
+			# Round a corner: face the next tile.
+			_walk_facing = _facing_toward(_path[0] - position)
+			_show_state()
+
+
+## Plays walk_<facing> while the player is walking, and idle_<facing> when they stand still.
+func _show_state() -> void:
+	var walking := _walk_left > 0.0
+	var animation := ("walk_" + _walk_facing) if walking else ("idle_" + _facing)
+	var frames := _body.sprite_frames
+	if frames == null or not frames.has_animation(animation):
+		_warn_once("Player SpriteFrames has no animation '%s'." % animation)
+		return
+	if _body.animation == animation and _body.is_playing():
+		return
+	# Turning while walking keeps the step, so the walk does not restart at every turn.
+	var keep_step := _body.is_playing() and _body.animation.begins_with("walk_") and animation.begins_with("walk_")
+	var frame := _body.frame
+	var progress := _body.frame_progress
+	_body.play(animation)
+	if keep_step and frame < frames.get_frame_count(animation):
+		_body.set_frame_and_progress(frame, progress)
+
+
+static func _facing_toward(offset: Vector2) -> String:
+	if absf(offset.x) > absf(offset.y):
+		return "right" if offset.x > 0.0 else "left"
+	return "down" if offset.y > 0.0 else "up"
+
+
+static func _warn_once(message: String) -> void:
+	if _warned.has(message):
+		return
+	_warned[message] = true
+	push_warning(message)
 
 
 func _draw() -> void:
@@ -164,6 +260,7 @@ func _draw() -> void:
 
 
 func _body_height() -> float:
-	if _body.texture == null:
+	var frames := _body.sprite_frames
+	if frames == null or not frames.has_animation(_body.animation) or frames.get_frame_count(_body.animation) == 0:
 		return 0.0
-	return float(_body.texture.get_height()) / _body.vframes * _body.scale.y
+	return float(frames.get_frame_texture(_body.animation, 0).get_height()) * _body.scale.y

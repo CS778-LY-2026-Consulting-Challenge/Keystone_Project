@@ -17,7 +17,7 @@ const CRACK_DEEP := Color("965340")
 const SCALE := 6
 const TILE := 16
 ## Ninja Adventure character sheets have the facings as columns in the order down, up, left, right.
-## The game wants down, left, right, up (player.gd FACING_FRAMES), so these are the source columns in that order.
+## The game wants down, left, right, up (the order match/player/*_frames.tres read them in), so these are the source columns in that order.
 const CHARACTER_COLUMNS: Array[int] = [0, 2, 3, 1]
 ## The first rows of a Ninja Adventure character sheet are its walk cycle. Row 0 is also the standing pose.
 const WALK_FRAMES := 4
