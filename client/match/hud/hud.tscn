@@ -1,0 +1,55 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" uid="uid://c1qxgu74fpvsg" path="res://match/hud/hud.gd" id="1_hud"]
+[ext_resource type="Script" uid="uid://dultk8r11tok5" path="res://match/hud/hearts.gd" id="2_hearts"]
+
+[node name="HUD" type="CanvasLayer"]
+layer = 10
+script = ExtResource("1_hud")
+
+[node name="Hearts" type="Control" parent="."]
+layout_mode = 3
+anchors_preset = 0
+offset_left = 32.0
+offset_top = 32.0
+offset_right = 180.0
+offset_bottom = 72.0
+mouse_filter = 2
+script = ExtResource("2_hearts")
+
+[node name="Timer" type="Label" parent="."]
+layout_mode = 3
+anchors_preset = 5
+anchor_left = 0.5
+anchor_right = 0.5
+offset_left = -120.0
+offset_top = 20.0
+offset_right = 120.0
+offset_bottom = 84.0
+grow_horizontal = 2
+theme_override_colors/font_color = Color(0.957, 0.945, 0.91, 1)
+theme_override_colors/font_outline_color = Color(0.106, 0.094, 0.149, 1)
+theme_override_constants/outline_size = 12
+theme_override_font_sizes/font_size = 48
+text = "0:00"
+horizontal_alignment = 1
+vertical_alignment = 1
+
+[node name="FinalStage" type="Label" parent="."]
+visible = false
+layout_mode = 3
+anchors_preset = 5
+anchor_left = 0.5
+anchor_right = 0.5
+offset_left = -480.0
+offset_top = 200.0
+offset_right = 480.0
+offset_bottom = 330.0
+grow_horizontal = 2
+theme_override_colors/font_color = Color(1, 0.42, 0.341, 1)
+theme_override_colors/font_outline_color = Color(0.106, 0.094, 0.149, 1)
+theme_override_constants/outline_size = 20
+theme_override_font_sizes/font_size = 96
+text = "FINAL STAGE"
+horizontal_alignment = 1
+vertical_alignment = 1

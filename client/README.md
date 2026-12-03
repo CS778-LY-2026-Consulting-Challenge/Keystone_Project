@@ -49,7 +49,7 @@ Git cannot merge Godot scene files (`.tscn`) well. So each scene has one owner, 
 | `match/player/player.tscn` | #97 | chenjunxi424 |
 | `match/bomb/bomb.tscn` | #105 | wwan509 |
 | `match/bomb/explosion.tscn` | #105 | wwan509 |
-| `match/hud/hud.tscn` | #106 | — |
+| `match/hud/hud.tscn` | #106 | HuiyuGao26 |
 | `match/knockout/knockout.tscn` | #109 | — |
 | `match/ghost/ghost.tscn` | #112 | — |
 | `match/ghost/ghost_cooldown.tscn` | #112 | — |
@@ -188,3 +188,15 @@ For a smoke check, create a squad in one client and join from a second with its 
 `MatchView` creates its `Bombs` and `Explosions` layers from [`match.gd`](match/match.gd) (without editing `match.tscn`). Inside `BombView`, `BlastPreview` renders below players (`z_index = 0`) while the bomb body (`z_index = 4`) and upper-tile countdown badge (`z_index = 5`) render above all players (other `0`, squad `1`, self `2`) and clear of the squad ring and name label; active explosions render above both (`z_index = 6`). On every `apply_snapshot()`, `MatchView` synchronises `bombs` and `explosions` (treating omitted keys as empty arrays so v0 snapshots keep working and cleared bombs/explosions never linger), and clears all views on `start_match()`. Each bomb accepts `{bombId, x, y, fuseRemainingMs}` with optional `fuseDurationMs` and either explicit `blastCells` or `blastRange` (resolved against solid `#` and breakable `+` walls via `MapView.compute_blast_cells()`). Each explosion accepts `{explosionId}` with `cells` (or `blastCells`), or `{x, y, blastRange}`, plus optional `remainingMs` and `durationMs`.
 
 For a local smoke check, open [`bomb_display_preview.tscn`](sandbox/wwan509/bomb_display_preview.tscn) and press **F6**. Verify that bombs appear on the match map, fuse countdowns tick down smoothly, wall-blocked blast previews match solid and breakable walls, and detonations (including the right-hand chain explosion) switch cleanly to active blasts. Press **B** or **Space** to drop an extra bomb, **P** to pause, and **R** to restart the cycle.
+
+## HUD (#106)
+
+[`match/hud/hud.tscn`](match/hud/hud.tscn) shows your hearts at the top left, the match timer at the top centre and a **FINAL STAGE** notice. `MatchView` adds it from `match.gd`. It is a `CanvasLayer` (layer 10), so it stays put while the camera moves.
+
+- **Hearts.** Your `hp` from each snapshot, out of 3. A snapshot without `hp` counts as 3. A heart you lose flashes for `LOSS_FLASH_TIME`. [`hearts.gd`](match/hud/hearts.gd) draws them in code at the map's pixel size (one art pixel is 4 screen pixels), so they need no image file.
+- **Timer.** It reads the snapshot's `elapsedMs`, the server's match time. If `match_start` has `matchDurationMs`, it counts down to 0:00, rounded up to whole seconds. Otherwise it counts up from 0:00.
+- **Final stage.** If `match_start` has `finalStageAtMs`, the notice pops up when `elapsedMs` reaches it and fades out `FINAL_STAGE_NOTICE_TIME` (3 s) later, and the timer turns red. A client that arrives late shows only what is left of those 3 seconds.
+
+`matchDurationMs` and `finalStageAtMs` are proposed in [Protocol v0](../shared/protocol-v0.md#match-timer-and-final-stage-106-107) for the collapse schedule (#107). Until the server sends them, the live build counts the time up and shows no notice.
+
+For a local smoke check, open [`hud_preview.tscn`](sandbox/huiyugao26/hud_preview.tscn) and press **F6**. It plays a 30-second match with the final stage at 0:10 left. You lose a heart every 5 seconds, and it starts again 3 seconds after time runs out. Press **H** to lose a heart, **F** to jump to 2 seconds before the final stage, **T** to turn the timer fields off (the timer then counts up) or back on, **R** to restart and **P** to pause.
