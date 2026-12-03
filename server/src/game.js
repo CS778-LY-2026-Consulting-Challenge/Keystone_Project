@@ -201,7 +201,8 @@ export class Game {
     client.nextMoveTick += TICK_RATE / this.movementSpeed;
     const [dx, dy] = directions[client.move];
     const x = client.player.x + dx, y = client.player.y + dy;
-    if (room.combat.isFloor(x, y)) Object.assign(client.player, { x, y });
+    // Check the destination so players already on a bomb tile can leave it.
+    if (room.combat.isOpenFloor(x, y)) Object.assign(client.player, { x, y });
   }
   tick() {
     for (const room of this.rooms.values()) {

@@ -96,6 +96,52 @@ test('breakable walls block, key changes do not bypass movement cooldown', () =>
   assert.equal(a.player.y,y);
   for(let i=0;i<3;i++)s.game.tick();assert.equal(a.player.y,y+1);
 });
+test('players can leave a bomb tile but cannot enter it until the tick after detonation', () => {
+  const s = setup({ movementSpeed: 20 });
+  const [owner, teammate] = s.clients.map(({ client }) => client);
+  const newcomer = s.game.connect(() => {});
+  s.game.handle(newcomer, { type: 'join_room', requestId: 1, inviteCode: owner.room.inviteCode, displayName: 'C' });
+  s.game.handle(newcomer, { type: 'client_ready', ready: true });
+  s.start();
+  const latest = () => s.clients[0].messages.at(-1);
+  const input = (client, seq, move, placeBomb = false) => {
+    s.game.handle(client, { type: 'input', seq, move, placeBomb });
+  };
+  Object.assign(owner.player, { x: 5, y: 5 });
+  Object.assign(teammate.player, { x: 5, y: 5 });
+  Object.assign(newcomer.player, { x: 5, y: 6 });
+
+  input(owner, 1, 'none', true);
+  s.game.tick();
+  assert.equal(latest().bombs.length, 1);
+
+  input(owner, 2, 'left');
+  input(newcomer, 1, 'up');
+  s.game.tick();
+  assert.equal(owner.player.x, 4);
+  assert.equal(teammate.player.x, 5);
+  assert.equal(newcomer.player.y, 6);
+
+  input(owner, 3, 'right');
+  input(teammate, 1, 'right');
+  s.game.tick();
+  assert.equal(owner.player.x, 4);
+  assert.equal(owner.player.facing, 'right');
+  assert.equal(teammate.player.x, 6);
+
+  input(teammate, 2, 'left');
+  s.game.tick();
+  assert.equal(teammate.player.x, 6);
+
+  for (let tick = 5; tick <= 61; tick++) s.game.tick();
+  assert.equal(latest().tick, 61);
+  assert.equal(latest().bombs.length, 0);
+  assert.equal(latest().explosions.length, 1);
+  assert.equal(newcomer.player.y, 6);
+
+  s.game.tick();
+  assert.equal(newcomer.player.y, 5);
+});
 test('invite links admit three friends to the same squad and reject a fourth', () => {
   const { game, clients } = setup({ inviteBaseUrl: 'http://localhost:8000/dev/?mode=local' });
   const [owner, friend] = clients;

@@ -24,14 +24,16 @@ export class Combat {
     return x >= 0 && x < this.width && y >= 0 && y < this.height;
   }
 
-  isFloor(x, y) {
-    return this.inBounds(x, y) && this.tiles[y * this.width + x] === '.';
+  isOpenFloor(x, y) {
+    if (!this.inBounds(x, y)) return false;
+    const tile = y * this.width + x;
+    return this.tiles[tile] === '.' && !this.bombs.has(tile);
   }
 
   placeBomb(player, tick) {
     const { x, y } = player;
+    if (!this.isOpenFloor(x, y)) return;
     const tile = y * this.width + x;
-    if (!this.isFloor(x, y) || this.bombs.has(tile)) return;
     let active = 0;
     for (const { ownerPlayerId } of this.bombs.values()) {
       if (ownerPlayerId === player.playerId) active++;
