@@ -26,7 +26,7 @@ Each part of the game has its own folder. The folder holds the part's scenes (`.
 | `match/ghost/` | Ghosts and the ghost bomb cooldown (#112) |
 | `assets/` | Art, fonts and sounds (#83). Log every file in the [asset register](assets/README.md) (#120). |
 | `sandbox/` | Practice scenes (#95) and experiments. Put yours in `sandbox/<your-github-name>/`, in lowercase, for example `sandbox/huiyugao26/`. This folder is not part of the game, so the web build leaves it out. |
-| `tools/` | Scripts that build files for the game, run by hand. `tools/sprites/` builds and checks the map tiles, player, bomb and explosion sprites (#118, #119, #121). `tools/checks/` checks how the match view shows players (#104), the HUD (#106), the reconnecting notice (#114) and the island map (#121). Each tool folder has a `.gdignore`, so Godot doesn't import it and the web build leaves it out. |
+| `tools/` | Scripts that build files for the game, run by hand. `tools/sprites/` builds and checks the map tiles, player, bomb and explosion sprites (#118, #119, #121). `tools/checks/` checks how the match view shows players (#104), the HUD (#106), collapse warnings (#108), the reconnecting notice (#114) and the island map (#121). Each tool folder has a `.gdignore`, so Godot doesn't import it and the web build leaves it out. |
 | `web/` | The page around the web build, with the loading screen (#92). See [Web build](#web-build-92). |
 
 If your work needs a folder that is not listed here, add the folder and a row in this table in the same PR.
@@ -45,7 +45,7 @@ Git cannot merge Godot scene files (`.tscn`) well. So each scene has one owner, 
 | `match/match.tscn` | #97 | chenjunxi424 |
 | `match/map/map.tscn` | #97 | chenjunxi424 |
 | `match/map/map_tiles.tres` | #97 | chenjunxi424 |
-| `match/map/collapse_warning.tscn` | #108 | — |
+| `match/map/collapse_warning.tscn` | #108 | wwan509 |
 | `match/player/player.tscn` | #97 | chenjunxi424 |
 | `match/bomb/bomb.tscn` | #105 | wwan509 |
 | `match/bomb/explosion.tscn` | #105 | wwan509 |
@@ -104,7 +104,7 @@ The map is a `TileMapLayer` that uses [`map_tiles.tres`](match/map/map_tiles.tre
 | File | Size | Frames, left to right |
 |---|---|---|
 | `assets/map/map_tiles.png` | 384×96, four 96×96 tiles | floor, floor (alternate shade), solid wall, breakable wall |
-| `assets/map/collapse_stages.png` | 288×96, three 96×96 tiles | crack, deep crack, hole. Not used yet: for the collapse warning (#108) and collapsed tiles |
+| `assets/map/collapse_stages.png` | 288×96, three 96×96 tiles | crack, deep crack, hole. Used for the collapse warning (#108) and collapsed tiles |
 | `assets/bomb/bomb.png` | 384×96, four 96×96 tiles | small spark, big spark, then the same two in red for the last second |
 | `assets/bomb/explosion.png` | 1536×384, 16×4 tiles of 96×96 | columns: which neighbours are also in the blast (1 up + 2 right + 4 down + 8 left). Rows: white-hot, yellow, orange, embers |
 | `assets/player/player_local.png` | 384×384, 4×4 frames of 96×96 | columns: facing down, left, right, up. Rows: the 4 walk frames; row 0 is also the standing pose |
@@ -215,3 +215,12 @@ Open [`sound_effects_preview.tscn`](sandbox/wwan509/sound_effects_preview.tscn) 
 `matchDurationMs` and `finalStageAtMs` are proposed in [Protocol v0](../shared/protocol-v0.md#match-timer-and-final-stage-106-107) for the collapse schedule (#107). Until the server sends them, the live build counts the time up and shows no notice.
 
 To check all this without a server, run [`check_hud.gd`](tools/checks/check_hud.gd) as its first lines explain. For a local smoke check by eye, open [`hud_preview.tscn`](sandbox/huiyugao26/hud_preview.tscn) and press **F6**. It plays a 30-second match with the final stage at 0:10 left. You lose a heart every 5 seconds, and it starts again 3 seconds after time runs out. Press **H** to lose a heart, **F** to jump to 2 seconds before the final stage, **T** to turn the timer fields off (the timer then counts up) or back on, **R** to restart and **P** to pause.
+
+## Collapse warnings (#108)
+
+[`match/map/collapse_warning.tscn`](match/map/collapse_warning.tscn) (`CollapseWarningView`) flashes every tile in the next collapsing perimeter band during the 5-second warning before the tiles fall. `MapView` instantiates it from [`map.gd`](match/map/map.gd) (without editing `map.tscn`) so it draws above floor and wall tiles and below players, bombs and explosions.
+
+- **Visual cue.** When a snapshot carries `collapseWarning: {currentInset, nextInset}`, each non-hole tile between `currentInset` and `nextInset` flashes with an accelerating high-contrast warning tint and inner highlight border, accompanied by transparent-keyed pixel-art cracks from `assets/map/collapse_stages.png` (preserving the island terrain underneath) and a flashing border along the inner safe zone. [`map_overlay.gd`](match/map/map_overlay.gd) flashes the same perimeter band on the minimap.
+- **Timing and resyncs.** Progress tracks `elapsedMs` across the 5-second window (falling back to local frame time if `elapsedMs` is omitted), ramps into faster urgent flashes and subtle tile tremors in the final two seconds, and preserves its progress across mid-warning full-map resyncs. When `collapseWarning` becomes `null` or a new match starts, the overlay hides and stops per-frame processing.
+
+To check this without a server, run [`check_collapse_warning.gd`](tools/checks/check_collapse_warning.gd) as its first lines explain. For a local smoke check by eye, open [`collapse_warning_preview.tscn`](sandbox/wwan509/collapse_warning_preview.tscn) and press **F6**. Press **M** to switch between the island map and the plain arena, **W** to jump straight to the next 5-second warning, **P** to pause, and **R** to restart.

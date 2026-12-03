@@ -300,13 +300,15 @@ func apply_snapshot(snapshot: Dictionary, full_map_loaded: bool = false) -> bool
 			return false
 	elif tick > _last_snapshot_tick and snapshot.has("tileChanges"):
 		_map.apply_tile_changes(snapshot.tileChanges)
+	var elapsed_ms := int(snapshot.elapsedMs) if snapshot.has("elapsedMs") else -1
 	if tick == _last_snapshot_tick:
 		if snapshot.has("fullTiles"):
-			_map.show_collapse_warning(snapshot.get("collapseWarning"), int(snapshot.get("elapsedMs", 0)))
+			_map.show_collapse_warning(snapshot.get("collapseWarning"), elapsed_ms)
+			_map_overlay.show_collapse_warning(snapshot.get("collapseWarning"))
 		return snapshot.has("fullTiles")
 
 	_last_snapshot_tick = tick
-	_map.show_collapse_warning(snapshot.get("collapseWarning"), int(snapshot.get("elapsedMs", 0)))
+	_map.show_collapse_warning(snapshot.get("collapseWarning"), elapsed_ms)
 	_apply_entities(snapshot)
 	_update_hud(snapshot)
 	_update_map_overlay(snapshot)
@@ -337,6 +339,7 @@ func _update_map_overlay(snapshot: Dictionary) -> void:
 					squadmates.append(tile)
 	if me.x >= 0:
 		_map_overlay.show_players(me, squadmates)
+	_map_overlay.show_collapse_warning(snapshot.get("collapseWarning"))
 
 
 ## A time in ms that match_start may leave out, or -1 when it is missing or not a whole number of at least minimum.
@@ -409,7 +412,7 @@ func _update_match_status(snapshot: Dictionary, local_state: Dictionary) -> void
 			_results.show_result(heading, int(snapshot.get("squadRank", 0)), _knockout_cause)
 		return
 	var warning: Variant = snapshot.get("collapseWarning")
-	var warning_inset := int(warning.nextInset) if warning is Dictionary else 0
+	var warning_inset := int(warning.get("nextInset", 0)) if warning is Dictionary else 0
 	if warning_inset > 0 and warning_inset != _last_warning_inset:
 		_play_sfx(&"play_warning")
 	_last_warning_inset = warning_inset
