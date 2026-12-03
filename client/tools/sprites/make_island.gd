@@ -27,6 +27,7 @@ const BARRIERS := false
 const ROAD_RADIUS := 31.0  # The ring road, in tiles from the centre.
 const ROAD_HALF := 1.2
 const CRATE_SHARE := 0.36  # Of the open tiles away from roads and gates.
+const EMPTY_SHARE := 0.2  # A tile of an object with less art than this is floor.
 ## Special ground. Only a proposal: the server has no rules for it, so today it is all plain floor.
 const TERRAIN := {"i": "ice", "m": "mud", "q": "quicksand", "v": "vent", "g": "cover"}
 
@@ -566,6 +567,7 @@ func _place_crates() -> void:
 			crates[cell] = true
 	if not BARRIERS:
 		_open_barriers(crates)
+	_open_empty_corners()
 	var changed := true
 	while changed:
 		changed = false
@@ -580,6 +582,21 @@ func _place_crates() -> void:
 				changed = true
 	for cell: Vector2i in crates:
 		_crates.append(cell)
+
+
+## Objects are solid as a whole rectangle. This opens the tiles that their art leaves almost empty, such
+## as beside the stem of a big mushroom: they look like floor.
+func _open_empty_corners() -> void:
+	for prop in _props:
+		var image: Image = prop[0]
+		for y in image.get_height() / T:
+			for x in image.get_width() / T:
+				var part := image.get_region(Rect2i(x * T, y * T, T, T))
+				var filled := 0
+				for i in T * T:
+					filled += int(part.get_pixel(i % T, i / T).a > 0.5)
+				if filled < T * T * EMPTY_SHARE:
+					_tiles[_index(prop[1] / T + Vector2i(x, y))] = "."
 
 
 ## Whether a player who puts a bomb on this tile can walk to one its blast (one tile each way) misses.
@@ -788,13 +805,15 @@ func _volcano() -> Image:
 
 func _reeds() -> Image:
 	var image := _canvas(16, 32)
-	for stem in [Vector2i(3, 12), Vector2i(7, 4), Vector2i(11, 9)]:
-		image.fill_rect(Rect2i(stem.x, stem.y, 2, 31 - stem.y), Color("5f9a35"))
+	# Leaves fill both tiles, so the upper one doesn't look like floor.
+	const LEAF_TOPS := [13, 9, 11, 7, 10, 6, 9, 5, 8, 10, 6, 9, 7, 12]
+	for x in LEAF_TOPS.size():
+		var color: Color = [Color("5f9a35"), Color("3d7a30"), Color("86b84a")][x % 3]
+		image.fill_rect(Rect2i(x + 1, LEAF_TOPS[x], 1, 31 - LEAF_TOPS[x]), color)
+	image.fill_rect(Rect2i(1, 26, 14, 5), Color("3d7a30"))
+	for stem in [Vector2i(2, 6), Vector2i(7, 1), Vector2i(11, 4)]:
 		image.fill_rect(Rect2i(stem.x, stem.y, 3, 9), Color("c9692e"))
 		image.fill_rect(Rect2i(stem.x, stem.y, 1, 9), Color("ee9a4d"))
-	image.fill_rect(Rect2i(2, 25, 12, 6), Color("3d7a30"))
-	for x in range(2, 14, 3):
-		image.fill_rect(Rect2i(x, 22, 1, 5), Color("86b84a"))
 	return _outline(image)
 
 
