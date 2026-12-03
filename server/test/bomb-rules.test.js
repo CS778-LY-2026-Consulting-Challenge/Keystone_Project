@@ -111,6 +111,44 @@ test('arena is 100x100 with solid walls, breakable walls, two-tile passages and 
     assert.equal(MAP.tiles[y * MAP.width + (MAP.width - 1)], '#');
   }
 
+  // Passages through both horizontal and vertical internal solid-wall barriers are two adjacent floor tiles wide.
+  const tileAt = (x, y) => MAP.tiles[y * MAP.width + x];
+  const checkBarriers = (outerLimit, innerLimit, getTile) => {
+    let barrierCount = 0;
+    for (let outer = 1; outer < outerLimit - 1; outer++) {
+      let hasSolidRun = false;
+      for (let inner = 1; inner < innerLimit - 2; inner++) {
+        if (getTile(outer, inner) === '#' && getTile(outer, inner + 1) === '#') {
+          hasSolidRun = true;
+          break;
+        }
+      }
+      if (!hasSolidRun) continue;
+      barrierCount += 1;
+      const openings = [];
+      let inner = 1;
+      while (inner < innerLimit - 1) {
+        if (getTile(outer, inner) === '#') {
+          inner += 1;
+          continue;
+        }
+        const tiles = [];
+        while (inner < innerLimit - 1 && getTile(outer, inner) !== '#') {
+          tiles.push(getTile(outer, inner));
+          inner += 1;
+        }
+        openings.push(tiles);
+      }
+      assert.ok(openings.length > 0, `barrier at ${outer} must have at least one passage`);
+      for (const opening of openings) {
+        assert.deepEqual(opening, ['.', '.'], `passage at barrier ${outer} must be two adjacent floor tiles`);
+      }
+    }
+    return barrierCount;
+  };
+  assert.ok(checkBarriers(MAP.height, MAP.width, (y, x) => tileAt(x, y)) > 0, 'arena must have horizontal barriers');
+  assert.ok(checkBarriers(MAP.width, MAP.height, (x, y) => tileAt(x, y)) > 0, 'arena must have vertical barriers');
+
   // Initial snapshot exposes all combat fields from tick 0.
   const s = setupMatch();
   const snap = s.latest();
@@ -1047,15 +1085,19 @@ test('chain-detonating a bomb early frees its owner slot starting on the next ti
   assert.equal(combat.snapshot(62).bombs[0].y, 0);
 });
 
-test('chain reaction knockout attribution chooses lowest eligible bombId regardless of propagation order', () => {
-  // Layout:
-  //   . 2 .
-  //   4 1 3
-  //   . 5 .
-  // Bomb 1 triggers Bombs 2, 3, 4, 5 in the same tick.
-  // Victim V1 at (2, 0) is hit by Bomb 2 (top) and Bomb 3 (right) -> lowest is Bomb 2.
-  // Victim V2 at (0, 2) is hit by Bomb 4 (left) and Bomb 5 (bottom) -> lowest is Bomb 4.
-  // Also test reversed IDs: Bomb 1 triggers Bomb 2 (bottom) and Bomb 3 (top), victim hit by both -> Bomb 2.
+test('chain reaction knockout attribution chooses lowest eligible bombId even when a higher-ID blast reaches the victim first', () => {
+  // Single-path chain (BFS depth forces Bomb 8 to detonate and hit victim V BEFORE Bomb 2,
+  // independent of cardinal traversal order):
+  //   y=0: .  .  .  .  .
+  //   y=1: .  B1 B8 B7 B6
+  //   y=2: .  .  V  .  B5
+  //   y=3: .  .  B2 B3 B4
+  //
+  // Propagation order from timed Bomb 1 at (1, 1):
+  //   depth 0: B1 (1, 1) — diagonal to V (does not hit V)
+  //   depth 1: B8 (2, 1) — HIGH ID, hits V (2, 2) FIRST
+  //   depth 2..6: B7 (3, 1) -> B6 (4, 1) -> B5 (4, 2) -> B4 (4, 3) -> B3 (3, 3) (none hit V)
+  //   depth 7: B2 (2, 3) — LOW ID, hits V (2, 2) LAST
   const map = makeMap([
     '.....',
     '.....',
@@ -1064,44 +1106,40 @@ test('chain reaction knockout attribution chooses lowest eligible bombId regardl
     '.....'
   ]);
   const combat = new Combat(map, TICK_MS);
-  const trigger = makePlayer(1, 1, 2, 2);
-  const bottomBomber = makePlayer(2, 2, 2, 3);
-  const rightBomber = makePlayer(3, 3, 3, 2);
-  const topBomber = makePlayer(4, 4, 2, 1);
-  const leftBomber = makePlayer(5, 5, 1, 2);
-  const vBottomRight = makePlayer(6, 6, 3, 3, { hp: 1 }); // hit by bottom (id 2) and right (id 3)
-  const vTopLeft = makePlayer(7, 7, 1, 1, { hp: 1 });     // hit by top (id 4) and left (id 5)
-  const players = [trigger, bottomBomber, rightBomber, topBomber, leftBomber, vBottomRight, vTopLeft];
+  const p1 = makePlayer(1, 1, 1, 1); // bombId 1 (timed trigger)
+  const p2 = makePlayer(2, 2, 2, 3); // bombId 2 (lowest eligible ID, hits V last at depth 7)
+  const p3 = makePlayer(3, 3, 3, 3); // bombId 3
+  const p4 = makePlayer(4, 4, 4, 3); // bombId 4
+  const p5 = makePlayer(5, 5, 4, 2); // bombId 5
+  const p6 = makePlayer(6, 6, 4, 1); // bombId 6
+  const p7 = makePlayer(7, 7, 3, 1); // bombId 7
+  const p8 = makePlayer(8, 8, 2, 1); // bombId 8 (higher eligible ID, hits V first at depth 1)
+  const victim = makePlayer(9, 9, 2, 2, { hp: 1 });
+  const bombers = [p1, p2, p3, p4, p5, p6, p7, p8];
+  const players = [...bombers, victim];
 
-  combat.placeBomb(trigger, 1);       // bombId 1 at (2, 2)
+  // Place timed trigger on tick 1, then place bombs 2..8 in ascending ID order on tick 10.
+  combat.placeBomb(p1, 1);
   combat.advance(1, players);
-  combat.placeBomb(bottomBomber, 5);  // bombId 2 at (2, 3)
-  combat.placeBomb(rightBomber, 5);   // bombId 3 at (3, 2)
-  combat.placeBomb(topBomber, 5);     // bombId 4 at (2, 1)
-  combat.placeBomb(leftBomber, 5);    // bombId 5 at (1, 2)
+  for (let t = 2; t <= 9; t++) combat.advance(t, players);
+  for (const bomber of bombers.slice(1)) combat.placeBomb(bomber, 10);
 
-  // Park bombers away from blasts.
-  for (const bomber of [trigger, bottomBomber, rightBomber, topBomber, leftBomber]) {
-    bomber.x = 0; bomber.y = 0;
+  // Move all bombers to (0, 4) so only victim stands at (2, 2).
+  for (const bomber of bombers) {
+    bomber.x = 0;
+    bomber.y = 4;
   }
 
-  for (let t = 2; t <= 61; t++) combat.advance(t, players);
+  for (let t = 10; t <= 61; t++) combat.advance(t, players);
 
-  assert.equal(vBottomRight.hp, 0);
-  assert.deepEqual(vBottomRight.knockout, {
+  assert.equal(combat.snapshot(61).explosions.length, 8);
+  assert.equal(victim.hp, 0);
+  assert.deepEqual(victim.knockout, {
     cause: 'bomb',
     tick: 61,
     bombId: 2,
     ownerPlayerId: 2,
     ownerSquadId: 2
-  });
-  assert.equal(vTopLeft.hp, 0);
-  assert.deepEqual(vTopLeft.knockout, {
-    cause: 'bomb',
-    tick: 61,
-    bombId: 4,
-    ownerPlayerId: 4,
-    ownerSquadId: 4
   });
 });
 
@@ -1154,4 +1192,88 @@ test('movement runs before detonation on the same tick: stepping out avoids dama
   assert.equal(escaperState.hp, 3, 'moving out on the detonation tick must avoid damage');
   assert.deepEqual([walkerState.x, walkerState.y], [4, 5]);
   assert.equal(walkerState.hp, 2, 'moving into the blast on the detonation tick must take damage');
+});
+
+test('a detonated bomb tile stays blocked on the detonation tick and reopens on the next tick while the explosion is still visible', () => {
+  const s = setupMatch({ playerCount: 2, movementSpeed: 20 });
+  const [placer, mover] = s.clients;
+  Object.assign(placer.client.player, { x: 5, y: 5 });
+  Object.assign(mover.client.player, { x: 5, y: 6, facing: 'down' });
+
+  // Place bomb at (5, 5) on tick 1 -> detonates on tick 61.
+  s.input(placer, 'none', true);
+  s.tick(); // tick 1
+  assert.equal(s.latest().bombs.length, 1);
+
+  // Placer can leave the bomb tile, then cannot re-enter it.
+  s.input(placer, 'left', false);
+  s.tick(); // tick 2 -> placer at (4, 5)
+  assert.deepEqual([placer.client.player.x, placer.client.player.y], [4, 5]);
+  s.input(placer, 'right', false);
+  s.tick(); // tick 3 -> blocked re-entry
+  assert.deepEqual([placer.client.player.x, placer.client.player.y], [4, 5]);
+  assert.equal(placer.client.player.facing, 'right');
+
+  // Stop placer and advance to tick 60.
+  s.input(placer, 'none', false);
+  s.tick(57); // tick 60
+  assert.equal(s.latest().tick, 60);
+  assert.equal(s.latest().bombs.length, 1);
+
+  // Tick 61 (detonation tick): mover tries to enter (5, 5) -> blocked during movement phase.
+  s.input(mover, 'up', false);
+  s.tick(); // tick 61
+  let snap = s.latest();
+  assert.equal(snap.tick, 61);
+  assert.equal(snap.bombs.length, 0);
+  assert.equal(snap.explosions.length, 1);
+  assert.equal(snap.explosions[0].remainingMs, EXPLOSION_MS);
+  assert.deepEqual([mover.client.player.x, mover.client.player.y], [5, 6], 'bomb tile must still block on detonation tick');
+  assert.equal(mover.client.player.facing, 'up');
+
+  // Tick 62 (tick after detonation): explosion is still visible (600 ms left), but the tile is now open.
+  s.input(mover, 'up', false);
+  s.tick(); // tick 62
+  snap = s.latest();
+  assert.equal(snap.tick, 62);
+  assert.equal(snap.explosions.length, 1);
+  assert.equal(snap.explosions[0].remainingMs, EXPLOSION_MS - TICK_MS);
+  assert.deepEqual([mover.client.player.x, mover.client.player.y], [5, 5], 'bomb tile must reopen on the tick after detonation');
+});
+
+test('a destroyed breakable wall stays blocked on the detonation tick and reopens on the next tick', () => {
+  const s = setupMatch({ playerCount: 2, movementSpeed: 20 });
+  const [bomber, mover] = s.clients;
+  const { width, tiles } = s.clients[0].messages.find(m => m.type === 'match_start').map;
+  const wallIdx = tiles.indexOf('+');
+  assert.ok(wallIdx > 0 && tiles[wallIdx - 1] === '.');
+  const wall = { x: wallIdx % width, y: Math.floor(wallIdx / width) };
+
+  Object.assign(bomber.client.player, { x: wall.x - 1, y: wall.y });
+  Object.assign(mover.client.player, { x: wall.x - 1, y: wall.y, facing: 'down' });
+
+  // Place bomb adjacent to breakable wall on tick 1 -> detonates on tick 61.
+  s.input(bomber, 'none', true);
+  s.tick(); // tick 1
+  Object.assign(bomber.client.player, { x: 1, y: 1 });
+  s.tick(59); // tick 60
+  assert.equal(s.latest().tick, 60);
+  assert.deepEqual(s.latest().tileChanges, []);
+
+  // Tick 61 (detonation tick): mover attempts to enter the breakable wall -> still blocked this tick.
+  s.input(mover, 'right', false);
+  s.tick(); // tick 61
+  let snap = s.latest();
+  assert.equal(snap.tick, 61);
+  assert.deepEqual(snap.tileChanges, [{ x: wall.x, y: wall.y, tile: '.' }]);
+  assert.deepEqual([mover.client.player.x, mover.client.player.y], [wall.x - 1, wall.y], 'destroyed wall must still block on detonation tick');
+  assert.equal(mover.client.player.facing, 'right');
+
+  // Tick 62 (tick after detonation): mover steps into the newly cleared floor tile.
+  s.input(mover, 'right', false);
+  s.tick(); // tick 62
+  snap = s.latest();
+  assert.equal(snap.tick, 62);
+  assert.deepEqual(snap.tileChanges, []);
+  assert.deepEqual([mover.client.player.x, mover.client.player.y], [wall.x, wall.y], 'destroyed wall tile must reopen on the tick after detonation');
 });
