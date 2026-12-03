@@ -32,6 +32,8 @@ var _explosions: Node2D
 var _input_handler: InputHandler
 var _overlap_badges: OverlapBadges
 var _camera_on_player := false
+## Someone was sliding last frame, so overlaps still need updating this frame.
+var _was_sliding := false
 
 @onready var _map: MapView = $Map
 @onready var _players: Node2D = $Players
@@ -39,7 +41,7 @@ var _camera_on_player := false
 
 
 func _ready() -> void:
-	# Run after the players, so the camera follows where they are this frame, not the last one.
+	# Run after the players, so the camera and overlaps follow where they are this frame, not the last one.
 	process_priority = 1
 	_camera.make_current()
 	_camera.drag_horizontal_enabled = true
@@ -65,6 +67,16 @@ func _ready() -> void:
 
 
 func _process(_delta: float) -> void:
+	# Keep overlaps on the players while anyone slides, and once more on the frame the last slide ends.
+	var sliding := false
+	for player: PlayerView in _player_views.values():
+		if player.is_sliding():
+			sliding = true
+			break
+	if sliding or _was_sliding:
+		_update_overlaps()
+	_was_sliding = sliding
+
 	# Follow your player as they slide. The drag margins and limits decide when the view moves.
 	var me: PlayerView = _player_views.get(_local_player_id)
 	if me == null:
@@ -142,8 +154,6 @@ func apply_snapshot(snapshot: Dictionary) -> void:
 
 	_last_snapshot_tick = tick
 	var present_players: Dictionary[int, bool] = {}
-	var players_by_tile: Dictionary[Vector2i, Array] = {}
-	var facings: Dictionary[int, String] = {}
 	for state: Dictionary in snapshot.players:
 		var player_id := int(state.playerId)
 		if present_players.has(player_id):
@@ -157,56 +167,8 @@ func apply_snapshot(snapshot: Dictionary) -> void:
 			player.set_side(_side_of(player_id), float(_map.tile_size().y), _camera.zoom.y)
 			_player_views[player_id] = player
 
-		var facing: String = str(state.facing)
-		player.set_facing(facing)
-		facings[player_id] = facing
-		var tile := Vector2i(int(state.x), int(state.y))
-		var occupant_ids: Array = players_by_tile.get(tile, [])
-		occupant_ids.append(player_id)
-		players_by_tile[tile] = occupant_ids
-
-	var badges: Array[Dictionary] = []
-	for tile: Vector2i in players_by_tile.keys():
-		var occupant_ids: Array = players_by_tile[tile]
-		var tile_center := _map.tile_center(tile)
-		var count := occupant_ids.size()
-		if count > 1:
-			occupant_ids.sort_custom(_compare_tile_players)
-
-		var self_count := 0
-		var squad_count := 0
-		var other_count := 0
-		var orbiters: Array[Dictionary] = []
-
-		for slot in range(count):
-			var player_id: int = occupant_ids[slot]
-			var player := _player_views[player_id]
-			player.move_to(tile_center)
-			player.visible = slot == 0
-			var side := player.get_side()
-			match side:
-				ArtStyle.Side.SELF:
-					self_count += 1
-				ArtStyle.Side.SQUAD:
-					squad_count += 1
-				_:
-					other_count += 1
-			if slot > 0 and orbiters.size() < OverlapBadges.ORBIT_SLOTS.size():
-				orbiters.append({
-					"side": side,
-					"facing": facings.get(player_id, "down"),
-				})
-
-		if count > 1:
-			badges.append({
-				"position": tile_center,
-				"self": self_count,
-				"squad": squad_count,
-				"other": other_count,
-				"orbiters": orbiters,
-			})
-
-	_overlap_badges.set_badges(badges)
+		player.set_facing(str(state.facing))
+		player.move_to(_map.tile_center(Vector2i(int(state.x), int(state.y))))
 
 	for player_id: int in _player_views.keys():
 		if not present_players.has(player_id):
@@ -215,6 +177,7 @@ func apply_snapshot(snapshot: Dictionary) -> void:
 			player.queue_free()
 			_player_views.erase(player_id)
 
+	_update_overlaps()
 	apply_bombs(snapshot.get("bombs", []))
 	apply_explosions(snapshot.get("explosions", []))
 
@@ -386,6 +349,60 @@ func _read_cells(raw_cells: Array) -> Array[Vector2i]:
 		if _map.is_in_bounds(cell):
 			cells.append(cell)
 	return cells
+
+
+## Where players stand on the same spot, shows only the one with the highest priority and puts the overlap
+## badge there (#180). Players are grouped by where they are on screen, not by their tile in the snapshot:
+## a player sliding onto someone's tile stays visible until they get there, and players walking together
+## keep their badge with them.
+func _update_overlaps() -> void:
+	var players_by_spot: Dictionary[Vector2, Array] = {}
+	for player_id: int in _player_views.keys():
+		var spot := _player_views[player_id].position
+		var occupant_ids: Array = players_by_spot.get(spot, [])
+		occupant_ids.append(player_id)
+		players_by_spot[spot] = occupant_ids
+
+	var badges: Array[Dictionary] = []
+	for spot: Vector2 in players_by_spot.keys():
+		var occupant_ids: Array = players_by_spot[spot]
+		var count := occupant_ids.size()
+		if count > 1:
+			occupant_ids.sort_custom(_compare_tile_players)
+
+		var self_count := 0
+		var squad_count := 0
+		var other_count := 0
+		var orbiters: Array[Dictionary] = []
+
+		for slot in range(count):
+			var player_id: int = occupant_ids[slot]
+			var player := _player_views[player_id]
+			player.visible = slot == 0
+			var side := player.get_side()
+			match side:
+				ArtStyle.Side.SELF:
+					self_count += 1
+				ArtStyle.Side.SQUAD:
+					squad_count += 1
+				_:
+					other_count += 1
+			if slot > 0 and orbiters.size() < OverlapBadges.ORBIT_SLOTS.size():
+				orbiters.append({
+					"side": side,
+					"facing": player.get_facing(),
+				})
+
+		if count > 1:
+			badges.append({
+				"position": spot,
+				"self": self_count,
+				"squad": squad_count,
+				"other": other_count,
+				"orbiters": orbiters,
+			})
+
+	_overlap_badges.set_badges(badges)
 
 
 func _compare_tile_players(a: int, b: int) -> bool:

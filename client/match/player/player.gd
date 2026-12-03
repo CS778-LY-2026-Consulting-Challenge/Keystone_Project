@@ -108,6 +108,16 @@ func get_side() -> int:
 	return _side
 
 
+## Facing from the latest snapshot.
+func get_facing() -> String:
+	return _facing
+
+
+## True while the player is on the way to a tile.
+func is_sliding() -> bool:
+	return not _path.is_empty()
+
+
 ## Moves the player to target, the centre of the tile in the latest snapshot. The first call places the player.
 ## After that, a step to a nearby tile slides there over STEP_TIME and plays the walk.
 func move_to(target: Vector2) -> void:
