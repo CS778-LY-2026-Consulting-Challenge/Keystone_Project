@@ -569,6 +569,15 @@ test('the island map loads, and match_start carries its name and terrain', () =>
   assert.ok(game.spawnTiles.length >= MAX_SEATS);
   const ice = island.terrain.indexOf('i');
   assert.equal(game.terrainAt(ice % island.width, Math.floor(ice / island.width)), 'i');
+  // Off the map is plain ground, not the end of the row above or the start of the row below.
+  const { width, height } = island;
+  const edges = [...island.terrain];
+  edges[width] = 'i';
+  edges[width - 1] = 'i';
+  const edged = new Game({ map: { ...island, terrain: edges.join('') } });
+  assert.equal(edged.terrainAt(0, 1), 'i');
+  assert.equal(edged.terrainAt(width - 1, 0), 'i');
+  for (const [x, y] of [[width, 0], [-1, 1], [0, -1], [0, height], [-1, -1]]) assert.equal(edged.terrainAt(x, y), '.');
   const sent = [];
   const client = { room: { matchId: 'm', tick: 0, roster: [] }, send: (type, message) => sent.push(message) };
   game.sendMatchStart(client);

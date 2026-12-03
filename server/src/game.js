@@ -297,9 +297,11 @@ export class Game {
       client.send('snapshot', encodeSnapshot(snapshot, room.rosterSlots, map, playerBytes, combatBytes));
     }
   }
-  // The special ground at a tile: a key of TERRAIN in maps.js, or '.'.
+  // The special ground at a tile: a key of TERRAIN in maps.js, or '.' (also off the map).
   terrainAt(x, y) {
-    return this.map.terrain?.[y * this.map.width + x] ?? '.';
+    const { width, height, terrain } = this.map;
+    if (!terrain || x < 0 || y < 0 || x >= width || y >= height) return '.';
+    return terrain[y * width + x] ?? '.';
   }
   // How long a step away from a tile takes. Ice and mud rules go here, using terrainAt(x, y).
   // Keep the result a whole number of ticks. Today every tile is the same.

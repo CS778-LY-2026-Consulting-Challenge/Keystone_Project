@@ -43,6 +43,9 @@ const EDITOR_PREVIEW: Array[String] = [
 	"################",
 ]
 
+## Sent when tiles change during a match, with the changed tiles, or with none after a full map.
+signal tiles_changed(tiles: Array[Vector2i])
+
 var _size := Vector2i.ZERO
 var _tile_chars := ""
 ## The optional match_start.map.name and terrain (#121). "" if the server sends none.
@@ -54,6 +57,7 @@ var _default_tile_set: TileSet
 ## The upper part of the object over each tile, and those with a player behind them.
 var _overhangs: Dictionary[Vector2i, Sprite2D] = {}
 var _faded: Dictionary[Sprite2D, bool] = {}
+var _fade_tweens: Dictionary[Sprite2D, Tween] = {}
 
 @onready var _tiles: TileMapLayer = $Tiles
 
@@ -100,6 +104,7 @@ func _show_picture(shown: bool) -> void:
 		_picture = null
 		_overhangs.clear()
 		_faded.clear()
+		_fade_tweens.clear()
 		_tiles.tile_set = _default_tile_set
 		return
 	_picture = Sprite2D.new()
@@ -156,8 +161,14 @@ func fade_overhangs(spots: Array[Vector2]) -> void:
 
 
 ## Fades the sprite alone: the ground picture shows the same art under it, below the players.
+## A new fade stops the one still running on the same sprite.
 func _fade(sprite: Sprite2D, alpha: float) -> void:
-	sprite.create_tween().tween_property(sprite, "modulate:a", alpha, OVERHANG_FADE_SECONDS)
+	var running: Tween = _fade_tweens.get(sprite)
+	if running != null:
+		running.kill()
+	var tween := sprite.create_tween()
+	tween.tween_property(sprite, "modulate:a", alpha, OVERHANG_FADE_SECONDS)
+	_fade_tweens[sprite] = tween
 
 
 ## Paints a checked map onto layer and keeps its size and tiles for the lookups below.
@@ -220,8 +231,18 @@ func minimap() -> Image:
 	var pixels := Image.create(_size.x, _size.y, false, Image.FORMAT_RGBA8)
 	for y in _size.y:
 		for x in _size.x:
-			pixels.set_pixel(x, y, MINIMAP_COLORS[_tile_chars[y * _size.x + x]])
+			pixels.set_pixel(x, y, minimap_color(Vector2i(x, y)))
 	return pixels
+
+
+## True if minimap() has one pixel per tile, so it changes when the tiles do. The island's picture has no crates.
+func minimap_shows_tiles() -> bool:
+	return _picture == null
+
+
+## The colour of tile in a minimap of tiles.
+func minimap_color(tile: Vector2i) -> Color:
+	return MINIMAP_COLORS[_tile_chars[tile.y * _size.x + tile.x]]
 
 
 ## Returns the cells reached by a cross-shaped blast from origin up to blast_range tiles in each direction.
@@ -251,6 +272,7 @@ func compute_blast_cells(origin: Vector2i, blast_range: int) -> Array[Vector2i]:
 func apply_tile_changes(changes: Variant) -> void:
 	if _size.x <= 0 or _size.y <= 0:
 		return
+	var changed: Array[Vector2i] = []
 	if changes is Dictionary:
 		@warning_ignore("integer_division")
 		for index: Variant in changes:
@@ -260,7 +282,8 @@ func apply_tile_changes(changes: Variant) -> void:
 			if not (value is String) or not ATLAS_BY_CHAR.has(value):
 				continue
 			_tile_chars[index] = value
-			_set_cell(_tiles, Vector2i(index % _size.x, index / _size.x), value)
+			changed.append(Vector2i(index % _size.x, index / _size.x))
+			_set_cell(_tiles, changed.back(), value)
 	elif changes is Array:
 		for entry: Variant in changes:
 			if not (entry is Dictionary):
@@ -279,11 +302,17 @@ func apply_tile_changes(changes: Variant) -> void:
 				continue
 			var tile := Vector2i(int(raw_x), int(raw_y))
 			_tile_chars[tile.y * _size.x + tile.x] = value
+			changed.append(tile)
 			_set_cell(_tiles, tile, value)
+	if not changed.is_empty():
+		tiles_changed.emit(changed)
 
 
 func apply_full_tiles(tiles: String) -> bool:
-	return set_layout({"width": _size.x, "height": _size.y, "tiles": tiles, "name": _name, "terrain": _terrain})
+	if not set_layout({"width": _size.x, "height": _size.y, "tiles": tiles, "name": _name, "terrain": _terrain}):
+		return false
+	tiles_changed.emit([] as Array[Vector2i])
+	return true
 
 
 ## Paints one tile character onto layer: Tiles in a match, or the editor preview's layer.

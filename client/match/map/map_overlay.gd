@@ -20,6 +20,9 @@ var _area := ""
 ## Positions on the map, in tiles, and the colour of each dot. Yours is last, so it is on top.
 var _dots: Array[Dictionary] = []
 var _tween: Tween
+## The minimap picture. A minimap of tiles is updated in place when tiles change.
+var _image: Image
+var _texture: ImageTexture
 var _picture := TextureRect.new()
 var _marks := Control.new()
 var _label := Label.new()
@@ -58,12 +61,33 @@ func _ready() -> void:
 
 
 func start(map: MapView) -> void:
+	if _map != null and _map.tiles_changed.is_connected(_on_tiles_changed):
+		_map.tiles_changed.disconnect(_on_tiles_changed)
 	_map = map
+	_map.tiles_changed.connect(_on_tiles_changed)
 	_area = ""
 	_dots.clear()
 	_marks.queue_redraw()
 	_label.hide()
-	_picture.texture = ImageTexture.create_from_image(map.minimap())
+	_image = map.minimap()
+	_texture = ImageTexture.create_from_image(_image)
+	_picture.texture = _texture
+
+
+## Keeps a minimap of tiles in step with the board: blown-up crates, and a full map after a resync. tiles is empty
+## after a full map.
+func _on_tiles_changed(tiles: Array[Vector2i]) -> void:
+	if not _map.minimap_shows_tiles():
+		return
+	if tiles.is_empty():
+		_image = _map.minimap()
+	else:
+		for tile in tiles:
+			_image.set_pixelv(tile, _map.minimap_color(tile))
+	if Vector2i(_texture.get_size()) == _image.get_size():
+		_texture.update(_image)
+	else:
+		_texture.set_image(_image)
 
 
 ## tile is yours. squadmates holds the tiles of your squadmates who are still in.

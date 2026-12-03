@@ -63,6 +63,13 @@ func _run() -> void:
 	view.start_match(_start("plain", {"width": 3, "height": 1, "tiles": ".+#"}), 1)
 	_check(layer.get_used_cells().size() == 3 and map.area_name(Vector2i.ZERO) == "", "a map without a name shows the default tiles")
 	_check(map.minimap().get_size() == Vector2i(3, 1), "and a minimap of its tiles")
+	# The overlay's image is what it uploads: a headless run has no real textures to read back.
+	var overlay: CanvasLayer = view._map_overlay
+	var texture: Texture2D = overlay._picture.texture
+	view.apply_snapshot({"matchId": "plain", "tick": 1, "tileChanges": [{"x": 1, "y": 0, "tile": "."}], "players": [], "bombs": [], "explosions": []})
+	_check(overlay._image.get_pixel(1, 0).is_equal_approx(map.MINIMAP_COLORS["."]) and overlay._picture.texture == texture, "a blown-up crate leaves that minimap")
+	view.apply_snapshot({"matchId": "plain", "tick": 2, "fullTiles": "+.#", "players": [], "bombs": [], "explosions": []})
+	_check(overlay._image.get_pixel(0, 0).is_equal_approx(map.MINIMAP_COLORS["+"]) and overlay._image.get_pixel(1, 0).is_equal_approx(map.MINIMAP_COLORS["."]), "and a full map redraws it")
 	view.start_match(_start("small", {"width": 3, "height": 1, "tiles": "...", "name": Island.NAME}), 1)
 	_check(layer.get_used_cells().size() == 3, "an island of another size shows the default tiles")
 
@@ -84,9 +91,20 @@ func _check_fading(view: Node2D, map: Node2D) -> void:
 	await create_timer(0.3).timeout
 	_check(sprite.modulate.a == 1.0, "it is opaque again once the player has left")
 
+	map._fade(sprite, map.OVERHANG_ALPHA)
+	var first: Tween = map._fade_tweens[sprite]
+	map._fade(sprite, 1.0)
+	_check(not first.is_valid(), "a new fade stops the one still running")
+	await create_timer(0.3).timeout
+	_check(sprite.modulate.a == 1.0, "and the last fade wins")
 
-func _snapshot(tick: int, tile: Vector2i) -> Dictionary:
-	return {"matchId": "island", "tick": tick, "players": [{"playerId": 1, "x": tile.x, "y": tile.y, "facing": "down", "alive": true}], "bombs": [], "explosions": []}
+	view.apply_snapshot(_snapshot(3, behind, 0))
+	await create_timer(0.3).timeout
+	_check(sprite.modulate.a == 1.0, "a knocked-out player behind an object doesn't fade it")
+
+
+func _snapshot(tick: int, tile: Vector2i, hp: int = 3, match_id: String = "island") -> Dictionary:
+	return {"matchId": match_id, "tick": tick, "players": [{"playerId": 1, "x": tile.x, "y": tile.y, "facing": "down", "alive": hp > 0, "hp": hp}], "bombs": [], "explosions": []}
 
 
 ## Every tile with art in overhang.png is open and can fade.
