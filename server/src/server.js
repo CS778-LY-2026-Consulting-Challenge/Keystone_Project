@@ -3,9 +3,9 @@ import { WebSocket, WebSocketServer } from 'ws';
 import { Game } from './game.js';
 import { decode } from './protocol.js';
 
-export function createGameServer({ movementSpeed = 5, countdownMs, inviteBaseUrl, admissionMs = 30000, pingMs = 30000,
+export function createGameServer({ movementSpeed = 5, countdownMs, inviteBaseUrl, map, admissionMs = 30000, pingMs = 30000,
   burst = 240, rate = 60, maxPayload = 4096, maxBuffered = 262144, onError = (error) => console.error('Server error:', error) } = {}) {
-  const game = new Game({ movementSpeed, countdownMs, inviteBaseUrl });
+  const game = new Game({ movementSpeed, countdownMs, inviteBaseUrl, map });
   const http = createServer((req, res) => {
     res.writeHead(req.url === '/health' ? 200 : 404, { 'Content-Type': 'application/json' });
     res.end(JSON.stringify(req.url === '/health' ? { status: 'ok' } : { error: 'not found' }));
@@ -20,7 +20,9 @@ export function createGameServer({ movementSpeed = 5, countdownMs, inviteBaseUrl
   http.on('error', reportError);
   wss.on('error', reportError);
   const timers = new Set();
-  wss.on('connection', (socket) => {
+  wss.on('connection', (socket, request) => {
+    const binarySnapshots =
+      new URL(request.url, 'http://localhost').searchParams.get('snapshot') === 'binary';
     let stopping = false;
     const close = (code) => {
       if (stopping) return;
@@ -34,8 +36,9 @@ export function createGameServer({ movementSpeed = 5, countdownMs, inviteBaseUrl
     const client = game.connect((type, fields) => {
       if (stopping || socket.readyState !== WebSocket.OPEN) return;
       if (socket.bufferedAmount > maxBuffered) { close(1008); return; }
-      socket.send(JSON.stringify({ v: 0, type, ...fields }));
-    });
+      const payload = Buffer.isBuffer(fields) ? fields : JSON.stringify({ v: 0, type, ...fields });
+      socket.send(payload);
+    }, { binarySnapshots, close });
     let tokens = burst, last = performance.now(), alive = true;
     const admission = setTimeout(() => { if (!client.room) close(1008); }, admissionMs);
     const heartbeat = setInterval(() => {

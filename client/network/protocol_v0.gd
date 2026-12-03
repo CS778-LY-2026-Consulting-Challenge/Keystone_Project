@@ -2,6 +2,7 @@ extends RefCounted
 ## Validates server messages and converts JSON numbers to integers in place.
 
 const MAX_SAFE_INT := 9007199254740991
+const MAX_MAP_DIMENSION := 0x7fffffff # Vector2i stores signed 32-bit coordinates.
 const MAX_HEARTS := 3
 const FACINGS := ["up", "down", "left", "right"]
 
@@ -18,23 +19,28 @@ static func decode_fields(message: Dictionary, map_size: Vector2i) -> bool:
 	var type: Variant = message.get("type")
 	if not (type is String):
 		return false
+	var valid: bool
 	match type:
 		"joined":
-			return _read_joined(message)
+			valid = _read_joined(message)
 		"lobby_state":
-			return _read_lobby(message)
+			valid = _read_lobby(message)
 		"match_start":
-			return _read_match_start(message)
+			valid = _read_match_start(message)
 		"snapshot":
-			return _read_snapshot(message, map_size)
+			valid = _read_snapshot(message, map_size)
 		"error":
-			return (
+			valid = (
 				_non_empty_string(message.get("code"))
 				and message.get("message") is String
 				and message.get("fatal") is bool
 				and (not message.has("requestId") or _read_ints(message, ["requestId"], 1))
 			)
-	return false
+		_:
+			return false
+	if not valid:
+		push_warning("Connection: ignored a malformed %s message." % type)
+	return valid
 
 
 static func _read_joined(message: Dictionary) -> bool:
@@ -81,17 +87,22 @@ static func _read_match_start(message: Dictionary) -> bool:
 		or not _read_ints(message, ["tick"])
 		or not (layout is Dictionary)
 		or not _read_ints(layout, ["width", "height"], 1)
+		or layout.width > MAX_MAP_DIMENSION
+		or layout.height > MAX_MAP_DIMENSION
 	):
 		return false
-	var tiles: Variant = layout.get("tiles")
-	if (
-		not (tiles is String)
-		or layout.width > tiles.length()
-		or layout.height > tiles.length()
-		or tiles.length() != layout.width * layout.height
-		or tiles.count(".") + tiles.count("#") + tiles.count("+") != tiles.length()
-	):
+	if message.has("resumeToken") and not _non_empty_string(message.resumeToken):
 		return false
+	if layout.has("tiles"):
+		var tiles: Variant = layout.tiles
+		if (
+			not (tiles is String)
+			or tiles.length() != layout.width * layout.height
+			or tiles.count(".") + tiles.count("#") + tiles.count("+") != tiles.length()
+		):
+			return false
+	elif not message.has("resumeToken"):
+		return false # Binary matches send the tiles in the first snapshot.
 	var roster: Variant = message.get("roster")
 	if not (roster is Array) or roster.is_empty():
 		return false
