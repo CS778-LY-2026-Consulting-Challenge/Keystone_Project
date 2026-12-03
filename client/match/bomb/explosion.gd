@@ -1,3 +1,4 @@
+@tool
 class_name ExplosionView
 extends Node2D
 ## Simple, readable display of an active bomb explosion across its blast tiles (#105).
