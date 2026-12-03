@@ -12,8 +12,9 @@ const Island = preload("res://match/map/island.gd")
 const MINIMAP_COLORS := {".": Color("ffcb8d"), "#": Color("5f7160"), "+": Color("e46d3a")}
 ## Above players (0 to 2) and below bombs (4), so nobody can hide a bomb behind a tree.
 const OVERHANG_Z_INDEX := 3
-## The ground picture shows the same art underneath, so it only looks see-through where a player is behind it.
-const OVERHANG_ALPHA := 0.65
+## How solid an object looks while a player is behind it, and how long it takes to change. Otherwise it is opaque.
+const OVERHANG_ALPHA := 0.5
+const OVERHANG_FADE_SECONDS := 0.12
 const FRAME_WIDTH := 5.0
 const FRAME_COLOR := Color("38555b")
 
@@ -50,6 +51,9 @@ var _terrain := ""
 ## The picture under the tiles of a map that has one, or null. It already shows the walls in Island.ROWS.
 var _picture: Sprite2D
 var _default_tile_set: TileSet
+## The upper part of the object over each tile, and those with a player behind them.
+var _overhangs: Dictionary[Vector2i, Sprite2D] = {}
+var _faded: Dictionary[Sprite2D, bool] = {}
 
 @onready var _tiles: TileMapLayer = $Tiles
 
@@ -94,6 +98,8 @@ func _show_picture(shown: bool) -> void:
 	if not shown:
 		_picture.queue_free()
 		_picture = null
+		_overhangs.clear()
+		_faded.clear()
 		_tiles.tile_set = _default_tile_set
 		return
 	_picture = Sprite2D.new()
@@ -104,19 +110,54 @@ func _show_picture(shown: bool) -> void:
 	_picture.scale = Vector2(Island.size() * tile_size()) / Island.GROUND.get_size()
 	add_child(_picture)
 	move_child(_picture, 0)
-	var overhang := Sprite2D.new()
-	overhang.name = "Overhang"
-	overhang.texture = Island.OVERHANG
-	overhang.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
-	overhang.centered = false
-	overhang.z_index = OVERHANG_Z_INDEX
-	overhang.modulate.a = OVERHANG_ALPHA
-	_picture.add_child(overhang)
+	_add_overhangs()
 	# Change a copy, so map_tiles.tres and other maps keep their own look.
 	_default_tile_set = _tiles.tile_set
 	var tile_set := _default_tile_set.duplicate(true) as TileSet
 	(tile_set.get_source(SOURCE_ID) as TileSetAtlasSource).texture = Island.TILES
 	_tiles.tile_set = tile_set
+
+
+## One sprite for the upper part of each standing object, so each can fade on its own.
+func _add_overhangs() -> void:
+	var tile := Island.OVERHANG.get_size() / Vector2(Island.size())
+	for rect: Rect2i in Island.Rows.OVERHANGS:
+		var sprite := Sprite2D.new()
+		sprite.texture = Island.OVERHANG
+		sprite.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+		sprite.region_enabled = true
+		sprite.region_rect = Rect2(Vector2(rect.position) * tile, Vector2(rect.size) * tile)
+		sprite.centered = false
+		sprite.position = sprite.region_rect.position
+		sprite.z_index = OVERHANG_Z_INDEX
+		_picture.add_child(sprite)
+		for y in range(rect.position.y, rect.end.y):
+			for x in range(rect.position.x, rect.end.x):
+				_overhangs[Vector2i(x, y)] = sprite
+
+
+## Makes the objects with a player behind them see-through, and the others opaque. spots are the players'
+## positions in this node's coordinates.
+func fade_overhangs(spots: Array[Vector2]) -> void:
+	if _overhangs.is_empty():
+		return
+	var behind: Dictionary[Sprite2D, bool] = {}
+	for spot in spots:
+		var sprite: Sprite2D = _overhangs.get(_tiles.local_to_map(spot - _tiles.position))
+		if sprite != null:
+			behind[sprite] = true
+	for sprite: Sprite2D in behind:
+		if not _faded.has(sprite):
+			_fade(sprite, OVERHANG_ALPHA)
+	for sprite: Sprite2D in _faded:
+		if not behind.has(sprite):
+			_fade(sprite, 1.0)
+	_faded = behind
+
+
+## Fades the sprite alone: the ground picture shows the same art under it, below the players.
+func _fade(sprite: Sprite2D, alpha: float) -> void:
+	sprite.create_tween().tween_property(sprite, "modulate:a", alpha, OVERHANG_FADE_SECONDS)
 
 
 ## Paints a checked map onto layer and keeps its size and tiles for the lookups below.

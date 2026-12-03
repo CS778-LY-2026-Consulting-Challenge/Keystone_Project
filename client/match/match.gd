@@ -606,6 +606,11 @@ func _update_overlaps() -> void:
 
 	_overlap_badges.set_badges(badges)
 
+	var spots: Array[Vector2] = []
+	for player: PlayerView in _player_views.values():
+		spots.append(player.position)
+	_map.fade_overhangs(spots)
+
 
 func _compare_tile_players(a: int, b: int) -> bool:
 	var priority_a := _side_priority(_player_views[a].get_side())

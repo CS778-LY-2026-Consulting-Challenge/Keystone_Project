@@ -39,8 +39,8 @@ func _run() -> void:
 	_check(ProtocolV0.decode_fields(message, Vector2i.ZERO), "match_start with a name and terrain is valid")
 	view.start_match(start, 1)
 	_check(layer.get_used_cells().size() == tiles.count("+"), "only crates are drawn over the picture")
-	_check(map._picture.get_node("Overhang").z_index == 3, "the upper parts of objects are drawn above players and below bombs")
 	_check(_is_overhang_open(tiles, size), "players can walk behind everything that is drawn over them")
+	await _check_fading(view, map)
 
 	var crate := tiles.find("+")
 	@warning_ignore("integer_division")
@@ -71,7 +71,25 @@ func _run() -> void:
 	quit(1 if _failures else 0)
 
 
-## Every tile with art in overhang.png is open.
+## An object is see-through only while a player is behind it.
+func _check_fading(view: Node2D, map: Node2D) -> void:
+	var behind: Vector2i = Island.Rows.OVERHANGS[0].position
+	var sprite: Sprite2D = map._overhangs[behind]
+	var other: Sprite2D = map._overhangs[Island.Rows.OVERHANGS[1].position]
+	_check(sprite.z_index == 3 and sprite.modulate.a == 1.0, "the upper parts of objects are opaque, above players and below bombs")
+	view.apply_snapshot(_snapshot(1, behind))
+	await create_timer(0.3).timeout
+	_check(is_equal_approx(sprite.modulate.a, map.OVERHANG_ALPHA) and other.modulate.a == 1.0, "only the object with a player behind it fades")
+	view.apply_snapshot(_snapshot(2, Vector2i(50, 50)))
+	await create_timer(0.3).timeout
+	_check(sprite.modulate.a == 1.0, "it is opaque again once the player has left")
+
+
+func _snapshot(tick: int, tile: Vector2i) -> Dictionary:
+	return {"matchId": "island", "tick": tick, "players": [{"playerId": 1, "x": tile.x, "y": tile.y, "facing": "down", "alive": true}], "bombs": [], "explosions": []}
+
+
+## Every tile with art in overhang.png is open and can fade.
 func _is_overhang_open(tiles: String, size: Vector2i) -> bool:
 	var image := Island.OVERHANG.get_image()
 	var pixels := image.get_width() / size.x
@@ -81,7 +99,7 @@ func _is_overhang_open(tiles: String, size: Vector2i) -> bool:
 			if image.get_region(Rect2i(x * pixels, y * pixels, pixels, pixels)).is_invisible():
 				continue
 			found += 1
-			if tiles[y * size.x + x] != ".":
+			if tiles[y * size.x + x] != "." or not Island.Rows.OVERHANGS.any(func(rect: Rect2i) -> bool: return rect.has_point(Vector2i(x, y))):
 				return false
 	return found > 0
 

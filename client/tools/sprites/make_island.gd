@@ -58,6 +58,7 @@ var _crates: Array[Vector2i] = []
 ## How many rows of an object stand on the ground, counted from the bottom. Objects not in here are solid all over.
 var _solid_rows: Dictionary[Image, int] = {}
 var _overhang: Image  # The rows above those, which the client draws over players.
+var _overhang_rects: Array[Rect2i] = []  # Where they are, in tiles, one for each object.
 var _props: Array = []  # [image, pixel position], drawn from top to bottom.
 var _rng := RandomNumberGenerator.new()
 var _noise := FastNoiseLite.new()
@@ -128,6 +129,11 @@ func _save_walls() -> void:
 	file.store_line("const ROWS: Array[String] = [")
 	for y in SIZE:
 		file.store_line("\t\"%s\"," % "".join(_tiles.slice(y * SIZE, (y + 1) * SIZE)).replace("+", "."))
+	file.store_line("]")
+	file.store_line("## The parts of overhang.png, in tiles, one for each object.")
+	file.store_line("const OVERHANGS: Array[Rect2i] = [")
+	for rect in _overhang_rects:
+		file.store_line("\tRect2i(%d, %d, %d, %d)," % [rect.position.x, rect.position.y, rect.size.x, rect.size.y])
 	file.store_line("]")
 	file.close()
 
@@ -620,6 +626,8 @@ func _open_behind_objects() -> void:
 	for prop in _props:
 		var image: Image = prop[0]
 		var behind: int = image.get_height() / T - _solid_rows.get(image, image.get_height() / T)
+		if behind > 0:
+			_overhang_rects.append(Rect2i(prop[1] / T, Vector2i(image.get_width() / T, behind)))
 		for y in image.get_height() / T:
 			for x in image.get_width() / T:
 				var part := Rect2i(x * T, y * T, T, T)
