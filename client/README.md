@@ -26,7 +26,7 @@ Each part of the game has its own folder. The folder holds the part's scenes (`.
 | `match/ghost/` | Ghosts and the ghost bomb cooldown (#112) |
 | `assets/` | Art, fonts and sounds (#83). Log every file in the [asset register](assets/README.md) (#120). |
 | `sandbox/` | Practice scenes (#95) and experiments. Put yours in `sandbox/<your-github-name>/`, in lowercase, for example `sandbox/huiyugao26/`. This folder is not part of the game, so the web build leaves it out. |
-| `tools/` | Scripts that build files for the game, run by hand. `tools/sprites/` builds and checks the map tiles and player sprites (#118, #119). Each tool folder has a `.gdignore`, so Godot doesn't import it and the web build leaves it out. |
+| `tools/` | Scripts that build files for the game, run by hand. `tools/sprites/` builds and checks the map tiles, player, bomb and explosion sprites (#118, #119, #121). Each tool folder has a `.gdignore`, so Godot doesn't import it and the web build leaves it out. |
 | `web/` | The page around the web build, with the loading screen (#92). See [Web build](#web-build-92). |
 
 If your work needs a folder that is not listed here, add the folder and a row in this table in the same PR.
@@ -97,12 +97,14 @@ To integrate the view, add an instance of [`match.tscn`](match/match.tscn) to th
 - **Moving.** When a player moves to a new tile, [`player.gd`](match/player/player.gd) slides them there over `STEP_TIME` seconds (0.2, the time the server takes per tile at its default `MOVEMENT_SPEED` of 5) while playing `walk_<direction>`. They face the way they slide, and the facing in the snapshot shows once they stand still. The walk keeps going for `WALK_HOLD` seconds after the slide, so a player who keeps walking does not stop between tiles, then `idle_<facing>` plays (#119). If a snapshot comes before the slide ends, the player speeds up to reach the newest tile `STEP_TIME` after it, going through each tile so turns stay on the grid. A spawn, or a jump of more than two tiles or not in a straight line, moves the player at once.
 - **Camera.** It follows your player only once they walk out of the middle of the screen (`CAMERA_DRAG_MARGIN`, 20% of half the screen each way), and stops half a tile past the edges of the map. On an axis where the map is smaller than the screen, it stays on the middle of the map.
 
-The map is a `TileMapLayer` that uses [`map_tiles.tres`](match/map/map_tiles.tres), and each player is an `AnimatedSprite2D`. The art is in `assets/`. The map tiles (#118) and the players (#119) come from Ninja Adventure. To replace a file, keep its name, size and frame order:
+The map is a `TileMapLayer` that uses [`map_tiles.tres`](match/map/map_tiles.tres), and each player is an `AnimatedSprite2D`. The art is in `assets/`. The map tiles (#118), the players (#119) and the bomb and explosion (#121) come from Ninja Adventure. To replace a file, keep its name, size and frame order:
 
 | File | Size | Frames, left to right |
 |---|---|---|
 | `assets/map/map_tiles.png` | 384×96, four 96×96 tiles | floor, floor (alternate shade), solid wall, breakable wall |
 | `assets/map/collapse_stages.png` | 288×96, three 96×96 tiles | crack, deep crack, hole. Not used yet: for the collapse warning (#108) and collapsed tiles |
+| `assets/bomb/bomb.png` | 384×96, four 96×96 tiles | small spark, big spark, then the same two in red for the last second |
+| `assets/bomb/explosion.png` | 1536×384, 16×4 tiles of 96×96 | columns: which neighbours are also in the blast (1 up + 2 right + 4 down + 8 left). Rows: white-hot, yellow, orange, embers |
 | `assets/player/player_local.png` | 384×384, 4×4 frames of 96×96 | columns: facing down, left, right, up. Rows: the 4 walk frames; row 0 is also the standing pose |
 | `assets/player/player_remote.png` | 384×384, 4×4 frames of 96×96 | same as `player_local.png` |
 
@@ -183,7 +185,7 @@ For a smoke check, create a squad in one client and join from a second with its 
 
 ## Bombs and explosions (#105)
 
-[`match/bomb/bomb.tscn`](match/bomb/bomb.tscn) (`BombView`) renders each planted bomb, its live fuse countdown (numeric seconds plus countdown bar, shifting to urgent colours in the final second) and its telegraphed blast area. [`match/bomb/explosion.tscn`](match/bomb/explosion.tscn) (`ExplosionView`) renders active explosion blast tiles. Both scale from `ArtStyle.TILE_SIZE` and the match camera zoom, so they stay consistent across the 96 px placeholders and 16 px final art (#117) without adding external asset files.
+[`match/bomb/bomb.tscn`](match/bomb/bomb.tscn) (`BombView`) renders each planted bomb, its live fuse countdown (numeric seconds plus countdown bar, shifting to urgent colours in the final second) and its telegraphed blast area. [`match/bomb/explosion.tscn`](match/bomb/explosion.tscn) (`ExplosionView`) renders active explosion blast tiles. Both scale from `ArtStyle.TILE_SIZE` and the match camera zoom, so they stay consistent across the 96 px TileSet and 16 px art (#117). The bomb uses `assets/bomb/bomb.png` and the blast `assets/bomb/explosion.png` (#121); the countdown and the blast preview are drawn in code. The blast goes through the rows of `explosion.png` over its duration and fades out.
 
 `MatchView` creates its `Bombs` and `Explosions` layers from [`match.gd`](match/match.gd) (without editing `match.tscn`). Inside `BombView`, `BlastPreview` renders below players (`z_index = 0`) while the bomb body (`z_index = 4`) and upper-tile countdown badge (`z_index = 5`) render above all players (other `0`, squad `1`, self `2`) and clear of the squad ring and name label; active explosions render above both (`z_index = 6`). On every `apply_snapshot()`, `MatchView` synchronises `bombs` and `explosions` (treating omitted keys as empty arrays so v0 snapshots keep working and cleared bombs/explosions never linger), and clears all views on `start_match()`. Each bomb accepts `{bombId, x, y, fuseRemainingMs}` with optional `fuseDurationMs` and either explicit `blastCells` or `blastRange` (resolved against solid `#` and breakable `+` walls via `MapView.compute_blast_cells()`). Each explosion accepts `{explosionId}` with `cells` (or `blastCells`), or `{x, y, blastRange}`, plus optional `remainingMs` and `durationMs`.
 

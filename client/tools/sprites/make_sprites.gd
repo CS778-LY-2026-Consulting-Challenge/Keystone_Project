@@ -1,4 +1,4 @@
-## Builds every sprite in assets/ (#118, #119) from the Ninja Adventure art in ninja/.
+## Builds every sprite in assets/ (#118, #119, #121) from the Ninja Adventure art in ninja/.
 ## Each sprite is 16 px art, uses only the shared palette (see palette()), and is scaled up 6 times
 ## with no smoothing so it fits the 96 px TileSet. The 16 px versions are written next to this script.
 ## Run from the repo root:
@@ -24,6 +24,20 @@ const WALK_FRAMES := 4
 ## Characters used for the players. Players keep their sprite colours; the ring shows the side (#117).
 const LOCAL_CHARACTER := "NinjaGreen"
 const REMOTE_CHARACTER := "NinjaBlue"
+## Where the 12x13 bomb sits in its tile, and where its fuse ends.
+const BOMB_AT := Vector2i(2, 3)
+const BOMB_FUSE_TIP := Vector2i(12, 3)
+## Frames of ninja/Spark.png on the fuse: small, then big. Their middle pixel is SPARK_CENTRE.
+const BOMB_SPARKS: Array[int] = [0, 2]
+const SPARK_CENTRE := Vector2i(4, 4)
+## Spark blues to fire colours, and the bomb's greens to reds for its last second. All are in the palette.
+const SPARK_COLOURS := {"79b8ce": "ff9554", "abc2bc": "ffe18d"}
+const BOMB_URGENT := {"141b1b": "1b1826", "5f7160": "d14b34", "4e484a": "8f3e56", "abc2bc": "ffe18d"}
+## Frames of ninja/Explosion.png (40 px each) for the stages of a blast.
+const EXPLOSION_FRAMES: Array[int] = [2, 3, 4, 5]
+const BLAST_EDGE := Color("e46d3a")
+## How many pixels the edge of a blast tile moves in, for each pixel along it.
+const BLAST_WAVE: Array[int] = [1, 0, 0, 0, 0, 1, 1, 0, 0, 0, 0, 1, 1, 0, 0, 1]
 
 var _here := ""
 var _palette: Array[Color] = []
@@ -46,6 +60,9 @@ func _init() -> void:
 	var hole := _tile("Hole", 0, 3)
 	hole.blit_rect(_tile("Hole", 3, 3), Rect2i(TILE / 2, 0, TILE / 2, TILE), Vector2i(TILE / 2, 0))
 	_save(_strip([crack, deep_crack, _over(floor, hole)]), "collapse_stages.png", assets.path_join("map"))
+
+	_save(_bomb(), "bomb.png", assets.path_join("bomb"))
+	_save(_explosion(), "explosion.png", assets.path_join("bomb"))
 
 	_save(_character(LOCAL_CHARACTER), "player_local.png", assets.path_join("player"))
 	_save(_character(REMOTE_CHARACTER), "player_remote.png", assets.path_join("player"))
@@ -80,6 +97,82 @@ func _character(character: String) -> Image:
 	for row in WALK_FRAMES:
 		for i in CHARACTER_COLUMNS.size():
 			out.blit_rect(sheet, Rect2i(CHARACTER_COLUMNS[i] * TILE, row * TILE, TILE, TILE), Vector2i(i * TILE, row * TILE))
+	return out
+
+
+## The bomb sheet: 4 frames, calm with a small spark, calm with a big spark, then the same two with a red body.
+func _bomb() -> Image:
+	var source := _source("Bomb")
+	var calm := Image.create(TILE, TILE, false, Image.FORMAT_RGBA8)
+	calm.blit_rect(source, Rect2i(Vector2i.ZERO, source.get_size()), BOMB_AT)
+	var urgent := _swap(calm, BOMB_URGENT)
+	var frames: Array[Image] = []
+	for body: Image in [calm, urgent]:
+		for spark: int in BOMB_SPARKS:
+			frames.append(_with_spark(body, spark))
+	return _strip(frames)
+
+
+func _with_spark(body: Image, frame: int) -> Image:
+	var spark := _swap(_source("Spark").get_region(Rect2i(frame * 10, 0, 10, 8)), SPARK_COLOURS)
+	var out: Image = body.duplicate()
+	out.blend_rect(spark, Rect2i(0, 0, 10, 8), BOMB_FUSE_TIP - SPARK_CENTRE)
+	return out
+
+
+## The explosion sheet. Each row is one stage of the Ninja Adventure explosion, from white-hot to embers.
+## Each column is one 4-bit mask of the neighbours that are also in the blast (1 up, 2 right, 4 down, 8 left),
+## so the blast joins up inside and has a wavy outlined edge where it ends. Every tile fills its whole map tile,
+## so players can read which tiles were hit.
+func _explosion() -> Image:
+	var source := _source("Explosion")
+	var out := Image.create(TILE * 16, TILE * EXPLOSION_FRAMES.size(), false, Image.FORMAT_RGBA8)
+	for row in EXPLOSION_FRAMES.size():
+		for mask in 16:
+			# Start each column at a different pixel, so neighbouring tiles don't repeat.
+			var from := Vector2i(EXPLOSION_FRAMES[row] * 40 + 9 + mask % 5, 12 + mask % 4)
+			var tile := source.get_region(Rect2i(from, Vector2i(TILE, TILE)))
+			_shape_blast(tile, mask)
+			out.blit_rect(tile, Rect2i(0, 0, TILE, TILE), Vector2i(mask * TILE, row * TILE))
+	return out
+
+
+## Cuts the wavy edge on the sides with no neighbour, and outlines it.
+func _shape_blast(tile: Image, mask: int) -> void:
+	var inside := func(x: int, y: int) -> bool:
+		var up := y - BLAST_WAVE[x] if not mask & 1 else TILE
+		var right := TILE - 1 - x - BLAST_WAVE[y] if not mask & 2 else TILE
+		var down := TILE - 1 - y - BLAST_WAVE[x] if not mask & 4 else TILE
+		var left := x - BLAST_WAVE[y] if not mask & 8 else TILE
+		return mini(mini(up, down), mini(left, right)) >= 0 and mini(up, down) + mini(left, right) >= 3
+	for y in TILE:
+		for x in TILE:
+			if not inside.call(x, y):
+				tile.set_pixel(x, y, Color(0, 0, 0, 0))
+				continue
+			for d: Vector2i in [Vector2i.UP, Vector2i.RIGHT, Vector2i.DOWN, Vector2i.LEFT]:
+				var n := Vector2i(x, y) + d
+				var in_tile := Rect2i(0, 0, TILE, TILE).has_point(n)
+				var joined: bool = not in_tile and bool(mask & (1 << [Vector2i.UP, Vector2i.RIGHT, Vector2i.DOWN, Vector2i.LEFT].find(d)))
+				if not joined and (not in_tile or not inside.call(n.x, n.y)):
+					tile.set_pixel(x, y, BLAST_EDGE)
+					break
+
+
+func _source(file_name: String) -> Image:
+	var img := Image.load_from_file(_here.path_join("ninja/%s.png" % file_name))
+	img.convert(Image.FORMAT_RGBA8)
+	return img
+
+
+## Replaces exact colours. Keys and values are hex codes without the #.
+func _swap(img: Image, colours: Dictionary) -> Image:
+	var out: Image = img.duplicate()
+	for y in out.get_height():
+		for x in out.get_width():
+			var p := out.get_pixel(x, y)
+			if p.a > 0 and colours.has(p.to_html(false)):
+				out.set_pixel(x, y, Color(colours[p.to_html(false)]))
 	return out
 
 
