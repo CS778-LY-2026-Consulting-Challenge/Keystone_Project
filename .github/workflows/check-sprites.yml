@@ -1,4 +1,5 @@
-# Checks that every sprite in client/assets/ follows the shared size and palette (#119).
+# Checks that every sprite in client/assets/ follows the shared size and palette (#119),
+# and that every file there is in the asset register (#120).
 #
 # Runs client/tools/sprites/check_sprites.gd on every pull request that changes
 # the art or the sprite tools. The run fails and lists each problem if a sprite

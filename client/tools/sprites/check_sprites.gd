@@ -1,4 +1,5 @@
-## Checks that every PNG in assets/ follows the sprite rules (#119):
+## Checks that every file in assets/ is in the asset register, assets/README.md (#120), and that every PNG
+## follows the sprite rules (#119):
 ## - it is 16 px art scaled up 6 times: whole 96 px tiles, and each 6x6 block is one pixel of the art
 ## - every pixel is fully clear or a fully opaque colour from the shared palette (make_sprites.gd palette())
 ## Run from the repo root:
@@ -23,9 +24,38 @@ func _init() -> void:
 		for p in found:
 			printerr("%s: %s" % [path.trim_prefix(assets + "/"), p])
 		problems += found.size()
+	var unlisted := _unlisted(assets)
+	for path in unlisted:
+		printerr("%s: not in the asset register, assets/README.md. Add a row with its source, licence and changes." % path)
+	problems += unlisted.size()
 	if problems == 0:
-		print("All %d sprites are 16 px art scaled 6 times and use only the %d palette colours." % [files.size(), palette.size()])
+		print("All %d files are in the asset register. All %d sprites are 16 px art scaled 6 times and use only the %d palette colours." % [_registered(assets).size(), files.size(), palette.size()])
 	quit(1 if problems > 0 else 0)
+
+
+## Files in assets/ that the register doesn't name in backticks, such as `map/map_tiles.png`.
+func _unlisted(assets: String) -> Array[String]:
+	var register := FileAccess.get_file_as_string(assets.path_join("README.md"))
+	return _registered(assets).filter(func(name: String) -> bool: return not register.contains("`%s`" % name))
+
+
+## The files in assets/ that need a row: all but the register itself and Godot's .import files.
+func _registered(assets: String) -> Array[String]:
+	var out: Array[String] = []
+	for path in _files(assets):
+		var name := path.trim_prefix(assets + "/")
+		if name != "README.md" and name.get_extension() != "import":
+			out.append(name)
+	return out
+
+
+func _files(dir: String) -> Array[String]:
+	var out: Array[String] = []
+	for f in DirAccess.get_files_at(dir):
+		out.append(dir.path_join(f))
+	for d in DirAccess.get_directories_at(dir):
+		out.append_array(_files(dir.path_join(d)))
+	return out
 
 
 func _pngs(dir: String) -> Array[String]:
