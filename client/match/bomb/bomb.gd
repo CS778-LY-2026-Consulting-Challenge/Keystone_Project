@@ -1,3 +1,4 @@
+@tool
 class_name BombView
 extends Node2D
 ## Simple, readable display of a planted bomb, its fuse countdown, and its blast preview (#105).
@@ -90,7 +91,8 @@ func _ready() -> void:
 		_update_label_layout()
 		_update_label_text(true)
 		_queue_redraw_layers()
-	else:
+	elif not Engine.is_editor_hint():
+		# In the editor, leave FuseLabel as bomb.tscn has it, so opening that scene and saving it changes nothing.
 		_fuse_label.visible = false
 
 

@@ -1,3 +1,4 @@
+@tool
 class_name MatchView
 extends Node2D
 
@@ -17,6 +18,25 @@ const EXPLOSION_SCENE := preload("res://match/bomb/explosion.tscn")
 const CAMERA_DRAG_MARGIN := 0.2
 ## The camera stops this many tiles past the edge of the board, so the frame around it stays in view.
 const CAMERA_EDGE_TILES := 0.5
+## Players shown in the Godot editor only, standing on the map's EDITOR_PREVIEW in map.gd, so match.tscn shows
+## what a match looks like. Change them freely: the game always places players from snapshots.
+const EDITOR_PREVIEW_PLAYERS: Array[Dictionary] = [
+	{"name": "You", "side": ArtStyle.Side.SELF, "tile": Vector2i(7, 6), "facing": "right"},
+	{"name": "Squadmate", "side": ArtStyle.Side.SQUAD, "tile": Vector2i(5, 7), "facing": "up"},
+	{"name": "Rival", "side": ArtStyle.Side.OTHER_SQUAD, "tile": Vector2i(11, 4), "facing": "left"},
+	{"name": "Rival", "side": ArtStyle.Side.OTHER_SQUAD, "tile": Vector2i(12, 8), "facing": "down"},
+]
+## A bomb and an explosion shown in the editor only, like EDITOR_PREVIEW_PLAYERS. Each blast reaches range tiles and
+## stops at the preview map's walls, as the server's does. The bomb's countdown stays at fuse_ms of fuse_duration_ms
+## (3000 ms in shared/protocol-v0.md).
+const EDITOR_PREVIEW_BOMBS: Array[Dictionary] = [
+	{"tile": Vector2i(10, 6), "range": 2, "fuse_ms": 1800.0, "fuse_duration_ms": 3000.0},
+]
+const EDITOR_PREVIEW_EXPLOSIONS: Array[Dictionary] = [
+	{"tile": Vector2i(3, 2), "range": 2},
+]
+## Explosions draw above players (z_index 0 to 2) and bomb bodies and countdowns (4 and 5).
+const EXPLOSIONS_Z_INDEX := 6
 
 var _match_id := ""
 var _local_player_id := 0
@@ -41,6 +61,11 @@ var _was_sliding := false
 
 
 func _ready() -> void:
+	if Engine.is_editor_hint():
+		# In the editor, only show the preview: no camera, input or per-frame work.
+		set_process(false)
+		_show_editor_preview()
+		return
 	# Run after the players, so the camera and overlaps follow where they are this frame, not the last one.
 	process_priority = 1
 	_camera.make_current()
@@ -56,7 +81,7 @@ func _ready() -> void:
 
 	_explosions = Node2D.new()
 	_explosions.name = "Explosions"
-	_explosions.z_index = 6
+	_explosions.z_index = EXPLOSIONS_Z_INDEX
 	add_child(_explosions)
 	move_child(_explosions, _players.get_index() + 1)
 
@@ -86,6 +111,59 @@ func _process(_delta: float) -> void:
 		# Start with your player in the middle, not at the edge of the drag margins.
 		_camera.align()
 		_camera_on_player = true
+
+
+## Shows the EDITOR_PREVIEW_* players, bombs and explosions on nodes with no owner. Godot saves only nodes the scene
+## owns, so they show in the editor but never end up in match.tscn or a scene that instances it. Sizes use the match
+## camera's zoom, so rings, names and countdowns look as they do in the game.
+func _show_editor_preview() -> void:
+	var tile_size := float(_map.tile_size().y)
+	var zoom := _camera_zoom()
+	_add_editor_backdrop(zoom)
+
+	for entry: Dictionary in EDITOR_PREVIEW_PLAYERS:
+		var player := PLAYER_SCENE.instantiate() as PlayerView
+		_players.add_child(player, false, INTERNAL_MODE_BACK)
+		player.configure(entry.name, entry.side == ArtStyle.Side.SELF)
+		player.set_side(entry.side, tile_size, zoom)
+		player.set_facing(entry.facing)
+		player.move_to(_map.tile_center(entry.tile))
+
+	# In a match, bombs sit just before Players and explosions after it (see _ready()). Bombs added at the front of
+	# Players draw in the same order: blast area under the players, bomb and countdown above them.
+	for entry: Dictionary in EDITOR_PREVIEW_BOMBS:
+		var bomb := BOMB_SCENE.instantiate() as BombView
+		_players.add_child(bomb, false, INTERNAL_MODE_FRONT)
+		bomb.position = _map.tile_center(entry.tile)
+		var blast_cells := _map.compute_blast_cells(entry.tile, entry.range)
+		bomb.configure(entry.tile, entry.fuse_ms, entry.fuse_duration_ms, blast_cells, tile_size, zoom)
+		# Keep the countdown still instead of running down to zero.
+		bomb.set_process(false)
+
+	for entry: Dictionary in EDITOR_PREVIEW_EXPLOSIONS:
+		var explosion := EXPLOSION_SCENE.instantiate() as ExplosionView
+		explosion.z_index = EXPLOSIONS_Z_INDEX
+		add_child(explosion, false, INTERNAL_MODE_BACK)
+		explosion.position = _map.tile_center(entry.tile)
+		explosion.configure(entry.tile, _map.compute_blast_cells(entry.tile, entry.range), tile_size)
+
+
+## In the editor, Background/Fill covers the window size from the scene's origin only, so it sticks out beside the
+## map. Behind the preview, fill the screen a match shows for this map in the same colour: the camera centres a map
+## that fits on screen, as the preview map does. It also covers all of Fill, so no strip is left over.
+func _add_editor_backdrop(zoom: float) -> void:
+	var window := Vector2(
+		float(ProjectSettings.get_setting("display/window/size/viewport_width")),
+		float(ProjectSettings.get_setting("display/window/size/viewport_height"))
+	)
+	var view := window / zoom
+	var screen := Rect2(_map.position + _map.center() - view / 2.0, view).merge(Rect2(Vector2.ZERO, window))
+	var backdrop := ColorRect.new()
+	backdrop.color = ($Background/Fill as ColorRect).color
+	backdrop.position = screen.position
+	backdrop.size = screen.size
+	backdrop.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(backdrop, false, INTERNAL_MODE_FRONT)
 
 
 ## Call after adding the scene to the tree, with the validated match_start and joined.playerId.
