@@ -81,5 +81,5 @@ Lobby changes are coalesced to at most one `lobby_state` broadcast per room per 
 |---|---|
 | `tickDurationMs` | Time spent inside the most recent game tick across all rooms, including snapshot generation and queuing sends. |
 | `cpuPercent` | CPU use by the Node.js process. A value of 100 represents one logical CPU fully busy during the sampling interval. |
-| `outgoingBytesPerSecond` | Throughput written to the server's TCP sockets, including HTTP responses and WebSocket frames. |
+| `outgoingBytesPerSecond` | Throughput on the server's TCP sockets, including HTTP responses and WebSocket frames. Excludes data still in Node's write buffer. |
 | `connections` | Current WebSocket connection count. |

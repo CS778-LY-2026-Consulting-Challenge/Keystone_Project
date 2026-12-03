@@ -37,10 +37,13 @@ export function createGameServer({ movementSpeed = 5, countdownMs, inviteBaseUrl
     const cpu = process.cpuUsage();
     const cpuMicros = (cpu.user - previousCpu.user) + (cpu.system - previousCpu.system);
     let bytes = closedSocketBytes;
-    for (const socket of sockets) bytes += socket.bytesWritten;
+    for (const socket of sockets) {
+      // Pending writes can be discarded when a socket is destroyed.
+      bytes += Math.max(0, socket.bytesWritten - socket.writableLength);
+    }
 
     metrics.cpuPercent = 100 * cpuMicros / (elapsedMs * 1000);
-    metrics.outgoingBytesPerSecond = 1000 * (bytes - previousBytes) / elapsedMs;
+    metrics.outgoingBytesPerSecond = 1000 * Math.max(0, bytes - previousBytes) / elapsedMs;
     previousSampleAt = now;
     previousCpu = cpu;
     previousBytes = bytes;
