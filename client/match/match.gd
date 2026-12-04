@@ -324,6 +324,7 @@ func start_match(match_start: Dictionary, local_player_id: int) -> void:
 	_overlap_badges.configure(float(_map.tile_size().y), _camera.zoom.y)
 	_overlap_badges.set_badges([])
 	_hud.start(_optional_ms(match_start, "matchDurationMs", 1), _optional_ms(match_start, "finalStageAtMs", 0))
+	_hud.set_player_count(_display_names.size(), _display_names.size())
 	_last_warning_inset = 0
 	_match_status.text = ""
 	_knockout_cause = ""
@@ -371,10 +372,14 @@ func apply_snapshot(snapshot: Dictionary, full_map_loaded: bool = false) -> bool
 ## Updates your hearts and the match time. Servers without combat send no hp: 3 hearts.
 ## Returns true when the HUD just showed the final-stage notice.
 func _update_hud(snapshot: Dictionary) -> bool:
+	var alive_ids: Dictionary[int, bool] = {}
 	for state: Dictionary in snapshot.players:
+		if int(state.get("hp", HudView.ProtocolV0.MAX_HEARTS)) > 0 and not state.has("knockout"):
+			alive_ids[int(state.playerId)] = true
 		if int(state.playerId) == _local_player_id:
 			_hud.set_hearts(int(state.get("hp", HudView.ProtocolV0.MAX_HEARTS)))
-			break
+	_hud.set_player_count(alive_ids.size(), _display_names.size())
+	_hud.set_controls_visible(not _match_finished and _knockout_cause.is_empty())
 	if snapshot.has("elapsedMs"):
 		return _hud.set_elapsed(int(snapshot.elapsedMs))
 	return false

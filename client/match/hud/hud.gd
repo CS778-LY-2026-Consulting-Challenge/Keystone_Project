@@ -21,10 +21,90 @@ var _match_duration_ms := -1
 var _final_stage_at_ms := -1
 var _in_final_stage := false
 var _notice_tween: Tween
+var _controls_hint: PanelContainer
+var _player_count: Label
 
 @onready var _hearts: Hearts = $Hearts
 @onready var _timer: Label = $Timer
 @onready var _final_stage: Label = $FinalStage
+
+
+func _ready() -> void:
+	_player_count = Label.new()
+	_player_count.name = "PlayerCount"
+	_player_count.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_player_count.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	_player_count.add_theme_font_size_override("font_size", 30)
+	_player_count.add_theme_color_override("font_color", TIMER_COLOR)
+	_player_count.add_theme_color_override("font_outline_color", Color("1b1826"))
+	_player_count.add_theme_constant_override("outline_size", 8)
+	add_child(_player_count)
+	_player_count.set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT)
+	_player_count.offset_left = -332
+	_player_count.offset_right = -32
+	_player_count.offset_top = 32
+	_player_count.offset_bottom = 76
+	_player_count.hide()
+
+	_controls_hint = PanelContainer.new()
+	_controls_hint.name = "ControlsHint"
+	_controls_hint.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var background := StyleBoxFlat.new()
+	background.bg_color = Color(0.055, 0.09, 0.12, 0.85)
+	background.set_corner_radius_all(8)
+	background.content_margin_left = 16
+	background.content_margin_right = 16
+	background.content_margin_top = 12
+	background.content_margin_bottom = 12
+	_controls_hint.add_theme_stylebox_override("panel", background)
+	add_child(_controls_hint)
+	_controls_hint.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_LEFT)
+	_controls_hint.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	_controls_hint.offset_left = 32
+	_controls_hint.offset_top = -152
+	_controls_hint.offset_right = 378
+	_controls_hint.offset_bottom = -32
+
+	var rows := VBoxContainer.new()
+	rows.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	rows.add_theme_constant_override("separation", 10)
+	_controls_hint.add_child(rows)
+	for action: String in ["Move", "Place bomb"]:
+		var row := HBoxContainer.new()
+		row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		row.add_theme_constant_override("separation", 6)
+		rows.add_child(row)
+		var keys := PackedStringArray(["W", "A", "S", "D"] if action == "Move" else ["Space"])
+		for key: String in keys:
+			var keycap := _hint_label(key)
+			keycap.custom_minimum_size = Vector2(36 if action == "Move" else 162, 38)
+			keycap.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+			var style := StyleBoxFlat.new()
+			style.bg_color = Color("2c4148")
+			style.set_corner_radius_all(4)
+			keycap.add_theme_stylebox_override("normal", style)
+			row.add_child(keycap)
+		var caption := _hint_label("  " + action)
+		row.add_child(caption)
+
+
+func _hint_label(text: String) -> Label:
+	var label := Label.new()
+	label.text = text
+	label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	label.add_theme_font_size_override("font_size", 22)
+	label.add_theme_color_override("font_color", TIMER_COLOR)
+	return label
+
+
+func set_player_count(alive: int, total: int) -> void:
+	_player_count.text = "Alive %d / %d" % [alive, total]
+	_player_count.visible = total > 0
+
+
+func set_controls_visible(active: bool) -> void:
+	_controls_hint.visible = active
 
 
 ## Resets the HUD for a new match. Pass -1 for a time match_start does not give: without matchDurationMs the timer
@@ -39,6 +119,8 @@ func start(match_duration_ms: int, final_stage_at_ms: int) -> void:
 	_timer.add_theme_color_override("font_color", TIMER_COLOR)
 	_timer.text = _format_time(0)
 	_hearts.hearts = ProtocolV0.MAX_HEARTS
+	_controls_hint.show()
+	_player_count.hide()
 
 
 ## Your hearts from the latest snapshot. Losing one makes it flash.
