@@ -2,9 +2,12 @@
 # and that every file there is in the asset register (#120).
 #
 # Runs client/tools/sprites/check_sprites.gd on every pull request that changes
-# the art or the sprite tools. The run fails and lists each problem if a sprite
-# is not 16 px art scaled up 6 times, or uses a colour outside the palette.
-# To fix it, run make_sprites.gd (see client/tools/sprites/README.md).
+# client/assets/ (art, sounds or the register) or the sprite tools. The run fails
+# and lists each problem if:
+# - a sprite is not 16 px art scaled up 6 times, or uses a colour outside the palette.
+#   To fix it, run make_sprites.gd (see client/tools/sprites/README.md).
+# - a file in client/assets/ has no row in client/assets/README.md, or its row has
+#   an empty Source, Licence, Changes or AI-generated cell. Fill in the row.
 
 name: Check sprites
 

@@ -31,7 +31,7 @@ The script moves every pixel to the nearest palette colour, so source art with a
 godot --headless --script client/tools/sprites/check_sprites.gd
 ```
 
-It checks every PNG in `assets/` against the rules above, and that every file in `assets/` has a row in the [asset register](../../assets/README.md) (#120). It prints each problem, and exits with code 1 if there are any. Run it before you commit new art, including art you didn't make with `make_sprites.gd`. The [Check sprites](../../../.github/workflows/check-sprites.yml) workflow also runs it on every pull request that changes `assets/` or this folder, and fails if it finds a problem.
+It checks every PNG in `assets/` against the rules above, and that every file in `assets/` has a row in the [asset register](../../assets/README.md) (#120), with its path in the first column and no empty cell. It prints each problem, and exits with code 1 if there are any. Run it before you commit new art, including art you didn't make with `make_sprites.gd`. The [Check sprites](../../../.github/workflows/check-sprites.yml) workflow also runs it on every pull request that changes `assets/` or this folder, and fails if it finds a problem.
 
 ## Source art
 

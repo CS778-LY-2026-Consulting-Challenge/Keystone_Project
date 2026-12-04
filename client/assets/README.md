@@ -26,24 +26,27 @@ The #118 and #119 map and player sheets are built by [`tools/sprites/make_sprite
 
 **Player sprites are a stand-in:** `player_local.png` and `player_remote.png` are Ninja Adventure characters cut and reordered, not our own art. They will be replaced by the player sprite from #122, which changes an open-source asset or is drawn from scratch.
 
-**Shared size and palette (#119):** every file here is 16 px art scaled up 6 times and uses only the Ninja Adventure palette plus `#1B1826`, except `map/island/ground.png` and `overhang.png`: they are pictures of the whole map at 16 px per tile, with colours outside the palette. [`tools/sprites/check_sprites.gd`](../tools/sprites/check_sprites.gd) checks this.
+**Shared size and palette (#119):** every PNG here is 16 px art scaled up 6 times and uses only the Ninja Adventure palette plus `#1B1826`, except `map/island/ground.png` and `overhang.png`: they are pictures of the whole map at 16 px per tile, with colours outside the palette. [`tools/sprites/check_sprites.gd`](../tools/sprites/check_sprites.gd) checks this.
 
 ## From Godot, not in `assets/`
 
 The game also shows art that comes with Godot 4.7 itself. It is not in this folder, so it is listed here.
 
-| What | Where it shows | Source | Licence | Credit needed |
+| What | Where it shows | Source | Licence | What the licence asks |
 |---|---|---|---|---|
-| Open Sans SemiBold | Every text in the game that has no font of its own: names, timer, countdowns, buttons | Godot's default theme font, `thirdparty/fonts/OpenSans_SemiBold.woff2`, by The Open Sans Project Authors | [SIL OFL 1.1](https://openfontlicense.org/open-font-license-official-text/) | No, as long as it ships with the engine |
-| Godot logo | The browser tab icon of the web build, and the boot splash, because the project sets neither `application/config/icon` nor `application/boot_splash/image` | Godot's `main/app_icon.png` and `main/splash.png`, from the Godot logo by Andrea Calabró | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) | **Yes**: "Godot Engine logo by Andrea Calabró, CC BY 4.0", or replace both with our own art |
+| Open Sans SemiBold | Every text in the game that has no font of its own: names, timer, countdowns, buttons | Godot's default theme font, `thirdparty/fonts/OpenSans_SemiBold.woff2`, by The Open Sans Project Authors | [SIL OFL 1.1](https://openfontlicense.org/open-font-license-official-text/) | Every copy we ship must carry the copyright notice, "Copyright 2020 The Open Sans Project Authors", and the OFL 1.1 text. Godot's MIT licence does not cover it. |
+| Godot logo, web icons | The browser tab icon (`index.icon.png`, 128 px) and the Apple touch icon (`index.apple-touch-icon.png`, 180 px) of the web build, because the project sets no `application/config/icon` | Godot's `editor/icons/DefaultProjectIcon.svg`, from the Godot logo by Andrea Calabró | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) | A credit: "Godot Engine logo by Andrea Calabró, CC BY 4.0". Or replace it with our own icon. |
+| Godot logo, boot splash | The picture on the game canvas while the engine starts, because the project sets no `application/boot_splash/image` | Godot's `main/splash.png`, from the same logo | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) | The same credit, or our own splash. |
+
+**Not done yet:** the web build ships neither the Open Sans notice nor the logo credit. Godot's [licence guide](https://docs.godotengine.org/en/stable/about/complying_with_licenses.html) lists ways to do it, such as a credits screen or a notice file next to the game.
 
 ## Drawn in code
 
-These have no file: the HUD hearts and timer, bomb countdowns and blast previews, squad rings, the arrow above your player, overlap badges, the menus' panels and the map frame. They are shapes and text drawn by our scripts.
+These have no file: the HUD hearts and timer, bomb countdowns and blast previews, squad rings, the arrow above your player, overlap badges, the minimap, the collapse warning's border and wall cracks, the reconnecting icon, the menus' panels and the map frame. They are shapes and text drawn by our scripts.
 
 ## How we know nothing is AI-generated
 
-- Every image above is cut from the Ninja Adventure pack and changed by `make_sprites.gd`, which only moves and recolours its pixels. The pack's [itch.io page](https://pixel-boy.itch.io/ninja-adventure-asset-pack) says "No generative AI was used". Pixel-Boy and AAA made it with Aseprite.
+- Every image above is cut from the Ninja Adventure pack. `make_sprites.gd` and `make_island.gd` only move, recolour and outline its pixels, and `make_island.gd` also draws simple shapes such as the ground and bridges. The #122 sheets in `sprites/bonihe/` were cropped, recoloured and scaled from the same pack. The pack's [itch.io page](https://pixel-boy.itch.io/ninja-adventure-asset-pack) says "No generative AI was used". Pixel-Boy and AAA made it with Aseprite.
 - The sounds come from two packs that rubberduck uploaded in 2018, before AI sound generators were in common use. The first says it was recorded with a phone; for the second, rubberduck writes that they created the sounds.
 - The git history shows who added each file and from which source: `git log --follow client/assets/<file>`.
 - AI coding assistants helped write scripts such as `make_sprites.gd`. No image, sound or text generation model made any asset.
