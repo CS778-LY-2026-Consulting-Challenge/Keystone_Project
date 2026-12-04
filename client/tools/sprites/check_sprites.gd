@@ -1,4 +1,5 @@
-## Checks that every PNG in assets/ follows the sprite rules (#119):
+## Checks that every file in assets/ has a filled-in row in the asset register, assets/README.md (#120), and that every PNG
+## follows the sprite rules (#119):
 ## - it is 16 px art scaled up 6 times: whole 96 px tiles, and each 6x6 block is one pixel of the art
 ## - every pixel is fully clear or a fully opaque colour from the shared palette (make_sprites.gd palette())
 ## Run from the repo root:
@@ -26,9 +27,67 @@ func _init() -> void:
 		for p in found:
 			printerr("%s: %s" % [path.trim_prefix(assets + "/"), p])
 		problems += found.size()
+	var rows := _register_rows(assets)
+	for name in _registered(assets):
+		if not rows.has(name):
+			printerr("%s: not in the asset register, assets/README.md. Add a row with its source, licence and changes." % name)
+			problems += 1
+		elif not rows[name].is_empty():
+			printerr("%s: its row in assets/README.md has no %s." % [name, " or ".join(rows[name])])
+			problems += 1
 	if problems == 0:
-		print("All %d sprites are 16 px art scaled 6 times and use only the %d palette colours." % [files.size(), palette.size()])
+		print("All %d files are in the asset register. All %d sprites are 16 px art scaled 6 times and use only the %d palette colours." % [_registered(assets).size(), files.size(), palette.size()])
 	quit(1 if problems > 0 else 0)
+
+
+## The rows of the register's asset table, the first table in assets/README.md: each file's path in the first
+## column, such as `map/map_tiles.png`, mapped to the names of its empty columns.
+func _register_rows(assets: String) -> Dictionary:
+	var rows := {}
+	var header: PackedStringArray = []
+	for line in FileAccess.get_file_as_string(assets.path_join("README.md")).split("\n"):
+		line = line.strip_edges()
+		if not line.begins_with("|"):
+			if not header.is_empty():
+				break  # The end of the first table.
+			continue
+		var cells := _cells(line)
+		if header.is_empty():
+			header = cells
+		elif cells[0].begins_with("`") and cells[0].ends_with("`"):
+			var empty: Array[String] = []
+			for i in range(1, header.size()):
+				if i >= cells.size() or cells[i].is_empty():
+					empty.append(header[i])
+			rows[cells[0].trim_prefix("`").trim_suffix("`")] = empty
+	return rows
+
+
+## The cells of one table row, trimmed, without the empty strings before the first and after the last "|".
+func _cells(line: String) -> PackedStringArray:
+	var out: PackedStringArray = []
+	for cell in line.trim_prefix("|").trim_suffix("|").split("|"):
+		out.append(cell.strip_edges())
+	return out
+
+
+## The files in assets/ that need a row: all but the register itself and Godot's .import files.
+func _registered(assets: String) -> Array[String]:
+	var out: Array[String] = []
+	for path in _files(assets):
+		var name := path.trim_prefix(assets + "/")
+		if name != "README.md" and name.get_extension() != "import":
+			out.append(name)
+	return out
+
+
+func _files(dir: String) -> Array[String]:
+	var out: Array[String] = []
+	for f in DirAccess.get_files_at(dir):
+		out.append(dir.path_join(f))
+	for d in DirAccess.get_directories_at(dir):
+		out.append_array(_files(dir.path_join(d)))
+	return out
 
 
 func _pngs(dir: String) -> Array[String]:
