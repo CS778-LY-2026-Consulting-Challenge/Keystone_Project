@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { Game, MAP, MAX_SEATS, SQUAD_SIZE } from '../src/game.js';
+import { Game, MAP, MAX_SEATS, ROOM_CAPACITY, SQUAD_SIZE } from '../src/game.js';
 import { getMap, TERRAIN } from '../src/maps.js';
 import { decode } from '../src/protocol.js';
 
@@ -35,6 +35,10 @@ test('validation order, Unicode names and field types', () => {
   assert.equal(parse({ ...join, inviteCode: '!!!' }).error.code, 'ROOM_NOT_FOUND');
   assert.equal(parse({ ...join, requestId: 0 }).error.requestId, undefined);
   assert.equal(parse({ ...join, displayName: 'a\nb' }).error.requestId, 1);
+  assert.equal(parse({ v: 0, type: 'switch_squad', squadId: 7 }).message.squadId, 7);
+  for (const squadId of [undefined, 0, -1, 1.5, '7']) {
+    assert.equal(parse({ v: 0, type: 'switch_squad', squadId }).error.code, 'INVALID_MESSAGE');
+  }
 });
 test('readiness, initial state and server-authoritative movement', () => {
   const s = setup(), a = s.clients[0].client;
@@ -309,7 +313,7 @@ test('players can leave a bomb tile but cannot enter it until the tick after det
   s.game.tick();
   assert.equal(newcomer.player.y, 5);
 });
-test('invite links admit three friends to the same squad and reject a fourth', () => {
+test('invite links admit three friends to the same squad and start a second squad for the fourth', () => {
   const { game, clients } = setup({ inviteBaseUrl: 'http://localhost:8000/dev/?mode=local' });
   const [owner, friend] = clients;
   const invite = new URL(owner.messages[0].inviteUrl);
@@ -327,14 +331,145 @@ test('invite links admit three friends to the same squad and reject a fourth', (
     assert.equal(joined.squadId, owner.messages[0].squadId);
     assert.equal(joined.inviteUrl, invite.href);
   }
+  const fourth = [];
+  game.handle(game.connect((type, fields) => fourth.push({ type, ...fields })),
+    { type: 'join_room', requestId: 2, displayName: 'D', inviteCode: code });
+  assert.equal(fourth[0].type, 'joined');
+  assert.equal(fourth[0].roomId, owner.messages[0].roomId);
+  assert.notEqual(fourth[0].squadId, owner.messages[0].squadId);
+  assert.equal(third.room.members.size, 4);
+  assert.equal(third.room.squads.size, ROOM_CAPACITY / SQUAD_SIZE);
+  assert.deepEqual([...third.room.squads.values()].map(squad => squad.size), [3, 1, 0, 0, 0, 0, 0, 0, 0]);
+});
+
+test('players switch to a squad with a free seat while the room is in the lobby', () => {
+  const { game, clients } = setup();
+  const [host, guest] = clients;
+  game.tick();
+  const lobby = () => guest.messages.findLast(message => message.type === 'lobby_state');
+  const squadIds = lobby().squads.map(squad => squad.squadId);
+  assert.equal(squadIds.length, ROOM_CAPACITY / SQUAD_SIZE);
+  assert.deepEqual(lobby().squads.map(squad => squad.members.length), [2, 0, 0, 0, 0, 0, 0, 0, 0]);
+
+  game.handle(guest.client, { type: 'switch_squad', squadId: squadIds[4] });
+  game.tick();
+  for (const { messages } of clients) {
+    const state = messages.findLast(message => message.type === 'lobby_state');
+    assert.deepEqual(state.squads.map(squad => squad.members.map(member => member.displayName)),
+      [['A'], [], [], [], ['B'], [], [], [], []]);
+  }
+  assert.equal(lobby().squadId, squadIds[4]);
+  assert.deepEqual(lobby().squadMembers.map(member => member.displayName), ['B']);
+  assert.equal(guest.client.player.squadId, squadIds[4]);
+
+  // The next joiner still takes the first squad with a free seat.
+  const late = game.connect(() => {});
+  game.handle(late, { type: 'join_room', requestId: 1, displayName: 'C', inviteCode: host.client.room.inviteCode });
+  assert.equal(late.player.squadId, squadIds[0]);
+
+  // Switching to the same squad changes nothing; a full or unknown squad is refused.
+  const before = guest.messages.length;
+  game.handle(guest.client, { type: 'switch_squad', squadId: squadIds[4] });
+  assert.equal(guest.messages.length, before);
+  for (const name of ['D', 'E']) {
+    const member = game.connect(() => {});
+    game.handle(member, { type: 'join_room', requestId: 1, displayName: name, inviteCode: host.client.room.inviteCode });
+  }
+  assert.deepEqual([...host.client.room.squads.values()].map(squad => squad.size), [3, 1, 0, 0, 1, 0, 0, 0, 0]);
+  game.handle(guest.client, { type: 'switch_squad', squadId: squadIds[0] });
+  assert.equal(guest.messages.at(-1).code, 'SQUAD_FULL');
+  assert.equal(guest.messages.at(-1).fatal, false);
+  game.handle(guest.client, { type: 'switch_squad', squadId: 999 });
+  assert.equal(guest.messages.at(-1).code, 'INVALID_ACTION');
+  assert.equal(guest.client.player.squadId, squadIds[4]);
+
+  // Players play in the squad they switched to, and the match ignores empty squads.
+  for (const member of host.client.room.members) game.handle(member, { type: 'client_ready', ready: true });
+  game.handle(host.client, { type: 'start_match' });
+  game.tick();
+  const start = guest.messages.findLast(message => message.type === 'match_start');
+  assert.equal(start.roster.length, MAX_SEATS);
+  assert.equal(start.roster.filter(player => player.squadId === squadIds[4]).length, SQUAD_SIZE);
+  assert.ok(!start.roster.some(player => player.squadId === squadIds[2]));
+  game.handle(guest.client, { type: 'switch_squad', squadId: squadIds[1] });
+  assert.equal(guest.messages.at(-1).code, 'INVALID_ACTION');
+});
+
+test('joiners fill squads of three in order, a full room rejects the next one, and every squad plays', () => {
+  const capacity = 7;
+  const { game, clients } = setup({ roomCapacity: capacity });
+  const code = clients[0].client.room.inviteCode;
+  const players = [...clients];
+  for (const displayName of ['C', 'D', 'E', 'F', 'G']) {
+    const messages = [];
+    const client = game.connect((type, fields) => messages.push({ type, ...structuredClone(fields) }));
+    game.handle(client, { type: 'join_room', requestId: 1, displayName, inviteCode: code });
+    players.push({ client, messages });
+  }
+  const squadOf = ({ client }) => client.player.squadId;
+  const [first, second, third] = [players[0], players[3], players[6]].map(squadOf);
+  assert.equal(new Set([first, second, third]).size, 3);
+  assert.deepEqual(players.map(squadOf), [first, first, first, second, second, second, third]);
+
   const rejected = [];
   const extra = game.connect((type, fields) => rejected.push({ type, ...fields }));
-  game.handle(extra, { type: 'join_room', requestId: 2, displayName: 'D', inviteCode: code });
-  assert.equal(rejected[0].code, 'SQUAD_FULL');
+  game.handle(extra, { type: 'join_room', requestId: 2, displayName: 'H', inviteCode: code });
+  assert.equal(rejected[0].code, 'ROOM_FULL');
   assert.equal(rejected[0].requestId, 2);
   assert.equal(rejected[0].fatal, false);
   assert.equal(extra.room, null);
-  assert.equal(third.room.members.size, SQUAD_SIZE);
+
+  // A departure frees a seat in the first squad, and the next arrival takes it.
+  const leaving = players.splice(1, 1)[0];
+  game.disconnect(leaving.client);
+  const late = { messages: [] };
+  late.client = game.connect((type, fields) => late.messages.push({ type, ...structuredClone(fields) }));
+  game.handle(late.client, { type: 'join_room', requestId: 3, displayName: 'H', inviteCode: code });
+  assert.equal(squadOf(late), first);
+  players.push(late);
+
+  game.tick();
+  for (const player of players) {
+    const lobby = player.messages.findLast(message => message.type === 'lobby_state');
+    assert.equal(lobby.seatCount, capacity);
+    assert.equal(lobby.maxSeats, capacity);
+    assert.equal(lobby.hostPlayerId, players[0].client.player.playerId);
+    assert.equal(lobby.squadId, squadOf(player));
+    assert.deepEqual(lobby.squads.map(squad => squad.squadId), [first, second, third]);
+    assert.deepEqual(lobby.squads.map(squad => squad.members.map(member => member.displayName)),
+      [['A', 'C', 'H'], ['D', 'E', 'F'], ['G']]);
+    assert.deepEqual(lobby.squadMembers, lobby.squads.find(squad => squad.squadId === squadOf(player)).members);
+  }
+
+  for (const { client } of players) game.handle(client, { type: 'client_ready', ready: true });
+  game.handle(players[0].client, { type: 'start_match' });
+  game.tick();
+  const start = players[0].messages.findLast(message => message.type === 'match_start');
+  assert.equal(start.roster.length, MAX_SEATS);
+  for (const player of players) {
+    assert.equal(player.messages.findLast(message => message.type === 'match_start').matchId, start.matchId);
+  }
+  const squadSizes = new Map();
+  for (const { squadId } of start.roster) squadSizes.set(squadId, (squadSizes.get(squadId) ?? 0) + 1);
+  assert.equal(squadSizes.size, MAX_SEATS / SQUAD_SIZE);
+  assert.ok([...squadSizes.values()].every(size => size === SQUAD_SIZE));
+  const room = players[0].client.room;
+  assert.deepEqual([first, second, third].map(squadId => room.bots.filter(bot => bot.squadId === squadId).length), [0, 0, 2]);
+});
+
+test('ready players below the room capacity wait for the host', () => {
+  const game = new Game();
+  const members = Array.from({ length: SQUAD_SIZE + 1 }, () => game.connect(() => {}));
+  game.handle(members[0], { type: 'create_room', requestId: 1, displayName: 'A' });
+  for (const member of members.slice(1)) {
+    game.handle(member, { type: 'join_room', requestId: 1, displayName: 'B', inviteCode: members[0].room.inviteCode });
+  }
+  for (const member of members) game.handle(member, { type: 'client_ready', ready: true });
+  game.tick();
+  assert.ok(members.length < ROOM_CAPACITY);
+  assert.equal(members[0].room.countdownEndsAt, null);
+  assert.throws(() => new Game({ roomCapacity: 0 }), /Room capacity/);
+  assert.throws(() => new Game({ roomCapacity: MAX_SEATS + 1 }), /Room capacity/);
 });
 
 test('releasing and repressing cannot shorten the five-tiles-per-second cooldown', () => {
@@ -553,8 +688,8 @@ test('a ready solo player waits for friends and can start manually with 98 bots'
   assert.equal(game.rooms.size, 0, 'bots do not keep an abandoned match alive');
 });
 
-test('only three ready players start the default countdown, which resets on withdrawal or departure', () => {
-  const { game, clients, advance } = setup();
+test('a full room of ready players starts the default countdown, which resets on withdrawal or departure', () => {
+  const { game, clients, advance } = setup({ roomCapacity: 3 });
   const [owner, friend] = clients;
   for (const { client } of clients) game.handle(client, { type: 'client_ready', ready: true });
   game.tick();
@@ -628,7 +763,7 @@ test('a host start request cannot skip a readiness change before the start tick'
 });
 
 test('the host can retry when a new player joins and readies before the start tick', () => {
-  const { game, clients } = setup({ countdownMs: 1000 });
+  const { game, clients } = setup({ countdownMs: 1000, roomCapacity: 3 });
   const [host, guest] = clients;
   for (const { client } of clients) game.handle(client, { type: 'client_ready', ready: true });
   game.tick();

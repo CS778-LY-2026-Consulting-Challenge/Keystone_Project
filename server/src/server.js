@@ -3,10 +3,10 @@ import { WebSocket, WebSocketServer } from 'ws';
 import { Game, TICK_RATE } from './game.js';
 import { decode } from './protocol.js';
 
-export function createGameServer({ movementSpeed = 5, countdownMs, inviteBaseUrl,
+export function createGameServer({ movementSpeed = 5, countdownMs, inviteBaseUrl, roomCapacity,
   collapseStartMs, collapseIntervalMs, matchDurationMs, map, admissionMs = 30000, pingMs = 30000,
   burst = 240, rate = 60, maxPayload = 4096, maxBuffered = 262144, onError = (error) => console.error('Server error:', error) } = {}) {
-  const game = new Game({ movementSpeed, countdownMs, inviteBaseUrl, collapseStartMs, collapseIntervalMs, matchDurationMs, map });
+  const game = new Game({ movementSpeed, countdownMs, inviteBaseUrl, roomCapacity, collapseStartMs, collapseIntervalMs, matchDurationMs, map });
   const http = createServer((req, res) => {
     res.writeHead(req.url === '/health' ? 200 : 404, { 'Content-Type': 'application/json' });
     res.end(JSON.stringify(req.url === '/health' ? { status: 'ok' } : { error: 'not found' }));

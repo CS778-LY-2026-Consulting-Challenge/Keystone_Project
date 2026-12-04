@@ -9,6 +9,9 @@ export const TICK_RATE = 20;
 const TICK_MS = 1000 / TICK_RATE;
 export const MAX_SEATS = 99;
 export const SQUAD_SIZE = 3;
+// Human seats in one room. The room has ROOM_CAPACITY / SQUAD_SIZE squads (rounded up). Joiners fill them
+// in order, players can switch to a squad with a free seat, and bots fill the rest of the 99 seats.
+export const ROOM_CAPACITY = 27;
 const COUNTDOWN_MS = 10_000;
 const ACK_TIMEOUT_MS = 1000;
 const SYNC_COOLDOWN_MS = 250;
@@ -78,11 +81,14 @@ function lobbyHost(room) {
 }
 
 export class Game {
-  constructor({ movementSpeed = 5, countdownMs = COUNTDOWN_MS, inviteBaseUrl = INVITE_BASE_URL,
+  constructor({ movementSpeed = 5, countdownMs = COUNTDOWN_MS, inviteBaseUrl = INVITE_BASE_URL, roomCapacity = ROOM_CAPACITY,
     collapseStartMs = COLLAPSE_START_MS, collapseIntervalMs = COLLAPSE_INTERVAL_MS,
     matchDurationMs = MATCH_DURATION_MS, map = MAP, now = () => performance.now(), botRandom = Math.random } = {}) {
     if (![1, 2, 4, 5, 10, 20].includes(movementSpeed)) throw new Error('Movement speed must be one of 1, 2, 4, 5, 10, 20');
     if (!Number.isSafeInteger(countdownMs) || countdownMs <= 0) throw new Error('Countdown must be a positive number of milliseconds');
+    if (!Number.isSafeInteger(roomCapacity) || roomCapacity < 1 || roomCapacity > MAX_SEATS) {
+      throw new Error(`Room capacity must be from 1 to ${MAX_SEATS}`);
+    }
     if (!Number.isSafeInteger(collapseStartMs) || collapseStartMs < COLLAPSE_WARNING_MS) {
       throw new Error('Collapse start must be at least 5000 ms');
     }
@@ -99,6 +105,7 @@ export class Game {
     }
     this.invitePage = invitePage.href;
     this.countdownMs = countdownMs;
+    this.roomCapacity = roomCapacity;
     this.moveInterval = TICK_RATE / movementSpeed;
     this.matchDurationMs = matchDurationMs;
     this.now = now;
@@ -189,6 +196,18 @@ export class Game {
       room.lobbyDirty = true;
       return;
     }
+    if (type === 'switch_squad') {
+      const room = client.room;
+      const target = room?.squads.get(message.squadId);
+      if (room?.phase !== 'lobby' || !target) return this.error(client, 'INVALID_ACTION');
+      if (target.has(client)) return;
+      if (target.size >= SQUAD_SIZE) return this.error(client, 'SQUAD_FULL');
+      room.squads.get(client.player.squadId).delete(client);
+      target.add(client);
+      client.player.squadId = message.squadId;
+      room.lobbyDirty = true;
+      return;
+    }
     if (client.room) return this.error(client, 'INVALID_ACTION', requestId);
     let room;
     if (type === 'create_room') {
@@ -197,42 +216,52 @@ export class Game {
       const inviteUrl = new URL(this.invitePage);
       inviteUrl.searchParams.set('invite', inviteCode);
       room = {
-        roomId: randomUUID(), inviteCode, inviteUrl: inviteUrl.href, squadId: randomInt(1, 2 ** 48),
-        phase: 'lobby', members: new Set(), playerIds: new Set(), tick: 0,
+        roomId: randomUUID(), inviteCode, inviteUrl: inviteUrl.href,
+        phase: 'lobby', members: new Set(), squads: new Map(), playerIds: new Set(), tick: 0,
         startRequested: false, countdownEndsAt: null, lastCountdownSeconds: null, lobbyDirty: true
       };
+      const squadIds = new Set();
+      for (let squad = 0; squad < Math.ceil(this.roomCapacity / SQUAD_SIZE); squad++) {
+        room.squads.set(unusedId(squadIds), new Set());
+      }
       this.rooms.set(inviteCode, room);
     } else {
       room = this.rooms.get(message.inviteCode);
       if (!room) return this.error(client, 'ROOM_NOT_FOUND', requestId);
       if (room.phase !== 'lobby') return this.error(client, 'MATCH_ALREADY_STARTED', requestId);
-      if (room.members.size >= SQUAD_SIZE) return this.error(client, 'SQUAD_FULL', requestId);
+      if (room.members.size >= this.roomCapacity) return this.error(client, 'ROOM_FULL', requestId);
     }
+    // Take the first squad with a free seat. The room has enough squads for its capacity.
+    const [squadId] = [...room.squads].find(([, members]) => members.size < SQUAD_SIZE);
     client.room = room;
-    client.player = { playerId: unusedId(room.playerIds), squadId: room.squadId, displayName: message.displayName };
+    client.player = { playerId: unusedId(room.playerIds), squadId, displayName: message.displayName };
     room.members.add(client);
+    room.squads.get(squadId).add(client);
     room.startRequested = false;
     room.countdownEndsAt = null;
     room.lobbyDirty = true;
     client.send('joined', { requestId, roomId: room.roomId, inviteCode: room.inviteCode, inviteUrl: room.inviteUrl,
-      playerId: client.player.playerId, squadId: room.squadId, tickRateHz: TICK_RATE });
+      playerId: client.player.playerId, squadId, tickRateHz: TICK_RATE });
   }
   lobby(room, countdownMs) {
-    const state = { roomId: room.roomId, phase: 'lobby', seatCount: room.members.size, maxSeats: MAX_SEATS,
-      countdownMs, hostPlayerId: lobbyHost(room).player.playerId, squadId: room.squadId,
-      squadMembers: [...room.members].map(({ player: { playerId, displayName }, ready }) => ({ playerId, displayName, ready })) };
+    const squads = Array.from(room.squads, ([squadId, members]) => ({ squadId,
+      members: Array.from(members, ({ player: { playerId, displayName }, ready }) => ({ playerId, displayName, ready })) }));
+    const state = { roomId: room.roomId, phase: 'lobby', seatCount: room.members.size, maxSeats: this.roomCapacity,
+      countdownMs, hostPlayerId: lobbyHost(room).player.playerId };
     for (const client of room.members) {
       // A join or readiness change can cancel a start before the same tick broadcasts.
       if (client.startPending && countdownMs !== 0) {
         client.startPending = false;
         this.error(client, 'INVALID_ACTION');
       }
-      if (client.connected) client.send('lobby_state', state);
+      const { squadId } = client.player;
+      const squadMembers = squads.find(squad => squad.squadId === squadId).members;
+      if (client.connected) client.send('lobby_state', { ...state, squadId, squadMembers, squads });
     }
   }
   tickLobby(room) {
     const now = this.now();
-    if (room.members.size === SQUAD_SIZE && [...room.members].every(client => client.ready)) {
+    if (room.members.size === this.roomCapacity && [...room.members].every(client => client.ready)) {
       room.countdownEndsAt ??= now + this.countdownMs;
     }
     let countdownMs = null;
@@ -507,6 +536,7 @@ export class Game {
       room.members.delete(client);
       client.room = null;
       room.playerIds.delete(client.player.playerId);
+      room.squads.get(client.player.squadId).delete(client);
       room.countdownEndsAt = null;
       room.lobbyDirty = true;
       // Readiness and broadcasts are reconsidered on the next tick. Removal

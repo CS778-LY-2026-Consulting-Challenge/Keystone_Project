@@ -110,9 +110,9 @@ test('two actual WebSockets join, ready, receive 20 Hz state and move together',
   const c=await connect();c.send({type:'join_room',requestId:1,inviteCode:joined.inviteCode,displayName:'C'});
   assert.equal((await c.wait(m=>m.type==='error')).code,'MATCH_ALREADY_STARTED');
 });
-test('three WebSockets share the generated invite and start with a 99-seat roster', async t => {
-  const { connect } = await fixture(t);
-  const [a, b, c, extra] = await Promise.all([connect(), connect(), connect(), connect()]);
+test('four WebSockets fill a room as two squads and start one 99-seat match', async t => {
+  const { connect } = await fixture(t, { roomCapacity: 4 });
+  const [a, b, c, d, extra] = await Promise.all([connect(), connect(), connect(), connect(), connect()]);
   a.send({ type: 'create_room', requestId: 1, displayName: 'A' });
   const joined = await a.wait(m => m.type === 'joined');
   const inviteCode = new URL(joined.inviteUrl).searchParams.get('invite');
@@ -123,19 +123,25 @@ test('three WebSockets share the generated invite and start with a 99-seat roste
     assert.equal(friend.squadId, joined.squadId);
     assert.equal(friend.roomId, joined.roomId);
   }
-  extra.send({ type: 'join_room', requestId: 4, inviteCode, displayName: 'D' });
-  assert.equal((await extra.wait(m => m.requestId === 4)).code, 'SQUAD_FULL');
+  d.send({ type: 'join_room', requestId: 1, inviteCode, displayName: 'D' });
+  const fourth = await d.wait(m => m.type === 'joined');
+  assert.equal(fourth.roomId, joined.roomId);
+  assert.notEqual(fourth.squadId, joined.squadId);
+  extra.send({ type: 'join_room', requestId: 4, inviteCode, displayName: 'E' });
+  assert.equal((await extra.wait(m => m.requestId === 4)).code, 'ROOM_FULL');
 
-  for (const client of [a, b, c]) client.send({ type: 'client_ready', ready: true });
-  for (const client of [a, b, c]) {
+  for (const client of [a, b, c, d]) client.send({ type: 'client_ready', ready: true });
+  for (const client of [a, b, c, d]) {
     await client.wait(m => m.type === 'snapshot' && m.tick === 0);
     const countdown = client.messages.find(m => m.type === 'lobby_state' && m.countdownMs === 150);
-    assert.equal(countdown.seatCount, 3);
+    assert.equal(countdown.seatCount, 4);
+    assert.deepEqual(countdown.squads.map(squad => squad.members.length), [3, 1]);
     const start = client.messages.find(m => m.type === 'match_start');
     assert.equal(start.roster.length, 99);
     assert.equal(start.matchId, a.messages.find(m => m.type === 'match_start').matchId);
+    assert.equal(start.roster.filter(p => p.squadId === fourth.squadId).length, 3);
   }
-  extra.send({ type: 'join_room', requestId: 5, inviteCode, displayName: 'D' });
+  extra.send({ type: 'join_room', requestId: 5, inviteCode, displayName: 'E' });
   assert.equal((await extra.wait(m => m.requestId === 5)).code, 'MATCH_ALREADY_STARTED');
 });
 

@@ -3,8 +3,10 @@ extends Control
 
 signal leave_requested
 signal start_requested
+signal switch_requested(squad_id: int)
 
 const START_ERROR_TEXT := "Could not start the match. Try again."
+const SWITCH_ERROR_TEXT := "That squad just filled up. Pick another one."
 
 var _countdown_end_msec := -1
 var _can_start := false
@@ -22,7 +24,7 @@ var _invite_url := ""
 @onready var _copy_link_button: Button = %CopyLink
 @onready var _seats_label: Label = %SeatCount
 @onready var _countdown_label: Label = %CountdownValue
-@onready var _members: ItemList = %Members
+@onready var _squad_grid: GridContainer = %SquadGrid
 @onready var _status_label: Label = %Status
 @onready var _leave_button: Button = %Leave
 @onready var _start_button: Button = %StartMatch
@@ -66,16 +68,21 @@ func show_reconnecting() -> void:
 
 
 func apply_state(message: Dictionary, local_player_id: int) -> void:
-	var members: Array = message.get("squadMembers", [])
-	_members.clear()
+	var squads: Array = message.get("squads", [])
+	if squads.is_empty():
+		# Older servers send only the player's own squad.
+		squads = [{"squadId": message.get("squadId", 0), "members": message.get("squadMembers", [])}]
+	var members: Array = []
+	for squad: Dictionary in squads:
+		members.append_array(squad.get("members", []))
 	var everyone_ready := not members.is_empty()
 	for member: Dictionary in members:
-		var index := _members.add_item(str(member.get("displayName", "")))
-		_members.set_item_selectable(index, false)
 		everyone_ready = everyone_ready and member.get("ready") == true
+	var countdown_ms: Variant = message.get("countdownMs")
+	_show_squads(squads, int(message.get("squadId", 0)), int(message.get("hostPlayerId", 0)), local_player_id,
+		countdown_ms != 0)
 	_seats_label.text = "%d / %d" % [int(message.get("seatCount", 0)), int(message.get("maxSeats", 0))]
 
-	var countdown_ms: Variant = message.get("countdownMs")
 	var is_host := int(message.get("hostPlayerId", 0)) == local_player_id
 	_start_button.visible = is_host
 	_can_start = is_host and everyone_ready and countdown_ms != 0
@@ -83,12 +90,16 @@ func apply_state(message: Dictionary, local_player_id: int) -> void:
 
 	var is_number := countdown_ms is int or countdown_ms is float
 	if is_number and countdown_ms >= 0 and countdown_ms <= 9007199254740991:
-		if _status_label.text == START_ERROR_TEXT or countdown_ms == 0:
+		if _status_label.text in [START_ERROR_TEXT, SWITCH_ERROR_TEXT] or countdown_ms == 0:
 			_status_label.text = ""
 		_countdown_end_msec = Time.get_ticks_msec() + int(countdown_ms)
 		_update_countdown()
 	else:
 		_clear_countdown()
+
+
+func handle_switch_rejected() -> void:
+	_status_label.text = SWITCH_ERROR_TEXT
 
 
 func handle_start_rejected() -> void:
@@ -97,6 +108,27 @@ func handle_start_rejected() -> void:
 	_start_pending = false
 	_start_button.disabled = not _can_start
 	_status_label.text = START_ERROR_TEXT
+
+
+func _show_squads(squads: Array, own_squad_id: int, host_id: int, local_id: int, can_join: bool) -> void:
+	# The board keeps three columns (set in lobby.tscn): nine squads fit on screen, and a bigger room scrolls down.
+	while _squad_grid.get_child_count() > squads.size():
+		var extra := _squad_grid.get_child(_squad_grid.get_child_count() - 1)
+		_squad_grid.remove_child(extra)
+		extra.queue_free()
+	while _squad_grid.get_child_count() < squads.size():
+		var card := SquadCard.new()
+		card.join_pressed.connect(_request_switch)
+		_squad_grid.add_child(card)
+	for index: int in squads.size():
+		var card: SquadCard = _squad_grid.get_child(index)
+		card.show_squad(index + 1, squads[index], own_squad_id, host_id, local_id, can_join)
+
+
+func _request_switch(squad_id: int) -> void:
+	if _status_label.text == SWITCH_ERROR_TEXT:
+		_status_label.text = ""
+	switch_requested.emit(squad_id)
 
 
 func _request_start() -> void:
@@ -122,7 +154,7 @@ func _reset_state() -> void:
 	_copy_attempt += 1
 	_can_start = false
 	_start_pending = false
-	_members.clear()
+	_show_squads([], 0, 0, 0, false)
 	_seats_label.text = "—"
 	_start_button.disabled = true
 	_start_button.hide()

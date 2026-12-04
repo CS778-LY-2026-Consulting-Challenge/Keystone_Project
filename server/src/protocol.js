@@ -28,6 +28,7 @@ export function decode(data, binary = false) {
       ? { message } : fail();
   }
   if (type === 'client_ready') return typeof message.ready === 'boolean' ? { message } : fail();
+  if (type === 'switch_squad') return positive(message.squadId) ? { message } : fail();
   if (!['create_room', 'join_room'].includes(type) || !positive(message.requestId) ||
       typeof message.displayName !== 'string' || (type === 'join_room' && typeof message.inviteCode !== 'string')) return fail();
   const displayName = message.displayName.trim();
