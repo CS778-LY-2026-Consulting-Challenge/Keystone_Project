@@ -12,6 +12,7 @@
     "smoke": "node --test test/match-smoke.test.js"
   },
   "dependencies": {
+    "express": "^5.3.0",
     "ws": "^8.23.1"
   }
 }

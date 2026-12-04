@@ -10,7 +10,9 @@ const server = createGameServer({
   collapseIntervalMs: optMs('COLLAPSE_INTERVAL_MS'),
   matchDurationMs: optMs('MATCH_DURATION_MS'),
   map: getMap(process.env.MAP_NAME || 'island'),
+  adminToken: process.env.ADMIN_TOKEN,
 });
 const address = await server.listen(port, process.env.HOST || '127.0.0.1');
 console.log(`Keystone listening on ${address.address}:${address.port} (/ws, /health)`);
+if (!process.env.ADMIN_TOKEN?.trim()) console.log('ADMIN_TOKEN is not set: /admin/api/ answers 503');
 for (const signal of ['SIGINT', 'SIGTERM']) process.once(signal, async () => { await server.close(); });

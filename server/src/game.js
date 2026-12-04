@@ -118,6 +118,11 @@ export class Game {
       inset: Math.floor((index + 1) * COLLAPSE_STEP * Math.min(map.width, map.height) / MAP_WIDTH)
     })).filter((wave, index, waves) => wave.inset > (waves[index - 1]?.inset ?? 0));
     this.finalStageMs = (this.collapseWaves.at(-1)?.atMs ?? matchDurationMs) - COLLAPSE_WARNING_MS;
+    // The settings the next match starts with. Each match keeps a copy in room.settings.
+    this.settings = Object.freeze({
+      map: Object.freeze({ name: this.map.name ?? null, width: map.width, height: map.height }),
+      movementSpeed, countdownMs, matchDurationMs, collapseStartMs, collapseIntervalMs, finalStageAtMs: this.finalStageMs
+    });
     this.spawnTiles = Array.from(map.tiles).flatMap((tile, index) => {
       if (tile !== '.') return [];
       const x = index % map.width;
@@ -250,6 +255,7 @@ export class Game {
   start(room) {
     room.phase = 'playing';
     room.matchId = randomUUID();
+    room.settings = this.settings;
     const useCoastline = this.map.name === 'island'
       && room.members.size > 0
       && [...room.members].every(member => member.coastlineCollapse);

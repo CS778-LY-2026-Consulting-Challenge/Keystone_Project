@@ -36,6 +36,13 @@ services:
       MAP_NAME: ${MAP_NAME:-island}
       INVITE_BASE_URL: ${INVITE_BASE_URL:-https://cs778.gaoharry.com/dev/}
 
+    # ADMIN_TOKEN for the admin API (see ADMIN.md). The file is outside
+    # /srv/keystone, so deploys and rollbacks never touch it. Without it the
+    # server still starts, and /admin/api/ answers 503.
+    env_file:
+      - path: /srv/keystone.env
+        required: false
+
     # `docker compose up --wait` waits until this passes.
     healthcheck:
       test: ['CMD', 'wget', '-qO-', 'http://127.0.0.1:3000/health']

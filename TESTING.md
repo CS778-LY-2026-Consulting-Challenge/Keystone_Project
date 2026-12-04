@@ -43,6 +43,7 @@ When you switch to another branch, stop the server with Ctrl+C and start it agai
 
 - **The web build.** To check a change in the browser against your local server, follow the [browser smoke check](server/README.md#browser-smoke-check) in the server README.
 - **Without Godot.** `npm test --prefix server` runs the server tests. `server/test/smoke.html` lets you move players on your local server from a browser, as the server README explains.
+- **The admin API.** Start the server with `ADMIN_TOKEN=local-admin npm start --prefix server` and follow [server/ADMIN.md](server/ADMIN.md) to call it.
 
 ## Local client, live server
 
