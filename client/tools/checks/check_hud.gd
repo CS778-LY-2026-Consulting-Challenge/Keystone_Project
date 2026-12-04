@@ -1,6 +1,6 @@
-## Checks the match HUD (#106): your hearts, the match timer and the final stage notice. It needs no server: it
-## feeds match_start and snapshots straight to match.tscn, and match_start through the JSON checks in
-## network/protocol_v0.gd (#103).
+## Checks the match HUD (#106): hearts, the timer, the final stage notice and its warning sound (#204).
+## It needs no server: it feeds match_start and snapshots straight to match.tscn, and match_start through
+## the JSON checks in network/protocol_v0.gd (#103).
 ## Run from the repo root. The first command is only needed once on a fresh clone, to import the art:
 ##   godot --headless --path client --import
 ##   godot --headless --path client --script res://tools/checks/check_hud.gd
@@ -18,16 +18,25 @@ const YOU := 1
 const MATCH_DURATION_MS := 30000
 const FINAL_STAGE_AT_MS := 20000
 
+class WarningSoundSpy extends Node:
+	var plays := 0
+
+	func play_warning() -> void:
+		plays += 1
+
+
 var _checks := 0
 var _failures := 0
 
 
 func _initialize() -> void:
+	root.get_node("SoundEffects").set_muted(true)
 	_check_json_match_start()
 	await _check_hearts()
 	await _check_countdown_and_final_stage()
 	await _check_without_timer_fields()
 	await _check_late_arrival()
+	await _check_warning_sound()
 	if _failures == 0:
 		print("All %d HUD checks passed." % _checks)
 	quit(1 if _failures > 0 else 0)
@@ -131,6 +140,54 @@ func _check_late_arrival() -> void:
 	view.free()
 
 
+func _check_warning_sound() -> void:
+	var fields := {"matchDurationMs": MATCH_DURATION_MS, "finalStageAtMs": FINAL_STAGE_AT_MS}
+	var view := await _start_match("warning-sound", fields)
+	var sound_effects := root.get_node("SoundEffects")
+	sound_effects.name = "RealSoundEffects"
+	var spy := WarningSoundSpy.new()
+	spy.name = "SoundEffects"
+	root.add_child(spy)
+	var players := [_player(YOU, 3)]
+	var start_tick := _tick_at(FINAL_STAGE_AT_MS)
+	_apply(view, "warning-sound", start_tick - 1, players)
+	_check(spy.plays == 0, "warning sound: quiet before the final stage")
+	_apply(view, "warning-sound", start_tick, players)
+	_check(spy.plays == 1 and _hud(view)._final_stage.visible, "warning sound: plays with the final-stage notice alone")
+	var plays := spy.plays
+	_apply(view, "warning-sound", start_tick + 1, players)
+	_check(spy.plays == plays, "warning sound: the next snapshot does not replay the notice")
+
+	_restart(view, "warning-overlap", fields)
+	spy.plays = 0
+	_apply(view, "warning-overlap", 1, players, {"collapseWarning": {"currentInset": 0, "nextInset": 1}})
+	_check(spy.plays == 1, "warning sound: still plays for a collapse warning on its own")
+	var final_wave := {"collapseWarning": {"currentInset": 1, "nextInset": 2}}
+	spy.plays = 0
+	_apply(view, "warning-overlap", start_tick, players, final_wave)
+	_check(spy.plays == 1, "warning sound: simultaneous final-stage and collapse cues play once")
+	_apply(view, "warning-overlap", start_tick + 1, players, final_wave)
+	_check(spy.plays == 1, "warning sound: the same wave does not replay on another tick")
+
+	_restart(view, "warning-late", fields)
+	spy.plays = 0
+	_apply(view, "warning-late", _tick_at(FINAL_STAGE_AT_MS + 1000), players)
+	_check(spy.plays == 1 and _hud(view)._final_stage.visible, "warning sound: plays when a late snapshot still shows the notice")
+
+	_restart(view, "warning-expired", fields)
+	spy.plays = 0
+	_apply(view, "warning-expired", _tick_at(FINAL_STAGE_AT_MS + 8000), players)
+	_check(spy.plays == 0, "warning sound: no cue when the final-stage notice has expired")
+
+	_restart(view, "warning-finished", fields)
+	_apply(view, "warning-finished", start_tick, players, {"result": {"winnerSquadId": 1, "reason": "last_squad"}})
+	_check(spy.plays == 0, "warning sound: no cue on the result snapshot")
+
+	spy.free()
+	sound_effects.name = "SoundEffects"
+	view.free()
+
+
 func _start_match(match_id: String, fields: Dictionary) -> Node2D:
 	var view: Node2D = (load(MATCH_SCENE_PATH) as PackedScene).instantiate()
 	root.add_child(view)
@@ -150,9 +207,10 @@ func _restart(view: Node2D, match_id: String, fields: Dictionary) -> void:
 	view.start_match(match_start, YOU)
 
 
-func _apply(view: Node2D, match_id: String, tick: int, players: Array) -> void:
+func _apply(view: Node2D, match_id: String, tick: int, players: Array, fields: Dictionary = {}) -> void:
 	var snapshot := {"matchId": match_id, "tick": tick, "ackSeq": 0, "elapsedMs": tick * 50, "players": players,
 		"bombs": [], "explosions": [], "tileChanges": []}
+	snapshot.merge(fields)
 	_check(view.apply_snapshot(snapshot), "snapshot %d applied" % tick)
 
 

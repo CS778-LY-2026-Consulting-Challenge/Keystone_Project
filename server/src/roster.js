@@ -4,7 +4,14 @@ const firstNames = ['Ari', 'Alex', 'Charlie', 'Eden', 'Hana', 'Jamie', 'Jules', 
   'Leo', 'Mika', 'Morgan', 'Noor', 'Riley', 'Sam', 'Taylor', 'Tui'];
 const lastNames = ['Chen', 'Diaz', 'Kaur', 'Kim', 'Lee', 'Li', 'Martin', 'Ngata',
   'Patel', 'Reed', 'Singh', 'Tan'];
-const names = firstNames.flatMap(first => lastNames.map(last => `${first} ${last}`));
+const nicknames = ['Bluebell', 'Cedar', 'Cloud Nine', 'Copper', 'fern', 'Firefly', 'hazel', 'Juniper',
+  'kiwibird', 'Lemon Drop', 'Little Owl', 'Mango', 'mochi', 'Paper Kite', 'Peaches', 'Pip', 'ruru', 'Skyline'];
+const lastInitials = [...new Set(lastNames.map(last => last[0]))];
+const names = [...firstNames, ...nicknames, ...firstNames.flatMap(first => [
+  ...lastNames.map(last => `${first} ${last}`),
+  ...lastInitials.map(initial => `${first} ${initial}.`),
+  ...lastNames.map(last => `${first}${last}`),
+])];
 
 export function unusedId(ids) {
   let id;

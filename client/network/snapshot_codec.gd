@@ -3,6 +3,7 @@ extends RefCounted
 const VERSION := 1
 const COLLAPSE_VERSION := 2
 const RANKED_VERSION := 3
+const STANDINGS_VERSION := 4
 const MATCH_STATE_BYTES := 11
 const HEADER_BYTES := 14
 const PLAYER_BYTES := 6
@@ -19,11 +20,16 @@ static func decode(packet: PackedByteArray, roster: Array[Dictionary], map_size:
 	if packet.size() < HEADER_BYTES + MAP_HEADER_BYTES + ENTITY_COUNT_BYTES:
 		return {}
 	var version := packet[0]
-	if version not in [VERSION, COLLAPSE_VERSION, RANKED_VERSION]:
+	if version not in [VERSION, COLLAPSE_VERSION, RANKED_VERSION, STANDINGS_VERSION]:
 		return {}
 	var collapse := version >= COLLAPSE_VERSION
-	var ranked := version == RANKED_VERSION
-	var combat_end := packet.size() - (MATCH_STATE_BYTES if collapse else 0) - int(ranked)
+	var ranked := version >= RANKED_VERSION
+	var has_standings := version == STANDINGS_VERSION
+	var standing_count := packet[packet.size() - 1] if has_standings else 0
+	var combat_end := packet.size() - (
+		MATCH_STATE_BYTES + 2 + standing_count * 2 if has_standings
+		else (MATCH_STATE_BYTES + 1 if ranked else (MATCH_STATE_BYTES if collapse else 0))
+	)
 	if combat_end < HEADER_BYTES + MAP_HEADER_BYTES + ENTITY_COUNT_BYTES:
 		return {}
 	var player_count := packet[13]
@@ -105,7 +111,7 @@ static func decode(packet: PackedByteArray, roster: Array[Dictionary], map_size:
 			if changes.size() == prev_size:
 				return {}
 		snapshot["tileChanges"] = changes
-	if collapse and not _read_match_state(packet, combat_end, map_size, roster, snapshot, ranked):
+	if collapse and not _read_match_state(packet, combat_end, map_size, roster, snapshot, ranked, has_standings, standing_count):
 		return {}
 	return snapshot
 
@@ -187,7 +193,8 @@ static func _read_player_states(
 
 
 static func _read_match_state(
-		packet: PackedByteArray, offset: int, map_size: Vector2i, roster: Array[Dictionary], snapshot: Dictionary, ranked: bool
+		packet: PackedByteArray, offset: int, map_size: Vector2i, roster: Array[Dictionary], snapshot: Dictionary,
+		ranked: bool, has_standings: bool, standing_count: int
 ) -> bool:
 	var current_inset := packet.decode_u16(offset + 4)
 	var next_inset := packet.decode_u16(offset + 6)
@@ -216,4 +223,22 @@ static func _read_match_state(
 			return false
 		if reason > 0:
 			snapshot["squadRank"] = rank
+	if has_standings:
+		if (reason == 0 and standing_count != 0) or (reason > 0 and (standing_count == 0 or standing_count > roster.size())):
+			return false
+		if reason > 0:
+			var standings: Array[Dictionary] = []
+			var seen_squads := {}
+			var standings_offset := offset + MATCH_STATE_BYTES + 1
+			for i in range(standing_count):
+				var member_slot := packet[standings_offset + i * 2]
+				var entry_rank := packet[standings_offset + i * 2 + 1]
+				if member_slot >= roster.size() or entry_rank == 0 or entry_rank > roster.size():
+					return false
+				var squad_id: int = roster[member_slot].squadId
+				if seen_squads.has(squad_id):
+					return false
+				seen_squads[squad_id] = true
+				standings.append({"squadId": squad_id, "rank": entry_rank})
+			snapshot["standings"] = standings
 	return true

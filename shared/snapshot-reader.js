@@ -70,10 +70,12 @@ function decodeBinarySnapshot(bytes, match) {
   const headerBytes = 14, playerBytes = 6, mapHeaderBytes = 9, entityBytes = 6;
   if (view.byteLength < headerBytes + mapHeaderBytes + entityBytes) return null;
   const version = view.getUint8(0);
-  if (version !== 1 && version !== 2 && version !== 3) return null;
+  if (version < 1 || version > 4) return null;
   const collapse = version >= 2;
-  const ranked = version === 3;
-  const combatEnd = view.byteLength - (ranked ? 12 : collapse ? 11 : 0);
+  const ranked = version >= 3;
+  const hasStandings = version === 4;
+  const standingCount = hasStandings ? view.getUint8(view.byteLength - 1) : 0;
+  const combatEnd = view.byteLength - (hasStandings ? 13 + standingCount * 2 : ranked ? 12 : collapse ? 11 : 0);
   if (combatEnd < headerBytes + mapHeaderBytes + entityBytes) return null;
   const count = view.getUint8(13);
   const tick = view.getUint32(1, true);
@@ -139,6 +141,22 @@ function decodeBinarySnapshot(bytes, match) {
     const rank = view.getUint8(combatEnd + 11);
     if (reason ? !rank || rank > roster.length : rank !== 0) return null;
     if (reason) snapshot.squadRank = rank;
+  }
+  if (hasStandings) {
+    if (reason ? !standingCount || standingCount > roster.length : standingCount !== 0) return null;
+    if (reason) {
+      const standings = [];
+      const seenSquads = new Set();
+      for (let i = 0; i < standingCount; i++) {
+        const memberSlot = view.getUint8(combatEnd + 12 + i * 2);
+        const entryRank = view.getUint8(combatEnd + 13 + i * 2);
+        const member = roster[memberSlot];
+        if (!member || !entryRank || entryRank > roster.length || seenSquads.has(member.squadId)) return null;
+        seenSquads.add(member.squadId);
+        standings.push({ squadId: member.squadId, rank: entryRank });
+      }
+      snapshot.standings = standings;
+    }
   }
   return snapshot;
 }
