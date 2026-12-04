@@ -33,6 +33,7 @@ func _initialize() -> void:
 	root.get_node("SoundEffects").set_muted(true)
 	_check_json_match_start()
 	await _check_hearts()
+	await _check_player_count_and_controls()
 	await _check_countdown_and_final_stage()
 	await _check_without_timer_fields()
 	await _check_late_arrival()
@@ -79,6 +80,30 @@ func _check_hearts() -> void:
 	no_hp.erase("hp")
 	_apply(view, "hearts", 4, [no_hp])
 	_check(hearts.hearts == 3, "hearts: no hp counts as 3")
+	view.free()
+
+
+func _check_player_count_and_controls() -> void:
+	var view := await _start_match("counts", {})
+	var hud := _hud(view)
+	_check(hud._player_count.text == "Alive 2 / 2", "players: starts from the roster")
+	_check(hud._controls_hint.visible, "controls: visible while playing")
+	_apply(view, "counts", 1, [_player(YOU, 3), _player(2, 0)])
+	_check(hud._player_count.text == "Alive 1 / 2", "players: knockout reduces alive count, not total")
+	_check(hud._controls_hint.visible, "controls: another player's knockout keeps your hints")
+	view.apply_snapshot({"matchId": "counts", "tick": 0, "players": [_player(YOU, 3), _player(2, 3)]})
+	_check(hud._player_count.text == "Alive 1 / 2", "players: stale snapshot cannot restore alive count")
+	_apply(view, "counts", 2, [_player(YOU, 0), _player(2, 0)])
+	_check(hud._player_count.text == "Alive 0 / 2", "players: zero survivors")
+	_check(not hud._controls_hint.visible, "controls: hidden when knocked out")
+	_restart(view, "counts-2", {})
+	_check(hud._player_count.text == "Alive 2 / 2" and hud._controls_hint.visible, "new match: count and hints reset")
+	var legacy_player := _player(YOU, 3)
+	legacy_player.erase("hp")
+	_apply(view, "counts-2", 1, [legacy_player, _player(2, 3)],
+		{"result": {"winnerSquadId": 1, "reason": "time_limit"}})
+	_check(hud._player_count.text == "Alive 2 / 2", "players: missing hp counts as alive")
+	_check(not hud._controls_hint.visible, "controls: hidden when match ends with survivors")
 	view.free()
 
 

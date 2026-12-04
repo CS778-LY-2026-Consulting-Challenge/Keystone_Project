@@ -210,6 +210,8 @@ Open [`sound_effects_preview.tscn`](sandbox/wwan509/sound_effects_preview.tscn) 
 [`match/hud/hud.tscn`](match/hud/hud.tscn) shows your hearts at the top left, the match timer at the top centre and a **FINAL STAGE** notice. `MatchView` adds it from `match.gd`. It is a `CanvasLayer` (layer 10), so it stays put while the camera moves.
 
 - **Hearts.** Your `hp` from each snapshot, out of 3. A snapshot without `hp` counts as 3. A heart you lose flashes for `LOSS_FLASH_TIME`. [`hearts.gd`](match/hud/hearts.gd) draws them in code at the map's pixel size (one art pixel is 4 screen pixels), so they need no image file.
+- **Controls.** A bottom-left panel shows **W A S D — Move** and **Space — Place bomb** while you are playing. It hides after knockout or match completion and does not capture mouse clicks or keyboard focus.
+- **Players.** The top-right **Alive N / Total** counter counts living players from each snapshot against the starting roster size. Humans and bots are counted together; knocked-out players are excluded even while they remain in the roster.
 - **Timer.** It reads the snapshot's `elapsedMs`, the server's match time. If `match_start` has `matchDurationMs`, it counts down to 0:00, rounded up to whole seconds. Otherwise it counts up from 0:00.
 - **Final stage.** If `match_start` has `finalStageAtMs`, the notice pops up when `elapsedMs` reaches it and fades out `FINAL_STAGE_NOTICE_TIME` (3 s) later, and the timer turns red. A client that arrives late shows only what is left of those 3 seconds.
 
