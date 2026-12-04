@@ -35,9 +35,13 @@ services:
       # island or arena. See "Maps" in README.md.
       MAP_NAME: ${MAP_NAME:-island}
       INVITE_BASE_URL: ${INVITE_BASE_URL:-https://cs778.gaoharry.com/dev/}
-      # The admin API's password (see ADMIN.md). It is kept in /srv/keystone/.env
-      # on the VPS, which deploys leave alone. Without it, /admin/api/ answers 503.
-      ADMIN_TOKEN: ${ADMIN_TOKEN:-}
+
+    # ADMIN_TOKEN for the admin API (see ADMIN.md). The file is outside
+    # /srv/keystone, so deploys and rollbacks never touch it. Without it the
+    # server still starts, and /admin/api/ answers 503.
+    env_file:
+      - path: /srv/keystone.env
+        required: false
 
     # `docker compose up --wait` waits until this passes.
     healthcheck:

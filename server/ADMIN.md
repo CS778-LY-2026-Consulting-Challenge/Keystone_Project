@@ -29,21 +29,25 @@ ADMIN_TOKEN=$ADMIN_TOKEN npm start --prefix server
 
 ### On the live server
 
-The token is in `/srv/keystone/.env` on the VPS, as one line `ADMIN_TOKEN=...`. Deploys leave this file alone. To use it from your own machine, log in to the VPS ([DEPLOYMENT.md](../DEPLOYMENT.md#the-vps)) and copy the value:
+The token is in `/srv/keystone.env` on the VPS, as one line `ADMIN_TOKEN=...`. The file is outside `/srv/keystone`, so deploys and rollbacks never touch it, and `compose.yaml` loads it into the container. If the file is missing, the server still starts and `/admin/api/` answers `503`.
+
+To use the token from your own machine, log in to the VPS ([DEPLOYMENT.md](../DEPLOYMENT.md#the-vps)) and copy the value:
 
 ```sh
-cat /srv/keystone/.env
+cat /srv/keystone.env
 ```
 
 To set a new token, write a long random one to the file and recreate the container. This restarts the server, which ends any match in progress.
 
 ```sh
-cd /srv/keystone
-sudo -u deploy sh -c 'umask 027; printf "ADMIN_TOKEN=%s\n" "$(openssl rand -hex 32)" > .env; chmod 640 .env'
-docker compose up -d
+sudo touch /srv/keystone.env
+sudo chown deploy:keystone /srv/keystone.env
+sudo chmod 640 /srv/keystone.env
+printf 'ADMIN_TOKEN=%s\n' "$(openssl rand -hex 32)" | sudo tee /srv/keystone.env > /dev/null
+cd /srv/keystone && docker compose up -d
 ```
 
-The file belongs to the `deploy` user and the `keystone` group with mode `640`. The deploy workflow and the team's accounts can read it, and nobody else can. `docker compose restart` does not pick up a new token: use `up -d`. Caddy sends every path except `/dev/` and `/play/` to the game server, so `/admin` and `/admin/api/` need no Caddy change.
+The file belongs to the `deploy` user and the `keystone` group with mode `640`, so the deploy workflow and the team's accounts can read it and nobody else can. The first three lines set this before the token is written. `docker compose restart` does not pick up a new token: use `up -d`. Caddy sends every path except `/dev/` and `/play/` to the game server, so `/admin` and `/admin/api/` need no Caddy change.
 
 ## Responses
 
@@ -65,7 +69,7 @@ curl -fsS -H "Authorization: Bearer $ADMIN_TOKEN" https://cs778.gaoharry.com/adm
 
 For a local server, use `http://127.0.0.1:3000/admin/api/state`.
 
-The server runs many rooms at once: each invite squad has its own room, which becomes its own 99-player match. `rooms` lists all of them. A room is listed from `create_room` until its last player leaves, so finished matches stay listed while someone is still on the results screen.
+The server runs many rooms at once: each invite squad has its own room, which becomes its own 99-player match. `rooms` lists all of them. A room is listed from `create_room` until its last player leaves, so finished matches stay listed while someone is still on the results screen. A player on the binary client who disconnects from a match keeps their seat for 30 seconds in case they reconnect, so a match can stay listed with `connected: 0` for up to 30 seconds after the last player leaves.
 
 ```json
 {

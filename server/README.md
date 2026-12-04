@@ -31,7 +31,7 @@ Every merge to `main` that changes `server/` runs the [Deploy server](../.github
 - To deploy by hand, open Actions → Deploy server → Run workflow.
 - To roll back, re-run the last good run of that workflow, or revert the PR.
 - Each deploy restarts the server, which ends any match in progress.
-- Do not edit files in `/srv/keystone` by hand. The next deploy replaces them. The exception is `.env`, which holds the admin token and which deploys keep (see [ADMIN.md](ADMIN.md#on-the-live-server)).
+- Do not edit files in `/srv/keystone` by hand. The next deploy replaces them.
 
 What to do when a deploy fails is in the [deployment guide](../DEPLOYMENT.md).
 
