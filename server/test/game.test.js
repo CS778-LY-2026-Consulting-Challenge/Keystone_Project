@@ -75,6 +75,7 @@ test('collapse warns five seconds early, applies tile deltas and preserves the f
   s.start();
   const { client, messages } = s.clients[0];
   const room = client.room;
+  room.botControllers.clear();
   const stepAt = ms => {
     room.tick = ms / 50 - 1;
     s.game.tick();
@@ -111,6 +112,7 @@ test('time limit ranks survivors by total hearts and gives equal totals the same
   s.start();
   const { client, messages } = s.clients[0];
   const room = client.room;
+  room.botControllers.clear();
   const homeSquad = client.player.squadId;
   const squads = new Set(room.players.map(player => player.squadId));
   squads.delete(homeSquad);
@@ -123,6 +125,8 @@ test('time limit ranks survivors by total hearts and gives equal totals the same
   s.game.tick();
   assert.deepEqual(messages.at(-1).result, { winnerSquadId: homeSquad, reason: 'time_limit' });
   assert.equal(messages.at(-1).squadRank, 1);
+  assert.equal(messages.at(-1).standings.length, 33);
+  assert.deepEqual(messages.at(-1).standings[0], { squadId: homeSquad, rank: 1 });
   assert.equal(room.squadRanks.get(second), 2);
   assert.equal(room.squadRanks.get(third), 2);
   assert.equal([...room.squadRanks.values()].filter(rank => rank === 4).length, 30);
@@ -134,6 +138,7 @@ test('collapse settles both surviving squads together and freezes the match', ()
     s.start();
     const { client, messages } = s.clients[0];
     const room = client.room;
+    room.botControllers.clear();
     const first = room.players[0];
     const other = room.players.find(player => player.squadId !== first.squadId);
     for (const player of room.players) Object.assign(player, { hp: 0 });
@@ -157,6 +162,7 @@ test('collapse and bomb eliminations on the same tick settle together and honor 
   s.start();
   const { client, messages } = s.clients[0];
   const room = client.room;
+  room.botControllers.clear();
   const collapseVictim = room.players[0];
   const bombVictim = room.players.find(player => player.squadId !== collapseVictim.squadId);
   const attacker = room.players.find(player => player.squadId !== collapseVictim.squadId && player.squadId !== bombVictim.squadId);
@@ -225,6 +231,7 @@ test('detonating a bomb publishes the broken wall and clears it for the next mov
   const s = setup({ movementSpeed: 20 });
   const { client, messages } = s.clients[0];
   s.start();
+  client.room.botControllers.clear();
   const latest = () => messages.at(-1);
   const { players, bombs, explosions, tileChanges } = latest();
   assert.deepEqual({ bombs, explosions, tileChanges }, { bombs: [], explosions: [], tileChanges: [] });
@@ -262,6 +269,7 @@ test('players can leave a bomb tile but cannot enter it until the tick after det
   s.game.handle(newcomer, { type: 'join_room', requestId: 1, inviteCode: owner.room.inviteCode, displayName: 'C' });
   s.game.handle(newcomer, { type: 'client_ready', ready: true });
   s.start();
+  owner.room.botControllers.clear();
   const latest = () => s.clients[0].messages.at(-1);
   const input = (client, seq, move, placeBomb = false) => {
     s.game.handle(client, { type: 'input', seq, move, placeBomb });
@@ -716,4 +724,102 @@ test('maps are picked by name, and bad terrain is refused', () => {
   assert.throws(() => getMap('toString'), /MAP_NAME/);
   assert.throws(() => new Game({ map: { ...MAP, terrain: 'i' } }), /Invalid match map/);
   assert.equal(new Game().terrainAt(5, 5), '.');
+});
+
+test('island collapse follows the island coastline, keeps every surviving tile connected, and negotiates fallback', () => {
+  const island = getMap('island');
+  const connectAll = (options, clientOptions) => {
+    let clock = 0;
+    const game = new Game({ ...options, now: () => clock });
+    const clients = [];
+    for (let idx = 0; idx < clientOptions.length; idx++) {
+      const messages = [];
+      const client = game.connect((type, fields) => messages.push({ type, ...fields }), clientOptions[idx]);
+      if (idx === 0) game.handle(client, { type: 'create_room', requestId: 1, displayName: 'A' });
+      else game.handle(client, { type: 'join_room', requestId: 1, displayName: 'B', inviteCode: clients[0].messages[0].inviteCode });
+      clients.push({ client, messages });
+    }
+    const start = () => {
+      for (const { client } of clients) game.handle(client, { type: 'client_ready', ready: true });
+      game.handle(clients[0].client, { type: 'start_match' });
+      game.tick();
+    };
+    return { game, clients, start, advance: (ms) => { clock += ms; } };
+  };
+
+  // When every human advertises coastlineCollapse, match_start declares collapseShape: 'coastline'.
+  const s = connectAll({ map: island }, [{ coastlineCollapse: true }, { coastlineCollapse: true }]);
+  s.start();
+  const room = s.clients[0].client.room;
+  const matchStart = s.clients[0].messages.find(m => m.type === 'match_start');
+  assert.equal(matchStart.collapseShape, 'coastline');
+
+  const centerIdx = 50 * island.width + 50;
+  const oceanCornerIdx = 0;
+  for (const player of room.players) Object.assign(player, { x: 50, y: 50, hp: 3 });
+
+  const assertAllWalkableConnected = (waveNumber) => {
+    const visited = new Uint8Array(island.width * island.height);
+    const queue = [centerIdx];
+    visited[centerIdx] = 1;
+    for (let head = 0; head < queue.length; head++) {
+      const idx = queue[head];
+      const x = idx % island.width;
+      const y = Math.floor(idx / island.width);
+      for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+        const nx = x + dx;
+        const ny = y + dy;
+        if (nx < 0 || ny < 0 || nx >= island.width || ny >= island.height) continue;
+        const ni = ny * island.width + nx;
+        const tile = room.combat.tiles[ni];
+        if (!visited[ni] && tile !== '#' && tile !== '~') {
+          visited[ni] = 1;
+          queue.push(ni);
+        }
+      }
+    }
+    const stranded = [];
+    for (let i = 0; i < room.combat.tiles.length; i++) {
+      const tile = room.combat.tiles[i];
+      if (tile !== '#' && tile !== '~' && !visited[i]) {
+        stranded.push(`(${i % island.width},${Math.floor(i / island.width)})`);
+      }
+    }
+    assert.deepEqual(stranded, [], `wave ${waveNumber} left disconnected walkable tiles: ${stranded.join(', ')}`);
+  };
+
+  // Step through every single collapse wave (Waves 1..9 at 60 s..180 s) and assert full connectivity.
+  for (let wave = 1; wave <= 9; wave++) {
+    const targetTick = (60 + (wave - 1) * 15) * 20;
+    while (room.tick < targetTick) {
+      s.advance(50);
+      s.game.tick();
+    }
+    assert.equal(room.combat.tiles[oceanCornerIdx], '#', `ocean stays solid after wave ${wave}`);
+    assert.equal(room.combat.tiles[centerIdx], '.', `center stays open after wave ${wave}`);
+    assertAllWalkableConnected(wave);
+    if (wave === 1) {
+      assert.equal(room.combat.tiles[6 * island.width + 50], '~', '(50, 6) pocket folds into Wave 1');
+      assert.equal(room.combat.tiles[12 * island.width + 68], '~', '(68, 12) pocket folds into Wave 1');
+      assert.equal(room.combat.tiles.filter(t => t === '~').length, 1236, 'Wave 1 collapses 1236 coastal tiles');
+    }
+    if (wave === 6) {
+      assert.equal(room.combat.tiles[69 * island.width + 54], '~', '(54, 69) pocket folds into Wave 6');
+    }
+  }
+  const remainingLand = room.combat.tiles.reduce((acc, tile, i) => acc + (tile !== '~' && room.combat.islandDistSq[i] > 0 ? 1 : 0), 0);
+  assert.equal(remainingLand, 99, 'Wave 9 leaves the 99-tile central showdown arena');
+
+  // Mixed room (one new client + one older client without coastlineCollapse) falls back to rectangular collapse.
+  const mixed = connectAll({ map: island }, [{ coastlineCollapse: true }, { coastlineCollapse: false }]);
+  mixed.start();
+  assert.equal(mixed.clients[0].messages.find(m => m.type === 'match_start').collapseShape, undefined);
+  assert.equal(mixed.clients[0].client.room.combat.islandDistSq, null);
+
+  // Non-100x100 maps named 'island' also fall back to rectangular collapse to stay aligned with the client.
+  const smallIsland = { width: 20, height: 20, name: 'island', tiles: '.'.repeat(400) };
+  const s2 = connectAll({ map: smallIsland }, [{ coastlineCollapse: true }]);
+  s2.start();
+  assert.equal(s2.clients[0].messages.find(m => m.type === 'match_start').collapseShape, undefined);
+  assert.equal(s2.clients[0].client.room.combat.islandDistSq, null);
 });

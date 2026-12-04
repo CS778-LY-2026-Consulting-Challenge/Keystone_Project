@@ -62,6 +62,8 @@ export function createGameServer({ movementSpeed = 5, countdownMs, inviteBaseUrl
     const snapshotFormat = query.get('snapshot');
     const collapseSnapshots = snapshotFormat === 'binary-v2';
     const rankedSnapshots = collapseSnapshots && query.get('squadRank') === '1';
+    const standingsSnapshots = rankedSnapshots && query.get('standings') === '1';
+    const coastlineCollapse = query.get('collapseShape') === '1';
     const binarySnapshots = collapseSnapshots || snapshotFormat === 'binary';
     let stopping = false;
     const close = (code) => {
@@ -78,7 +80,7 @@ export function createGameServer({ movementSpeed = 5, countdownMs, inviteBaseUrl
       if (socket.bufferedAmount > maxBuffered) { close(1008); return; }
       const payload = Buffer.isBuffer(fields) ? fields : JSON.stringify({ v: 0, type, ...fields });
       socket.send(payload);
-    }, { binarySnapshots, collapseSnapshots, rankedSnapshots, close });
+    }, { binarySnapshots, collapseSnapshots, rankedSnapshots, standingsSnapshots, coastlineCollapse, close });
     let tokens = burst, last = performance.now(), alive = true;
     const admission = setTimeout(() => { if (!client.room) close(1008); }, admissionMs);
     const heartbeat = setInterval(() => {

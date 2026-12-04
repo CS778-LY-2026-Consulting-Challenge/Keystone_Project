@@ -62,6 +62,7 @@ var _overlap_badges: OverlapBadges
 var _hud: HudView
 var _map_overlay: MapOverlay
 var _camera_player_id := 0
+var _spectator_target_id := 0
 ## Someone was sliding or blinking last frame, so overlaps still need updating this frame.
 var _was_animating := false
 var _last_warning_inset := 0
@@ -116,17 +117,35 @@ func _ready() -> void:
 	var top_center := CenterContainer.new()
 	hud.add_child(top_center)
 	top_center.set_anchors_and_offsets_preset(Control.PRESET_TOP_WIDE)
-	top_center.offset_top = 92
+	# Sits below the HUD timer (20..84) and the area name (100..150), and above the final stage notice (200..330).
+	top_center.offset_top = 156
 	top_center.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_match_status = Label.new()
 	_match_status.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_match_status.add_theme_font_size_override("font_size", 30)
+	_match_status.add_theme_color_override("font_color", Color("ffd84a"))
 	_match_status.add_theme_color_override("font_outline_color", Color("111822"))
 	_match_status.add_theme_constant_override("outline_size", 8)
 	top_center.add_child(_match_status)
 	_results = RESULTS_SCENE.instantiate() as ResultsView
 	add_child(_results)
 	_results.play_again_requested.connect(Connection.play_again)
+	_results.spectate_prev_requested.connect(_cycle_spectator.bind(-1))
+	_results.spectate_next_requested.connect(_cycle_spectator.bind(1))
+
+
+func _input(event: InputEvent) -> void:
+	if _results == null or not _results.is_spectating():
+		return
+	var key := event as InputEventKey
+	if key == null or not key.pressed or key.echo or key.ctrl_pressed or key.alt_pressed or key.meta_pressed:
+		return
+	if key.is_action("move_left"):
+		_cycle_spectator(-1)
+		get_viewport().set_input_as_handled()
+	elif key.is_action("move_right"):
+		_cycle_spectator(1)
+		get_viewport().set_input_as_handled()
 
 
 func _process(_delta: float) -> void:
@@ -144,8 +163,21 @@ func _process(_delta: float) -> void:
 	# Follow the current target as they slide. The drag margins decide when the view moves.
 	var target_id := _local_player_id
 	if _results.is_spectating():
-		target_id = _spectator_target()
-		_results.set_spectator_target(_display_names.get(target_id, ""))
+		var pool := _spectator_pool()
+		var candidates: Array[int] = pool.candidates
+		if candidates.is_empty():
+			_spectator_target_id = 0
+			target_id = 0
+			_results.set_spectator_target("", 0, 0, false)
+		else:
+			var index := candidates.find(_spectator_target_id)
+			if index < 0:
+				index = 0
+				_spectator_target_id = candidates[0]
+			target_id = _spectator_target_id
+			_results.set_spectator_target(_display_names.get(target_id, ""), index, candidates.size(), pool.squad_only)
+	else:
+		_spectator_target_id = 0
 	var player: PlayerView = _player_views.get(target_id)
 	if player == null:
 		return
@@ -155,20 +187,37 @@ func _process(_delta: float) -> void:
 		_camera_player_id = target_id
 
 
-func _spectator_target() -> int:
-	if _camera_player_id != _local_player_id:
-		var current: PlayerView = _player_views.get(_camera_player_id)
-		if current != null and not current.is_knocked_out():
-			return _camera_player_id
-	var fallback := 0
+## Returns living squadmates while any remain; only opens up to all remaining living players once your squad is eliminated.
+func _spectator_pool() -> Dictionary:
+	var squadmates: Array[int] = []
+	var others: Array[int] = []
 	for player_id: int in _player_views:
 		if player_id == _local_player_id or _player_views[player_id].is_knocked_out():
 			continue
-		if _side_of(player_id) != ArtStyle.Side.OTHER_SQUAD:
-			return player_id
-		if fallback == 0:
-			fallback = player_id
-	return fallback
+		if _side_of(player_id) == ArtStyle.Side.SQUAD:
+			squadmates.append(player_id)
+		else:
+			others.append(player_id)
+	if not squadmates.is_empty():
+		squadmates.sort()
+		return {"candidates": squadmates, "squad_only": true}
+	others.sort()
+	return {"candidates": others, "squad_only": false}
+
+
+func _cycle_spectator(step: int) -> void:
+	if _results == null or not _results.is_spectating():
+		return
+	var pool := _spectator_pool()
+	var candidates: Array[int] = pool.candidates
+	if candidates.size() <= 1:
+		return
+	var current_index := candidates.find(_spectator_target_id)
+	if current_index < 0:
+		current_index = 0
+	var next_index := posmod(current_index + step, candidates.size())
+	_spectator_target_id = candidates[next_index]
+	_results.set_spectator_target(_display_names.get(_spectator_target_id, ""), next_index, candidates.size(), pool.squad_only)
 
 
 ## Shows the EDITOR_PREVIEW_* players, bombs and explosions on nodes with no owner. Godot saves only nodes the scene
@@ -249,13 +298,15 @@ func start_match(match_start: Dictionary, local_player_id: int) -> void:
 	if not (layout is Dictionary):
 		push_error("MatchView.start_match() requires a map dictionary.")
 		return
-	if not _map.set_layout(layout):
+	var use_coastline := str(match_start.get("collapseShape", "rectangle")) == "coastline"
+	if not _map.set_layout(layout, use_coastline):
 		return
 
 	_match_id = match_id
 	_local_player_id = local_player_id
 	_last_snapshot_tick = -1
 	_camera_player_id = 0
+	_spectator_target_id = 0
 	for player: PlayerView in _player_views.values():
 		_players.remove_child(player)
 		player.queue_free()
@@ -308,21 +359,25 @@ func apply_snapshot(snapshot: Dictionary, full_map_loaded: bool = false) -> bool
 		return snapshot.has("fullTiles")
 
 	_last_snapshot_tick = tick
-	_map.show_collapse_warning(snapshot.get("collapseWarning"), elapsed_ms)
+	var warning: Variant = snapshot.get("collapseWarning")
+	_map.show_collapse_warning(warning, elapsed_ms)
 	_apply_entities(snapshot)
-	_update_hud(snapshot)
+	var final_stage_started := _update_hud(snapshot)
+	_update_warning_cues(warning, final_stage_started)
 	_update_map_overlay(snapshot)
 	return true
 
 
-## Shows your hearts and the match time from a snapshot (#106). Servers without combat send no hp: 3 hearts.
-func _update_hud(snapshot: Dictionary) -> void:
+## Updates your hearts and the match time. Servers without combat send no hp: 3 hearts.
+## Returns true when the HUD just showed the final-stage notice.
+func _update_hud(snapshot: Dictionary) -> bool:
 	for state: Dictionary in snapshot.players:
 		if int(state.playerId) == _local_player_id:
 			_hud.set_hearts(int(state.get("hp", HudView.ProtocolV0.MAX_HEARTS)))
 			break
 	if snapshot.has("elapsedMs"):
-		_hud.set_elapsed(int(snapshot.elapsedMs))
+		return _hud.set_elapsed(int(snapshot.elapsedMs))
+	return false
 
 
 ## Shows you and your squadmates who are still in on the minimap (#121).
@@ -409,14 +464,81 @@ func _update_match_status(snapshot: Dictionary, local_state: Dictionary) -> void
 			_match_finished = true
 			_input_handler.stop()
 			_match_status.text = ""
-			_results.show_result(heading, int(snapshot.get("squadRank", 0)), _knockout_cause)
+			var local_squad: int = _squad_ids.get(_local_player_id, 0)
+			var members_by_squad := _squad_members_by_id()
+			var local_members: PackedStringArray = members_by_squad.get(local_squad, PackedStringArray())
+			var standings_rows := _build_standings_rows(snapshot.get("standings", []), members_by_squad, local_squad)
+			_results.show_result(
+				heading,
+				int(snapshot.get("squadRank", 0)),
+				_knockout_cause,
+				_describe_result_reason(str(result.get("reason", ""))),
+				local_members,
+				standings_rows
+			)
+
+
+func _update_warning_cues(warning: Variant, final_stage_started: bool) -> void:
+	if _match_finished:
 		return
-	var warning: Variant = snapshot.get("collapseWarning")
 	var warning_inset := int(warning.get("nextInset", 0)) if warning is Dictionary else 0
-	if warning_inset > 0 and warning_inset != _last_warning_inset:
+	var collapse_warning_started := warning_inset > 0 and warning_inset != _last_warning_inset
+	if final_stage_started or collapse_warning_started:
 		_play_sfx(&"play_warning")
 	_last_warning_inset = warning_inset
 	_match_status.text = "Tiles collapsing — move inward" if warning_inset > 0 else ""
+
+
+func _squad_members_by_id() -> Dictionary[int, PackedStringArray]:
+	var groups: Dictionary[int, PackedStringArray] = {}
+	var local_squad: int = _squad_ids.get(_local_player_id, 0)
+	if local_squad != 0:
+		var own_name: String = _display_names.get(_local_player_id, "")
+		if not own_name.is_empty():
+			groups[local_squad] = PackedStringArray([own_name])
+	for player_id: int in _display_names:
+		if player_id == _local_player_id:
+			continue
+		var squad_id: int = _squad_ids.get(player_id, 0)
+		if squad_id == 0:
+			continue
+		var members: PackedStringArray = groups.get(squad_id, PackedStringArray())
+		members.append(_display_names[player_id])
+		groups[squad_id] = members
+	return groups
+
+
+func _build_standings_rows(
+		raw_standings: Variant, members_by_squad: Dictionary[int, PackedStringArray], local_squad: int
+) -> Array[Dictionary]:
+	var rows: Array[Dictionary] = []
+	if not (raw_standings is Array):
+		return rows
+	for entry: Variant in raw_standings:
+		if not (entry is Dictionary):
+			continue
+		var squad_id := int(entry.get("squadId", 0))
+		var entry_rank := int(entry.get("rank", 0))
+		if squad_id <= 0 or entry_rank <= 0:
+			continue
+		rows.append({
+			"squad_id": squad_id,
+			"rank": entry_rank,
+			"is_local": squad_id == local_squad,
+			"members": members_by_squad.get(squad_id, PackedStringArray()),
+		})
+	return rows
+
+
+func _describe_result_reason(reason: String) -> String:
+	match reason:
+		"last_squad":
+			return "Last squad standing."
+		"time_limit":
+			return "Time limit reached."
+		"all_eliminated":
+			return "All squads eliminated."
+	return ""
 
 
 func _describe_knockout(knockout: Dictionary) -> String:

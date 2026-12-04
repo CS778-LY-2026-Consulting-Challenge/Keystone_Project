@@ -45,7 +45,7 @@ The server's HTTP routes use [Express](https://expressjs.com/) 5: [`src/http-app
 
 `INVITE_BASE_URL` sets the absolute HTTP(S) fallback page for `joined.inviteUrl`. It defaults to `https://cs778.gaoharry.com/dev/`. The server appends the room code as `?invite=CODE`. The Godot Web client builds its invite from the current page so a link shared from `/play/` opens `/play/`.
 
-A room accepts up to three people via its invite link. A 10-second countdown starts when all three seats are occupied and everyone is ready. The host can start immediately once the current players are ready, even with one or two players. If the host leaves, the earliest remaining member becomes host. A departure or readiness withdrawal cancels the automatic countdown. At match start, the server fills the invite squad and the rest of the 99 seats with bots, in squads of three. The server tracks bot identity internally. The roster and snapshots use the same fields for all players. Movement, avoidance and bomb placement for bots are tracked in #110. A running room is released after its last connection leaves and any seats with binary resume tokens expire.
+A room accepts up to three people via its invite link. A 10-second countdown starts when all three seats are occupied and everyone is ready. The host can start immediately once the current players are ready, even with one or two players. If the host leaves, the earliest remaining member becomes host. A departure or readiness withdrawal cancels the automatic countdown. At match start, the server fills the invite squad and the rest of the 99 seats with bots, in squads of three. Bots roam, dodge predicted blasts and warned collapses, and place bombs near opponents or breakable walls when they have an escape route (#110). The server tracks bot identity internally. The roster and snapshots use the same fields for all players. A running room is released after its last connection leaves and any seats with binary resume tokens expire.
 
 ## Bomb rules (#101)
 
@@ -67,6 +67,7 @@ For a local Godot Web check, export the Web preset and serve `build/web` at `htt
 2. Try the same URL in a fourth window before the countdown expires. The join should return `SQUAD_FULL`. After the countdown, all three players should enter the same match with 99 players. A new join then returns `MATCH_ALREADY_STARTED`.
 3. To test movement against the local server without a Godot export, open `server/test/smoke.html` from disk in two browser windows. Create a room and join with its six-character code. Both become ready automatically. Click **Start game** as the host, then use arrows or WASD. Confirm both windows show the same positions, walls block movement and ticks increase about 20 times per second.
 4. Hold a direction and switch focus. The player stops. If input ceases without a release, the server clears the held direction after two seconds.
+5. Start a match by yourself and leave the controls idle. Check that other players move, place bombs, and move away from blast areas. Check that names and player markers use the usual display.
 
 ## Validation and resource settings
 

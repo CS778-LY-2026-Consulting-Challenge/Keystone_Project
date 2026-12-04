@@ -5,7 +5,9 @@
 
 	Based on Godot 4.7.2's default page (misc/dist/html/full-size.html). Only the
 	loading screen differs: a title, a bar and a percentage in place of the Godot
-	logo. Godot fills in the $GODOT_... placeholders when it exports.
+	logo, and a line at the bottom that credits the Godot logo and links to the
+	licence notices, licences.txt, which deploy-web.yml writes next to the build
+	(#222). Godot fills in the $GODOT_... placeholders when it exports.
 -->
 <html lang="en">
 	<head>
@@ -89,6 +91,20 @@ body {
 	z-index: 1;
 }
 
+#status-credits {
+	position: absolute;
+	bottom: 1rem;
+	left: 1rem;
+	right: 1rem;
+	color: #808080;
+	font-size: 0.75rem;
+	text-align: center;
+}
+
+#status-credits a {
+	color: inherit;
+}
+
 #status.notice #status-bar,
 #status.notice #status-text {
 	display: none;
@@ -114,6 +130,11 @@ body {
 			<div id="status-bar"><div id="status-bar-fill"></div></div>
 			<div id="status-text">Loading…</div>
 			<div id="status-notice"></div>
+			<div id="status-credits">
+				Made with <a href="https://godotengine.org" target="_blank" rel="noopener">Godot Engine</a>.
+				Godot Engine logo by Andrea Calabró, <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener">CC BY 4.0</a>.
+				<a href="licences.txt" target="_blank">Licences</a>
+			</div>
 		</div>
 
 		<script src="$GODOT_URL"></script>
