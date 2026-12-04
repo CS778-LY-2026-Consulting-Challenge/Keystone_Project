@@ -19,9 +19,6 @@ const AREA_FADE_TIME := 0.5
 var _map: MapView
 var _area := ""
 var _warning_active := false
-var _warning_mask_key := Vector2i(-1, -1)
-var _warning_mask_tex: ImageTexture
-var _warning_border_tex: ImageTexture
 ## Positions on the map, in tiles, and the colour of each dot. Yours is last, so it is on top.
 var _dots: Array[Dictionary] = []
 var _tween: Tween
@@ -82,9 +79,6 @@ func start(map: MapView) -> void:
 	_map.tiles_changed.connect(_on_tiles_changed)
 	_area = ""
 	_warning_active = false
-	_warning_mask_key = Vector2i(-1, -1)
-	_warning_mask_tex = null
-	_warning_border_tex = null
 	set_process(false)
 	_dots.clear()
 	_marks.queue_redraw()
@@ -110,12 +104,25 @@ func _on_tiles_changed(tiles: Array[Vector2i]) -> void:
 	if tiles.is_empty():
 		_image = _map.minimap()
 	else:
+		var run := Rect2i()
+		var run_color := Color.TRANSPARENT
 		@warning_ignore("integer_division")
 		var pixels := _image.get_width() / _map.map_size().x
 		for tile in tiles:
 			var color := _map.minimap_color(tile)
-			if color.a > 0.0:
-				_image.fill_rect(Rect2i(tile * pixels, Vector2i.ONE * pixels), color)
+			if color.a == 0.0:
+				continue
+			var pixel := tile * pixels
+			if color == run_color and pixel.y == run.position.y and pixel.x == run.end.x:
+				run.size.x += pixels
+			else:
+				if run.has_area():
+					_image.fill_rect(run, run_color)
+				run = Rect2i(pixel, Vector2i.ONE * pixels)
+				run_color = color
+		if not run.has_area():
+			return
+		_image.fill_rect(run, run_color)
 	if Vector2i(_texture.get_size()) == _image.get_size():
 		_texture.update(_image)
 	else:
@@ -166,11 +173,10 @@ func _draw_dots() -> void:
 		var border := CollapseWarningView.SAFE_BORDER_EARLY.lerp(CollapseWarningView.SAFE_BORDER_URGENT, progress)
 		border.a = 0.65 + flash * 0.35
 		if warning_view.is_island_shaped():
-			_ensure_island_warning_masks(warning_view)
-			if _warning_mask_tex != null:
-				_marks.draw_texture_rect(_warning_mask_tex, board, false, tint)
-			if _warning_border_tex != null:
-				_marks.draw_texture_rect(_warning_border_tex, board, false, border)
+			var band := warning_view.get_island_band()
+			if band != null:
+				_marks.draw_texture_rect(band.minimap_band, board, false, tint)
+				_marks.draw_texture_rect(band.minimap_border, board, false, border)
 		else:
 			var cur := float(warning_view.get_current_inset()) * tile_size
 			var nxt := float(warning_view.get_next_inset()) * tile_size
@@ -186,39 +192,3 @@ func _draw_dots() -> void:
 		var at := corner + (Vector2(dot.tile) + Vector2.ONE / 2.0) * tile_size
 		_marks.draw_circle(at, DOT_RADIUS + 2.0, ArtStyle.MARKER_OUTLINE_COLOR)
 		_marks.draw_circle(at, DOT_RADIUS, dot.color)
-
-
-func _ensure_island_warning_masks(warning_view: CollapseWarningView) -> void:
-	var key := Vector2i(warning_view.get_current_inset(), warning_view.get_next_inset())
-	if key == _warning_mask_key and _warning_mask_tex != null:
-		return
-	_warning_mask_key = key
-	var size := _map.map_size()
-	var cur_safe := warning_view.get_current_safe_mask()
-	var nxt_safe := warning_view.get_next_safe_mask()
-	var total := size.x * size.y
-	if size.x <= 0 or size.y <= 0 or cur_safe.size() != total or nxt_safe.size() != total:
-		_warning_mask_tex = null
-		_warning_border_tex = null
-		return
-	var w := size.x
-	var h := size.y
-	var band_img := Image.create(w, h, false, Image.FORMAT_RGBA8)
-	var border_img := Image.create(w, h, false, Image.FORMAT_RGBA8)
-	for y in range(h):
-		var row := y * w
-		for x in range(w):
-			var idx := row + x
-			if cur_safe[idx] == 1 and nxt_safe[idx] == 0:
-				band_img.set_pixel(x, y, Color.WHITE)
-			elif nxt_safe[idx] == 1:
-				var touches_edge := (
-					x == 0 or nxt_safe[idx - 1] == 0
-					or x + 1 >= w or nxt_safe[idx + 1] == 0
-					or y == 0 or nxt_safe[idx - w] == 0
-					or y + 1 >= h or nxt_safe[idx + w] == 0
-				)
-				if touches_edge:
-					border_img.set_pixel(x, y, Color.WHITE)
-	_warning_mask_tex = ImageTexture.create_from_image(band_img)
-	_warning_border_tex = ImageTexture.create_from_image(border_img)
