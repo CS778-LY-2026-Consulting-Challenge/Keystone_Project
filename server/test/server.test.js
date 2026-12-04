@@ -4,17 +4,8 @@ import { once } from 'node:events';
 import { spawn } from 'node:child_process';
 import { WebSocket, WebSocketServer } from 'ws';
 import { createGameServer } from '../src/server.js';
-async function fixture(t, options = {}) {
-  const server=createGameServer({ countdownMs: 150, ...options }); const address=await server.listen(0);
-  t.after(()=>server.close());
-  const connect=async(options={})=>{
-    const socket=new WebSocket(`ws://127.0.0.1:${address.port}/ws`,options);const messages=[];const waiters=[];
-    socket.on('message',data=>{const m=JSON.parse(data);messages.push(m);for(const w of [...waiters]) if(w.predicate(m)){waiters.splice(waiters.indexOf(w),1);clearTimeout(w.timer);w.resolve(m);}});
-    await once(socket,'open');
-    return {socket,messages,send(m){socket.send(JSON.stringify({v:0,...m}));},wait(predicate){const old=messages.find(predicate);if(old)return Promise.resolve(old);return new Promise((resolve,reject)=>{const w={predicate,resolve};w.timer=setTimeout(()=>{waiters.splice(waiters.indexOf(w),1);reject(new Error('Timed out waiting for message'));},10000);waiters.push(w);});}};
-  };
-  return {server,connect,address};
-}
+import { fixture, joinPair, startPair } from '../test-support/websocket.js';
+
 const playerIn = (snapshot, playerId) => snapshot.players.find(p => p.playerId === playerId);
 
 function openStep(client, playerId) {
@@ -268,23 +259,6 @@ function captureServerPeers(t) {
     return emit.call(this, event, ...args);
   });
   return peers;
-}
-
-async function joinPair(connect) {
-  const a = await connect(), b = await connect();
-  a.send({ type: 'create_room', requestId: 1, displayName: 'A' });
-  const joined = await a.wait(m => m.type === 'joined');
-  b.send({ type: 'join_room', requestId: 1, displayName: 'B', inviteCode: joined.inviteCode });
-  await b.wait(m => m.type === 'joined');
-  await a.wait(m => m.type === 'lobby_state' && m.seatCount === 2);
-  return { a, b, joined };
-}
-
-async function startPair(a, b) {
-  a.send({ type: 'client_ready', ready: true }); b.send({ type: 'client_ready', ready: true });
-  await a.wait(m => m.type === 'lobby_state' && m.seatCount === 2 && m.squadMembers.every(p => p.ready));
-  a.send({ type: 'start_match' });
-  await Promise.all([a, b].map(c => c.wait(m => m.type === 'snapshot' && m.tick === 0)));
 }
 
 test('backpressure closes with 1008 and its deferred lobby update is not overwritten', async t => {
