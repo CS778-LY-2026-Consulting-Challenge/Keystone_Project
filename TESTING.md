@@ -17,6 +17,12 @@ How to run the game on your own machine to try a change or check a pull request.
 - The terminal commands below call Godot as `godot`. On macOS the program is inside the app, at `/Applications/Godot.app/Contents/MacOS/Godot`. Homebrew's `godot` works too.
 - Run all commands from the repo root.
 
+## Automated smoke test
+
+Install the server dependencies once with `npm ci --prefix server`, then run `npm run smoke --prefix server` from the repo root. The test starts its own loopback server on a free port. A scripted client joins by invite, the server fills the match with bots, and both connected clients must receive the same final result. The test advances the game clock in batches while using real WebSocket connections.
+
+The [Smoke test workflow](.github/workflows/smoke-test.yml) runs the same command on every PR targeting `main`.
+
 ## Local client, local server
 
 1. **Check out the branch you want to try.** For a PR, `gh pr checkout <number>` does it.

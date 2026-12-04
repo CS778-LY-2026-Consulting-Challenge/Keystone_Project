@@ -12,6 +12,8 @@ npm start --prefix server
 npm test --prefix server
 ```
 
+Use `npm run smoke --prefix server` for the [automated invite and bot match check](../TESTING.md#automated-smoke-test).
+
 The server listens on `127.0.0.1:3000`: WebSocket at `/ws`, HTTP health check at `/health` and the [admin API](ADMIN.md) under `/admin/api/`. `HOST` and `PORT` configure the listener; an empty `HOST` uses `127.0.0.1`. `ADMIN_TOKEN` turns on the admin API. Caddy handles TLS for the deployed URL `wss://cs778.gaoharry.com/ws`.
 
 `MOVEMENT_SPEED=5` is the **agreed local integration default; the production value still needs team agreement**, in tiles/second (allowed values: 1, 2, 4, 5, 10, 20; each gives a whole-tick movement interval). Snapshot rate remains 20 Hz. Movement uses a cooldown shared by all directions, so changing directions, tapping/releasing keys or sending bursts cannot increase speed. Players can overlap. Each match starts with its own copy of the arena.

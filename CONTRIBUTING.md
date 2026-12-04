@@ -58,6 +58,7 @@ Examples: `feat: move players on the server grid`, `fix: stop chain explosions s
 - Before you ask for a review, merge the latest `main` into your branch and fix any conflicts.
 - Pick a reviewer in the PR's **Reviewers** box, for example someone who knows that part of the code and doesn't have many reviews waiting. You can still post the link in the group chat as a reminder.
 - `main` needs one approving review before a PR can be merged.
+- Before merging, check that **Smoke test** passed for the latest PR commit. The [testing guide](TESTING.md#automated-smoke-test) shows how to run it locally. A repository administrator can make **Smoke test** a required status check for `main` once the job has run on GitHub.
 
 ### Reviewing
 
