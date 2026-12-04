@@ -18,6 +18,37 @@ const INVITE_BASE_URL = 'https://cs778.gaoharry.com/dev/';
 const MAP_WIDTH = 100;
 const MAP_HEIGHT = 100;
 const ARENA_BLOCK_SIZE = 10;
+const COLLAPSE_WARNING_MS = 5_000;
+const COLLAPSE_START_MS = 60_000;
+const COLLAPSE_INTERVAL_MS = 15_000;
+const MATCH_DURATION_MS = 210_000;
+const COLLAPSE_WAVE_COUNT = 9;
+const COLLAPSE_STEP = ARENA_BLOCK_SIZE / 2;
+
+function squadHealth(players) {
+  const totals = new Map();
+  for (const { squadId, hp } of players) {
+    totals.set(squadId, (totals.get(squadId) ?? 0) + hp);
+  }
+  return totals;
+}
+
+function finishMatch(room, health, reason) {
+  const standings = Array.from(health, ([squadId, hp]) => ({
+    squadId, hp, tick: Infinity, ...room.squadEliminations.get(squadId)
+  }));
+  standings.sort((a, b) => (a.tick === b.tick ? b.hp - a.hp : b.tick - a.tick));
+  let rank = 0;
+  for (const [index, squad] of standings.entries()) {
+    const previous = standings[index - 1];
+    if (!previous || previous.tick !== squad.tick || previous.hp !== squad.hp) rank = index + 1;
+    room.squadRanks.set(squad.squadId, rank);
+  }
+  const [first, second] = standings;
+  const winnerSquadId = room.squadRanks.get(second?.squadId) === 1 ? null : first.squadId;
+  room.result = { winnerSquadId, reason };
+  room.phase = 'finished';
+}
 
 function isPassage(offset) {
   return offset === 4 || offset === 5;
@@ -46,9 +77,20 @@ function lobbyHost(room) {
 
 export class Game {
   constructor({ movementSpeed = 5, countdownMs = COUNTDOWN_MS, inviteBaseUrl = INVITE_BASE_URL,
-    map = MAP, now = () => performance.now() } = {}) {
+    collapseStartMs = COLLAPSE_START_MS, collapseIntervalMs = COLLAPSE_INTERVAL_MS,
+    matchDurationMs = MATCH_DURATION_MS, map = MAP, now = () => performance.now() } = {}) {
     if (![1, 2, 4, 5, 10, 20].includes(movementSpeed)) throw new Error('Movement speed must be one of 1, 2, 4, 5, 10, 20');
     if (!Number.isSafeInteger(countdownMs) || countdownMs <= 0) throw new Error('Countdown must be a positive number of milliseconds');
+    if (!Number.isSafeInteger(collapseStartMs) || collapseStartMs < COLLAPSE_WARNING_MS) {
+      throw new Error('Collapse start must be at least 5000 ms');
+    }
+    if (!Number.isSafeInteger(collapseIntervalMs) || collapseIntervalMs < COLLAPSE_WARNING_MS) {
+      throw new Error('Collapse interval must be at least 5000 ms');
+    }
+    const lastWaveAtMs = collapseStartMs + (COLLAPSE_WAVE_COUNT - 1) * collapseIntervalMs;
+    if (!Number.isSafeInteger(matchDurationMs) || matchDurationMs < lastWaveAtMs) {
+      throw new Error('Match duration must be at least the final collapse time');
+    }
     const invitePage = new URL(inviteBaseUrl);
     if (!['http:', 'https:'].includes(invitePage.protocol) || invitePage.username || invitePage.password) {
       throw new Error('Invite base URL must be an HTTP(S) URL without credentials');
@@ -56,12 +98,23 @@ export class Game {
     this.invitePage = invitePage.href;
     this.countdownMs = countdownMs;
     this.movementSpeed = movementSpeed;
+    this.matchDurationMs = matchDurationMs;
     this.now = now;
     if (typeof map?.tiles !== 'string' || ![map.width, map.height].every(size => Number.isInteger(size) && size > 0 && size <= 65536) ||
         /[^.#+]/.test(map.tiles) || map.tiles.length !== map.width * map.height) {
       throw new Error('Invalid match map');
     }
-    this.map = { width: map.width, height: map.height, tiles: map.tiles };
+    if (map.terrain !== undefined && (typeof map.terrain !== 'string' || map.terrain.length !== map.tiles.length)) {
+      throw new Error('Invalid match map');
+    }
+    // name and terrain are optional. Clients use name to pick the art.
+    this.map = { width: map.width, height: map.height, tiles: map.tiles,
+      ...(map.name && { name: map.name }), ...(map.terrain && { terrain: map.terrain }) };
+    this.collapseWaves = Array.from({ length: COLLAPSE_WAVE_COUNT }, (_, index) => ({
+      atMs: collapseStartMs + index * collapseIntervalMs,
+      inset: Math.floor((index + 1) * COLLAPSE_STEP * Math.min(map.width, map.height) / MAP_WIDTH)
+    })).filter((wave, index, waves) => wave.inset > (waves[index - 1]?.inset ?? 0));
+    this.finalStageMs = (this.collapseWaves.at(-1)?.atMs ?? matchDurationMs) - COLLAPSE_WARNING_MS;
     this.spawnTiles = Array.from(map.tiles).flatMap((tile, index) => {
       if (tile !== '.') return [];
       const x = index % map.width;
@@ -74,8 +127,8 @@ export class Game {
     this.rooms = new Map();
     this.resumeSeats = new Map();
   }
-  connect(send, { binarySnapshots = false, close } = {}) {
-    return { send, close, binarySnapshots, room: null, player: null, ready: false, startPending: false, highestSeq: 0, ackSeq: 0,
+  connect(send, { binarySnapshots = false, collapseSnapshots = false, rankedSnapshots = false, close } = {}) {
+    return { send, close, binarySnapshots, collapseSnapshots, rankedSnapshots, room: null, player: null, ready: false, startPending: false, highestSeq: 0, ackSeq: 0,
       pending: null, move: 'none', lastInput: 0, nextMoveTick: 1, connected: true, resumeToken: null, resumeUntil: 0,
       lastAckTick: -1, lastSentTick: -1, fullMapTick: -1, lastAckAt: 0, lastSyncAt: -SYNC_COOLDOWN_MS };
   }
@@ -88,7 +141,7 @@ export class Game {
     const { type, requestId } = message;
     if (type === 'resume_match') return this.resumeMatch(client, message.token);
     if (type === 'snapshot_ack' || type === 'snapshot_sync') {
-      if (!client.binarySnapshots || client.room?.phase !== 'playing') return;
+      if (!client.binarySnapshots || !['playing', 'finished'].includes(client.room?.phase)) return;
       const { tick } = message;
       if (tick > client.lastSentTick) return;
       const now = this.now();
@@ -198,6 +251,11 @@ export class Game {
     room.fullTiles = this.map.tiles;
     room.pendingTiles = new Map();
     room.mapChanges = new Map();
+    room.lastMapChangeTick = -1;
+    room.collapseWave = 0;
+    room.result = null;
+    room.squadEliminations = new Map();
+    room.squadRanks = new Map();
     const humans = [...room.members].map(client => client.player);
     room.bots = fillBots(humans, room.playerIds, MAX_SEATS, SQUAD_SIZE);
     const players = [...humans, ...room.bots];
@@ -224,8 +282,10 @@ export class Game {
   }
   sendMatchStart(client) {
     const { room } = client;
-    const map = client.binarySnapshots ? { width: this.map.width, height: this.map.height } : this.map;
+    const { tiles, ...withoutTiles } = this.map;
+    const map = client.binarySnapshots ? withoutTiles : this.map;
     client.send('match_start', { matchId: room.matchId, tick: room.tick, map, roster: room.roster,
+      matchDurationMs: this.matchDurationMs, finalStageAtMs: this.finalStageMs,
       ...(client.resumeToken && { resumeToken: client.resumeToken }) });
   }
   resumeMatch(client, token) {
@@ -252,19 +312,29 @@ export class Game {
     return true;
   }
   snapshot(room, recipients = room.members, { forceFull = false, sync = false, tileChanges = [] } = {}) {
+    const elapsedMs = room.tick * TICK_MS;
+    const wave = this.collapseWaves[room.collapseWave];
+    const warning = !room.result && wave && elapsedMs >= wave.atMs - COLLAPSE_WARNING_MS
+      ? { currentInset: this.collapseWaves[room.collapseWave - 1]?.inset ?? 0, nextInset: wave.inset }
+      : null;
     const players = room.players.map(({ playerId, squadId, x, y, facing, hp, invulnerableUntilMs, knockout }) => ({
       playerId, squadId, x, y, facing, hp, invulnerableUntilMs, ...(knockout ? { knockout } : {})
     }));
     const combat = room.combat.snapshot(room.tick);
     const now = this.now();
-    let playerBytes, combatBytes;
+    let playerBytes, combatBytes, legacyPlayers, legacyPlayerBytes, legacyCombatBytes;
     for (const client of recipients) {
-      if (!client.connected || (!sync && client.binarySnapshots && now - client.lastAckAt >= ACK_TIMEOUT_MS)) continue;
+      if (!client.connected || (!sync && !room.result && client.binarySnapshots && now - client.lastAckAt >= ACK_TIMEOUT_MS)) continue;
       const snapshot = {
         matchId: room.matchId,
         tick: room.tick,
         ackSeq: client.ackSeq,
-        elapsedMs: room.tick * TICK_MS,
+        elapsedMs,
+        remainingMs: Math.max(0, this.matchDurationMs - elapsedMs),
+        finalStage: elapsedMs >= this.finalStageMs,
+        collapseWarning: warning,
+        result: room.result,
+        ...(room.result && { squadRank: room.squadRanks.get(client.player.squadId) }),
         players,
       };
       if (!client.binarySnapshots) {
@@ -276,20 +346,45 @@ export class Game {
       let map;
       if (full) {
         room.fullTiles ??= room.combat.tiles.join('');
-        map = { tiles: room.fullTiles };
+        map = { tiles: client.collapseSnapshots ? room.fullTiles : room.fullTiles.replaceAll('~', '#') };
         client.fullMapTick = room.tick;
       } else {
         const changes = [];
-        for (const [index, changedAt] of room.mapChanges) {
-          if (changedAt > baseTick) changes.push([index, room.combat.tiles[index]]);
+        if (room.lastMapChangeTick > baseTick) {
+          for (const [index, changedAt] of room.mapChanges) {
+            if (changedAt > baseTick) {
+              const tile = room.combat.tiles[index];
+              changes.push([index, tile === '~' && !client.collapseSnapshots ? '#' : tile]);
+            }
+          }
         }
         map = { baseTick, changes };
       }
-      playerBytes ??= encodePlayers(players, room.rosterSlots);
-      combatBytes ??= encodeCombat(players, room.rosterSlots, combat);
       client.lastSentTick = room.tick;
-      client.send('snapshot', encodeSnapshot(snapshot, room.rosterSlots, map, playerBytes, combatBytes));
+      if (client.collapseSnapshots) {
+        playerBytes ??= encodePlayers(players, room.rosterSlots);
+        combatBytes ??= encodeCombat(players, room.rosterSlots, combat);
+        client.send('snapshot', encodeSnapshot(snapshot, room.rosterSlots, map, playerBytes, combatBytes,
+          client.rankedSnapshots ? 3 : 2));
+      } else {
+        legacyPlayers ??= players.filter(player => player.knockout?.cause !== 'collapse');
+        legacyPlayerBytes ??= encodePlayers(legacyPlayers, room.rosterSlots);
+        legacyCombatBytes ??= encodeCombat(legacyPlayers, room.rosterSlots, combat);
+        client.send('snapshot', encodeSnapshot({ ...snapshot, players: legacyPlayers }, room.rosterSlots, map,
+          legacyPlayerBytes, legacyCombatBytes));
+      }
     }
+  }
+  // The special ground at a tile: a key of TERRAIN in maps.js, or '.' (also off the map).
+  terrainAt(x, y) {
+    const { width, height, terrain } = this.map;
+    if (!terrain || x < 0 || y < 0 || x >= width || y >= height) return '.';
+    return terrain[y * width + x] ?? '.';
+  }
+  // How long a step away from a tile takes. Ice and mud rules go here, using terrainAt(x, y).
+  // Keep the result a whole number of ticks. Today every tile is the same.
+  ticksPerStep(_x, _y) {
+    return TICK_RATE / this.movementSpeed;
   }
   movePlayer(client, room) {
     if (this.now() - client.lastInput >= 2000) client.move = 'none';
@@ -300,7 +395,7 @@ export class Game {
     }
     client.player.facing = client.move;
     if (room.tick < client.nextMoveTick) return;
-    client.nextMoveTick += TICK_RATE / this.movementSpeed;
+    client.nextMoveTick += this.ticksPerStep(client.player.x, client.player.y);
     const [dx, dy] = directions[client.move];
     const x = client.player.x + dx, y = client.player.y + dy;
     // Check the destination so players already on a bomb tile can leave it.
@@ -323,6 +418,7 @@ export class Game {
         this.rooms.delete(room.inviteCode);
         continue;
       }
+      if (room.phase === 'finished') continue;
       room.tick++;
       const tileChanges = new Map();
       for (const [index, tile] of room.pendingTiles) {
@@ -345,13 +441,37 @@ export class Game {
       }
       bombPlacements.sort((a, b) => a.playerId - b.playerId);
       for (const player of bombPlacements) room.combat.placeBomb(player, room.tick);
+      const elapsedMs = room.tick * TICK_MS;
+      const healthBefore = squadHealth(room.players);
+      while (this.collapseWaves[room.collapseWave]?.atMs <= elapsedMs) {
+        const wave = this.collapseWaves[room.collapseWave++];
+        for (const change of room.combat.collapse(wave.inset, room.tick, room.players)) {
+          tileChanges.set(change.y * this.map.width + change.x, change);
+        }
+      }
       for (const change of room.combat.advance(room.tick, room.players)) {
         tileChanges.set(change.y * this.map.width + change.x, change);
       }
       for (const index of tileChanges.keys()) room.mapChanges.set(index, room.tick);
-      if (tileChanges.size) room.fullTiles = null;
+      if (tileChanges.size) {
+        room.fullTiles = null;
+        room.lastMapChangeTick = room.tick;
+      }
       for (const [index, changedAt] of room.mapChanges) {
         if (room.tick - changedAt >= MAP_HISTORY_TICKS) room.mapChanges.delete(index);
+      }
+      const health = squadHealth(room.players);
+      let survivingSquads = 0;
+      for (const [squadId, hp] of health) {
+        if (hp > 0) {
+          survivingSquads++;
+        } else if (!room.squadEliminations.has(squadId)) {
+          room.squadEliminations.set(squadId, { tick: room.tick, hp: healthBefore.get(squadId) });
+        }
+      }
+      if (survivingSquads <= 1 || elapsedMs >= this.matchDurationMs) {
+        finishMatch(room, health, survivingSquads === 1 ? 'last_squad'
+          : survivingSquads === 0 ? 'all_eliminated' : 'time_limit');
       }
       this.snapshot(room, room.members, { tileChanges: [...tileChanges.values()] });
     }

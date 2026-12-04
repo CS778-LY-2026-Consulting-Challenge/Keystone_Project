@@ -98,6 +98,11 @@ static func _read_match_start(message: Dictionary) -> bool:
 		return false
 	if message.has("finalStageAtMs") and not _read_ints(message, ["finalStageAtMs"]):
 		return false
+	# Optional look and special ground of the map (#121).
+	if layout.has("name") and not _non_empty_string(layout.name):
+		return false
+	if layout.has("terrain") and not (layout.terrain is String and layout.terrain.length() == layout.width * layout.height):
+		return false
 	if layout.has("tiles"):
 		var tiles: Variant = layout.tiles
 		if (
@@ -142,8 +147,28 @@ static func _read_snapshot(message: Dictionary, map_size: Vector2i) -> bool:
 	if not _read_effects(message.explosions, map_size, "explosionId", "remainingMs", "durationMs", "cells"):
 		return false
 	for change: Variant in message.tileChanges:
-		if not _read_cell(change, map_size) or not change.get("tile") is String or change.tile != ".":
+		if not _read_cell(change, map_size) or change.get("tile") not in [".", "~"]:
 			return false
+	if message.has("remainingMs") and not _read_ints(message, ["remainingMs"]):
+		return false
+	if message.has("finalStage") and not message.finalStage is bool:
+		return false
+	var warning: Variant = message.get("collapseWarning")
+	if warning != null and (
+		not warning is Dictionary or not _read_ints(warning, ["currentInset", "nextInset"])
+		or warning.nextInset <= warning.currentInset or warning.nextInset * 2 >= mini(map_size.x, map_size.y)
+	):
+		return false
+	var result: Variant = message.get("result")
+	if message.has("squadRank") and (result == null or not _read_ints(message, ["squadRank"], 1) or message.squadRank > message.players.size()):
+		return false
+	if result != null:
+		if not result is Dictionary or not result.has("winnerSquadId"):
+			return false
+		var reason: Variant = result.get("reason")
+		if reason not in ["last_squad", "all_eliminated", "time_limit"]:
+			return false
+		return reason != "last_squad" if result.winnerSquadId == null else _read_ints(result, ["winnerSquadId"], 1)
 	return true
 
 
@@ -164,12 +189,15 @@ static func _read_player(player: Variant, map_size: Vector2i) -> bool:
 	if not player.has("knockout"):
 		return true
 	var knockout: Variant = player.knockout
-	return (
-		knockout is Dictionary
-		and _non_empty_string(knockout.get("cause"))
-		and _read_ints(knockout, ["tick"])
-		and _read_ints(knockout, ["bombId", "ownerPlayerId", "ownerSquadId"], 1)
-	)
+	if not knockout is Dictionary or not _read_ints(knockout, ["tick"]):
+		return false
+	match knockout.get("cause"):
+		"collapse":
+			return true
+		"bomb":
+			return _read_ints(knockout, ["bombId", "ownerPlayerId", "ownerSquadId"], 1)
+		_:
+			return false
 
 
 static func _read_effects(entries: Array, map_size: Vector2i, id: String, remaining: String, duration: String, cells_key: String) -> bool:

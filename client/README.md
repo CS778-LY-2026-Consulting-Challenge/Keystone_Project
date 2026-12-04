@@ -13,21 +13,20 @@ Each part of the game has its own folder. The folder holds the part's scenes (`.
 
 | Folder | What goes there |
 |---|---|
-| `main/` | The first scene that runs when the game starts. Its script switches between the screens. |
+| `main/` | The first scene that runs when the game starts. Its script switches between the screens, and shows the reconnecting notice during a match (#114). |
 | `network/` | The connection to the server (#96) and reading its messages (#103). Scripts only, no scenes. They run as autoloads, so they keep running when the screen changes. |
 | `audio/` | Sound effects player (#143). Scripts only, no scenes; runs as an autoload so any screen or match part can trigger sounds. |
 | `screens/home/`, `screens/lobby/` | Creating or joining a squad, and the lobby (#100) |
-| `screens/results/` | The results screen (#109) |
+| `screens/results/` | Knockout notice, spectating controls and squad results (#109) |
 | `match/` | The match view, which holds the parts below (#97), the keyboard controls (#98) and the art style values (#117) |
 | `match/map/` | The tiles (#97), and the flash before a tile collapses (#108) |
 | `match/player/` | One player, used for you and for everyone else (#97, #104) |
 | `match/bomb/` | Bombs, fuses and blasts (#105) |
 | `match/hud/` | Hearts, the match timer and the final stage notice (#106) |
-| `match/knockout/` | The message that tells you how you were knocked out (#109) |
 | `match/ghost/` | Ghosts and the ghost bomb cooldown (#112) |
 | `assets/` | Art, fonts and sounds (#83). Log every file in the [asset register](assets/README.md) (#120). |
 | `sandbox/` | Practice scenes (#95) and experiments. Put yours in `sandbox/<your-github-name>/`, in lowercase, for example `sandbox/huiyugao26/`. This folder is not part of the game, so the web build leaves it out. |
-| `tools/` | Scripts that build files for the game, run by hand. `tools/sprites/` builds and checks the map tiles and player sprites (#118, #119). `tools/checks/` checks how the match view shows players (#104) and the HUD (#106). Each tool folder has a `.gdignore`, so Godot doesn't import it and the web build leaves it out. |
+| `tools/` | Scripts that build files for the game, run by hand. `tools/sprites/` builds and checks the map tiles, player, bomb and explosion sprites (#118, #119, #121). `tools/checks/` checks how the match view shows players (#104), the HUD (#106), collapse warnings (#108), the reconnecting notice (#114) and the island map (#121). Each tool folder has a `.gdignore`, so Godot doesn't import it and the web build leaves it out. |
 | `web/` | The page around the web build, with the loading screen (#92). See [Web build](#web-build-92). |
 
 If your work needs a folder that is not listed here, add the folder and a row in this table in the same PR.
@@ -42,16 +41,15 @@ Git cannot merge Godot scene files (`.tscn`) well. So each scene has one owner, 
 | `screens/home/home.tscn` | #100 | chenjunxi424 |
 | `screens/lobby/lobby.tscn` | #100 | chenjunxi424 |
 | `screens/squad_theme.tres` | #100 | chenjunxi424 |
-| `screens/results/results.tscn` | #109 | — |
+| `screens/results/results.tscn` | #109 | chenjunxi424 |
 | `match/match.tscn` | #97 | chenjunxi424 |
 | `match/map/map.tscn` | #97 | chenjunxi424 |
 | `match/map/map_tiles.tres` | #97 | chenjunxi424 |
-| `match/map/collapse_warning.tscn` | #108 | — |
+| `match/map/collapse_warning.tscn` | #108 | wwan509 |
 | `match/player/player.tscn` | #97 | chenjunxi424 |
 | `match/bomb/bomb.tscn` | #105 | wwan509 |
 | `match/bomb/explosion.tscn` | #105 | wwan509 |
 | `match/hud/hud.tscn` | #106 | HuiyuGao26 |
-| `match/knockout/knockout.tscn` | #109 | — |
 | `match/ghost/ghost.tscn` | #112 | — |
 | `match/ghost/ghost_cooldown.tscn` | #112 | — |
 
@@ -91,7 +89,7 @@ Git cannot merge Godot scene files (`.tscn`) well. So each scene has one owner, 
 
 ## Match view (#97)
 
-Open [`match_preview.tscn`](sandbox/chenjunxi424/match_preview.tscn) and press F6 for a local smoke test. The preview plays timed simulated snapshots for three players on a small map. The preview does not read the keyboard; see [Keyboard controls (#98)](#keyboard-controls-98) for match input. Check that the three tile types are distinct and players slide from tile to tile. The small map fits on screen, so the camera stays still. On the large map (below), the camera follows the green player once they walk out of the middle of the screen, and stops at the edges of the map. To check frame time at real sizes without editing the scene, press **L** while the preview is running (or pass `-- --large-map` on the command line) to toggle a 100×100 map with 40 players and an on-screen FPS overlay.
+Open [`match_preview.tscn`](sandbox/chenjunxi424/match_preview.tscn) and press F6 for a local smoke test. The preview plays timed simulated snapshots on a small map: two players walk a loop, and 18 more stand in groups on three tiles to show overlapping players. The preview does not read the keyboard; see [Keyboard controls (#98)](#keyboard-controls-98) for match input. Check that the three tile types are distinct and players slide from tile to tile. The small map fits on screen, so the camera stays still. On the large map (below), the camera follows the green player once they walk out of the middle of the screen, and stops at the edges of the map. To check frame time at real sizes without editing the scene, press **L** while the preview is running (or pass `-- --large-map` on the command line) to toggle a 100×100 map with 40 players and an on-screen FPS overlay.
 
 To integrate the view, add an instance of [`match.tscn`](match/match.tscn) to the tree. Pass the validated `match_start` dictionary and `joined.playerId` to `start_match(match_start, local_player_id)`, then call `apply_snapshot(snapshot)` with each validated full snapshot. The map reads `map.tiles` in row-major order using the [Protocol v0](../shared/protocol-v0.md) characters `.` for floor, `#` for solid walls and `+` for breakable walls. Each snapshot updates player positions, facing, hearts and knockouts.
 
@@ -99,12 +97,16 @@ To integrate the view, add an instance of [`match.tscn`](match/match.tscn) to th
 - **Moving.** When a player moves to a new tile, [`player.gd`](match/player/player.gd) slides them there over `STEP_TIME` seconds (0.2, the time the server takes per tile at its default `MOVEMENT_SPEED` of 5) while playing `walk_<direction>`. They face the way they slide, and the facing in the snapshot shows once they stand still. The walk keeps going for `WALK_HOLD` seconds after the slide, so a player who keeps walking does not stop between tiles, then `idle_<facing>` plays (#119). If a snapshot comes before the slide ends, the player speeds up to reach the newest tile `STEP_TIME` after it, going through each tile so turns stay on the grid. A spawn, or a jump of more than two tiles or not in a straight line, moves the player at once.
 - **Camera.** It follows your player only once they walk out of the middle of the screen (`CAMERA_DRAG_MARGIN`, 20% of half the screen each way), and stops half a tile past the edges of the map. On an axis where the map is smaller than the screen, it stays on the middle of the map.
 
-The map is a `TileMapLayer` that uses [`map_tiles.tres`](match/map/map_tiles.tres), and each player is an `AnimatedSprite2D`. The art is in `assets/`. The map tiles (#118) and the players (#119) come from Ninja Adventure. To replace a file, keep its name, size and frame order:
+**The island map (#121).** When `match_start.map.name` is `island`, [`map.gd`](match/map/map.gd) shows `assets/map/island/ground.png` under the tiles and draws only what differs from it: crates, and walls that change during the match. Standing objects, such as trees and columns, are solid only at the bottom. `overhang.png` holds their upper parts, drawn over players (`OVERHANG_Z_INDEX`). An object turns see-through only while a player, knocked out or not, is behind it (`fade_overhangs()`). Any other name shows the default tiles. [`island.gd`](match/map/island.gd) holds the area names. `MapView.terrain_at(tile)` gives the special ground, which has no rules yet. [`map_overlay.gd`](match/map/map_overlay.gd) shows the minimap, with you and your squadmates who are still in, and the name of each area you walk into. On maps without a picture the minimap has one pixel per tile and follows `MapView.tiles_changed`, so blown-up crates leave it. The server's map and the picture come from one script, [`make_island.gd`](tools/sprites/make_island.gd). To check them, run [`check_island.gd`](tools/checks/check_island.gd) as its first lines explain.
+
+The map is a `TileMapLayer` that uses [`map_tiles.tres`](match/map/map_tiles.tres), and each player is an `AnimatedSprite2D`. The art is in `assets/`. The map tiles (#118), the players (#119) and the bomb and explosion (#121) come from Ninja Adventure. To replace a file, keep its name, size and frame order:
 
 | File | Size | Frames, left to right |
 |---|---|---|
 | `assets/map/map_tiles.png` | 384×96, four 96×96 tiles | floor, floor (alternate shade), solid wall, breakable wall |
-| `assets/map/collapse_stages.png` | 288×96, three 96×96 tiles | crack, deep crack, hole. Not used yet: for the collapse warning (#108) and collapsed tiles |
+| `assets/map/collapse_stages.png` | 288×96, three 96×96 tiles | crack, deep crack, hole. Used for the collapse warning (#108) and collapsed tiles |
+| `assets/bomb/bomb.png` | 384×96, four 96×96 tiles | small spark, big spark, then the same two in red for the last second |
+| `assets/bomb/explosion.png` | 1536×384, 16×4 tiles of 96×96 | columns: which neighbours are also in the blast (1 up + 2 right + 4 down + 8 left). Rows: white-hot, yellow, orange, embers |
 | `assets/player/player_local.png` | 384×384, 4×4 frames of 96×96 | columns: facing down, left, right, up. Rows: the 4 walk frames; row 0 is also the standing pose |
 | `assets/player/player_remote.png` | 384×384, 4×4 frames of 96×96 | same as `player_local.png` |
 
@@ -141,6 +143,7 @@ There are 33 squads, too many to tell apart by colour, so every other squad shar
 - **Receiving.** `Connection` validates recognized JSON v0 messages and converts their integer fields before emitting `message_received(message)` (#103). Binary snapshots use the [binary snapshot codec](../shared/binary-snapshots.md).
 - **Sending.** `Connection.send(message)` adds `v` and sends the message. For keys, use `Connection.send_input(move, place_bomb)`, which numbers `seq` for you (#98).
 - **Status.** The `status_changed(status)` signal reports `CONNECTING`, `ONLINE`, `RECONNECTING` and `OFFLINE`. When the status becomes `OFFLINE`, `Connection.stop_reason` says why, and `Connection.error_code` holds the server's error code if there was one.
+- **Stalls in a match.** `match_stalled_changed(stalled)` reports `true` when no message has arrived for `STALL_NOTICE_MSEC` (1 second) during a match, and `false` when one arrives again or the match is left. A hidden browser tab never counts as stalled, because it ignores snapshots on purpose. Meanwhile [`main.gd`](main/main.gd) shows [`reconnecting_notice.gd`](main/reconnecting_notice.gd) at the top of the screen, below the HUD timer and clear of your player: a Wi-Fi sign whose arcs light up one by one, drawn in code like the hearts, next to **Connection lost. Reconnecting…** (#114). To check it without a server, run [`check_reconnecting.gd`](tools/checks/check_reconnecting.gd) as its first lines explain.
 - `Connection.player_id` and `Connection.invite_code` come from the latest `joined` message. On the web, `Connection.invite_url` uses the current page and room code, and `Connection.invite_code_from_page()` reads the code from an invite URL. Native builds use the server-provided invite URL.
 
 If the connection drops:
@@ -148,10 +151,10 @@ If the connection drops:
 | When | What the client does |
 |---|---|
 | In the lobby | Reconnects after 1, 2, 4 and 8 seconds, then every 10 seconds, and joins the same room again. The player gets a new `playerId`. If the room no longer exists, for example because the server restarted or nobody else was in it, the client stops with `REJOIN_FAILED`. |
-| During a match | Stops with `LOST_IN_MATCH`, because protocol v0 has no way back into a running match. The client also stops if no message arrives for 10 seconds. |
+| During a match | Shows **Connection lost. Reconnecting…** once no message has arrived for 1 second (#114). When the connection closes, or after 10 seconds without a message, it reconnects at once and then with the delays above, and gets back into the match with its resume token (#113). If it is not back within 30 seconds, it stops with `LOST_IN_MATCH`. |
 | The server closes with code 1007, 1008 or 1009, or sends a fatal error | Stops and waits for the player to try again, as protocol v0 requires. |
 
-**Using a local server.** The client connects to `wss://cs778.gaoharry.com/ws`. To use a server on your own machine, start it as described in [server/README.md](../server/README.md) and pass `--server-url=ws://localhost:3000/ws`. In the editor, open **Debug > Customize Run Instances...**, turn on **Enable Multiple Instances**, and put the argument under **Launch Arguments** for each instance. With two instances you can play both sides of a room. Do not use **Main Run Args**, because it is saved in `project.godot`.
+**Using a local server.** The client connects to `wss://cs778.gaoharry.com/ws`. To use a server on your own machine, start it as described in [server/README.md](../server/README.md) and pass `--server-url=ws://127.0.0.1:3000/ws`. In the editor, open **Debug > Customize Run Instances...**, turn on **Enable Multiple Instances**, and put the argument under **Launch Arguments** for each instance. With two instances you can play both sides of a room. Do not use **Main Run Args**, because it is saved in `project.godot`. The full steps are in [TESTING.md](../TESTING.md).
 
 ## Keyboard controls (#98)
 
@@ -185,7 +188,7 @@ For a smoke check, create a squad in one client and join from a second with its 
 
 ## Bombs and explosions (#105)
 
-[`match/bomb/bomb.tscn`](match/bomb/bomb.tscn) (`BombView`) renders each planted bomb, its live fuse countdown (numeric seconds plus countdown bar, shifting to urgent colours in the final second) and its telegraphed blast area. [`match/bomb/explosion.tscn`](match/bomb/explosion.tscn) (`ExplosionView`) renders active explosion blast tiles. Both scale from `ArtStyle.TILE_SIZE` and the match camera zoom, so they stay consistent across the 96 px placeholders and 16 px final art (#117) without adding external asset files.
+[`match/bomb/bomb.tscn`](match/bomb/bomb.tscn) (`BombView`) renders each planted bomb, its live fuse countdown (numeric seconds plus countdown bar, shifting to urgent colours in the final second) and its telegraphed blast area. [`match/bomb/explosion.tscn`](match/bomb/explosion.tscn) (`ExplosionView`) renders active explosion blast tiles. Both scale from `ArtStyle.TILE_SIZE` and the match camera zoom, so they stay consistent across the 96 px TileSet and 16 px art (#117). The bomb uses `assets/bomb/bomb.png` and the blast `assets/bomb/explosion.png` (#121); the countdown and the blast preview are drawn in code. The bomb swells and shrinks once a second, like a slow heartbeat. The blast goes through the rows of `explosion.png` over its duration and fades out.
 
 `MatchView` creates its `Bombs` and `Explosions` layers from [`match.gd`](match/match.gd) (without editing `match.tscn`). Inside `BombView`, `BlastPreview` renders below players (`z_index = 0`) while the bomb body (`z_index = 4`) and upper-tile countdown badge (`z_index = 5`) render above all players (other `0`, squad `1`, self `2`) and clear of the squad ring and name label; active explosions render above both (`z_index = 6`). On every `apply_snapshot()`, `MatchView` synchronises `bombs` and `explosions` (treating omitted keys as empty arrays so v0 snapshots keep working and cleared bombs/explosions never linger), and clears all views on `start_match()`. Each bomb accepts `{bombId, x, y, fuseRemainingMs}` with optional `fuseDurationMs` and either explicit `blastCells` or `blastRange` (resolved against solid `#` and breakable `+` walls via `MapView.compute_blast_cells()`). Each explosion accepts `{explosionId}` with `cells` (or `blastCells`), or `{x, y, blastRange}`, plus optional `remainingMs` and `durationMs`.
 
@@ -212,3 +215,12 @@ Open [`sound_effects_preview.tscn`](sandbox/wwan509/sound_effects_preview.tscn) 
 `matchDurationMs` and `finalStageAtMs` are proposed in [Protocol v0](../shared/protocol-v0.md#match-timer-and-final-stage-106-107) for the collapse schedule (#107). Until the server sends them, the live build counts the time up and shows no notice.
 
 To check all this without a server, run [`check_hud.gd`](tools/checks/check_hud.gd) as its first lines explain. For a local smoke check by eye, open [`hud_preview.tscn`](sandbox/huiyugao26/hud_preview.tscn) and press **F6**. It plays a 30-second match with the final stage at 0:10 left. You lose a heart every 5 seconds, and it starts again 3 seconds after time runs out. Press **H** to lose a heart, **F** to jump to 2 seconds before the final stage, **T** to turn the timer fields off (the timer then counts up) or back on, **R** to restart and **P** to pause.
+
+## Collapse warnings (#108)
+
+[`match/map/collapse_warning.tscn`](match/map/collapse_warning.tscn) (`CollapseWarningView`) flashes every tile in the next collapsing perimeter band during the 5-second warning before the tiles fall. `MapView` instantiates it from [`map.gd`](match/map/map.gd) (without editing `map.tscn`) so it draws above floor and wall tiles and below players, bombs and explosions.
+
+- **Visual cue.** When a snapshot carries `collapseWarning: {currentInset, nextInset}`, each non-hole tile between `currentInset` and `nextInset` flashes with an accelerating high-contrast warning tint and inner highlight border, accompanied by transparent-keyed pixel-art cracks from `assets/map/collapse_stages.png` (preserving the island terrain underneath) and a flashing border along the inner safe zone. [`map_overlay.gd`](match/map/map_overlay.gd) flashes the same perimeter band on the minimap.
+- **Timing and resyncs.** Progress tracks `elapsedMs` across the 5-second window (falling back to local frame time if `elapsedMs` is omitted), ramps into faster urgent flashes and subtle tile tremors in the final two seconds, and preserves its progress across mid-warning full-map resyncs. When `collapseWarning` becomes `null` or a new match starts, the overlay hides and stops per-frame processing.
+
+To check this without a server, run [`check_collapse_warning.gd`](tools/checks/check_collapse_warning.gd) as its first lines explain. For a local smoke check by eye, open [`collapse_warning_preview.tscn`](sandbox/wwan509/collapse_warning_preview.tscn) and press **F6**. Press **M** to switch between the island map and the plain arena, **W** to jump straight to the next 5-second warning, **P** to pause, and **R** to restart.

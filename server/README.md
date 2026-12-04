@@ -16,6 +16,14 @@ The server listens on `127.0.0.1:3000`: WebSocket at `/ws`, HTTP health check at
 
 `MOVEMENT_SPEED=5` is the **agreed local integration default; the production value still needs team agreement**, in tiles/second (allowed values: 1, 2, 4, 5, 10, 20; each gives a whole-tick movement interval). Snapshot rate remains 20 Hz. Movement uses a cooldown shared by all directions, so changing directions, tapping/releasing keys or sending bursts cannot increase speed. Players can overlap. Each match starts with its own copy of the arena.
 
+## Maps (#121)
+
+`MAP_NAME` picks the map: `island` (the default) or `arena`. To play the arena on a local server, run `MAP_NAME=arena npm start --prefix server`. To switch the live server, change the default in `compose.yaml`.
+
+- Maps are listed in [`src/maps.js`](src/maps.js). The island's files in `src/maps/` are written by [`make_island.gd`](../client/tools/sprites/make_island.gd), together with the client's picture of it, so change the script and not the files.
+- `match_start.map` carries the map's optional `name` and `terrain`, as [Protocol v0](../shared/protocol-v0.md) describes.
+- **Special ground has no rules yet.** `Game.terrainAt(x, y)` gives the ground under a tile, and `Game.ticksPerStep(x, y)` is the one place that decides how long a step takes. Today it is the same everywhere.
+
 ## Deployment
 
 Every merge to `main` that changes `server/` runs the [Deploy server](../.github/workflows/deploy-server.yml) workflow. It runs the tests, copies this folder to `/srv/keystone` on the VPS and rebuilds the container from `Dockerfile` and `compose.yaml`. The deployed server uses the default `MOVEMENT_SPEED`.
@@ -35,7 +43,7 @@ A room accepts up to three people via its invite link. A 10-second countdown sta
 
 ## Bomb rules (#101)
 
-The 100×100 arena has solid walls with two-tile passages between areas and breakable walls inside each area. Every spawn has at least two adjacent floor tiles. Bombs have a 3-second fuse and reach 1 tile in each cardinal direction. Each player can have one active bomb and gains 1 second of invulnerability after surviving a hit.
+Both maps are 100×100 tiles with solid and breakable walls. Every spawn has at least two adjacent floor tiles. Bombs have a 3-second fuse and reach 1 tile in each cardinal direction. Each player can have one active bomb and gains 1 second of invulnerability after surviving a hit.
 
 - The server applies movement, attempts placements in ascending `playerId` order, then resolves explosions. Successful placements receive increasing `bombId` values. A floor tile can hold one active bomb, so the eligible player with the lowest `playerId` gets the tile when several players request it in the same tick.
 - Any players already on a tile when a bomb is placed can leave. An active bomb blocks entry to that tile, including re-entry. Bumping into a bomb follows the same facing and movement cooldown rules as bumping into a wall. Players can enter the tile starting on the tick after detonation.

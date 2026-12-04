@@ -16,24 +16,142 @@ function readSnapshot(frame, match) {
   return snapshot;
 }
 
-function setup({ secondBinary = true } = {}) {
+function setup({ secondBinary = true, secondCollapse = false, collapseSnapshots = false, rankedSnapshots = false } = {}) {
   let now = 0;
   const game = new Game({ map, now: () => now });
-  function connect(binarySnapshots = true) {
+  function connect(binarySnapshots = true, collapse = false, ranked = false) {
     const messages = [];
-    const client = game.connect((type, fields) => messages.push([type, fields]), { binarySnapshots });
+    const client = game.connect((type, fields) => messages.push([type, fields]),
+      { binarySnapshots, collapseSnapshots: collapse, rankedSnapshots: ranked });
     return { client, messages, send: fields => game.handle(client, fields),
       last: (type = 'snapshot') => messages.findLast(message => message[0] === type)?.[1] };
   }
-  const first = connect();
+  const first = connect(true, collapseSnapshots, rankedSnapshots);
   first.send({ type: 'create_room', requestId: 1, displayName: 'First' });
-  const second = connect(secondBinary);
+  const second = connect(secondBinary, secondCollapse);
   second.send({ type: 'join_room', requestId: 1, displayName: 'Second', inviteCode: first.last('joined').inviteCode });
   for (const member of [first, second]) member.send({ type: 'client_ready', ready: true });
   first.send({ type: 'start_match' });
   game.tick();
   return { game, first, second, connect, advance: ms => { now += ms; game.tick(); } };
 }
+
+test('binary v2 carries collapse warnings, hole deltas, knockouts and the result after reconnect', () => {
+  const { first, second, connect, advance } = setup({ collapseSnapshots: true });
+  const start = first.last('match_start');
+  assert.equal(start.matchDurationMs, 210_000);
+  assert.equal(start.finalStageAtMs, 175_000);
+  assert.equal(first.last()[0], 2);
+  assert.equal(readSnapshot(first.last(), start).remainingMs, 210_000);
+
+  const room = first.client.room;
+  const winner = room.players.find(player => player.squadId !== first.client.player.squadId);
+  for (const player of room.players) Object.assign(player, { x: 1, y: 1 });
+  Object.assign(winner, { x: 50, y: 50 });
+  room.tick = 1099;
+  advance(50);
+  const warning = readSnapshot(first.last(), start);
+  assert.deepEqual(warning.collapseWarning, { currentInset: 0, nextInset: 5 });
+  for (const client of [first, second]) client.send({ type: 'snapshot_ack', tick: warning.tick });
+
+  room.tick = 1199;
+  advance(50);
+  const result = { winnerSquadId: winner.squadId, reason: 'last_squad' };
+  const last = readSnapshot(first.last(), start);
+  assert.equal(last.tileChanges.get(101), '~');
+  assert.equal(last.players.find(player => player.playerId === first.client.player.playerId).knockout.cause, 'collapse');
+  assert.deepEqual(last.result, result);
+  const legacy = readSnapshot(second.last(), second.last('match_start'));
+  assert.equal(legacy.tileChanges.get(101), '#');
+  assert.deepEqual(legacy.players.map(player => player.playerId), [winner.playerId]);
+
+  const resumed = connect(true, true);
+  resumed.send({ type: 'resume_match', token: start.resumeToken });
+  const resumedStart = resumed.last('match_start');
+  assert.equal(resumedStart.matchDurationMs, 210_000);
+  assert.equal(resumedStart.finalStageAtMs, 175_000);
+  const recovered = readSnapshot(resumed.last(), resumedStart);
+  assert.deepEqual(recovered.result, result);
+  assert.equal(recovered.fullTiles[101], '~');
+});
+
+test('binary v3 preserves the recipient rank and a time-limit winner on recovery', () => {
+  const { first, second, connect, advance } = setup({ secondCollapse: true, collapseSnapshots: true, rankedSnapshots: true });
+  const start = first.last('match_start');
+  assert.equal(first.last()[0], 3);
+  assert.equal(second.last()[0], 2);
+  assert.equal(readSnapshot(first.last(), start).squadRank, undefined);
+  const badActiveRank = Uint8Array.from(first.last());
+  badActiveRank[badActiveRank.length - 1] = 1;
+  assert.equal(snapshotReader.decodeBinarySnapshot(badActiveRank.buffer, start), null);
+  const room = first.client.room;
+  const homeSquad = first.client.player.squadId;
+  for (const player of room.players) {
+    Object.assign(player, { x: 49, y: 49, hp: player.squadId === homeSquad ? 2 : 3 });
+  }
+  const rival = room.players.find(player => player.squadId !== homeSquad).squadId;
+  for (const player of room.players) {
+    if (player.squadId !== homeSquad && player.squadId !== rival) player.hp = 1;
+  }
+  room.tick = 4199;
+  advance(50);
+  const last = readSnapshot(first.last(), start);
+  assert.deepEqual(last.result, { winnerSquadId: rival, reason: 'time_limit' });
+  assert.equal(last.squadRank, 2);
+
+  // Version 2 peers still decode cleanly with winnerRosterIndex masked to 255 for non-last_squad results.
+  const v2Last = readSnapshot(second.last(), second.last('match_start'));
+  assert.deepEqual(v2Last.result, { winnerSquadId: null, reason: 'time_limit' });
+  assert.equal(v2Last.squadRank, undefined);
+
+  const resumed = connect(true, true, true);
+  resumed.send({ type: 'resume_match', token: start.resumeToken });
+  const recovered = readSnapshot(resumed.last(), resumed.last('match_start'));
+  assert.deepEqual(recovered.result, last.result);
+  assert.equal(recovered.squadRank, last.squadRank);
+  for (const badRank of [0, start.roster.length + 1]) {
+    const invalid = Uint8Array.from(resumed.last());
+    invalid[invalid.length - 1] = badRank;
+    assert.equal(snapshotReader.decodeBinarySnapshot(invalid.buffer, start), null);
+  }
+});
+
+test('binary snapshot reader rejects malformed v2 trailers, truncated frames and v1 collapse data', () => {
+  const { first, second, advance } = setup({ collapseSnapshots: true });
+  const startV2 = first.last('match_start');
+  const startV1 = second.last('match_start');
+  first.send({ type: 'snapshot_ack', tick: 0 });
+  second.send({ type: 'snapshot_ack', tick: 0 });
+  advance(50);
+
+  const validV2 = first.last();
+  assert.equal(validV2.length, 634);
+  const decodeRaw = (buf, match) => snapshotReader.decodeBinarySnapshot(buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength), match);
+  assert.ok(decodeRaw(validV2, startV2));
+
+  // Truncated v2 frame shorter than header + map + entity + 11-byte match state trailer.
+  assert.equal(decodeRaw(validV2.subarray(0, validV2.length - 1), startV2), null);
+
+  // Invalid finalStage (> 1), invalid reason (> 3), invalid winnerSlot and invalid warning insets.
+  const mutate = (offsetFromEnd, fn) => {
+    const copy = Buffer.from(validV2);
+    fn(copy, copy.length - offsetFromEnd);
+    return decodeRaw(copy, startV2);
+  };
+  assert.equal(mutate(3, (b, o) => b.writeUInt8(2, o)), null); // finalStage = 2
+  assert.equal(mutate(2, (b, o) => b.writeUInt8(4, o)), null); // reason = 4
+  assert.equal(mutate(1, (b, o) => b.writeUInt8(0, o)), null); // winnerSlot = 0 while reason = 0
+  assert.equal(mutate(2, (b, o) => { b.writeUInt8(1, o); b.writeUInt8(255, o + 1); }), null); // last_squad without winner
+  assert.equal(mutate(7, (b, o) => b.writeUInt16LE(5, o)), null); // currentInset = 5 while nextInset = 0
+  assert.equal(mutate(7, (b, o) => { b.writeUInt16LE(5, o); b.writeUInt16LE(5, o + 2); }), null); // currentInset >= nextInset
+  assert.equal(mutate(5, (b, o) => b.writeUInt16LE(50, o)), null); // nextInset * 2 >= map width
+
+  // Version 1 must reject '~' in full map and delta frames.
+  const fullV1 = Buffer.from(second.messages.find(m => m[0] === 'snapshot')[1]);
+  const fullTilesOffset = 14 + fullV1[13] * 6 + 9;
+  fullV1[fullTilesOffset] = '~'.charCodeAt(0);
+  assert.equal(decodeRaw(fullV1, startV1), null);
+});
 
 test('100×100 map and 99 players: sends full state once, then resends tile updates per ACK', () => {
   const { game, first, second, advance } = setup();
@@ -191,6 +309,49 @@ test('real WebSocket resumes the same player and receives the full map in its fi
   assert.equal(snapshot.fullTiles, map.tiles);
   assert.deepEqual(snapshot.players.find(p => p.playerId === joined.playerId), original.players.find(p => p.playerId === joined.playerId));
   await resumed.stream.return();
+});
+
+test('real WebSocket negotiates binary v3 with squadRank=1 and v2 without it', { timeout: 5000 }, async t => {
+  const server = createGameServer({ map });
+  t.after(() => server.close());
+  const { port } = await server.listen(0);
+  async function connect(query) {
+    const ws = new WebSocket(`ws://127.0.0.1:${port}/ws?${query}`);
+    const stream = on(ws, 'message', { signal: AbortSignal.timeout(4000) });
+    await once(ws, 'open');
+    return { ws, stream, send: (type, fields = {}) => ws.send(JSON.stringify({ v: 0, type, ...fields })) };
+  }
+  async function next(client, type) {
+    for (;;) {
+      const { value: [bytes, binary] } = await client.stream.next();
+      if (binary && type === 'snapshot') return bytes;
+      if (!binary) {
+        const message = JSON.parse(bytes);
+        if (message.type === type) return message;
+      }
+    }
+  }
+  const ranked = await connect('snapshot=binary-v2&squadRank=1');
+  ranked.send('create_room', { requestId: 1, displayName: 'Ranked' });
+  const joined = await next(ranked, 'joined');
+  const plainV2 = await connect('snapshot=binary-v2');
+  plainV2.send('join_room', { requestId: 1, displayName: 'PlainV2', inviteCode: joined.inviteCode });
+  await next(plainV2, 'joined');
+  for (const client of [ranked, plainV2]) client.send('client_ready', { ready: true });
+  for (;;) {
+    const state = await next(ranked, 'lobby_state');
+    if (state.squadMembers.length === 2 && state.squadMembers.every(member => member.ready)) break;
+  }
+  ranked.send('start_match');
+  const rankedStart = await next(ranked, 'match_start');
+  const v2Start = await next(plainV2, 'match_start');
+  const rankedFrame = await next(ranked, 'snapshot');
+  const v2Frame = await next(plainV2, 'snapshot');
+  assert.equal(rankedFrame[0], 3);
+  assert.equal(v2Frame[0], 2);
+  assert.equal(readSnapshot(rankedFrame, rankedStart).squadRank, undefined);
+  assert.equal(readSnapshot(v2Frame, v2Start).squadRank, undefined);
+  await Promise.all([ranked.stream.return(), plainV2.stream.return()]);
 });
 
 test('resume seats expire and ACK messages validate their counters', () => {

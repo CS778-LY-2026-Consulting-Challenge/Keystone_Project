@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Game, MAP, MAX_SEATS, SQUAD_SIZE } from '../src/game.js';
+import { getMap, TERRAIN } from '../src/maps.js';
 import { decode } from '../src/protocol.js';
 
 function setup(options = {}) {
@@ -67,6 +68,130 @@ test('burst folds to one pending input; stale seq does not overwrite or refresh 
   const x = a.player.x;
   s.advance(2000); s.game.handle(a, { type: 'input', seq: 121, move: 'right', placeBomb: false }); s.game.tick();
   assert.equal(a.move, 'none'); assert.equal(a.player.x, x); assert.equal(a.ackSeq, 121);
+});
+
+test('collapse warns five seconds early, applies tile deltas and preserves the final arena', () => {
+  const s = setup();
+  s.start();
+  const { client, messages } = s.clients[0];
+  const room = client.room;
+  const stepAt = ms => {
+    room.tick = ms / 50 - 1;
+    s.game.tick();
+    return messages.at(-1);
+  };
+  const [outerPlayer, ...innerPlayers] = room.players;
+  Object.assign(outerPlayer, { x: 1, y: 1 });
+  for (const player of innerPlayers) Object.assign(player, { x: 49, y: 49 });
+  room.combat.placeBomb(outerPlayer, 1199);
+
+  assert.equal(stepAt(54_950).collapseWarning, null);
+  assert.deepEqual(stepAt(55_000).collapseWarning, { currentInset: 0, nextInset: 5 });
+  assert.equal(stepAt(59_950).tileChanges.length, 0);
+  const firstWave = stepAt(60_000);
+  assert.equal(firstWave.collapseWarning, null);
+  assert.equal(firstWave.tileChanges.length, 1900);
+  assert.ok(firstWave.tileChanges.every(change => change.tile === '~'));
+  assert.equal(firstWave.bombs.length, 0);
+  assert.equal(room.combat.isOpenFloor(1, 1), false);
+  assert.deepEqual(outerPlayer.knockout, { cause: 'collapse', tick: 1200 });
+  assert.equal(stepAt(60_050).tileChanges.length, 0);
+
+  for (let ms = 75_000; ms <= 165_000; ms += 15_000) stepAt(ms);
+  const finalWarning = stepAt(175_000);
+  assert.equal(finalWarning.finalStage, true);
+  assert.deepEqual(finalWarning.collapseWarning, { currentInset: 40, nextInset: 45 });
+  assert.equal(stepAt(180_000).tileChanges.length, 300);
+  assert.equal(room.combat.tiles.filter(tile => tile !== '~').length, 100);
+  assert.deepEqual(stepAt(210_000).result, { winnerSquadId: null, reason: 'time_limit' });
+});
+
+test('time limit ranks survivors by total hearts and gives equal totals the same rank', () => {
+  const s = setup();
+  s.start();
+  const { client, messages } = s.clients[0];
+  const room = client.room;
+  const homeSquad = client.player.squadId;
+  const squads = new Set(room.players.map(player => player.squadId));
+  squads.delete(homeSquad);
+  const [second, third] = squads;
+  const health = new Map([[homeSquad, [1, 1, 2]], [second, [3, 0, 0]], [third, [2, 1, 0]]]);
+  for (const player of room.players) {
+    Object.assign(player, { x: 49, y: 49, hp: health.get(player.squadId)?.shift() ?? 0 });
+  }
+  room.tick = 4199;
+  s.game.tick();
+  assert.deepEqual(messages.at(-1).result, { winnerSquadId: homeSquad, reason: 'time_limit' });
+  assert.equal(messages.at(-1).squadRank, 1);
+  assert.equal(room.squadRanks.get(second), 2);
+  assert.equal(room.squadRanks.get(third), 2);
+  assert.equal([...room.squadRanks.values()].filter(rank => rank === 4).length, 30);
+});
+
+test('collapse settles both surviving squads together and freezes the match', () => {
+  for (const survivorEscapes of [true, false]) {
+    const s = setup();
+    s.start();
+    const { client, messages } = s.clients[0];
+    const room = client.room;
+    const first = room.players[0];
+    const other = room.players.find(player => player.squadId !== first.squadId);
+    for (const player of room.players) Object.assign(player, { hp: 0 });
+    Object.assign(first, { hp: 3, x: 1, y: 1 });
+    Object.assign(other, { hp: 3, x: survivorEscapes ? 11 : 1, y: survivorEscapes ? 11 : 1 });
+    room.tick = 1199;
+    s.game.tick();
+    assert.deepEqual(messages.at(-1).result, survivorEscapes
+      ? { winnerSquadId: other.squadId, reason: 'last_squad' }
+      : { winnerSquadId: null, reason: 'all_eliminated' });
+    assert.equal(room.squadRanks.get(first.squadId), survivorEscapes ? 2 : 1);
+    assert.equal(room.squadRanks.get(other.squadId), 1);
+    const messageCount = messages.length;
+    s.game.tick();
+    assert.equal(messages.length, messageCount);
+  }
+});
+
+test('collapse and bomb eliminations on the same tick settle together and honor custom timing', () => {
+  const s = setup();
+  s.start();
+  const { client, messages } = s.clients[0];
+  const room = client.room;
+  const collapseVictim = room.players[0];
+  const bombVictim = room.players.find(player => player.squadId !== collapseVictim.squadId);
+  const attacker = room.players.find(player => player.squadId !== collapseVictim.squadId && player.squadId !== bombVictim.squadId);
+  for (const player of room.players) Object.assign(player, { hp: 0 });
+  Object.assign(collapseVictim, { hp: 3, x: 1, y: 1 });
+  Object.assign(bombVictim, { hp: 1, x: 49, y: 49, invulnerableUntilMs: 0 });
+  Object.assign(attacker, { x: 49, y: 49 });
+  room.combat.placeBomb(attacker, 1140); // detonates at tick 1200 (60_000 ms), exact Wave 1 collapse tick
+
+  room.tick = 1199;
+  s.game.tick();
+  assert.equal(collapseVictim.knockout.cause, 'collapse');
+  assert.equal(bombVictim.knockout.cause, 'bomb');
+  assert.deepEqual(messages.at(-1).result, { winnerSquadId: collapseVictim.squadId, reason: 'all_eliminated' });
+  assert.equal(room.squadRanks.get(collapseVictim.squadId), 1);
+  assert.equal(room.squadRanks.get(bombVictim.squadId), 2);
+
+  // Custom collapse schedule and validation.
+  assert.throws(() => new Game({ collapseStartMs: 4000 }));
+  assert.throws(() => new Game({ collapseIntervalMs: 4000 }));
+  assert.throws(() => new Game({ collapseStartMs: 10_000, collapseIntervalMs: 8_000, matchDurationMs: 70_000 }));
+  const fast = setup({ collapseStartMs: 10_000, collapseIntervalMs: 8_000, matchDurationMs: 90_000 });
+  fast.start();
+  const fastStart = fast.clients[0].messages.find(message => message.type === 'match_start');
+  assert.equal(fastStart.matchDurationMs, 90_000);
+  assert.equal(fastStart.finalStageAtMs, 69_000);
+  const fastRoom = fast.clients[0].client.room;
+  for (const player of fastRoom.players) Object.assign(player, { x: 49, y: 49 });
+  fastRoom.tick = 99; // 5_000 ms
+  fast.game.tick();
+  assert.deepEqual(fast.clients[0].messages.at(-1).collapseWarning, { currentInset: 0, nextInset: 5 });
+  assert.equal(fast.clients[0].messages.at(-1).remainingMs, 85_000);
+  fastRoom.tick = 199; // 10_000 ms
+  fast.game.tick();
+  assert.equal(fast.clients[0].messages.at(-1).tileChanges.length, 1900);
 });
 test('walls block movement but update facing; lobby and match cleanup', () => {
   const s = setup();s.start();const a=s.clients[0].client;
@@ -557,4 +682,38 @@ test('a disconnect while notifying the host of a cancelled start skips the lobby
   game.tick();
   assert.equal(guest.messages.at(-1).hostPlayerId, guest.client.player.playerId);
   assert.equal(guest.messages.at(-1).seatCount, 1);
+});
+
+test('the island map loads, and match_start carries its name and terrain', () => {
+  const island = getMap('island');
+  assert.equal(island.width * island.height, island.tiles.length);
+  assert.equal(island.terrain.length, island.tiles.length);
+  assert.ok([...island.terrain].every(kind => kind === '.' || Object.hasOwn(TERRAIN, kind)));
+  const game = new Game({ map: island });
+  assert.ok(game.spawnTiles.length >= MAX_SEATS);
+  const ice = island.terrain.indexOf('i');
+  assert.equal(game.terrainAt(ice % island.width, Math.floor(ice / island.width)), 'i');
+  // Off the map is plain ground, not the end of the row above or the start of the row below.
+  const { width, height } = island;
+  const edges = [...island.terrain];
+  edges[width] = 'i';
+  edges[width - 1] = 'i';
+  const edged = new Game({ map: { ...island, terrain: edges.join('') } });
+  assert.equal(edged.terrainAt(0, 1), 'i');
+  assert.equal(edged.terrainAt(width - 1, 0), 'i');
+  for (const [x, y] of [[width, 0], [-1, 1], [0, -1], [0, height], [-1, -1]]) assert.equal(edged.terrainAt(x, y), '.');
+  const sent = [];
+  const client = { room: { matchId: 'm', tick: 0, roster: [] }, send: (type, message) => sent.push(message) };
+  game.sendMatchStart(client);
+  game.sendMatchStart({ ...client, binarySnapshots: true });
+  assert.deepEqual(sent[0].map, { ...island });
+  const { tiles, ...withoutTiles } = island;
+  assert.deepEqual(sent[1].map, withoutTiles);
+});
+
+test('maps are picked by name, and bad terrain is refused', () => {
+  assert.equal(getMap('arena'), MAP);
+  assert.throws(() => getMap('toString'), /MAP_NAME/);
+  assert.throws(() => new Game({ map: { ...MAP, terrain: 'i' } }), /Invalid match map/);
+  assert.equal(new Game().terrainAt(5, 5), '.');
 });

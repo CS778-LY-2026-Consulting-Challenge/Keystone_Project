@@ -1,0 +1,7 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" uid="uid://cgl04casr2kob" path="res://match/map/collapse_warning.gd" id="1_warning"]
+
+[node name="CollapseWarning" type="Node2D"]
+texture_filter = 1
+script = ExtResource("1_warning")

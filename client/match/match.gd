@@ -9,11 +9,14 @@ const ExplosionView = preload("res://match/bomb/explosion.gd")
 const InputHandler = preload("res://match/input_handler.gd")
 const ArtStyle = preload("res://match/art_style.gd")
 const OverlapBadges = preload("res://match/overlap_badges.gd")
+const MapOverlay = preload("res://match/map/map_overlay.gd")
 const HudView = preload("res://match/hud/hud.gd")
+const ResultsView = preload("res://screens/results/results.gd")
 const PLAYER_SCENE := preload("res://match/player/player.tscn")
 const BOMB_SCENE := preload("res://match/bomb/bomb.tscn")
 const EXPLOSION_SCENE := preload("res://match/bomb/explosion.tscn")
 const HUD_SCENE := preload("res://match/hud/hud.tscn")
+const RESULTS_SCENE := preload("res://screens/results/results.tscn")
 
 ## Your player can walk this far from the middle of the screen before the camera follows: a share of half the
 ## screen on each side (Camera2D drag margins). 0 keeps your player in the middle.
@@ -57,9 +60,15 @@ var _explosions: Node2D
 var _input_handler: InputHandler
 var _overlap_badges: OverlapBadges
 var _hud: HudView
-var _camera_on_player := false
+var _map_overlay: MapOverlay
+var _camera_player_id := 0
 ## Someone was sliding or blinking last frame, so overlaps still need updating this frame.
 var _was_animating := false
+var _last_warning_inset := 0
+var _match_status: Label
+var _results: ResultsView
+var _knockout_cause := ""
+var _match_finished := false
 
 @onready var _map: MapView = $Map
 @onready var _players: Node2D = $Players
@@ -98,6 +107,26 @@ func _ready() -> void:
 	# The HUD has its own scene (#106), added here so match.tscn stays as it is.
 	_hud = HUD_SCENE.instantiate() as HudView
 	add_child(_hud)
+	_map_overlay = MapOverlay.new()
+	add_child(_map_overlay)
+
+	var hud := CanvasLayer.new()
+	hud.layer = 11
+	add_child(hud)
+	var top_center := CenterContainer.new()
+	hud.add_child(top_center)
+	top_center.set_anchors_and_offsets_preset(Control.PRESET_TOP_WIDE)
+	top_center.offset_top = 92
+	top_center.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_match_status = Label.new()
+	_match_status.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_match_status.add_theme_font_size_override("font_size", 30)
+	_match_status.add_theme_color_override("font_outline_color", Color("111822"))
+	_match_status.add_theme_constant_override("outline_size", 8)
+	top_center.add_child(_match_status)
+	_results = RESULTS_SCENE.instantiate() as ResultsView
+	add_child(_results)
+	_results.play_again_requested.connect(Connection.play_again)
 
 
 func _process(_delta: float) -> void:
@@ -112,15 +141,34 @@ func _process(_delta: float) -> void:
 		_update_overlaps()
 	_was_animating = animating
 
-	# Follow your player as they slide. The drag margins and limits decide when the view moves.
-	var me: PlayerView = _player_views.get(_local_player_id)
-	if me == null:
+	# Follow the current target as they slide. The drag margins decide when the view moves.
+	var target_id := _local_player_id
+	if _results.is_spectating():
+		target_id = _spectator_target()
+		_results.set_spectator_target(_display_names.get(target_id, ""))
+	var player: PlayerView = _player_views.get(target_id)
+	if player == null:
 		return
-	_camera.global_position = me.global_position
-	if not _camera_on_player:
-		# Start with your player in the middle, not at the edge of the drag margins.
+	_camera.global_position = player.global_position
+	if _camera_player_id != target_id:
 		_camera.align()
-		_camera_on_player = true
+		_camera_player_id = target_id
+
+
+func _spectator_target() -> int:
+	if _camera_player_id != _local_player_id:
+		var current: PlayerView = _player_views.get(_camera_player_id)
+		if current != null and not current.is_knocked_out():
+			return _camera_player_id
+	var fallback := 0
+	for player_id: int in _player_views:
+		if player_id == _local_player_id or _player_views[player_id].is_knocked_out():
+			continue
+		if _side_of(player_id) != ArtStyle.Side.OTHER_SQUAD:
+			return player_id
+		if fallback == 0:
+			fallback = player_id
+	return fallback
 
 
 ## Shows the EDITOR_PREVIEW_* players, bombs and explosions on nodes with no owner. Godot saves only nodes the scene
@@ -207,7 +255,7 @@ func start_match(match_start: Dictionary, local_player_id: int) -> void:
 	_match_id = match_id
 	_local_player_id = local_player_id
 	_last_snapshot_tick = -1
-	_camera_on_player = false
+	_camera_player_id = 0
 	for player: PlayerView in _player_views.values():
 		_players.remove_child(player)
 		player.queue_free()
@@ -225,6 +273,12 @@ func start_match(match_start: Dictionary, local_player_id: int) -> void:
 	_overlap_badges.configure(float(_map.tile_size().y), _camera.zoom.y)
 	_overlap_badges.set_badges([])
 	_hud.start(_optional_ms(match_start, "matchDurationMs", 1), _optional_ms(match_start, "finalStageAtMs", 0))
+	_last_warning_inset = 0
+	_match_status.text = ""
+	_knockout_cause = ""
+	_match_finished = false
+	_results.reset()
+	_map_overlay.start(_map)
 	_input_handler.start()
 
 
@@ -246,12 +300,18 @@ func apply_snapshot(snapshot: Dictionary, full_map_loaded: bool = false) -> bool
 			return false
 	elif tick > _last_snapshot_tick and snapshot.has("tileChanges"):
 		_map.apply_tile_changes(snapshot.tileChanges)
+	var elapsed_ms := int(snapshot.elapsedMs) if snapshot.has("elapsedMs") else -1
 	if tick == _last_snapshot_tick:
+		if snapshot.has("fullTiles"):
+			_map.show_collapse_warning(snapshot.get("collapseWarning"), elapsed_ms)
+			_map_overlay.show_collapse_warning(snapshot.get("collapseWarning"))
 		return snapshot.has("fullTiles")
 
 	_last_snapshot_tick = tick
+	_map.show_collapse_warning(snapshot.get("collapseWarning"), elapsed_ms)
 	_apply_entities(snapshot)
 	_update_hud(snapshot)
+	_update_map_overlay(snapshot)
 	return true
 
 
@@ -265,6 +325,23 @@ func _update_hud(snapshot: Dictionary) -> void:
 		_hud.set_elapsed(int(snapshot.elapsedMs))
 
 
+## Shows you and your squadmates who are still in on the minimap (#121).
+func _update_map_overlay(snapshot: Dictionary) -> void:
+	var squadmates: Array[Vector2i] = []
+	var me := Vector2i(-1, -1)
+	for state: Dictionary in snapshot.players:
+		var tile := Vector2i(int(state.x), int(state.y))
+		match _side_of(int(state.playerId)):
+			ArtStyle.Side.SELF:
+				me = tile
+			ArtStyle.Side.SQUAD:
+				if int(state.get("hp", HudView.ProtocolV0.MAX_HEARTS)) > 0:
+					squadmates.append(tile)
+	if me.x >= 0:
+		_map_overlay.show_players(me, squadmates)
+	_map_overlay.show_collapse_warning(snapshot.get("collapseWarning"))
+
+
 ## A time in ms that match_start may leave out, or -1 when it is missing or not a whole number of at least minimum.
 func _optional_ms(match_start: Dictionary, key: String, minimum: int) -> int:
 	var value: Variant = match_start.get(key)
@@ -274,6 +351,7 @@ func _optional_ms(match_start: Dictionary, key: String, minimum: int) -> int:
 
 
 func _apply_entities(snapshot: Dictionary) -> void:
+	var local_state: Dictionary = {}
 	var present_players: Dictionary[int, bool] = {}
 	for state: Dictionary in snapshot.players:
 		var player_id := int(state.playerId)
@@ -292,6 +370,8 @@ func _apply_entities(snapshot: Dictionary) -> void:
 		player.move_to(_map.tile_center(Vector2i(int(state.x), int(state.y))))
 		# Servers without combat send no hp: 3 hearts, never invulnerable (shared/protocol-v0.md).
 		var knocked_out := int(state.get("hp", 3)) == 0 or state.has("knockout")
+		if knocked_out and player_id == _local_player_id:
+			local_state = state
 		if knocked_out != player.is_knocked_out():
 			player.set_knocked_out(knocked_out)
 			# The knocked-out go first among the players, so living players on the same z_index draw over them.
@@ -311,6 +391,47 @@ func _apply_entities(snapshot: Dictionary) -> void:
 	_update_overlaps()
 	apply_bombs(snapshot.get("bombs", []))
 	apply_explosions(snapshot.get("explosions", []))
+	_update_match_status(snapshot, local_state)
+
+
+func _update_match_status(snapshot: Dictionary, local_state: Dictionary) -> void:
+	if not local_state.is_empty() and _knockout_cause.is_empty():
+		_knockout_cause = _describe_knockout(local_state.get("knockout", {}))
+		_input_handler.stop()
+		_results.show_knockout(_knockout_cause)
+	var result: Variant = snapshot.get("result")
+	if result is Dictionary:
+		if not _match_finished:
+			var heading := "Draw"
+			var winner: Variant = result.get("winnerSquadId")
+			if winner != null:
+				heading = "Your squad wins" if int(winner) == _squad_ids.get(_local_player_id, 0) else "Another squad wins"
+			_match_finished = true
+			_input_handler.stop()
+			_match_status.text = ""
+			_results.show_result(heading, int(snapshot.get("squadRank", 0)), _knockout_cause)
+		return
+	var warning: Variant = snapshot.get("collapseWarning")
+	var warning_inset := int(warning.get("nextInset", 0)) if warning is Dictionary else 0
+	if warning_inset > 0 and warning_inset != _last_warning_inset:
+		_play_sfx(&"play_warning")
+	_last_warning_inset = warning_inset
+	_match_status.text = "Tiles collapsing — move inward" if warning_inset > 0 else ""
+
+
+func _describe_knockout(knockout: Dictionary) -> String:
+	match knockout.get("cause"):
+		"collapse":
+			return "The ground collapsed beneath you."
+		"bomb":
+			var owner := int(knockout.get("ownerPlayerId", 0))
+			if owner == _local_player_id:
+				return "You were hit by your own bomb."
+			var display_name: String = _display_names.get(owner, "")
+			if not display_name.is_empty():
+				return "You were hit by a bomb placed by %s." % display_name
+			return "You were hit by a bomb."
+	return "You ran out of hearts."
 
 
 ## Replaces the visible bombs for the active match (#105).
@@ -464,7 +585,7 @@ func _audible_rect() -> Rect2:
 		zoom = Vector2.ONE
 	var view := get_viewport_rect().size / zoom
 	var me: PlayerView = _player_views.get(_local_player_id)
-	var center := _camera.get_screen_center_position() if _camera_on_player else (
+	var center := _camera.get_screen_center_position() if _camera_player_id != 0 else (
 		me.global_position if me != null else _camera.global_position
 	)
 	var margin := AUDIO_MARGIN_TILES * float(_map.tile_size().y)
@@ -583,6 +704,12 @@ func _update_overlaps() -> void:
 			})
 
 	_overlap_badges.set_badges(badges)
+
+	# Knocked-out players too, so a grey body behind an object stays visible for the rest of the match.
+	var spots: Array[Vector2] = []
+	for player: PlayerView in _player_views.values():
+		spots.append(player.position)
+	_map.fade_overhangs(spots)
 
 
 func _compare_tile_players(a: int, b: int) -> bool:
