@@ -82,6 +82,10 @@ jobs:
           # A fresh checkout has no .godot/ cache, so import the project first.
           ~/godot/godot --headless --path client --import
           ~/godot/godot --headless --path client --export-release Web ../build/web/index.html
+          # The licence notices for Godot and what it brings, such as its font and logo (#222).
+          # The loading page links to this file.
+          ~/godot/godot --headless --path client --script res://tools/web/write_licences.gd -- ../build/web/licences.txt
+          test -s build/web/licences.txt
           echo "$GITHUB_SHA" > build/web/version.txt
 
       - name: Compress the build
