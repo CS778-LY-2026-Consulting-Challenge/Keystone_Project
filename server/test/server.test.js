@@ -136,6 +136,47 @@ test('four WebSockets fill a room as two squads and start one 99-seat match', as
   assert.equal((await extra.wait(m => m.requestId === 5)).code, 'MATCH_ALREADY_STARTED');
 });
 
+test('the default room seats 27 people in nine full squads, refuses the 28th and counts down into one 99-player match', async t => {
+  const { connect } = await fixture(t);
+  const members = await Promise.all(Array.from({ length: 27 }, () => connect()));
+  const extra = await connect();
+  members[0].send({ type: 'create_room', requestId: 1, displayName: 'P1' });
+  const joined = [await members[0].wait(m => m.type === 'joined')];
+  for (const [index, client] of members.slice(1).entries()) {
+    client.send({ type: 'join_room', requestId: 1, inviteCode: joined[0].inviteCode, displayName: `P${index + 2}` });
+    joined.push(await client.wait(m => m.type === 'joined'));
+  }
+  const squadIds = [...new Set(joined.map(m => m.squadId))];
+  assert.equal(squadIds.length, 9);
+  assert.deepEqual(joined.map(m => m.squadId), squadIds.flatMap(squadId => [squadId, squadId, squadId]));
+  extra.send({ type: 'join_room', requestId: 2, inviteCode: joined[0].inviteCode, displayName: 'P28' });
+  const refused = await extra.wait(m => m.requestId === 2);
+  assert.equal(refused.code, 'ROOM_FULL');
+  assert.equal(refused.fatal, false);
+
+  // Nobody sends start_match: a full room of ready players starts by itself after the countdown.
+  for (const client of members) client.send({ type: 'client_ready', ready: true });
+  const starts = await Promise.all(members.map(client => client.wait(m => m.type === 'match_start')));
+  for (const client of members) {
+    const countdown = client.messages.find(m => m.type === 'lobby_state' && m.countdownMs > 0);
+    assert.equal(countdown.seatCount, 27);
+    assert.equal(countdown.maxSeats, 27);
+    assert.deepEqual(countdown.squads.map(squad => squad.squadId), squadIds);
+    assert.ok(countdown.squads.every(squad => squad.members.length === 3 && squad.members.every(member => member.ready)));
+  }
+  assert.equal(new Set(starts.map(start => start.matchId)).size, 1);
+  const { roster } = starts[0];
+  assert.equal(roster.length, 99);
+  const humanIds = new Set(joined.map(m => m.playerId));
+  for (const squadId of squadIds) {
+    assert.deepEqual(roster.filter(player => player.squadId === squadId).map(player => humanIds.has(player.playerId)), [true, true, true]);
+  }
+  const squadSizes = new Map();
+  for (const { squadId } of roster) squadSizes.set(squadId, (squadSizes.get(squadId) ?? 0) + 1);
+  assert.equal(squadSizes.size, 33);
+  assert.ok([...squadSizes.values()].every(size => size === 3));
+});
+
 test('invalid message retries; incompatible version sends fatal error then closes',async t=>{
   const {connect}=await fixture(t);const a=await connect();
   a.send({type:'join_room',requestId:1,displayName:123,inviteCode:'ABC123'});

@@ -27,7 +27,7 @@ WebSocket connect
 
 ### Invite squads and match start (#99)
 
-- Each `create_room` creates a room for up to 27 connected people, the room capacity (`maxSeats`). The room has a fixed list of squads of three, enough for its capacity (nine for 27 people). People who join are placed in the order they arrive: each joiner takes the first squad in the list with a free seat, so a seat freed in the lobby goes to the next joiner. In the lobby, a player can send `switch_squad` to move to any squad with a free seat, including an empty one. Every squad with players plays in the same match; empty squads are dropped. Each `joined` reply includes the same absolute `inviteUrl` for that room. The URL contains the six-character `inviteCode` in its `invite` query parameter. The web client builds the shareable link from its current page, replaces the `invite` query parameter with this code and removes the fragment. Native clients use the server URL. The browser pre-fills the code and sends it with the player's chosen name in `join_room`.
+- Each `create_room` creates a room for up to 27 connected people, the room capacity (`maxSeats`). The room has a fixed list of squads of three, enough for its capacity (nine for 27 people). People who join are placed in the order they arrive: each joiner takes the first squad in the list with a free seat, so a seat freed in the lobby goes to the next joiner. In the lobby, a player can send `switch_squad` to move to any squad with a free seat, including an empty one. When the connection drops in the lobby, the client rejoins with `join_room` and the `squadId` from its latest `joined` or `lobby_state`, so the player gets their squad back while it still has a free seat. Older servers ignore `squadId` and seat the player in the first squad with a free seat. Every squad with players plays in the same match; empty squads are dropped. Each `joined` reply includes the same absolute `inviteUrl` for that room. The URL contains the six-character `inviteCode` in its `invite` query parameter. The web client builds the shareable link from its current page, replaces the `invite` query parameter with this code and removes the fragment. Native clients use the server URL. The browser pre-fills the code and sends it with the player's chosen name in `join_room`.
 - When the room is full and everyone in it is ready, the server starts a 10-second countdown. A departure or a readiness withdrawal cancels it. When the room is full of ready players again, a full countdown starts.
 - The creator is the host. If the host leaves the lobby, the earliest remaining member becomes host. The host can send `start_match` to start immediately once everyone in the room is ready, however many players there are. A new arrival or readiness withdrawal before the start tick cancels the request. The host receives a non-fatal `INVALID_ACTION` before the updated lobby state and can retry when everyone is ready. A departure keeps an accepted manual start in effect for the remaining ready players.
 - The server reports `countdownMs: null` when the lobby is waiting and otherwise the remaining whole milliseconds rounded up. Clients round up to seconds for display. The server sends an update when the displayed second changes and sends `countdownMs: 0` before each match, including a manual start. At start, it completes every squad in the room with bots and adds squads of three until the match has 99 players. Bot behavior belongs to #110.
@@ -40,7 +40,7 @@ Every message in both tables also requires the common fields `v: 0` and `type: s
 | `type` | Required fields | Meaning |
 |---|---|---|
 | `create_room` | `requestId: integer >= 1`, `displayName: string` | Create a room and its first squad. |
-| `join_room` | `requestId: integer >= 1`, `inviteCode: string`, `displayName: string` | Join the room and squad identified by the invite code. Reconnection is added by #96 (2.3). |
+| `join_room` | `requestId: integer >= 1`, `inviteCode: string`, `displayName: string`, optional `squadId: integer >= 1` | Join the room identified by the invite code. With `squadId`, take a seat in that squad of the room if it has one free; otherwise, and without `squadId`, take the first squad with a free seat. Reconnection is added by #96 (2.3). |
 | `start_match` | None beyond the common fields | Ask to start immediately. Returns non-fatal `INVALID_ACTION` outside the lobby, for a non-host, or while a member is unready. |
 | `client_ready` | `ready: boolean` | Assets are ready, or the player has withdrawn readiness. |
 | `switch_squad` | `squadId: integer >= 1` | In the lobby, move to that squad of the room. Readiness is kept. The server ignores a switch to the player's own squad, answers a full squad with non-fatal `SQUAD_FULL` and an unknown squad or a switch outside the lobby with `INVALID_ACTION`. |
@@ -170,7 +170,7 @@ The v0 walking skeleton uses one match per connection; connection reuse across m
 
 ## Original walking-skeleton example (before #99)
 
-This historical example predates `inviteUrl`, `countdownMs` and 99-seat filling. The messages show one room, two players and a three-tile test map. The server sends `joined` to each client, and `lobby_state`/`match_start`/`snapshot` to both; one recipient is shown for those repeated messages. For illustration, the example server allows one tile step in the first 50 ms tick; actual movement speed is a separate game setting.
+This historical example predates 99-seat filling and the host's `start_match`. The messages show one room, two players and a three-tile test map. The lobby messages use the current fields, and `squads` lists all nine squads of the 27-person room. The server sends `joined` to each client, and `lobby_state`/`match_start`/`snapshot` to both; one recipient is shown for those repeated messages. For illustration, the example server allows one tile step in the first 50 ms tick; actual movement speed is a separate game setting.
 
 Client A creates a room; client B joins the returned invite code:
 
@@ -179,7 +179,7 @@ Client A creates a room; client B joins the returned invite code:
 ```
 
 ```json
-{"v":0,"type":"joined","requestId":1,"roomId":"room-7","inviteCode":"AB12CD","playerId":12,"squadId":4,"tickRateHz":20}
+{"v":0,"type":"joined","requestId":1,"roomId":"room-7","inviteCode":"AB12CD","inviteUrl":"https://cs778.gaoharry.com/dev/?invite=AB12CD","playerId":12,"squadId":4,"tickRateHz":20}
 ```
 
 ```json
@@ -187,11 +187,11 @@ Client A creates a room; client B joins the returned invite code:
 ```
 
 ```json
-{"v":0,"type":"joined","requestId":1,"roomId":"room-7","inviteCode":"AB12CD","playerId":13,"squadId":4,"tickRateHz":20}
+{"v":0,"type":"joined","requestId":1,"roomId":"room-7","inviteCode":"AB12CD","inviteUrl":"https://cs778.gaoharry.com/dev/?invite=AB12CD","playerId":13,"squadId":4,"tickRateHz":20}
 ```
 
 ```json
-{"v":0,"type":"lobby_state","roomId":"room-7","phase":"lobby","seatCount":2,"maxSeats":99,"squadId":4,"squadMembers":[{"playerId":12,"displayName":"Boni","ready":false},{"playerId":13,"displayName":"Harry","ready":false}]}
+{"v":0,"type":"lobby_state","roomId":"room-7","phase":"lobby","seatCount":2,"maxSeats":27,"countdownMs":null,"hostPlayerId":12,"squadId":4,"squadMembers":[{"playerId":12,"displayName":"Boni","ready":false},{"playerId":13,"displayName":"Harry","ready":false}],"squads":[{"squadId":4,"members":[{"playerId":12,"displayName":"Boni","ready":false},{"playerId":13,"displayName":"Harry","ready":false}]},{"squadId":9,"members":[]},{"squadId":15,"members":[]},{"squadId":21,"members":[]},{"squadId":26,"members":[]},{"squadId":30,"members":[]},{"squadId":38,"members":[]},{"squadId":41,"members":[]},{"squadId":47,"members":[]}]}
 ```
 
 Each client sends `{"v":0,"type":"client_ready","ready":true}`. Intermediate readiness updates use `lobby_state` (omitted here). On the final ready input, this example server starts immediately and skips the final ready-state `lobby_state`:

@@ -236,8 +236,11 @@ export class Game {
       if (room.phase !== 'lobby') return this.error(client, 'MATCH_ALREADY_STARTED', requestId);
       if (room.members.size >= this.roomCapacity) return this.error(client, 'ROOM_FULL', requestId);
     }
-    // Take the first squad with a free seat. The room has enough squads for its capacity.
-    const [squadId] = [...room.squads].find(([, members]) => members.size < SQUAD_SIZE);
+    // Take the squad the joiner asks for if it has a free seat. A client asks for its last squad when it rejoins
+    // after a dropped connection. Otherwise take the first squad with a free seat; the room has enough for its capacity.
+    const asked = type === 'join_room' ? room.squads.get(message.squadId) : undefined;
+    const [squadId] = asked?.size < SQUAD_SIZE ? [message.squadId]
+      : [...room.squads].find(([, members]) => members.size < SQUAD_SIZE);
     client.room = room;
     client.player = { playerId: unusedId(room.playerIds), squadId, displayName: message.displayName };
     room.members.add(client);

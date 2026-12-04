@@ -39,6 +39,12 @@ test('validation order, Unicode names and field types', () => {
   for (const squadId of [undefined, 0, -1, 1.5, '7']) {
     assert.equal(parse({ v: 0, type: 'switch_squad', squadId }).error.code, 'INVALID_MESSAGE');
   }
+  assert.equal(parse({ ...join, squadId: 7 }).message.squadId, 7);
+  for (const squadId of [null, 0, -1, 1.5, '7']) {
+    const { error } = parse({ ...join, squadId });
+    assert.equal(error.code, 'INVALID_MESSAGE');
+    assert.equal(error.requestId, 1);
+  }
 });
 test('readiness, initial state and server-authoritative movement', () => {
   const s = setup(), a = s.clients[0].client;
@@ -393,6 +399,40 @@ test('players switch to a squad with a free seat while the room is in the lobby'
   assert.ok(!start.roster.some(player => player.squadId === squadIds[2]));
   game.handle(guest.client, { type: 'switch_squad', squadId: squadIds[1] });
   assert.equal(guest.messages.at(-1).code, 'INVALID_ACTION');
+});
+
+test('a player who rejoins the lobby gets back the squad they chose while it has a free seat', () => {
+  const { game, clients } = setup();
+  const [host, guest] = clients;
+  const room = host.client.room;
+  const squadIds = [...room.squads.keys()];
+  const join = (displayName, squadId) => {
+    const messages = [];
+    const next = game.connect((type, fields) => messages.push({ type, ...structuredClone(fields) }));
+    game.handle(next, { type: 'join_room', requestId: 1, displayName, inviteCode: room.inviteCode, squadId });
+    return { client: next, messages };
+  };
+
+  game.handle(guest.client, { type: 'switch_squad', squadId: squadIds[2] });
+  game.disconnect(guest.client);
+  const back = join('B', squadIds[2]);
+  assert.equal(back.messages[0].type, 'joined');
+  assert.equal(back.messages[0].squadId, squadIds[2]);
+  game.handle(back.client, { type: 'client_ready', ready: true });
+  game.tick();
+  const lobby = back.messages.findLast(message => message.type === 'lobby_state');
+  assert.deepEqual(lobby.squads.map(squad => squad.members.map(member => member.displayName)),
+    [['A'], [], ['B'], [], [], [], [], [], []]);
+
+  // A full squad, an unknown squad and create_room fall back to the first squad with a free seat.
+  for (const name of ['C', 'D']) join(name, squadIds[2]);
+  assert.equal(room.squads.get(squadIds[2]).size, SQUAD_SIZE);
+  assert.equal(join('E', squadIds[2]).client.player.squadId, squadIds[0]);
+  assert.equal(join('F', 999).client.player.squadId, squadIds[0]);
+  const created = game.connect(() => {});
+  game.handle(created, { type: 'create_room', requestId: 1, displayName: 'G', squadId: squadIds[2] });
+  assert.notEqual(created.room, room);
+  assert.equal(created.player.squadId, [...created.room.squads.keys()][0]);
 });
 
 test('joiners fill squads of three in order, a full room rejects the next one, and every squad plays', () => {

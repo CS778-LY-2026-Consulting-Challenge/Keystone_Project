@@ -3,7 +3,8 @@ extends Node
 ##
 ## Call create_room() or join_room() when the player enters the lobby. That opens
 ## the WebSocket and sends the request. If the connection drops in the lobby, this
-## script rejoins the room. Binary matches can resume with their server-issued token.
+## script rejoins the room and asks for the player's last squad. Binary matches can
+## resume with their server-issued token.
 ##
 ## Decoded server messages arrive through message_received as Dictionaries.
 
@@ -63,6 +64,8 @@ var stop_reason := StopReason.NONE
 var error_code := ""
 ## From the latest `joined`. It changes when the client rejoins after a reconnect.
 var player_id := 0
+## The player's squad from the latest `joined` or `lobby_state`. A rejoin asks for this squad again.
+var squad_id := 0
 var invite_code := ""
 var invite_url := ""
 ## What match_stalled_changed last reported.
@@ -282,6 +285,7 @@ func _start(display_name: String, code: String, create_new_room: bool) -> void:
 	invite_url = ""
 	_create_new_room = create_new_room
 	player_id = 0
+	squad_id = 0
 	error_code = ""
 	stop_reason = StopReason.NONE
 	_in_room = false
@@ -318,7 +322,8 @@ func _open_socket() -> void:
 		_schedule_retry()
 
 
-## Creates a room or joins one. After the first `joined` it always joins, so a reconnect goes back to the same room.
+## Creates a room or joins one. After the first `joined` it always joins, so a reconnect goes back to the same room,
+## in the same squad if it still has a free seat.
 func _send_room_request() -> void:
 	_request_sent = true
 	if _in_match and not _resume_token.is_empty():
@@ -332,6 +337,8 @@ func _send_room_request() -> void:
 	else:
 		message["type"] = "join_room"
 		message["inviteCode"] = invite_code
+		if squad_id > 0:
+			message["squadId"] = squad_id
 	send(message)
 
 
@@ -361,6 +368,8 @@ func _handle_text(text: String) -> void:
 	_last_message_msec = Time.get_ticks_msec()
 	if type == "joined":
 		_on_joined(message)
+	elif type == "lobby_state" and _joined_on_socket:
+		squad_id = int(message.squadId)
 	elif type == "match_start":
 		_on_match_start(message)
 	elif _in_match and type == "snapshot" and message.get("result") is Dictionary:
@@ -375,6 +384,7 @@ func _on_joined(message: Dictionary) -> void:
 		return
 	_pending_request_id = 0
 	player_id = int(message.get("playerId", 0))
+	squad_id = int(message.get("squadId", 0))
 	_tick_rate_hz = maxi(1, int(message.get("tickRateHz", 20)))
 	invite_code = str(message.get("inviteCode", invite_code))
 	invite_url = _invite_link(str(message.get("inviteUrl", "")))
