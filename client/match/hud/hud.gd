@@ -37,8 +37,8 @@ func start(match_duration_ms: int, final_stage_at_ms: int) -> void:
 		_notice_tween.kill()
 	_final_stage.hide()
 	_timer.add_theme_color_override("font_color", TIMER_COLOR)
+	_timer.text = _format_time(0)
 	_hearts.hearts = ProtocolV0.MAX_HEARTS
-	set_elapsed(0)
 
 
 ## Your hearts from the latest snapshot. Losing one makes it flash.
@@ -47,17 +47,19 @@ func set_hearts(hearts: int) -> void:
 
 
 ## The snapshot's elapsedMs: the timer shows the time left, or the time since the start when match_start gave no
-## matchDurationMs. The final stage notice shows once elapsedMs reaches finalStageAtMs.
-func set_elapsed(elapsed_ms: int) -> void:
+## matchDurationMs. Returns true only when this update starts showing the final-stage notice.
+func set_elapsed(elapsed_ms: int) -> bool:
 	_timer.text = _format_time(elapsed_ms)
 	if _final_stage_at_ms < 0 or _in_final_stage or elapsed_ms < _final_stage_at_ms:
-		return
+		return false
 	_in_final_stage = true
 	_timer.add_theme_color_override("font_color", FINAL_STAGE_COLOR)
 	# A client that comes in late, for example after a resume, shows only what is left of the notice.
 	var notice_left := FINAL_STAGE_NOTICE_TIME - (elapsed_ms - _final_stage_at_ms) / 1000.0
-	if notice_left > 0.0:
-		_show_final_stage_notice(notice_left)
+	if notice_left <= 0.0:
+		return false
+	_show_final_stage_notice(notice_left)
+	return true
 
 
 func _format_time(elapsed_ms: int) -> String:
