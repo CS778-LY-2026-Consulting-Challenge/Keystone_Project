@@ -35,6 +35,7 @@ function setup({ secondBinary = true, secondCollapse = false, secondRanked = fal
   for (const member of [first, second]) member.send({ type: 'client_ready', ready: true });
   first.send({ type: 'start_match' });
   game.tick();
+  first.client.room.botControllers.clear();
   return { game, first, second, connect, advance: ms => { now += ms; game.tick(); } };
 }
 

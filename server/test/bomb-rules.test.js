@@ -55,7 +55,8 @@ function setupMatch({ playerCount = 2, movementSpeed = 20 } = {}) {
   game.tick();
 
   const room = clients[0].client.room;
-  // Park bots far away from the low-coordinate test areas so random spawns never interfere.
+  // Keep the participants but isolate these rule checks from autonomous input.
+  room.botControllers.clear();
   for (const bot of room.bots) {
     bot.x = 98;
     bot.y = 98;

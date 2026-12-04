@@ -56,4 +56,4 @@ Each room is still one squad of up to three, and the server fills each room's ma
 
 The script requests binary snapshots by default and requests a sync if snapshots go quiet. Use a URL ending in `?snapshot=json` to test legacy clients.
 
-Fake players can be knocked out, but only by their own bombs: teammates' bombs don't hurt them and bots don't place any. A knocked-out fake player stays connected and still counts as playing, but it no longer moves or places bombs. The `bombs` numbers count key presses, not bombs placed.
+Fake players can be knocked out by their own bombs or bombs placed by opposing bots. A knocked-out fake player stays connected and still counts as playing, but it no longer moves or places bombs. The `bombs` numbers count key presses, not bombs placed.

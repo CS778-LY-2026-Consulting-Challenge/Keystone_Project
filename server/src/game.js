@@ -1,4 +1,5 @@
 import { randomInt, randomUUID } from 'node:crypto';
+import { BotController, forecastDanger } from './bots.js';
 import { Combat, MAX_HEARTS } from './combat.js';
 import { directions } from './protocol.js';
 import { fillBots, shuffle, unusedId } from './roster.js';
@@ -79,7 +80,7 @@ function lobbyHost(room) {
 export class Game {
   constructor({ movementSpeed = 5, countdownMs = COUNTDOWN_MS, inviteBaseUrl = INVITE_BASE_URL,
     collapseStartMs = COLLAPSE_START_MS, collapseIntervalMs = COLLAPSE_INTERVAL_MS,
-    matchDurationMs = MATCH_DURATION_MS, map = MAP, now = () => performance.now() } = {}) {
+    matchDurationMs = MATCH_DURATION_MS, map = MAP, now = () => performance.now(), botRandom = Math.random } = {}) {
     if (![1, 2, 4, 5, 10, 20].includes(movementSpeed)) throw new Error('Movement speed must be one of 1, 2, 4, 5, 10, 20');
     if (!Number.isSafeInteger(countdownMs) || countdownMs <= 0) throw new Error('Countdown must be a positive number of milliseconds');
     if (!Number.isSafeInteger(collapseStartMs) || collapseStartMs < COLLAPSE_WARNING_MS) {
@@ -98,9 +99,10 @@ export class Game {
     }
     this.invitePage = invitePage.href;
     this.countdownMs = countdownMs;
-    this.movementSpeed = movementSpeed;
+    this.moveInterval = TICK_RATE / movementSpeed;
     this.matchDurationMs = matchDurationMs;
     this.now = now;
+    this.botRandom = botRandom;
     if (typeof map?.tiles !== 'string' || ![map.width, map.height].every(size => Number.isInteger(size) && size > 0 && size <= 65536) ||
         /[^.#+]/.test(map.tiles) || map.tiles.length !== map.width * map.height) {
       throw new Error('Invalid match map');
@@ -264,6 +266,7 @@ export class Game {
     room.squadStandings = [];
     const humans = [...room.members].map(client => client.player);
     room.bots = fillBots(humans, room.playerIds, MAX_SEATS, SQUAD_SIZE);
+    room.botControllers = new Map(room.bots.map(bot => [bot, new BotController(this.botRandom)]));
     const players = [...humans, ...room.bots];
     const tiles = shuffle([...this.spawnTiles]);
     players.forEach((player, index) => {
@@ -394,22 +397,21 @@ export class Game {
   // How long a step away from a tile takes. Ice and mud rules go here, using terrainAt(x, y).
   // Keep the result a whole number of ticks. Today every tile is the same.
   ticksPerStep(_x, _y) {
-    return TICK_RATE / this.movementSpeed;
+    return this.moveInterval;
   }
-  movePlayer(client, room) {
-    if (this.now() - client.lastInput >= 2000) client.move = 'none';
+  movePlayer(player, movement, move, room) {
     // Idle ticks expire old cooldowns without shortening a future one.
-    if (client.move === 'none') {
-      client.nextMoveTick = Math.max(client.nextMoveTick, room.tick + 1);
+    if (move === 'none') {
+      movement.nextMoveTick = Math.max(movement.nextMoveTick, room.tick + 1);
       return;
     }
-    client.player.facing = client.move;
-    if (room.tick < client.nextMoveTick) return;
-    client.nextMoveTick += this.ticksPerStep(client.player.x, client.player.y);
-    const [dx, dy] = directions[client.move];
-    const x = client.player.x + dx, y = client.player.y + dy;
+    player.facing = move;
+    if (room.tick < movement.nextMoveTick) return;
+    movement.nextMoveTick = room.tick + this.ticksPerStep(player.x, player.y);
+    const [dx, dy] = directions[move];
+    const x = player.x + dx, y = player.y + dy;
     // Check the destination so players already on a bomb tile can leave it.
-    if (room.combat.isOpenFloor(x, y)) Object.assign(client.player, { x, y });
+    if (room.combat.isOpenFloor(x, y)) Object.assign(player, { x, y });
   }
   tick() {
     const now = this.now();
@@ -446,12 +448,22 @@ export class Game {
           client.pending = null;
         }
         if (!client.connected || client.player.hp === 0) continue;
-        this.movePlayer(client, room);
+        if (now - client.lastInput >= 2000) client.move = 'none';
+        this.movePlayer(client.player, client, client.move, room);
         if (pending?.placeBomb) bombPlacements.push(client.player);
+      }
+      const elapsedMs = room.tick * TICK_MS;
+      const nextWave = this.collapseWaves[room.collapseWave];
+      const warnedWave = nextWave && elapsedMs >= nextWave.atMs - COLLAPSE_WARNING_MS ? nextWave : null;
+      const dangerAt = forecastDanger(room.combat, warnedWave);
+      for (const [bot, controller] of room.botControllers) {
+        if (bot.hp === 0 || room.tick < controller.nextMoveTick) continue;
+        const move = controller.chooseMove(bot, room, dangerAt, this.moveInterval);
+        this.movePlayer(bot, controller, move, room);
+        if (controller.wantsBomb(bot, room, dangerAt, this.moveInterval)) bombPlacements.push(bot);
       }
       bombPlacements.sort((a, b) => a.playerId - b.playerId);
       for (const player of bombPlacements) room.combat.placeBomb(player, room.tick);
-      const elapsedMs = room.tick * TICK_MS;
       const healthBefore = squadHealth(room.players);
       while (this.collapseWaves[room.collapseWave]?.atMs <= elapsedMs) {
         const wave = this.collapseWaves[room.collapseWave++];
