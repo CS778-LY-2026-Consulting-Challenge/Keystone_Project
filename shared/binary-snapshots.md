@@ -1,6 +1,6 @@
 # Binary match snapshots (#113)
 
-The Godot client requests version 3 with `?snapshot=binary-v2&squadRank=1&collapseShape=1` on `/ws` (`collapseShape=1` opts into coastline-shaped collapse on the `island` map). Older servers ignore `squadRank` and `collapseShape` and serve version 2 with rectangular collapse; the load tool requests version 2 with `?snapshot=binary-v2`. Clients can request version 1 with `?snapshot=binary`. A connection without either snapshot option uses the JSON snapshot format in [Protocol v0](protocol-v0.md). Control messages, including input and `match_start`, remain JSON v0.
+The Godot client requests version 4 with `?snapshot=binary-v2&squadRank=1&standings=1&collapseShape=1` on `/ws` (`collapseShape=1` opts into coastline-shaped collapse on the `island` map). Older servers ignore unknown query parameters and serve version 3 (`?snapshot=binary-v2&squadRank=1`) or version 2 with rectangular collapse (`?snapshot=binary-v2`, which the load tool requests). Clients can request version 1 with `?snapshot=binary`. A connection without either snapshot option uses the JSON snapshot format in [Protocol v0](protocol-v0.md). Control messages, including input and `match_start`, remain JSON v0.
 
 For a binary connection, `match_start` includes the current tick, ordered roster, `map.width`, `map.height` and a private `resumeToken`. The first binary snapshot carries the map tiles. The roster order is fixed for the match, and the snapshot identifies players by their zero-based index in that roster. Godot takes `matchId` from `match_start` and calculates `elapsedMs` using the tick rate from `joined`.
 
@@ -10,20 +10,21 @@ Integers are unsigned, little-endian and packed without padding.
 
 | Section | Fields |
 |---|---|
-| Header (14 bytes) | `version: u8` (1, 2 or 3), `tick: u32`, `ackSeq: u64`, `playerCount: u8` |
+| Header (14 bytes) | `version: u8` (1, 2, 3 or 4), `tick: u32`, `ackSeq: u64`, `playerCount: u8` |
 | Players (6 bytes each) | `rosterIndex: u8`, `x: u16`, `y: u16`, `facing: u8` (`0` up, `1` down, `2` left, `3` right) |
 | Map header (9 bytes) | `mode: u8` (`0` delta, `1` full), `baseTick: u32`, `tileCount: u32` |
 | Map data | A full map stores one row-major ASCII byte (`.`, `#`, `+`, plus `~` since version 2) per cell. A delta stores `index: u32, tile: u8` per changed cell and assigns the cell's current value. |
 | Combat (at least 6 bytes) | Bomb, explosion and player combat state sections described below. |
 | Match state (11 bytes since version 2) | `remainingMs: u32`, `currentInset: u16`, `nextInset: u16`, `finalStage: u8`, `resultReason: u8`, `winnerRosterIndex: u8`. |
-| Rank (1 byte, version 3 only) | `squadRank: u8`. Zero while playing, then the recipient's squad rank. |
+| Rank (1 byte since version 3) | `squadRank: u8`. Zero while playing, then the recipient's squad rank. |
+| Standings (version 4 only) | `standingCount` entries of `(rosterIndex: u8, rank: u8)`, then trailing `standingCount: u8`. `standingCount` is zero while playing; on the final snapshot `standings` lists every squad in rank order. |
 
 The combat section has three consecutive lists. Each starts with a `u16` count.
 
 - **Bombs and explosions.** Each entry contains `id: u32, x: u16, y: u16, remainingMs: u16, durationMs: u16, cellCount: u8`, then `cellCount` pairs of `x: u16, y: u16`. Bomb entries describe the fuse and preview cells. Explosion entries describe the display duration and actual blast cells.
 - **Player combat state.** Each entry contains `rosterIndex: u8, hp: u8, invulnerableUntilMs: u64`. An entry with zero HP also carries `knockoutTick: u32, bombId: u32, ownerRosterIndex: u8`. The owner's player and squad IDs come from the roster. Players absent from this list have three hearts and an invulnerability deadline of zero. Each snapshot replaces all combat state.
 
-Versions 2 and 3 use `~` for holes in full maps and deltas. In a collapse knockout, `bombId` is 0 and `ownerRosterIndex` is 255. Version 1 clients receive holes as solid walls and skip players eliminated by collapse.
+Versions 2, 3 and 4 use `~` for holes in full maps and deltas. In a collapse knockout, `bombId` is 0 and `ownerRosterIndex` is 255. Version 1 clients receive holes as solid walls and skip players eliminated by collapse.
 
 In the match state section, `nextInset = 0` means there is no collapse warning. Otherwise `currentInset` and `nextInset` describe the collapsing warning band as in Protocol v0 (rectangular inset by default, or connectivity-pruned coastline collapse when `match_start.collapseShape` is `"coastline"`). `finalStage` is 0 or 1. The result reason is 0 while playing, 1 for last squad, 2 for all eliminated, or 3 for time limit. The winner roster index identifies a player in the winning squad. It is 255 for draws and active matches. Version 2 only carries a winner for the last-squad result.
 
