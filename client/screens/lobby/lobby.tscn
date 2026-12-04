@@ -3,6 +3,22 @@
 [ext_resource type="Script" path="res://screens/lobby/lobby.gd" id="1_lobby"]
 [ext_resource type="Theme" path="res://screens/squad_theme.tres" id="2_theme"]
 
+[sub_resource type="StyleBoxFlat" id="InvitePanel"]
+content_margin_left = 28.0
+content_margin_top = 20.0
+content_margin_right = 28.0
+content_margin_bottom = 20.0
+bg_color = Color(0.09, 0.15, 0.17, 1)
+border_width_left = 1
+border_width_top = 1
+border_width_right = 1
+border_width_bottom = 1
+border_color = Color(0.22, 0.34, 0.35, 1)
+corner_radius_top_left = 18
+corner_radius_top_right = 18
+corner_radius_bottom_left = 18
+corner_radius_bottom_right = 18
+
 [node name="Lobby" type="Control"]
 layout_mode = 3
 anchors_preset = 15
@@ -23,120 +39,146 @@ grow_vertical = 2
 mouse_filter = 2
 color = Color(0.051, 0.09, 0.106, 1)
 
-[node name="Center" type="CenterContainer" parent="."]
+[node name="Margin" type="MarginContainer" parent="."]
 layout_mode = 1
 anchors_preset = 15
 anchor_right = 1.0
 anchor_bottom = 1.0
 grow_horizontal = 2
 grow_vertical = 2
+theme_override_constants/margin_left = 72
+theme_override_constants/margin_top = 40
+theme_override_constants/margin_right = 72
+theme_override_constants/margin_bottom = 36
 
-[node name="Card" type="PanelContainer" parent="Center"]
-custom_minimum_size = Vector2(860, 0)
+[node name="Layout" type="VBoxContainer" parent="Margin"]
 layout_mode = 2
+theme_override_constants/separation = 24
 
-[node name="Content" type="VBoxContainer" parent="Center/Card"]
+[node name="Header" type="HBoxContainer" parent="Margin/Layout"]
 layout_mode = 2
-theme_override_constants/separation = 18
+theme_override_constants/separation = 40
 
-[node name="Title" type="Label" parent="Center/Card/Content"]
+[node name="Heading" type="VBoxContainer" parent="Margin/Layout/Header"]
+layout_mode = 2
+size_flags_horizontal = 3
+size_flags_vertical = 4
+theme_override_constants/separation = 6
+
+[node name="Title" type="Label" parent="Margin/Layout/Header/Heading"]
 layout_mode = 2
 theme_type_variation = &"Title"
-text = "Squad lobby"
+text = "Room lobby"
 
-[node name="InviteLabel" type="Label" parent="Center/Card/Content"]
+[node name="Subtitle" type="Label" parent="Margin/Layout/Header/Heading"]
 layout_mode = 2
 theme_type_variation = &"Muted"
-text = "Share this invite code or link with your squad"
+autowrap_mode = 3
+text = "Pick a squad below. Three seats per squad."
 
-[node name="Invite" type="HBoxContainer" parent="Center/Card/Content"]
+[node name="Invite" type="PanelContainer" parent="Margin/Layout/Header"]
 layout_mode = 2
-theme_override_constants/separation = 12
+size_flags_vertical = 4
+theme_override_styles/panel = SubResource("InvitePanel")
 
-[node name="InviteCode" type="Label" parent="Center/Card/Content/Invite"]
+[node name="InviteContent" type="HBoxContainer" parent="Margin/Layout/Header/Invite"]
+layout_mode = 2
+theme_override_constants/separation = 28
+
+[node name="CodeRow" type="HBoxContainer" parent="Margin/Layout/Header/Invite/InviteContent"]
+layout_mode = 2
+theme_override_constants/separation = 20
+
+[node name="InviteLabel" type="Label" parent="Margin/Layout/Header/Invite/InviteContent/CodeRow"]
+layout_mode = 2
+theme_type_variation = &"Muted"
+text = "Invite code"
+
+[node name="InviteCode" type="Label" parent="Margin/Layout/Header/Invite/InviteContent/CodeRow"]
 unique_name_in_owner = true
 layout_mode = 2
 size_flags_horizontal = 3
 theme_type_variation = &"Metric"
 text = "—"
 
-[node name="Copy" type="Button" parent="Center/Card/Content/Invite"]
+[node name="Copy" type="Button" parent="Margin/Layout/Header/Invite/InviteContent/CodeRow"]
 unique_name_in_owner = true
 custom_minimum_size = Vector2(176, 0)
 layout_mode = 2
+size_flags_vertical = 4
 text = "Copy code"
 
-[node name="InviteLinkRow" type="HBoxContainer" parent="Center/Card/Content"]
+[node name="InviteLinkRow" type="HBoxContainer" parent="Margin/Layout/Header/Invite/InviteContent"]
 unique_name_in_owner = true
 visible = false
 layout_mode = 2
+size_flags_vertical = 4
 theme_override_constants/separation = 12
 
-[node name="InviteLink" type="LineEdit" parent="Center/Card/Content/InviteLinkRow"]
+[node name="InviteLink" type="LineEdit" parent="Margin/Layout/Header/Invite/InviteContent/InviteLinkRow"]
 unique_name_in_owner = true
+custom_minimum_size = Vector2(340, 0)
 layout_mode = 2
 size_flags_horizontal = 3
 tooltip_text = "Copy this link to invite friends"
 editable = false
 select_all_on_focus = true
 
-[node name="CopyLink" type="Button" parent="Center/Card/Content/InviteLinkRow"]
+[node name="CopyLink" type="Button" parent="Margin/Layout/Header/Invite/InviteContent/InviteLinkRow"]
 unique_name_in_owner = true
 custom_minimum_size = Vector2(176, 0)
 layout_mode = 2
 text = "Copy link"
 
-[node name="Separator" type="HSeparator" parent="Center/Card/Content"]
+[node name="Squads" type="ScrollContainer" parent="Margin/Layout"]
 layout_mode = 2
+size_flags_vertical = 3
+horizontal_scroll_mode = 0
 
-[node name="Stats" type="HBoxContainer" parent="Center/Card/Content"]
-layout_mode = 2
-theme_override_constants/separation = 20
-
-[node name="Seats" type="VBoxContainer" parent="Center/Card/Content/Stats"]
+[node name="SquadGrid" type="GridContainer" parent="Margin/Layout/Squads"]
+unique_name_in_owner = true
 layout_mode = 2
 size_flags_horizontal = 3
+size_flags_vertical = 3
+theme_override_constants/h_separation = 24
+theme_override_constants/v_separation = 20
+columns = 3
 
-[node name="Label" type="Label" parent="Center/Card/Content/Stats/Seats"]
+[node name="Footer" type="HBoxContainer" parent="Margin/Layout"]
+layout_mode = 2
+theme_override_constants/separation = 56
+
+[node name="Seats" type="VBoxContainer" parent="Margin/Layout/Footer"]
+layout_mode = 2
+theme_override_constants/separation = 0
+
+[node name="Label" type="Label" parent="Margin/Layout/Footer/Seats"]
 layout_mode = 2
 theme_type_variation = &"Muted"
-text = "Seats filled"
+text = "Players"
 
-[node name="SeatCount" type="Label" parent="Center/Card/Content/Stats/Seats"]
+[node name="SeatCount" type="Label" parent="Margin/Layout/Footer/Seats"]
 unique_name_in_owner = true
 layout_mode = 2
 theme_type_variation = &"Metric"
 text = "—"
 
-[node name="Countdown" type="VBoxContainer" parent="Center/Card/Content/Stats"]
+[node name="Countdown" type="VBoxContainer" parent="Margin/Layout/Footer"]
 layout_mode = 2
-size_flags_horizontal = 3
+theme_override_constants/separation = 0
 
-[node name="Label" type="Label" parent="Center/Card/Content/Stats/Countdown"]
+[node name="Label" type="Label" parent="Margin/Layout/Footer/Countdown"]
 layout_mode = 2
 theme_type_variation = &"Muted"
 text = "Match countdown"
 
-[node name="CountdownValue" type="Label" parent="Center/Card/Content/Stats/Countdown"]
+[node name="CountdownValue" type="Label" parent="Margin/Layout/Footer/Countdown"]
 unique_name_in_owner = true
 layout_mode = 2
 theme_type_variation = &"Metric"
 text = "Waiting"
 
-[node name="MembersLabel" type="Label" parent="Center/Card/Content"]
-layout_mode = 2
-text = "Squad members"
-
-[node name="Members" type="ItemList" parent="Center/Card/Content"]
-unique_name_in_owner = true
-custom_minimum_size = Vector2(0, 192)
-layout_mode = 2
-
-[node name="Footer" type="HBoxContainer" parent="Center/Card/Content"]
-layout_mode = 2
-theme_override_constants/separation = 12
-
-[node name="Status" type="Label" parent="Center/Card/Content/Footer"]
+[node name="Status" type="Label" parent="Margin/Layout/Footer"]
 unique_name_in_owner = true
 layout_mode = 2
 size_flags_horizontal = 3
@@ -144,18 +186,23 @@ size_flags_vertical = 4
 theme_type_variation = &"Muted"
 autowrap_mode = 3
 
-[node name="Leave" type="Button" parent="Center/Card/Content/Footer"]
-unique_name_in_owner = true
+[node name="Buttons" type="HBoxContainer" parent="Margin/Layout/Footer"]
 layout_mode = 2
 size_flags_vertical = 4
-text = "Leave squad"
+theme_override_constants/separation = 16
 
-[node name="StartMatch" type="Button" parent="Center/Card/Content/Footer"]
+[node name="Leave" type="Button" parent="Margin/Layout/Footer/Buttons"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(200, 64)
+layout_mode = 2
+text = "Leave room"
+
+[node name="StartMatch" type="Button" parent="Margin/Layout/Footer/Buttons"]
 unique_name_in_owner = true
 visible = false
+custom_minimum_size = Vector2(280, 64)
 layout_mode = 2
-size_flags_vertical = 4
-tooltip_text = "Start once everyone in the squad is ready."
+tooltip_text = "Start once everyone in the room is ready."
 theme_type_variation = &"PrimaryButton"
 disabled = true
 text = "Start Match"

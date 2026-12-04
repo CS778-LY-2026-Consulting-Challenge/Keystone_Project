@@ -183,13 +183,15 @@ test('admin state reports settings, metrics, lobbies and matches', async t => {
 
   // Knocked-out players no longer count as alive.
   const room = [...server.game.rooms.values()].find(r => r.matchId === matchId);
-  room.players.filter(player => player.squadId !== room.squadId).slice(0, 3).forEach(player => { player.hp = 0; });
+  const hostSquad = [...room.members][0].player.squadId;
+  room.players.filter(player => player.squadId !== hostSquad).slice(0, 3).forEach(player => { player.hp = 0; });
   const after = await assertNoStore(await admin('/admin/api/state'), 200);
   assert.equal(after.rooms.find(r => r.matchId === matchId).alive, 96);
 });
 
 test('admin state shows the lobby countdown', async t => {
-  const { admin, connect } = await fixture(t, { countdownMs: 60_000 });
+  // A full room of ready players starts the countdown by itself.
+  const { admin, connect } = await fixture(t, { countdownMs: 60_000, roomCapacity: 3 });
   const host = await connect();
   host.send({ type: 'create_room', displayName: 'A', requestId: 1 });
   const { inviteCode } = await host.wait(m => m.type === 'joined');

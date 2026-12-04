@@ -4,10 +4,10 @@ import { Game, TICK_RATE } from './game.js';
 import { createHttpApp } from './http-app.js';
 import { decode } from './protocol.js';
 
-export function createGameServer({ movementSpeed = 5, countdownMs, inviteBaseUrl,
+export function createGameServer({ movementSpeed = 5, countdownMs, inviteBaseUrl, roomCapacity,
   collapseStartMs, collapseIntervalMs, matchDurationMs, map, adminToken, admissionMs = 30000, pingMs = 30000,
   burst = 240, rate = 60, maxPayload = 4096, maxBuffered = 262144, onError = (error) => console.error('Server error:', error) } = {}) {
-  const game = new Game({ movementSpeed, countdownMs, inviteBaseUrl, collapseStartMs, collapseIntervalMs, matchDurationMs, map });
+  const game = new Game({ movementSpeed, countdownMs, inviteBaseUrl, roomCapacity, collapseStartMs, collapseIntervalMs, matchDurationMs, map });
   const http = createServer();
   const wss = new WebSocketServer({ server: http, path: '/ws', maxPayload, perMessageDeflate: false });
   const metrics = {

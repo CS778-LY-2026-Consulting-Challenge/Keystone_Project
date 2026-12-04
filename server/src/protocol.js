@@ -28,8 +28,10 @@ export function decode(data, binary = false) {
       ? { message } : fail();
   }
   if (type === 'client_ready') return typeof message.ready === 'boolean' ? { message } : fail();
+  if (type === 'switch_squad') return positive(message.squadId) ? { message } : fail();
   if (!['create_room', 'join_room'].includes(type) || !positive(message.requestId) ||
-      typeof message.displayName !== 'string' || (type === 'join_room' && typeof message.inviteCode !== 'string')) return fail();
+      typeof message.displayName !== 'string' || (type === 'join_room' && (typeof message.inviteCode !== 'string' ||
+      (message.squadId !== undefined && !positive(message.squadId))))) return fail();
   const displayName = message.displayName.trim();
   if (!displayName || Array.from(displayName).length > 24 || /[\u0000-\u001f\u007f-\u009f]/u.test(displayName)) return fail('INVALID_NAME');
   const normalized = { ...message, displayName };

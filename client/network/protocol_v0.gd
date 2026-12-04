@@ -66,7 +66,20 @@ static func _read_lobby(message: Dictionary) -> bool:
 		or (message.countdownMs != null and not _read_ints(message, ["countdownMs"]))
 	):
 		return false
-	var members: Variant = message.get("squadMembers")
+	if not _read_members(message.get("squadMembers")):
+		return false
+	if not message.has("squads"):
+		return true
+	var squads: Variant = message.get("squads")
+	if not (squads is Array):
+		return false
+	for squad: Variant in squads:
+		if not (squad is Dictionary) or not _read_ints(squad, ["squadId"], 1) or not _read_members(squad.get("members")):
+			return false
+	return true
+
+
+static func _read_members(members: Variant) -> bool:
 	if not (members is Array):
 		return false
 	for member: Variant in members:

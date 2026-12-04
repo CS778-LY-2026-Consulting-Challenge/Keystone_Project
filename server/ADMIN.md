@@ -69,7 +69,7 @@ curl -fsS -H "Authorization: Bearer $ADMIN_TOKEN" https://cs778.gaoharry.com/adm
 
 For a local server, use `http://127.0.0.1:3000/admin/api/state`.
 
-The server runs many rooms at once: each invite squad has its own room, which becomes its own 99-player match. `rooms` lists all of them. A room is listed from `create_room` until its last player leaves, so finished matches stay listed while someone is still on the results screen. A player on the binary client who disconnects from a match keeps their seat for 30 seconds in case they reconnect, so a match can stay listed with `connected: 0` for up to 30 seconds after the last player leaves.
+The server runs many rooms at once: each invite link has its own room of up to 27 people in nine squads, which becomes its own 99-player match. `rooms` lists all of them. A room is listed from `create_room` until its last player leaves, so finished matches stay listed while someone is still on the results screen. A player on the binary client who disconnects from a match keeps their seat for 30 seconds in case they reconnect, so a match can stay listed with `connected: 0` for up to 30 seconds after the last player leaves.
 
 ```json
 {
@@ -105,7 +105,7 @@ Match settings:
 |---|---|
 | `map` | The map's `name`, `width` and `height` in tiles. `name` is `null` for the built-in `arena` map. |
 | `movementSpeed` | Tiles per second. |
-| `countdownMs` | Lobby countdown once all three seats are ready. |
+| `countdownMs` | Lobby countdown: the host started the match, or the room is full and everyone is ready. |
 | `matchDurationMs` | Time limit of a match. |
 | `collapseStartMs`, `collapseIntervalMs` | When the first collapse wave hits, and the time between waves. |
 | `finalStageAtMs` | When the final stage starts, as in `match_start`. |

@@ -66,7 +66,7 @@ function openSocket(request){
   if(!m)return;
   if(m.type==='joined'){ownId=m.playerId;$('code').value=m.inviteCode;send({type:'client_ready',ready:true});}
   if(m.type==='lobby_state')$('start').disabled=m.hostPlayerId!==ownId ||
-   !m.squadMembers.every(member=>member.ready) || m.countdownMs===0;
+   !(m.squads?.flatMap(squad=>squad.members) ?? m.squadMembers).every(member=>member.ready) || m.countdownMs===0;
   if(m.type==='match_start'){$('start').disabled=true;match=m;map=m.map;playing=true;awaitingResume=false;input();}
   if(m.type==='snapshot'){
    if(!map||m.tick<appliedTick)return;

@@ -101,9 +101,9 @@ test('two actual WebSockets join, ready, receive 20 Hz state and move together',
   const c=await connect();c.send({type:'join_room',requestId:1,inviteCode:joined.inviteCode,displayName:'C'});
   assert.equal((await c.wait(m=>m.type==='error')).code,'MATCH_ALREADY_STARTED');
 });
-test('three WebSockets share the generated invite and start with a 99-seat roster', async t => {
-  const { connect } = await fixture(t);
-  const [a, b, c, extra] = await Promise.all([connect(), connect(), connect(), connect()]);
+test('four WebSockets fill a room as two squads and start one 99-seat match', async t => {
+  const { connect } = await fixture(t, { roomCapacity: 4 });
+  const [a, b, c, d, extra] = await Promise.all([connect(), connect(), connect(), connect(), connect()]);
   a.send({ type: 'create_room', requestId: 1, displayName: 'A' });
   const joined = await a.wait(m => m.type === 'joined');
   const inviteCode = new URL(joined.inviteUrl).searchParams.get('invite');
@@ -114,20 +114,67 @@ test('three WebSockets share the generated invite and start with a 99-seat roste
     assert.equal(friend.squadId, joined.squadId);
     assert.equal(friend.roomId, joined.roomId);
   }
-  extra.send({ type: 'join_room', requestId: 4, inviteCode, displayName: 'D' });
-  assert.equal((await extra.wait(m => m.requestId === 4)).code, 'SQUAD_FULL');
+  d.send({ type: 'join_room', requestId: 1, inviteCode, displayName: 'D' });
+  const fourth = await d.wait(m => m.type === 'joined');
+  assert.equal(fourth.roomId, joined.roomId);
+  assert.notEqual(fourth.squadId, joined.squadId);
+  extra.send({ type: 'join_room', requestId: 4, inviteCode, displayName: 'E' });
+  assert.equal((await extra.wait(m => m.requestId === 4)).code, 'ROOM_FULL');
 
-  for (const client of [a, b, c]) client.send({ type: 'client_ready', ready: true });
-  for (const client of [a, b, c]) {
+  for (const client of [a, b, c, d]) client.send({ type: 'client_ready', ready: true });
+  for (const client of [a, b, c, d]) {
     await client.wait(m => m.type === 'snapshot' && m.tick === 0);
     const countdown = client.messages.find(m => m.type === 'lobby_state' && m.countdownMs === 150);
-    assert.equal(countdown.seatCount, 3);
+    assert.equal(countdown.seatCount, 4);
+    assert.deepEqual(countdown.squads.map(squad => squad.members.length), [3, 1]);
     const start = client.messages.find(m => m.type === 'match_start');
     assert.equal(start.roster.length, 99);
     assert.equal(start.matchId, a.messages.find(m => m.type === 'match_start').matchId);
+    assert.equal(start.roster.filter(p => p.squadId === fourth.squadId).length, 3);
   }
-  extra.send({ type: 'join_room', requestId: 5, inviteCode, displayName: 'D' });
+  extra.send({ type: 'join_room', requestId: 5, inviteCode, displayName: 'E' });
   assert.equal((await extra.wait(m => m.requestId === 5)).code, 'MATCH_ALREADY_STARTED');
+});
+
+test('the default room seats 27 people in nine full squads, refuses the 28th and counts down into one 99-player match', async t => {
+  const { connect } = await fixture(t);
+  const members = await Promise.all(Array.from({ length: 27 }, () => connect()));
+  const extra = await connect();
+  members[0].send({ type: 'create_room', requestId: 1, displayName: 'P1' });
+  const joined = [await members[0].wait(m => m.type === 'joined')];
+  for (const [index, client] of members.slice(1).entries()) {
+    client.send({ type: 'join_room', requestId: 1, inviteCode: joined[0].inviteCode, displayName: `P${index + 2}` });
+    joined.push(await client.wait(m => m.type === 'joined'));
+  }
+  const squadIds = [...new Set(joined.map(m => m.squadId))];
+  assert.equal(squadIds.length, 9);
+  assert.deepEqual(joined.map(m => m.squadId), squadIds.flatMap(squadId => [squadId, squadId, squadId]));
+  extra.send({ type: 'join_room', requestId: 2, inviteCode: joined[0].inviteCode, displayName: 'P28' });
+  const refused = await extra.wait(m => m.requestId === 2);
+  assert.equal(refused.code, 'ROOM_FULL');
+  assert.equal(refused.fatal, false);
+
+  // Nobody sends start_match: a full room of ready players starts by itself after the countdown.
+  for (const client of members) client.send({ type: 'client_ready', ready: true });
+  const starts = await Promise.all(members.map(client => client.wait(m => m.type === 'match_start')));
+  for (const client of members) {
+    const countdown = client.messages.find(m => m.type === 'lobby_state' && m.countdownMs > 0);
+    assert.equal(countdown.seatCount, 27);
+    assert.equal(countdown.maxSeats, 27);
+    assert.deepEqual(countdown.squads.map(squad => squad.squadId), squadIds);
+    assert.ok(countdown.squads.every(squad => squad.members.length === 3 && squad.members.every(member => member.ready)));
+  }
+  assert.equal(new Set(starts.map(start => start.matchId)).size, 1);
+  const { roster } = starts[0];
+  assert.equal(roster.length, 99);
+  const humanIds = new Set(joined.map(m => m.playerId));
+  for (const squadId of squadIds) {
+    assert.deepEqual(roster.filter(player => player.squadId === squadId).map(player => humanIds.has(player.playerId)), [true, true, true]);
+  }
+  const squadSizes = new Map();
+  for (const { squadId } of roster) squadSizes.set(squadId, (squadSizes.get(squadId) ?? 0) + 1);
+  assert.equal(squadSizes.size, 33);
+  assert.ok([...squadSizes.values()].every(size => size === 3));
 });
 
 test('invalid message retries; incompatible version sends fatal error then closes',async t=>{

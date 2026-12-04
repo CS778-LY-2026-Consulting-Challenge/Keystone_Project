@@ -26,6 +26,8 @@ func _ready() -> void:
 	add_child(_lobby)
 	_lobby.leave_requested.connect(Connection.leave)
 	_lobby.start_requested.connect(_on_start_requested)
+	_lobby.switch_requested.connect(func(squad_id: int) -> void:
+		Connection.send({"type": "switch_squad", "squadId": squad_id}))
 
 	_reconnecting = ReconnectingNotice.new()
 	add_child(_reconnecting)
@@ -43,6 +45,8 @@ func _on_message_received(message: Dictionary) -> void:
 		"error":
 			if _lobby.visible and message.get("code") == "INVALID_ACTION":
 				_lobby.handle_start_rejected()
+			elif _lobby.visible and message.get("code") == "SQUAD_FULL" and not message.has("requestId"):
+				_lobby.handle_switch_rejected()
 		"match_start":
 			if message.get("map", {}).has("tiles"):
 				_show_match(message)
@@ -112,12 +116,12 @@ func _connection_message() -> String:
 				"ROOM_NOT_FOUND":
 					return "Invite code not found. Check it and try again."
 				"ROOM_FULL", "SQUAD_FULL":
-					return "This squad or match is full. Try another invite code."
+					return "This room is full. Try another invite code."
 				"MATCH_ALREADY_STARTED":
 					return "The match is starting or in progress. Try another invite code."
 			return "Could not enter the lobby. Try again."
 		Connection.StopReason.REJOIN_FAILED:
-			return "Could not rejoin the squad. Create a squad or use a new invite code."
+			return "Could not rejoin the room. Create a squad or use a new invite code."
 		Connection.StopReason.LOST_IN_MATCH:
 			return "Connection lost during the match."
 		Connection.StopReason.REFUSED:
