@@ -1,6 +1,6 @@
 # Asset register
 
-Every file in `assets/` is listed here with where it came from, whether we may use it, and what we changed (#120). [`check_sprites.gd`](../tools/sprites/check_sprites.gd) fails if a file in `assets/` is missing from the table below, so add a row in the same PR as the file.
+Every file in `assets/` is listed here with where it came from, whether we may use it, and what we changed (#120). [`check_sprites.gd`](../tools/sprites/check_sprites.gd) fails if a file in `assets/` is missing from the table below or its row has an empty cell, so add a full row in the same PR as the file.
 
 | File | Source | Licence | Changes | AI-generated |
 |---|---|---|---|---|
