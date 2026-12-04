@@ -120,7 +120,7 @@ const CRACK_PATTERNS: Array = [
 	],
 ]
 
-## Procedural 16x16 pixel-art crack atlas: 4 variants (columns) x 2 stages (rows: hairline, deep).
+## Procedural 16x16 pixel-art crack atlas: 16 pre-oriented variants (columns: 4 patterns x 4 flips) x 2 stages (rows: hairline, deep).
 var _crack_texture: Texture2D
 
 var _map_size := Vector2i.ZERO
@@ -129,6 +129,11 @@ var _origin := Vector2.ZERO
 var _tile_bytes := PackedByteArray()
 ## Empty on rectangular maps; holds exact integer squared distance from exterior ocean on the island map.
 var _island_dist_sq := PackedInt32Array()
+## Static '#' wall mask from the initial island layout used to prune disconnected pockets per wave.
+var _island_solid := PackedByteArray()
+## Pruned safe-land masks for currentInset and nextInset when island coastline collapse is active.
+var _current_safe_mask := PackedByteArray()
+var _next_safe_mask := PackedByteArray()
 
 var _active := false
 var _current_inset := 0
@@ -174,19 +179,28 @@ func step_animation(delta: float) -> void:
 
 
 ## Updates the board geometry and tile data used when culling and drawing warning tiles.
-## Pass a non-empty island_dist_sq array to follow the island's coastline shape instead of a square.
+## Pass non-empty island_dist_sq and island_solid arrays to follow the island's coastline shape instead of a square.
 func set_board(
 		map_size: Vector2i,
 		tile_size: Vector2i,
 		origin: Vector2,
 		tile_bytes: PackedByteArray,
-		island_dist_sq: PackedInt32Array = PackedInt32Array()
+		island_dist_sq: PackedInt32Array = PackedInt32Array(),
+		island_solid: PackedByteArray = PackedByteArray()
 ) -> void:
 	_map_size = map_size
 	_tile_size = Vector2(maxf(float(tile_size.x), 1.0), maxf(float(tile_size.y), 1.0))
 	_origin = origin
 	_tile_bytes = tile_bytes
-	_island_dist_sq = island_dist_sq if island_dist_sq.size() == map_size.x * map_size.y else PackedInt32Array()
+	var total := map_size.x * map_size.y
+	if island_dist_sq.size() == total and island_solid.size() == total:
+		_island_dist_sq = island_dist_sq
+		_island_solid = island_solid
+	else:
+		_island_dist_sq = PackedInt32Array()
+		_island_solid = PackedByteArray()
+		_current_safe_mask.clear()
+		_next_safe_mask.clear()
 	if _active:
 		if not _is_valid_band(_current_inset, _next_inset):
 			clear_warning()
@@ -228,8 +242,8 @@ func set_warning(warning: Variant, elapsed_ms: int = -1) -> void:
 	_active = true
 	_current_inset = current_inset
 	_next_inset = next_inset
-	_update_thresholds()
 	if is_new or (_inner_rect.size == Vector2.ZERO and _contour_segments.is_empty()):
+		_update_thresholds()
 		_update_border_geometry()
 
 	if is_new:
@@ -273,6 +287,8 @@ func clear_warning() -> void:
 	_flash_phase = 0.0
 	_inner_rect = Rect2()
 	_contour_segments.clear()
+	_current_safe_mask.clear()
+	_next_safe_mask.clear()
 	hide()
 	set_process(false)
 
@@ -295,6 +311,14 @@ func get_current_threshold_sq() -> int:
 
 func get_next_threshold_sq() -> int:
 	return _next_threshold_sq
+
+
+func get_current_safe_mask() -> PackedByteArray:
+	return _current_safe_mask
+
+
+func get_next_safe_mask() -> PackedByteArray:
+	return _next_safe_mask
 
 
 func get_current_inset() -> int:
@@ -344,8 +368,7 @@ func is_tile_safe_after_wave(tile: Vector2i) -> bool:
 		return false
 	var idx := tile.y * _map_size.x + tile.x
 	if is_island_shaped():
-		var d_sq := _island_dist_sq[idx]
-		return d_sq > 0 and d_sq * 10000 > _next_threshold_sq
+		return idx < _next_safe_mask.size() and _next_safe_mask[idx] == 1
 	return (
 		tile.x >= _next_inset
 		and tile.y >= _next_inset
@@ -360,11 +383,12 @@ func get_crack_texture() -> Texture2D:
 
 func _is_index_in_band(x: int, y: int, idx: int) -> bool:
 	if is_island_shaped():
-		var d_sq := _island_dist_sq[idx]
-		if d_sq <= 0:
-			return false
-		var scaled := d_sq * 10000
-		return scaled > _current_threshold_sq and scaled <= _next_threshold_sq
+		return (
+			idx < _current_safe_mask.size()
+			and idx < _next_safe_mask.size()
+			and _current_safe_mask[idx] == 1
+			and _next_safe_mask[idx] == 0
+		)
 	if x < _current_inset or y < _current_inset or x >= _map_size.x - _current_inset or y >= _map_size.y - _current_inset:
 		return false
 	return not (x >= _next_inset and y >= _next_inset and x < _map_size.x - _next_inset and y < _map_size.y - _next_inset)
@@ -484,6 +508,12 @@ func _update_thresholds() -> void:
 	var nxt := _next_inset * ISLAND_INSET_SCALE
 	_current_threshold_sq = cur * cur
 	_next_threshold_sq = nxt * nxt
+	if is_island_shaped():
+		_current_safe_mask = build_island_safe_mask(_map_size, _island_solid, _island_dist_sq, _current_inset)
+		_next_safe_mask = build_island_safe_mask(_map_size, _island_solid, _island_dist_sq, _next_inset)
+	else:
+		_current_safe_mask.clear()
+		_next_safe_mask.clear()
 
 
 func _update_border_geometry() -> void:
@@ -492,26 +522,27 @@ func _update_border_geometry() -> void:
 		_inner_rect = Rect2()
 		var w := _map_size.x
 		var h := _map_size.y
+		if _next_safe_mask.size() != w * h:
+			return
 		var ts := _tile_size
 		for y in range(h):
 			var row_offset := y * w
 			var py := _origin.y + y * ts.y
 			for x in range(w):
-				var d_sq := _island_dist_sq[row_offset + x]
-				if d_sq <= 0 or d_sq * 10000 <= _next_threshold_sq:
+				if _next_safe_mask[row_offset + x] == 0:
 					continue
 				var px := _origin.x + x * ts.x
 				# Emit an edge wherever this safe land tile touches a non-safe tile.
-				if y == 0 or _island_dist_sq[row_offset - w + x] * 10000 <= _next_threshold_sq:
+				if y == 0 or _next_safe_mask[row_offset - w + x] == 0:
 					_contour_segments.append(Vector2(px, py))
 					_contour_segments.append(Vector2(px + ts.x, py))
-				if y + 1 >= h or _island_dist_sq[row_offset + w + x] * 10000 <= _next_threshold_sq:
+				if y + 1 >= h or _next_safe_mask[row_offset + w + x] == 0:
 					_contour_segments.append(Vector2(px, py + ts.y))
 					_contour_segments.append(Vector2(px + ts.x, py + ts.y))
-				if x == 0 or _island_dist_sq[row_offset + x - 1] * 10000 <= _next_threshold_sq:
+				if x == 0 or _next_safe_mask[row_offset + x - 1] == 0:
 					_contour_segments.append(Vector2(px, py))
 					_contour_segments.append(Vector2(px, py + ts.y))
-				if x + 1 >= w or _island_dist_sq[row_offset + x + 1] * 10000 <= _next_threshold_sq:
+				if x + 1 >= w or _next_safe_mask[row_offset + x + 1] == 0:
 					_contour_segments.append(Vector2(px + ts.x, py))
 					_contour_segments.append(Vector2(px + ts.x, py + ts.y))
 		return
@@ -598,6 +629,23 @@ static func build_crack_texture() -> Texture2D:
 	return ImageTexture.create_from_image(img)
 
 
+## Builds a 0/1 mask of static '#' walls from row strings.
+static func build_solid_mask(rows: Array[String]) -> PackedByteArray:
+	if rows.is_empty() or rows[0].is_empty():
+		return PackedByteArray()
+	var h := rows.size()
+	var w := rows[0].length()
+	var solid := PackedByteArray()
+	solid.resize(w * h)
+	for y in range(h):
+		var row := rows[y]
+		var offset := y * w
+		for x in range(w):
+			if row.unicode_at(x) == BYTE_SOLID:
+				solid[offset + x] = 1
+	return solid
+
+
 ## Exact integer squared Euclidean distance from exterior ocean ('#' connected to map borders).
 ## Matches server/src/combat.js buildIslandDistSq() bit-for-bit using pure integer arithmetic.
 static func build_island_dist_sq(rows: Array[String]) -> PackedInt32Array:
@@ -606,14 +654,7 @@ static func build_island_dist_sq(rows: Array[String]) -> PackedInt32Array:
 	var h := rows.size()
 	var w := rows[0].length()
 	var total := w * h
-	var solid := PackedByteArray()
-	solid.resize(total)
-	for y in range(h):
-		var row := rows[y]
-		var offset := y * w
-		for x in range(w):
-			if row.unicode_at(x) == BYTE_SOLID:
-				solid[offset + x] = 1
+	var solid := build_solid_mask(rows)
 
 	var ocean := PackedByteArray()
 	ocean.resize(total)
@@ -635,6 +676,8 @@ static func build_island_dist_sq(rows: Array[String]) -> PackedInt32Array:
 		if solid[right] == 1 and ocean[right] == 0:
 			ocean[right] = 1
 			queue.append(right)
+	if queue.is_empty():
+		return PackedInt32Array()
 
 	var head := 0
 	while head < queue.size():
@@ -716,6 +759,94 @@ static func build_island_dist_sq(rows: Array[String]) -> PackedInt32Array:
 			if u == t[k]:
 				k -= 1
 	return dist_sq
+
+
+## Returns a 0/1 mask of island land tiles that remain safe after a wave at `inset`.
+## Prunes any walkable/breakable pockets (and detached solid walls) cut off from the center (50, 50).
+## Matches server/src/combat.js buildIslandSafeMask() bit-for-bit.
+static func build_island_safe_mask(
+		map_size: Vector2i,
+		solid: PackedByteArray,
+		dist_sq: PackedInt32Array,
+		inset: int
+) -> PackedByteArray:
+	var w := map_size.x
+	var h := map_size.y
+	var total := w * h
+	var safe := PackedByteArray()
+	if total <= 0 or solid.size() != total or dist_sq.size() != total:
+		return safe
+	safe.resize(total)
+	var thr := inset * ISLAND_INSET_SCALE
+	var thr_sq := thr * thr
+	var prov_safe := PackedByteArray()
+	prov_safe.resize(total)
+	for i in range(total):
+		if dist_sq[i] > 0 and dist_sq[i] * 10000 > thr_sq:
+			prov_safe[i] = 1
+
+	var queue := PackedInt32Array()
+	@warning_ignore("integer_division")
+	var center := (h / 2) * w + (w / 2)
+	if prov_safe[center] == 1 and solid[center] == 0:
+		safe[center] = 1
+		queue.append(center)
+	var head := 0
+	while head < queue.size():
+		var idx := queue[head]
+		head += 1
+		var x := idx % w
+		@warning_ignore("integer_division")
+		var y := idx / w
+		if x > 0 and safe[idx - 1] == 0 and prov_safe[idx - 1] == 1 and solid[idx - 1] == 0:
+			safe[idx - 1] = 1
+			queue.append(idx - 1)
+		if x + 1 < w and safe[idx + 1] == 0 and prov_safe[idx + 1] == 1 and solid[idx + 1] == 0:
+			safe[idx + 1] = 1
+			queue.append(idx + 1)
+		if y > 0 and safe[idx - w] == 0 and prov_safe[idx - w] == 1 and solid[idx - w] == 0:
+			safe[idx - w] = 1
+			queue.append(idx - w)
+		if y + 1 < h and safe[idx + w] == 0 and prov_safe[idx + w] == 1 and solid[idx + w] == 0:
+			safe[idx + w] = 1
+			queue.append(idx + w)
+
+	var wall_queue := PackedInt32Array()
+	for i in range(total):
+		if prov_safe[i] == 0 or solid[i] == 0:
+			continue
+		var x := i % w
+		@warning_ignore("integer_division")
+		var y := i / w
+		var touches_walkable := (
+			(x > 0 and safe[i - 1] == 1 and solid[i - 1] == 0)
+			or (x + 1 < w and safe[i + 1] == 1 and solid[i + 1] == 0)
+			or (y > 0 and safe[i - w] == 1 and solid[i - w] == 0)
+			or (y + 1 < h and safe[i + w] == 1 and solid[i + w] == 0)
+		)
+		if touches_walkable:
+			safe[i] = 1
+			wall_queue.append(i)
+	head = 0
+	while head < wall_queue.size():
+		var idx := wall_queue[head]
+		head += 1
+		var x := idx % w
+		@warning_ignore("integer_division")
+		var y := idx / w
+		if x > 0 and safe[idx - 1] == 0 and prov_safe[idx - 1] == 1 and solid[idx - 1] == 1:
+			safe[idx - 1] = 1
+			wall_queue.append(idx - 1)
+		if x + 1 < w and safe[idx + 1] == 0 and prov_safe[idx + 1] == 1 and solid[idx + 1] == 1:
+			safe[idx + 1] = 1
+			wall_queue.append(idx + 1)
+		if y > 0 and safe[idx - w] == 0 and prov_safe[idx - w] == 1 and solid[idx - w] == 1:
+			safe[idx - w] = 1
+			wall_queue.append(idx - w)
+		if y + 1 < h and safe[idx + w] == 0 and prov_safe[idx + w] == 1 and solid[idx + w] == 1:
+			safe[idx + w] = 1
+			wall_queue.append(idx + w)
+	return safe
 
 
 static func _tile_hash(x: int, y: int) -> float:

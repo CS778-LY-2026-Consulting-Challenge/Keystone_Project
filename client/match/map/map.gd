@@ -86,7 +86,9 @@ var _terrain := ""
 ## The picture under the tiles of a map that has one, or null. It already shows the walls in Island.ROWS.
 var _picture: Sprite2D
 var _ground_image: Image
+var _use_coastline_collapse := false
 var _island_dist_sq := PackedInt32Array()
+var _island_solid := PackedByteArray()
 var _default_tile_set: TileSet
 ## The upper part of the object over each tile, and those with a player behind them.
 var _overhangs: Dictionary[Vector2i, Sprite2D] = {}
@@ -167,11 +169,12 @@ func _process(delta: float) -> void:
 
 
 ## Fills the board from a Protocol v0 map. Returns false and keeps the current board if the map is invalid.
-func set_layout(layout: Dictionary) -> bool:
-	return _apply_layout(layout, true)
+## Pass use_coastline_collapse = true when match_start.collapseShape == "coastline".
+func set_layout(layout: Dictionary, use_coastline_collapse: bool = false) -> bool:
+	return _apply_layout(layout, true, use_coastline_collapse)
 
 
-func _apply_layout(layout: Dictionary, reset_warning: bool) -> bool:
+func _apply_layout(layout: Dictionary, reset_warning: bool, use_coastline_collapse: bool) -> bool:
 	var raw_width: Variant = layout.get("width")
 	var raw_height: Variant = layout.get("height")
 	var tiles: Variant = layout.get("tiles", null)
@@ -193,7 +196,10 @@ func _apply_layout(layout: Dictionary, reset_warning: bool) -> bool:
 	var terrain: Variant = layout.get("terrain")
 	_name = map_name if map_name is String else ""
 	_terrain = terrain if terrain is String and terrain.length() == tiles.length() else ""
-	_show_picture(_name == Island.NAME and Vector2i(width, height) == Island.size())
+	var is_island := _name == Island.NAME and Vector2i(width, height) == Island.size()
+	_use_coastline_collapse = is_island and use_coastline_collapse
+	_show_picture(is_island)
+	_sync_coastline_shape()
 	_fill(_tiles, Vector2i(width, height), tiles, reset_warning)
 	_hide_collapsed_overhangs()
 	return true
@@ -211,6 +217,7 @@ func _show_picture(shown: bool) -> void:
 		_picture = null
 		_ground_image = null
 		_island_dist_sq.clear()
+		_island_solid.clear()
 		_overhangs.clear()
 		_faded.clear()
 		_fade_tweens.clear()
@@ -225,13 +232,22 @@ func _show_picture(shown: bool) -> void:
 	add_child(_picture)
 	move_child(_picture, 0)
 	_ground_image = Island.GROUND.get_image()
-	_island_dist_sq = CollapseWarningView.build_island_dist_sq(Island.Rows.ROWS)
 	_add_overhangs()
 	# Change a copy, so map_tiles.tres and other maps keep their own look.
 	_default_tile_set = _tiles.tile_set
 	var tile_set := _default_tile_set.duplicate(true) as TileSet
 	(tile_set.get_source(SOURCE_ID) as TileSetAtlasSource).texture = Island.TILES
 	_tiles.tile_set = tile_set
+
+
+func _sync_coastline_shape() -> void:
+	if _use_coastline_collapse:
+		if _island_dist_sq.is_empty():
+			_island_dist_sq = CollapseWarningView.build_island_dist_sq(Island.Rows.ROWS)
+			_island_solid = CollapseWarningView.build_solid_mask(Island.Rows.ROWS)
+	else:
+		_island_dist_sq.clear()
+		_island_solid.clear()
 
 
 ## One sprite for the upper part of each standing object, so each can fade on its own.
@@ -324,7 +340,7 @@ func _fill(layer: TileMapLayer, size: Vector2i, tiles: String, reset_warning: bo
 		if holes:
 			_void_overlay.queue_redraw()
 	if _collapse_warning != null:
-		_collapse_warning.set_board(_size, tile_size(), _tiles.position, _tile_bytes, _island_dist_sq)
+		_collapse_warning.set_board(_size, tile_size(), _tiles.position, _tile_bytes, _island_dist_sq, _island_solid)
 		if reset_warning:
 			_collapse_warning.clear_warning()
 	if _collapse_overlay != null:
@@ -888,7 +904,11 @@ func apply_tile_changes(changes: Variant) -> int:
 
 
 func apply_full_tiles(tiles: String) -> bool:
-	if not _apply_layout({"width": _size.x, "height": _size.y, "tiles": tiles, "name": _name, "terrain": _terrain}, false):
+	if not _apply_layout(
+		{"width": _size.x, "height": _size.y, "tiles": tiles, "name": _name, "terrain": _terrain},
+		false,
+		_use_coastline_collapse
+	):
 		return false
 	tiles_changed.emit([] as Array[Vector2i])
 	return true

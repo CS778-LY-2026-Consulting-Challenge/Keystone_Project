@@ -194,33 +194,29 @@ func _ensure_island_warning_masks(warning_view: CollapseWarningView) -> void:
 		return
 	_warning_mask_key = key
 	var size := _map.map_size()
-	var dist_sq := warning_view.get_island_dist_sq()
-	if size.x <= 0 or size.y <= 0 or dist_sq.size() != size.x * size.y:
+	var cur_safe := warning_view.get_current_safe_mask()
+	var nxt_safe := warning_view.get_next_safe_mask()
+	var total := size.x * size.y
+	if size.x <= 0 or size.y <= 0 or cur_safe.size() != total or nxt_safe.size() != total:
 		_warning_mask_tex = null
 		_warning_border_tex = null
 		return
 	var w := size.x
 	var h := size.y
-	var cur_thr := warning_view.get_current_threshold_sq()
-	var nxt_thr := warning_view.get_next_threshold_sq()
 	var band_img := Image.create(w, h, false, Image.FORMAT_RGBA8)
 	var border_img := Image.create(w, h, false, Image.FORMAT_RGBA8)
 	for y in range(h):
 		var row := y * w
 		for x in range(w):
 			var idx := row + x
-			var d := dist_sq[idx]
-			if d <= 0:
-				continue
-			var scaled := d * 10000
-			if scaled > cur_thr and scaled <= nxt_thr:
+			if cur_safe[idx] == 1 and nxt_safe[idx] == 0:
 				band_img.set_pixel(x, y, Color.WHITE)
-			elif scaled > nxt_thr:
+			elif nxt_safe[idx] == 1:
 				var touches_edge := (
-					x == 0 or dist_sq[idx - 1] * 10000 <= nxt_thr
-					or x + 1 >= w or dist_sq[idx + 1] * 10000 <= nxt_thr
-					or y == 0 or dist_sq[idx - w] * 10000 <= nxt_thr
-					or y + 1 >= h or dist_sq[idx + w] * 10000 <= nxt_thr
+					x == 0 or nxt_safe[idx - 1] == 0
+					or x + 1 >= w or nxt_safe[idx + 1] == 0
+					or y == 0 or nxt_safe[idx - w] == 0
+					or y + 1 >= h or nxt_safe[idx + w] == 0
 				)
 				if touches_edge:
 					border_img.set_pixel(x, y, Color.WHITE)

@@ -251,7 +251,8 @@ func start_match(match_start: Dictionary, local_player_id: int) -> void:
 	if not (layout is Dictionary):
 		push_error("MatchView.start_match() requires a map dictionary.")
 		return
-	if not _map.set_layout(layout):
+	var use_coastline := str(match_start.get("collapseShape", "rectangle")) == "coastline"
+	if not _map.set_layout(layout, use_coastline):
 		return
 
 	_match_id = match_id

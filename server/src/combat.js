@@ -103,13 +103,82 @@ export function buildIslandDistSq(width, height, tiles) {
   return distSq;
 }
 
+// Returns a 0/1 mask of island land tiles that remain safe after a wave at `inset`.
+// Prunes any walkable/breakable pockets (and detached solid walls) cut off from the center (50, 50)
+// by static '#' walls and collapsed tiles. Matches CollapseWarningView.build_island_safe_mask().
+export function buildIslandSafeMask(width, height, solid, distSq, inset) {
+  const size = width * height;
+  const thresholdSq = (inset * ISLAND_INSET_SCALE) * (inset * ISLAND_INSET_SCALE);
+  const provSafe = new Uint8Array(size);
+  for (let i = 0; i < size; i++) {
+    if (distSq[i] > 0 && distSq[i] * 10000 > thresholdSq) provSafe[i] = 1;
+  }
+  const safe = new Uint8Array(size);
+  const center = (height >> 1) * width + (width >> 1);
+  const queue = [];
+  if (provSafe[center] && !solid[center]) {
+    safe[center] = 1;
+    queue.push(center);
+  }
+  for (let head = 0; head < queue.length; head++) {
+    const idx = queue[head];
+    const x = idx % width;
+    const y = Math.floor(idx / width);
+    for (const [dx, dy] of blastDirections) {
+      const nx = x + dx;
+      const ny = y + dy;
+      if (nx < 0 || ny < 0 || nx >= width || ny >= height) continue;
+      const ni = ny * width + nx;
+      if (!safe[ni] && provSafe[ni] && !solid[ni]) {
+        safe[ni] = 1;
+        queue.push(ni);
+      }
+    }
+  }
+  // Keep provisionally safe solid walls connected to safe walkable tiles; fold isolated rock nubs into the wave.
+  const wallQueue = [];
+  for (let i = 0; i < size; i++) {
+    if (!provSafe[i] || !solid[i]) continue;
+    const x = i % width;
+    const y = Math.floor(i / width);
+    for (const [dx, dy] of blastDirections) {
+      const nx = x + dx;
+      const ny = y + dy;
+      if (nx >= 0 && ny >= 0 && nx < width && ny < height && safe[ny * width + nx] && !solid[ny * width + nx]) {
+        safe[i] = 1;
+        wallQueue.push(i);
+        break;
+      }
+    }
+  }
+  for (let head = 0; head < wallQueue.length; head++) {
+    const idx = wallQueue[head];
+    const x = idx % width;
+    const y = Math.floor(idx / width);
+    for (const [dx, dy] of blastDirections) {
+      const nx = x + dx;
+      const ny = y + dy;
+      if (nx < 0 || ny < 0 || nx >= width || ny >= height) continue;
+      const ni = ny * width + nx;
+      if (!safe[ni] && provSafe[ni] && solid[ni]) {
+        safe[ni] = 1;
+        wallQueue.push(ni);
+      }
+    }
+  }
+  return safe;
+}
+
 export class Combat {
-  constructor({ width, height, tiles, name }, tickMs) {
+  constructor({ width, height, tiles, name }, tickMs, { coastlineCollapse = false } = {}) {
     this.width = width;
     this.height = height;
     this.tiles = Array.from(tiles);
-    this.islandDistSq = name === 'island' && width === ISLAND_MAP_SIZE && height === ISLAND_MAP_SIZE
+    this.islandDistSq = coastlineCollapse && name === 'island' && width === ISLAND_MAP_SIZE && height === ISLAND_MAP_SIZE
       ? buildIslandDistSq(width, height, this.tiles)
+      : null;
+    this.initialSolid = this.islandDistSq
+      ? Uint8Array.from(this.tiles, tile => (tile === '#' ? 1 : 0))
       : null;
     this.tickMs = tickMs;
     this.bombs = new Map();
@@ -164,13 +233,14 @@ export class Combat {
 
   collapse(inset, tick, players) {
     const changes = [];
-    const islandThresholdSq = this.islandDistSq ? (inset * ISLAND_INSET_SCALE) * (inset * ISLAND_INSET_SCALE) : 0;
+    const safeMask = this.islandDistSq
+      ? buildIslandSafeMask(this.width, this.height, this.initialSolid, this.islandDistSq, inset)
+      : null;
     for (let y = 0; y < this.height; y++) {
       for (let x = 0; x < this.width; x++) {
         const tile = y * this.width + x;
-        if (this.islandDistSq) {
-          const dSq = this.islandDistSq[tile];
-          if (dSq === 0 || dSq * 10000 > islandThresholdSq) continue;
+        if (safeMask) {
+          if (this.islandDistSq[tile] === 0 || safeMask[tile]) continue;
         } else if (x >= inset && x < this.width - inset && y >= inset && y < this.height - inset) {
           continue;
         }
