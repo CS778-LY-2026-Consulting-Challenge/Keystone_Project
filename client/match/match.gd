@@ -116,11 +116,13 @@ func _ready() -> void:
 	var top_center := CenterContainer.new()
 	hud.add_child(top_center)
 	top_center.set_anchors_and_offsets_preset(Control.PRESET_TOP_WIDE)
-	top_center.offset_top = 92
+	# Sits below the HUD timer (20..84) and the area name (100..150), and above the final stage notice (200..330).
+	top_center.offset_top = 156
 	top_center.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_match_status = Label.new()
 	_match_status.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_match_status.add_theme_font_size_override("font_size", 30)
+	_match_status.add_theme_color_override("font_color", Color("ffd84a"))
 	_match_status.add_theme_color_override("font_outline_color", Color("111822"))
 	_match_status.add_theme_constant_override("outline_size", 8)
 	top_center.add_child(_match_status)
@@ -249,7 +251,8 @@ func start_match(match_start: Dictionary, local_player_id: int) -> void:
 	if not (layout is Dictionary):
 		push_error("MatchView.start_match() requires a map dictionary.")
 		return
-	if not _map.set_layout(layout):
+	var use_coastline := str(match_start.get("collapseShape", "rectangle")) == "coastline"
+	if not _map.set_layout(layout, use_coastline):
 		return
 
 	_match_id = match_id

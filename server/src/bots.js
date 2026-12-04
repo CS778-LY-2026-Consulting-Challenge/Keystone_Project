@@ -29,9 +29,10 @@ export function forecastDanger(combat, warnedWave) {
   for (const bomb of bombs) {
     if (!seen.has(bomb)) markBlast(combat, bomb, bomb.detonateAtMs / combat.tickMs, blastTicks, seen);
   }
+  const safeMask = warnedWave ? combat.collapseSafeMask(warnedWave.inset) : null;
   return (x, y) => {
     const blastTick = blastTicks.get(y * combat.width + x);
-    if (!warnedWave || combat.isInsideInset(x, y, warnedWave.inset)) return blastTick;
+    if (!warnedWave || combat.isSafeAtInset(x, y, warnedWave.inset, safeMask)) return blastTick;
     return Math.min(blastTick ?? Infinity, warnedWave.atMs / combat.tickMs);
   };
 }

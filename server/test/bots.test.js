@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { Game } from '../src/game.js';
+import { MAPS } from '../src/maps.js';
 
 function setup(width = 16) {
   const map = { width, height: width, tiles: '.'.repeat(width * width) };
@@ -117,7 +118,7 @@ test('a bot crosses the warned ring before collapse and can replace a bomb lost 
   game.tick();
   assert.equal(messages.at(-1).collapseWarning.nextInset, 5);
   while (room.tick < 1199) game.tick();
-  assert.ok(room.combat.isInsideInset(bot.x, bot.y, 5));
+  assert.ok(room.combat.isSafeAtInset(bot.x, bot.y, 5));
 
   const { x, y } = bot;
   room.combat.placeBomb({ ...bot, x: 1, y: 1 }, room.tick);
@@ -127,4 +128,42 @@ test('a bot crosses the warned ring before collapse and can replace a bomb lost 
   assert.equal(room.combat.activeBombOwners.has(bot.playerId), false);
   room.combat.placeBomb({ ...bot, x, y }, room.tick + 1);
   assert.equal(room.combat.activeBombOwners.has(bot.playerId), true);
+});
+
+test('a bot escapes a coastline collapse wave on the island map', () => {
+  const game = new Game({ map: MAPS.island, now: () => 0, botRandom: () => 0.5 });
+  const client = game.connect(() => {}, { coastlineCollapse: true });
+  game.handle(client, { type: 'create_room', requestId: 1, displayName: 'Alex Lee' });
+  game.handle(client, { type: 'client_ready', ready: true });
+  game.handle(client, { type: 'start_match' });
+  game.tick();
+
+  const room = client.room;
+  assert.equal(room.collapseShape, 'coastline');
+  const bot = room.bots[0];
+  const controller = room.botControllers.get(bot);
+  room.botControllers.clear();
+  room.botControllers.set(bot, controller);
+  for (const player of room.players) Object.assign(player, { x: 50, y: 50 });
+
+  // Pick a walkable island tile that is safe in a rectangular inset=5 wave yet collapses on the coastline.
+  const mask = room.combat.collapseSafeMask(5);
+  let start = null;
+  for (let y = 5; y < 95 && !start; y++) {
+    for (let x = 5; x < 95; x++) {
+      const tile = y * 100 + x;
+      if (room.combat.tiles[tile] === '.' && !mask[tile]) {
+        start = { x, y };
+        break;
+      }
+    }
+  }
+  assert.ok(start);
+  Object.assign(bot, start);
+  controller.nextTurnTick = 10000;
+  controller.nextBombTick = Infinity;
+  room.tick = 1099;
+  while (room.tick < 1200) game.tick();
+  assert.equal(bot.hp, 3);
+  assert.ok(room.combat.isSafeAtInset(bot.x, bot.y, 5));
 });
