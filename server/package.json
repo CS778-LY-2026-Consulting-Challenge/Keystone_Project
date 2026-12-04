@@ -8,7 +8,8 @@
   },
   "scripts": {
     "start": "node src/index.js",
-    "test": "node --test"
+    "test": "node --test",
+    "smoke": "node --test test/match-smoke.test.js"
   },
   "dependencies": {
     "ws": "^8.23.1"
