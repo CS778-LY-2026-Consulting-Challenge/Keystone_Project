@@ -6,6 +6,8 @@
 #
 # The VPS side: the `deploy` user owns /srv/keystone, and each run replaces that
 # folder with the repo's server/ folder, so do not edit files there by hand.
+# The exception is .env, which holds ADMIN_TOKEN (server/ADMIN.md) and which
+# each run keeps.
 #
 # Secrets (Settings → Secrets and variables → Actions):
 #   DEPLOY_HOST         the VPS IP address (the domain goes through Cloudflare)
@@ -65,7 +67,8 @@ jobs:
           printf 'Host vps\n  HostName %s\n  User deploy\n  IdentityFile ~/.ssh/id_ed25519\n  StrictHostKeyChecking yes\n' "$DEPLOY_HOST" > ~/.ssh/config
 
       - name: Copy server/ to the VPS
-        run: rsync -rlt --delete --exclude node_modules server/ vps:/srv/keystone/
+        # .env on the VPS holds ADMIN_TOKEN. Excluding it keeps --delete from removing it.
+        run: rsync -rlt --delete --exclude node_modules --exclude .env server/ vps:/srv/keystone/
 
       - name: Rebuild and restart the server
         env:

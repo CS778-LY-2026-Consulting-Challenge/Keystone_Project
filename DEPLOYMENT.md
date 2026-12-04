@@ -83,7 +83,7 @@ docker compose restart          # restart it
 docker inspect -f '{{index .Config.Labels "org.opencontainers.image.revision"}}' keystone-server  # the commit it runs
 ```
 
-- Do not edit files in `/srv/keystone` or `/srv/keystone-web`. The next deploy replaces them. Deploy a fix through a PR, or re-run a good run.
+- Do not edit files in `/srv/keystone` or `/srv/keystone-web`. The next deploy replaces them. Deploy a fix through a PR, or re-run a good run. The one exception is `/srv/keystone/.env`, which holds the admin token: deploys keep it, and [server/ADMIN.md](server/ADMIN.md#on-the-live-server) says how to change it.
 - Ask HuiyuGao26 before you change anything in `/srv/caddy`. A broken Caddy config takes the whole site offline.
 
 Both workflows log in to the VPS as the `deploy` user with three repository secrets, in **Settings → Secrets and variables → Actions**: `DEPLOY_HOST`, `DEPLOY_SSH_KEY` and `DEPLOY_KNOWN_HOSTS`. The comments at the top of [deploy-server.yml](.github/workflows/deploy-server.yml) say what each one holds. They only need to change if the VPS moves to a new address or the deploy key is replaced.

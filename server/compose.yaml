@@ -35,6 +35,9 @@ services:
       # island or arena. See "Maps" in README.md.
       MAP_NAME: ${MAP_NAME:-island}
       INVITE_BASE_URL: ${INVITE_BASE_URL:-https://cs778.gaoharry.com/dev/}
+      # The admin API's password (see ADMIN.md). It is kept in /srv/keystone/.env
+      # on the VPS, which deploys leave alone. Without it, /admin/api/ answers 503.
+      ADMIN_TOKEN: ${ADMIN_TOKEN:-}
 
     # `docker compose up --wait` waits until this passes.
     healthcheck:
