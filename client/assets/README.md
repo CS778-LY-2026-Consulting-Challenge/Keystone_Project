@@ -38,7 +38,7 @@ The game also shows art that comes with Godot 4.7 itself. It is not in this fold
 | Godot logo, web icons | The browser tab icon (`index.icon.png`, 128 px) and the Apple touch icon (`index.apple-touch-icon.png`, 180 px) of the web build, because the project sets no `application/config/icon` | Godot's `editor/icons/DefaultProjectIcon.svg`, from the Godot logo by Andrea Calabró | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) | A credit: "Godot Engine logo by Andrea Calabró, CC BY 4.0". Or replace it with our own icon. |
 | Godot logo, boot splash | The picture on the game canvas while the engine starts, because the project sets no `application/boot_splash/image` | Godot's `main/splash.png`, from the same logo | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) | The same credit, or our own splash. |
 
-**Not done yet:** the web build ships neither the Open Sans notice nor the logo credit. Godot's [licence guide](https://docs.godotengine.org/en/stable/about/complying_with_licenses.html) lists ways to do it, such as a credits screen or a notice file next to the game.
+**Not done yet (#222):** the web build ships neither the Open Sans notice nor the logo credit. Godot's [licence guide](https://docs.godotengine.org/en/stable/about/complying_with_licenses.html) lists ways to do it, such as a credits screen or a notice file next to the game.
 
 ## Drawn in code
 
