@@ -24,6 +24,8 @@ const OVERHANG_FADE_SECONDS := 0.12
 const FRAME_WIDTH := 5.0
 const FRAME_COLOR := Color("38555b")
 const COLLAPSED_COLOR := Color("111822")
+## Matches the surrounding ocean colour in assets/map/island/ground.png (VOID in make_island.gd).
+const ISLAND_VOID_COLOR := Color("101a3c")
 const CLIFF_TOP_COLOR := Color("8c4a36")
 const CLIFF_MID_COLOR := Color("4c4852")
 const CLIFF_SIDE_COLOR := Color(0.298, 0.282, 0.322, 0.55)
@@ -73,6 +75,7 @@ var _fall_started := PackedByteArray()
 var _fall_delay := PackedFloat32Array()
 var _fall_elapsed := PackedFloat32Array()
 var _fall_hash := PackedFloat32Array()
+var _fall_color := PackedColorArray()
 var _last_void_bounds := Rect2i()
 var _void_overlay: Node2D
 var _collapse_overlay: Node2D
@@ -82,6 +85,10 @@ var _name := ""
 var _terrain := ""
 ## The picture under the tiles of a map that has one, or null. It already shows the walls in Island.ROWS.
 var _picture: Sprite2D
+var _ground_image: Image
+var _use_coastline_collapse := false
+var _island_dist_sq := PackedInt32Array()
+var _island_solid := PackedByteArray()
 var _default_tile_set: TileSet
 ## The upper part of the object over each tile, and those with a player behind them.
 var _overhangs: Dictionary[Vector2i, Sprite2D] = {}
@@ -103,6 +110,7 @@ func _ready() -> void:
 	_void_overlay.draw.connect(_draw_void)
 
 	_collapse_overlay = Node2D.new()
+	_collapse_overlay.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 	add_child(_collapse_overlay)
 	_collapse_overlay.hide()
 	_collapse_overlay.draw.connect(_draw_collapse)
@@ -140,6 +148,7 @@ func _process(delta: float) -> void:
 					_fall_delay[i] = _fall_delay[last]
 					_fall_elapsed[i] = _fall_elapsed[last]
 					_fall_hash[i] = _fall_hash[last]
+					_fall_color[i] = _fall_color[last]
 				_fall_x.resize(last)
 				_fall_y.resize(last)
 				_fall_kind.resize(last)
@@ -147,6 +156,7 @@ func _process(delta: float) -> void:
 				_fall_delay.resize(last)
 				_fall_elapsed.resize(last)
 				_fall_hash.resize(last)
+				_fall_color.resize(last)
 			else:
 				_fall_elapsed[i] = next_elapsed
 			i -= 1
@@ -159,11 +169,12 @@ func _process(delta: float) -> void:
 
 
 ## Fills the board from a Protocol v0 map. Returns false and keeps the current board if the map is invalid.
-func set_layout(layout: Dictionary) -> bool:
-	return _apply_layout(layout, true)
+## Pass use_coastline_collapse = true when match_start.collapseShape == "coastline".
+func set_layout(layout: Dictionary, use_coastline_collapse: bool = false) -> bool:
+	return _apply_layout(layout, true, use_coastline_collapse)
 
 
-func _apply_layout(layout: Dictionary, reset_warning: bool) -> bool:
+func _apply_layout(layout: Dictionary, reset_warning: bool, use_coastline_collapse: bool) -> bool:
 	var raw_width: Variant = layout.get("width")
 	var raw_height: Variant = layout.get("height")
 	var tiles: Variant = layout.get("tiles", null)
@@ -185,7 +196,10 @@ func _apply_layout(layout: Dictionary, reset_warning: bool) -> bool:
 	var terrain: Variant = layout.get("terrain")
 	_name = map_name if map_name is String else ""
 	_terrain = terrain if terrain is String and terrain.length() == tiles.length() else ""
-	_show_picture(_name == Island.NAME and Vector2i(width, height) == Island.size())
+	var is_island := _name == Island.NAME and Vector2i(width, height) == Island.size()
+	_use_coastline_collapse = is_island and use_coastline_collapse
+	_show_picture(is_island)
+	_sync_coastline_shape()
 	_fill(_tiles, Vector2i(width, height), tiles, reset_warning)
 	_hide_collapsed_overhangs()
 	return true
@@ -201,6 +215,9 @@ func _show_picture(shown: bool) -> void:
 	if not shown:
 		_picture.queue_free()
 		_picture = null
+		_ground_image = null
+		_island_dist_sq.clear()
+		_island_solid.clear()
 		_overhangs.clear()
 		_faded.clear()
 		_fade_tweens.clear()
@@ -214,12 +231,23 @@ func _show_picture(shown: bool) -> void:
 	_picture.scale = Vector2(Island.size() * tile_size()) / Island.GROUND.get_size()
 	add_child(_picture)
 	move_child(_picture, 0)
+	_ground_image = Island.GROUND.get_image()
 	_add_overhangs()
 	# Change a copy, so map_tiles.tres and other maps keep their own look.
 	_default_tile_set = _tiles.tile_set
 	var tile_set := _default_tile_set.duplicate(true) as TileSet
 	(tile_set.get_source(SOURCE_ID) as TileSetAtlasSource).texture = Island.TILES
 	_tiles.tile_set = tile_set
+
+
+func _sync_coastline_shape() -> void:
+	if _use_coastline_collapse:
+		if _island_dist_sq.is_empty():
+			_island_dist_sq = CollapseWarningView.build_island_dist_sq(Island.Rows.ROWS)
+			_island_solid = CollapseWarningView.build_solid_mask(Island.Rows.ROWS)
+	else:
+		_island_dist_sq.clear()
+		_island_solid.clear()
 
 
 ## One sprite for the upper part of each standing object, so each can fade on its own.
@@ -312,7 +340,7 @@ func _fill(layer: TileMapLayer, size: Vector2i, tiles: String, reset_warning: bo
 		if holes:
 			_void_overlay.queue_redraw()
 	if _collapse_warning != null:
-		_collapse_warning.set_board(_size, tile_size(), _tiles.position, _tile_bytes)
+		_collapse_warning.set_board(_size, tile_size(), _tiles.position, _tile_bytes, _island_dist_sq, _island_solid)
 		if reset_warning:
 			_collapse_warning.clear_warning()
 	if _collapse_overlay != null:
@@ -352,6 +380,18 @@ func get_collapse_warning_view() -> CollapseWarningView:
 	return _collapse_warning
 
 
+func _is_standing_land(idx: int) -> bool:
+	if _tile_void_visible[idx] != 0:
+		return false
+	if not _island_dist_sq.is_empty():
+		return _island_dist_sq[idx] > 0
+	return true
+
+
+func _void_fill_color() -> Color:
+	return ISLAND_VOID_COLOR if _picture != null else COLLAPSED_COLOR
+
+
 func _draw_void() -> void:
 	if not _has_holes or _size == Vector2i.ZERO:
 		return
@@ -364,6 +404,7 @@ func _draw_void() -> void:
 	var origin := _tiles.position
 	var x0 := bounds.position.x
 	var x1 := bounds.end.x
+	var void_color := _void_fill_color()
 
 	# Draw merged horizontal runs of collapsed void + rocky cliff lips in one GPU batch.
 	for y in range(bounds.position.y, bounds.end.y):
@@ -377,13 +418,13 @@ func _draw_void() -> void:
 			elif run_start >= 0:
 				_void_overlay.draw_rect(
 					Rect2(origin.x + run_start * ts.x, py, (x - run_start) * ts.x, ts.y),
-					COLLAPSED_COLOR
+					void_color
 				)
 				run_start = -1
 		if run_start >= 0:
 			_void_overlay.draw_rect(
 				Rect2(origin.x + run_start * ts.x, py, (x1 - run_start) * ts.x, ts.y),
-				COLLAPSED_COLOR
+				void_color
 			)
 
 	for y in range(bounds.position.y, bounds.end.y):
@@ -393,12 +434,12 @@ func _draw_void() -> void:
 			if _tile_void_visible[row_offset + x] == 0:
 				continue
 			var px := origin.x + x * ts.x
-			if y > 0 and _tile_void_visible[row_offset - _size.x + x] == 0:
+			if y > 0 and _is_standing_land(row_offset - _size.x + x):
 				_void_overlay.draw_rect(Rect2(px, py, ts.x, lip_top), CLIFF_TOP_COLOR)
 				_void_overlay.draw_rect(Rect2(px, py + lip_top, ts.x, lip_mid), CLIFF_MID_COLOR)
-			if x > 0 and _tile_void_visible[row_offset + x - 1] == 0:
+			if x > 0 and _is_standing_land(row_offset + x - 1):
 				_void_overlay.draw_rect(Rect2(px, py, side_shadow, ts.y), CLIFF_SIDE_COLOR)
-			if x + 1 < _size.x and _tile_void_visible[row_offset + x + 1] == 0:
+			if x + 1 < _size.x and _is_standing_land(row_offset + x + 1):
 				_void_overlay.draw_rect(Rect2(px + ts.x - side_shadow, py, side_shadow, ts.y), CLIFF_SIDE_COLOR)
 
 
@@ -410,6 +451,7 @@ func _clear_collapse_animations() -> void:
 	_fall_delay.clear()
 	_fall_elapsed.clear()
 	_fall_hash.clear()
+	_fall_color.clear()
 
 
 func _draw_collapse() -> void:
@@ -423,62 +465,142 @@ func _draw_collapse() -> void:
 	var by1 := bounds.end.y
 	var ts := Vector2(tile_size())
 	var origin := _tiles.position
-	var stage_w := float(COLLAPSE_STAGES_TEX.get_width()) / 3.0
-	var stage_h := float(COLLAPSE_STAGES_TEX.get_height())
-	var deep_crack_src := Rect2(stage_w, 0.0, stage_w, stage_h)
-	var map_w := float(MAP_TILES_TEX.get_width()) / 4.0
-	var map_h := float(MAP_TILES_TEX.get_height())
-	var solid_src := Rect2(map_w * 2.0, 0.0, map_w, map_h)
-	var breakable_src := Rect2(map_w * 3.0, 0.0, map_w, map_h)
 
-	# Pass 1: all falling floor tiles (COLLAPSE_STAGES_TEX) in one GPU batch.
-	for i in range(count):
-		if _fall_started[i] == 0 or _fall_kind[i] != 0:
-			continue
-		var tx := _fall_x[i]
-		var ty := _fall_y[i]
-		if tx < bx0 or tx >= bx1 or ty < by0 or ty >= by1:
-			continue
-		var t := clampf((_fall_elapsed[i] - _fall_delay[i]) / FALL_DURATION_SEC, 0.0, 1.0)
-		var fall := t * t
-		var scale_f := lerpf(1.0, 0.28, fall)
-		var draw_size := ts * scale_f
-		var cx := origin.x + (tx + 0.5) * ts.x
-		var cy := origin.y + (ty + 0.5) * ts.y + fall * ts.y * 0.65
-		var shade := lerpf(1.0, 0.28, fall)
-		var alpha := clampf(1.0 - maxf(0.0, (t - 0.55) / 0.45), 0.0, 1.0)
-		_collapse_overlay.draw_texture_rect_region(
-			COLLAPSE_STAGES_TEX,
-			Rect2(cx - draw_size.x * 0.5, cy - draw_size.y * 0.5, draw_size.x, draw_size.y),
-			deep_crack_src,
-			Color(shade, shade, minf(1.0, shade * 1.15), alpha)
-		)
+	if _picture != null:
+		var ground_tile := Island.GROUND.get_size() / Vector2(_size)
+		# Pass 1: each falling tile's actual slice of the island ground picture.
+		for i in range(count):
+			if _fall_started[i] == 0:
+				continue
+			var tx := _fall_x[i]
+			var ty := _fall_y[i]
+			if tx < bx0 or tx >= bx1 or ty < by0 or ty >= by1:
+				continue
+			var t := clampf((_fall_elapsed[i] - _fall_delay[i]) / FALL_DURATION_SEC, 0.0, 1.0)
+			var fall := t * t
+			var scale_f := lerpf(1.0, 0.28, fall)
+			var draw_size := ts * scale_f
+			var cx := origin.x + (tx + 0.5) * ts.x
+			var cy := origin.y + (ty + 0.5) * ts.y + fall * ts.y * 0.65
+			var shade := lerpf(1.0, 0.28, fall)
+			var alpha := clampf(1.0 - maxf(0.0, (t - 0.55) / 0.45), 0.0, 1.0)
+			_collapse_overlay.draw_texture_rect_region(
+				Island.GROUND,
+				Rect2(cx - draw_size.x * 0.5, cy - draw_size.y * 0.5, draw_size.x, draw_size.y),
+				Rect2(tx * ground_tile.x, ty * ground_tile.y, ground_tile.x, ground_tile.y),
+				Color(shade, shade, minf(1.0, shade * 1.15), alpha)
+			)
 
-	# Pass 2: all falling wall tiles (MAP_TILES_TEX) in one GPU batch.
-	for i in range(count):
-		if _fall_started[i] == 0:
-			continue
-		var kind := _fall_kind[i]
-		if kind == 0:
-			continue
-		var tx := _fall_x[i]
-		var ty := _fall_y[i]
-		if tx < bx0 or tx >= bx1 or ty < by0 or ty >= by1:
-			continue
-		var t := clampf((_fall_elapsed[i] - _fall_delay[i]) / FALL_DURATION_SEC, 0.0, 1.0)
-		var fall := t * t
-		var scale_f := lerpf(1.0, 0.28, fall)
-		var draw_size := ts * scale_f
-		var cx := origin.x + (tx + 0.5) * ts.x
-		var cy := origin.y + (ty + 0.5) * ts.y + fall * ts.y * 0.65
-		var shade := lerpf(1.0, 0.28, fall)
-		var alpha := clampf(1.0 - maxf(0.0, (t - 0.55) / 0.45), 0.0, 1.0)
-		_collapse_overlay.draw_texture_rect_region(
-			MAP_TILES_TEX,
-			Rect2(cx - draw_size.x * 0.5, cy - draw_size.y * 0.5, draw_size.x, draw_size.y),
-			solid_src if kind == 1 else breakable_src,
-			Color(shade, shade, minf(1.0, shade * 1.15), alpha)
-		)
+		# Pass 2a: varied 16x16 pixel-art deep crack over falling floor tiles.
+		var crack_tex: Texture2D = _collapse_warning.get_crack_texture() if _collapse_warning != null else null
+		if crack_tex != null:
+			var cell_px := float(CollapseWarningView.ArtStyle.TILE_SIZE)
+			for i in range(count):
+				if _fall_started[i] == 0 or _fall_kind[i] != 0:
+					continue
+				var tx := _fall_x[i]
+				var ty := _fall_y[i]
+				if tx < bx0 or tx >= bx1 or ty < by0 or ty >= by1:
+					continue
+				var t := clampf((_fall_elapsed[i] - _fall_delay[i]) / FALL_DURATION_SEC, 0.0, 1.0)
+				var fall := t * t
+				var scale_f := lerpf(1.0, 0.28, fall)
+				var draw_size := ts * scale_f
+				var cx := origin.x + (tx + 0.5) * ts.x
+				var cy := origin.y + (ty + 0.5) * ts.y + fall * ts.y * 0.65
+				var shade := lerpf(1.0, 0.28, fall)
+				var alpha := clampf(1.0 - maxf(0.0, (t - 0.55) / 0.45), 0.0, 1.0)
+				var variant := CollapseWarningView.crack_variant_for(tx, ty)
+				var crack_src := Rect2(float(variant) * cell_px, cell_px, cell_px, cell_px)
+				_collapse_overlay.draw_texture_rect_region(
+					crack_tex,
+					Rect2(cx - draw_size.x * 0.5, cy - draw_size.y * 0.5, draw_size.x, draw_size.y),
+					crack_src,
+					Color(shade, shade, shade, alpha)
+				)
+
+		# Pass 2b: island crates over falling breakable walls.
+		var island_w := float(Island.TILES.get_width()) / 4.0
+		var island_h := float(Island.TILES.get_height())
+		var crate_src := Rect2(island_w * 3.0, 0.0, island_w, island_h)
+		for i in range(count):
+			if _fall_started[i] == 0 or _fall_kind[i] != 2:
+				continue
+			var tx := _fall_x[i]
+			var ty := _fall_y[i]
+			if tx < bx0 or tx >= bx1 or ty < by0 or ty >= by1:
+				continue
+			var t := clampf((_fall_elapsed[i] - _fall_delay[i]) / FALL_DURATION_SEC, 0.0, 1.0)
+			var fall := t * t
+			var scale_f := lerpf(1.0, 0.28, fall)
+			var draw_size := ts * scale_f
+			var cx := origin.x + (tx + 0.5) * ts.x
+			var cy := origin.y + (ty + 0.5) * ts.y + fall * ts.y * 0.65
+			var shade := lerpf(1.0, 0.28, fall)
+			var alpha := clampf(1.0 - maxf(0.0, (t - 0.55) / 0.45), 0.0, 1.0)
+			_collapse_overlay.draw_texture_rect_region(
+				Island.TILES,
+				Rect2(cx - draw_size.x * 0.5, cy - draw_size.y * 0.5, draw_size.x, draw_size.y),
+				crate_src,
+				Color(shade, shade, minf(1.0, shade * 1.15), alpha)
+			)
+	else:
+		var stage_w := float(COLLAPSE_STAGES_TEX.get_width()) / 3.0
+		var stage_h := float(COLLAPSE_STAGES_TEX.get_height())
+		var deep_crack_src := Rect2(stage_w, 0.0, stage_w, stage_h)
+		var map_w := float(MAP_TILES_TEX.get_width()) / 4.0
+		var map_h := float(MAP_TILES_TEX.get_height())
+		var solid_src := Rect2(map_w * 2.0, 0.0, map_w, map_h)
+		var breakable_src := Rect2(map_w * 3.0, 0.0, map_w, map_h)
+
+		# Pass 1: all falling floor tiles (COLLAPSE_STAGES_TEX) in one GPU batch.
+		for i in range(count):
+			if _fall_started[i] == 0 or _fall_kind[i] != 0:
+				continue
+			var tx := _fall_x[i]
+			var ty := _fall_y[i]
+			if tx < bx0 or tx >= bx1 or ty < by0 or ty >= by1:
+				continue
+			var t := clampf((_fall_elapsed[i] - _fall_delay[i]) / FALL_DURATION_SEC, 0.0, 1.0)
+			var fall := t * t
+			var scale_f := lerpf(1.0, 0.28, fall)
+			var draw_size := ts * scale_f
+			var cx := origin.x + (tx + 0.5) * ts.x
+			var cy := origin.y + (ty + 0.5) * ts.y + fall * ts.y * 0.65
+			var shade := lerpf(1.0, 0.28, fall)
+			var alpha := clampf(1.0 - maxf(0.0, (t - 0.55) / 0.45), 0.0, 1.0)
+			_collapse_overlay.draw_texture_rect_region(
+				COLLAPSE_STAGES_TEX,
+				Rect2(cx - draw_size.x * 0.5, cy - draw_size.y * 0.5, draw_size.x, draw_size.y),
+				deep_crack_src,
+				Color(shade, shade, minf(1.0, shade * 1.15), alpha)
+			)
+
+		# Pass 2: all falling wall tiles (MAP_TILES_TEX) in one GPU batch.
+		for i in range(count):
+			if _fall_started[i] == 0:
+				continue
+			var kind := _fall_kind[i]
+			if kind == 0:
+				continue
+			var tx := _fall_x[i]
+			var ty := _fall_y[i]
+			if tx < bx0 or tx >= bx1 or ty < by0 or ty >= by1:
+				continue
+			var t := clampf((_fall_elapsed[i] - _fall_delay[i]) / FALL_DURATION_SEC, 0.0, 1.0)
+			var fall := t * t
+			var scale_f := lerpf(1.0, 0.28, fall)
+			var draw_size := ts * scale_f
+			var cx := origin.x + (tx + 0.5) * ts.x
+			var cy := origin.y + (ty + 0.5) * ts.y + fall * ts.y * 0.65
+			var shade := lerpf(1.0, 0.28, fall)
+			var alpha := clampf(1.0 - maxf(0.0, (t - 0.55) / 0.45), 0.0, 1.0)
+			_collapse_overlay.draw_texture_rect_region(
+				MAP_TILES_TEX,
+				Rect2(cx - draw_size.x * 0.5, cy - draw_size.y * 0.5, draw_size.x, draw_size.y),
+				solid_src if kind == 1 else breakable_src,
+				Color(shade, shade, minf(1.0, shade * 1.15), alpha)
+			)
 
 	# Pass 3: all untextured pre-drop outlines and falling debris in one GPU batch.
 	var pre_outline := Color(WALL_CRACK_COLOR, 0.72)
@@ -494,8 +616,7 @@ func _draw_collapse() -> void:
 			continue
 		var t := clampf((_fall_elapsed[i] - _fall_delay[i]) / FALL_DURATION_SEC, 0.0, 1.0)
 		var alpha := clampf(1.0 - maxf(0.0, (t - 0.55) / 0.45), 0.0, 1.0)
-		var kind := _fall_kind[i]
-		var debris := CLIFF_TOP_COLOR if kind == 0 else (CLIFF_MID_COLOR if kind == 1 else Color("d3865f"))
+		var debris := _fall_color[i]
 		debris.a = alpha
 		var h := _fall_hash[i]
 		var chunk := maxf(4.0, ts.x * 0.13 * (1.0 - t * 0.7))
@@ -524,6 +645,24 @@ func _visible_tile_bounds(pad: int = 1) -> Rect2i:
 	var x1 := clampi(ceili((bottom_right.x - _tiles.position.x) / ts.x) + pad, 0, _size.x)
 	var y1 := clampi(ceili((bottom_right.y - _tiles.position.y) / ts.y) + pad, 0, _size.y)
 	return Rect2i(x0, y0, maxi(0, x1 - x0), maxi(0, y1 - y0))
+
+
+func _collapse_depth(tx: int, ty: int, idx: int) -> float:
+	if not _island_dist_sq.is_empty():
+		return sqrt(float(_island_dist_sq[idx]))
+	return float(mini(mini(tx, _size.x - 1 - tx), mini(ty, _size.y - 1 - ty)))
+
+
+func _sample_debris_color(tx: int, ty: int, kind: int) -> Color:
+	if _picture != null and _ground_image != null and _size.x > 0 and _size.y > 0:
+		if kind == 2:
+			return Color("d3865f")
+		@warning_ignore("integer_division")
+		var px := clampi(tx * _ground_image.get_width() / _size.x + _ground_image.get_width() / (_size.x * 2), 0, _ground_image.get_width() - 1)
+		@warning_ignore("integer_division")
+		var py := clampi(ty * _ground_image.get_height() / _size.y + _ground_image.get_height() / (_size.y * 2), 0, _ground_image.get_height() - 1)
+		return _ground_image.get_pixel(px, py).darkened(0.18)
+	return CLIFF_TOP_COLOR if kind == 0 else (CLIFF_MID_COLOR if kind == 1 else Color("d3865f"))
 
 
 static func _tile_hash(x: int, y: int) -> float:
@@ -599,8 +738,8 @@ func minimap() -> Image:
 ## minimap only marks holes.
 func minimap_color(tile: Vector2i) -> Color:
 	var value := tile_at(tile)
-	if _picture != null and value != "~":
-		return Color.TRANSPARENT
+	if _picture != null:
+		return ISLAND_VOID_COLOR if value == "~" else Color.TRANSPARENT
 	return MINIMAP_COLORS.get(value, Color.TRANSPARENT)
 
 
@@ -643,7 +782,7 @@ func apply_tile_changes(changes: Variant) -> int:
 	var vy1 := vis.end.y
 	var collapsed_count := 0
 	var void_dirty := false
-	var min_edge := _size.x + _size.y
+	var min_depth := float(_size.x + _size.y)
 	var vis_x := PackedInt32Array()
 	var vis_y := PackedInt32Array()
 	var vis_kind := PackedByteArray()
@@ -670,9 +809,9 @@ func apply_tile_changes(changes: Variant) -> int:
 			changed.append(Vector2i(tx, ty))
 			if next_byte == BYTE_HOLE:
 				collapsed_count += 1
-				var edge := mini(mini(tx, _size.x - 1 - tx), mini(ty, _size.y - 1 - ty))
-				if edge < min_edge:
-					min_edge = edge
+				var depth := _collapse_depth(tx, ty, idx)
+				if depth < min_depth:
+					min_depth = depth
 				if tx >= vx0 and tx < vx1 and ty >= vy0 and ty < vy1:
 					vis_x.append(tx)
 					vis_y.append(ty)
@@ -713,9 +852,9 @@ func apply_tile_changes(changes: Variant) -> int:
 			changed.append(Vector2i(tx, ty))
 			if next_byte == BYTE_HOLE:
 				collapsed_count += 1
-				var edge := mini(mini(tx, _size.x - 1 - tx), mini(ty, _size.y - 1 - ty))
-				if edge < min_edge:
-					min_edge = edge
+				var depth := _collapse_depth(tx, ty, idx)
+				if depth < min_depth:
+					min_depth = depth
 				if tx >= vx0 and tx < vx1 and ty >= vy0 and ty < vy1:
 					vis_x.append(tx)
 					vis_y.append(ty)
@@ -740,15 +879,18 @@ func apply_tile_changes(changes: Variant) -> int:
 		for i in range(vis_x.size()):
 			var tx := vis_x[i]
 			var ty := vis_y[i]
-			var edge := mini(mini(tx, _size.x - 1 - tx), mini(ty, _size.y - 1 - ty))
+			var idx := ty * _size.x + tx
+			var depth := _collapse_depth(tx, ty, idx)
 			var h := _tile_hash(tx, ty)
+			var kind := vis_kind[i]
 			_fall_x.append(tx)
 			_fall_y.append(ty)
-			_fall_kind.append(vis_kind[i])
+			_fall_kind.append(kind)
 			_fall_started.append(0)
-			_fall_delay.append(float(edge - min_edge) * FALL_STEP_DELAY_SEC + h * FALL_JITTER_DELAY_SEC)
+			_fall_delay.append(maxf(0.0, depth - min_depth) * FALL_STEP_DELAY_SEC + h * FALL_JITTER_DELAY_SEC)
 			_fall_elapsed.append(0.0)
 			_fall_hash.append(h)
+			_fall_color.append(_sample_debris_color(tx, ty, kind))
 		if _collapse_overlay != null:
 			_collapse_overlay.show()
 			_collapse_overlay.queue_redraw()
@@ -762,7 +904,11 @@ func apply_tile_changes(changes: Variant) -> int:
 
 
 func apply_full_tiles(tiles: String) -> bool:
-	if not _apply_layout({"width": _size.x, "height": _size.y, "tiles": tiles, "name": _name, "terrain": _terrain}, false):
+	if not _apply_layout(
+		{"width": _size.x, "height": _size.y, "tiles": tiles, "name": _name, "terrain": _terrain},
+		false,
+		_use_coastline_collapse
+	):
 		return false
 	tiles_changed.emit([] as Array[Vector2i])
 	return true
@@ -808,7 +954,7 @@ func _draw() -> void:
 	if _size == Vector2i.ZERO:
 		return
 	var board := board_rect()
-	draw_rect(board, COLLAPSED_COLOR)
+	draw_rect(board, _void_fill_color())
 	if _picture == null:
 		draw_rect(board.grow(FRAME_WIDTH / 2.0), FRAME_COLOR, false, FRAME_WIDTH)
 	draw_texture_rect_region(COLLAPSE_STAGES_TEX, Rect2(board.position, Vector2.ONE), Rect2(0, 0, 1, 1), Color(1, 1, 1, 0))
