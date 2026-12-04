@@ -308,21 +308,25 @@ func apply_snapshot(snapshot: Dictionary, full_map_loaded: bool = false) -> bool
 		return snapshot.has("fullTiles")
 
 	_last_snapshot_tick = tick
-	_map.show_collapse_warning(snapshot.get("collapseWarning"), elapsed_ms)
+	var warning: Variant = snapshot.get("collapseWarning")
+	_map.show_collapse_warning(warning, elapsed_ms)
 	_apply_entities(snapshot)
-	_update_hud(snapshot)
+	var final_stage_started := _update_hud(snapshot)
+	_update_warning_cues(warning, final_stage_started)
 	_update_map_overlay(snapshot)
 	return true
 
 
-## Shows your hearts and the match time from a snapshot (#106). Servers without combat send no hp: 3 hearts.
-func _update_hud(snapshot: Dictionary) -> void:
+## Updates your hearts and the match time. Servers without combat send no hp: 3 hearts.
+## Returns true when the HUD just showed the final-stage notice.
+func _update_hud(snapshot: Dictionary) -> bool:
 	for state: Dictionary in snapshot.players:
 		if int(state.playerId) == _local_player_id:
 			_hud.set_hearts(int(state.get("hp", HudView.ProtocolV0.MAX_HEARTS)))
 			break
 	if snapshot.has("elapsedMs"):
-		_hud.set_elapsed(int(snapshot.elapsedMs))
+		return _hud.set_elapsed(int(snapshot.elapsedMs))
+	return false
 
 
 ## Shows you and your squadmates who are still in on the minimap (#121).
@@ -410,10 +414,14 @@ func _update_match_status(snapshot: Dictionary, local_state: Dictionary) -> void
 			_input_handler.stop()
 			_match_status.text = ""
 			_results.show_result(heading, int(snapshot.get("squadRank", 0)), _knockout_cause)
+
+
+func _update_warning_cues(warning: Variant, final_stage_started: bool) -> void:
+	if _match_finished:
 		return
-	var warning: Variant = snapshot.get("collapseWarning")
 	var warning_inset := int(warning.get("nextInset", 0)) if warning is Dictionary else 0
-	if warning_inset > 0 and warning_inset != _last_warning_inset:
+	var collapse_warning_started := warning_inset > 0 and warning_inset != _last_warning_inset
+	if final_stage_started or collapse_warning_started:
 		_play_sfx(&"play_warning")
 	_last_warning_inset = warning_inset
 	_match_status.text = "Tiles collapsing — move inward" if warning_inset > 0 else ""
