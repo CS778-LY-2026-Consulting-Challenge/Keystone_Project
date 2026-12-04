@@ -6,14 +6,180 @@ const MAX_ACTIVE_BOMBS = 1;
 const INVULNERABILITY_MS = 1000;
 const EXPLOSION_DURATION_MS = 650;
 export const MAX_HEARTS = 3;
+export const ISLAND_INSET_SCALE = 87;
+const ISLAND_MAP_SIZE = 100;
 
 const blastDirections = [directions.up, directions.down, directions.left, directions.right];
 
+// Exact integer squared Euclidean distance from exterior ocean ('#' connected to map borders).
+// Matches CollapseWarningView.build_island_dist_sq() bit-for-bit using pure integer arithmetic.
+// Returns null if no exterior ocean is present so non-island layouts fall back to rectangular collapse.
+export function buildIslandDistSq(width, height, tiles) {
+  const size = width * height;
+  const ocean = new Uint8Array(size);
+  const queue = [];
+  for (let x = 0; x < width; x++) {
+    if (tiles[x] === '#') { ocean[x] = 1; queue.push(x); }
+    const bottom = (height - 1) * width + x;
+    if (tiles[bottom] === '#' && !ocean[bottom]) { ocean[bottom] = 1; queue.push(bottom); }
+  }
+  for (let y = 1; y < height - 1; y++) {
+    const left = y * width;
+    if (tiles[left] === '#' && !ocean[left]) { ocean[left] = 1; queue.push(left); }
+    const right = left + width - 1;
+    if (tiles[right] === '#' && !ocean[right]) { ocean[right] = 1; queue.push(right); }
+  }
+  if (queue.length === 0) return null;
+  for (let head = 0; head < queue.length; head++) {
+    const idx = queue[head];
+    const x = idx % width;
+    const y = Math.floor(idx / width);
+    for (const [dx, dy] of blastDirections) {
+      const nx = x + dx;
+      const ny = y + dy;
+      if (nx < 0 || ny < 0 || nx >= width || ny >= height) continue;
+      const ni = ny * width + nx;
+      if (!ocean[ni] && tiles[ni] === '#') {
+        ocean[ni] = 1;
+        queue.push(ni);
+      }
+    }
+  }
+
+  const inf = width + height;
+  const g = new Int32Array(size);
+  for (let x = 0; x < width; x++) {
+    g[x] = ocean[x] ? 0 : inf;
+    for (let y = 1; y < height; y++) {
+      const idx = y * width + x;
+      g[idx] = ocean[idx] ? 0 : g[idx - width] + 1;
+    }
+    for (let y = height - 2; y >= 0; y--) {
+      const idx = y * width + x;
+      const below = g[idx + width] + 1;
+      if (below < g[idx]) g[idx] = below;
+    }
+  }
+
+  const distSq = new Int32Array(size);
+  const s = new Int32Array(width);
+  const t = new Int32Array(width);
+  for (let y = 0; y < height; y++) {
+    const row = y * width;
+    let k = 0;
+    s[0] = 0;
+    t[0] = 0;
+    for (let u = 1; u < width; u++) {
+      const gu = g[row + u];
+      while (k >= 0) {
+        const i = s[k];
+        const gi = g[row + i];
+        const tk = t[k];
+        if ((tk - i) * (tk - i) + gi * gi > (tk - u) * (tk - u) + gu * gu) k--;
+        else break;
+      }
+      if (k < 0) {
+        k = 0;
+        s[0] = u;
+        t[0] = 0;
+      } else {
+        const i = s[k];
+        const gi = g[row + i];
+        const wsep = 1 + Math.floor((u * u - i * i + gu * gu - gi * gi) / (2 * (u - i)));
+        if (wsep < width) {
+          k++;
+          s[k] = u;
+          t[k] = wsep;
+        }
+      }
+    }
+    for (let u = width - 1; u >= 0; u--) {
+      const i = s[k];
+      const gi = g[row + i];
+      distSq[row + u] = (u - i) * (u - i) + gi * gi;
+      if (u === t[k]) k--;
+    }
+  }
+  return distSq;
+}
+
+// Returns a 0/1 mask of island land tiles that remain safe after a wave at `inset`.
+// Prunes any walkable/breakable pockets (and detached solid walls) cut off from the center (50, 50)
+// by static '#' walls and collapsed tiles. Matches CollapseWarningView.build_island_safe_mask().
+export function buildIslandSafeMask(width, height, solid, distSq, inset) {
+  const size = width * height;
+  const thresholdSq = (inset * ISLAND_INSET_SCALE) * (inset * ISLAND_INSET_SCALE);
+  const provSafe = new Uint8Array(size);
+  for (let i = 0; i < size; i++) {
+    if (distSq[i] > 0 && distSq[i] * 10000 > thresholdSq) provSafe[i] = 1;
+  }
+  const safe = new Uint8Array(size);
+  const center = (height >> 1) * width + (width >> 1);
+  const queue = [];
+  if (provSafe[center] && !solid[center]) {
+    safe[center] = 1;
+    queue.push(center);
+  }
+  for (let head = 0; head < queue.length; head++) {
+    const idx = queue[head];
+    const x = idx % width;
+    const y = Math.floor(idx / width);
+    for (const [dx, dy] of blastDirections) {
+      const nx = x + dx;
+      const ny = y + dy;
+      if (nx < 0 || ny < 0 || nx >= width || ny >= height) continue;
+      const ni = ny * width + nx;
+      if (!safe[ni] && provSafe[ni] && !solid[ni]) {
+        safe[ni] = 1;
+        queue.push(ni);
+      }
+    }
+  }
+  // Keep provisionally safe solid walls connected to safe walkable tiles; fold isolated rock nubs into the wave.
+  const wallQueue = [];
+  for (let i = 0; i < size; i++) {
+    if (!provSafe[i] || !solid[i]) continue;
+    const x = i % width;
+    const y = Math.floor(i / width);
+    for (const [dx, dy] of blastDirections) {
+      const nx = x + dx;
+      const ny = y + dy;
+      if (nx >= 0 && ny >= 0 && nx < width && ny < height && safe[ny * width + nx] && !solid[ny * width + nx]) {
+        safe[i] = 1;
+        wallQueue.push(i);
+        break;
+      }
+    }
+  }
+  for (let head = 0; head < wallQueue.length; head++) {
+    const idx = wallQueue[head];
+    const x = idx % width;
+    const y = Math.floor(idx / width);
+    for (const [dx, dy] of blastDirections) {
+      const nx = x + dx;
+      const ny = y + dy;
+      if (nx < 0 || ny < 0 || nx >= width || ny >= height) continue;
+      const ni = ny * width + nx;
+      if (!safe[ni] && provSafe[ni] && solid[ni]) {
+        safe[ni] = 1;
+        wallQueue.push(ni);
+      }
+    }
+  }
+  return safe;
+}
+
 export class Combat {
-  constructor({ width, height, tiles }, tickMs) {
+  constructor({ width, height, tiles, name }, tickMs, { coastlineCollapse = false } = {}) {
     this.width = width;
     this.height = height;
     this.tiles = Array.from(tiles);
+    this.islandDistSq = coastlineCollapse && name === 'island' && width === ISLAND_MAP_SIZE && height === ISLAND_MAP_SIZE
+      ? buildIslandDistSq(width, height, this.tiles)
+      : null;
+    this.initialSolid = this.islandDistSq
+      ? Uint8Array.from(this.tiles, tile => (tile === '#' ? 1 : 0))
+      : null;
     this.tickMs = tickMs;
     this.bombs = new Map();
     this.explosions = [];
@@ -67,10 +233,17 @@ export class Combat {
 
   collapse(inset, tick, players) {
     const changes = [];
+    const safeMask = this.islandDistSq
+      ? buildIslandSafeMask(this.width, this.height, this.initialSolid, this.islandDistSq, inset)
+      : null;
     for (let y = 0; y < this.height; y++) {
       for (let x = 0; x < this.width; x++) {
-        if (x >= inset && x < this.width - inset && y >= inset && y < this.height - inset) continue;
         const tile = y * this.width + x;
+        if (safeMask) {
+          if (this.islandDistSq[tile] === 0 || safeMask[tile]) continue;
+        } else if (x >= inset && x < this.width - inset && y >= inset && y < this.height - inset) {
+          continue;
+        }
         if (this.tiles[tile] === '~') continue;
         this.tiles[tile] = '~';
         this.bombs.delete(tile);

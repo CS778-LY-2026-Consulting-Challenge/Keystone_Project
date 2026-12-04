@@ -3,6 +3,7 @@ import { on, once } from 'node:events';
 import test from 'node:test';
 import { WebSocket } from 'ws';
 import { Game } from '../src/game.js';
+import { getMap } from '../src/maps.js';
 import { createGameServer } from '../src/server.js';
 import { decode } from '../src/protocol.js';
 import { encodeSnapshot } from '../src/snapshot-codec.js';
@@ -433,6 +434,56 @@ test('real WebSocket negotiates binary v4, v3 and v2 by query params', { timeout
   assert.equal(readSnapshot(rankedFrame, rankedStart).squadRank, undefined);
   assert.equal(readSnapshot(v2Frame, v2Start).squadRank, undefined);
   await Promise.all([standings.stream.return(), ranked.stream.return(), plainV2.stream.return()]);
+});
+
+test('real WebSocket negotiates coastline collapse only when every human in the room opts in', async (t) => {
+  const server = createGameServer({ map: getMap('island'), countdownMs: 5000 });
+  const { port } = await server.listen(0);
+  t.after(() => server.close());
+  async function connect(query) {
+    const ws = new WebSocket(`ws://127.0.0.1:${port}/ws?${query}`);
+    t.after(() => ws.terminate());
+    const stream = on(ws, 'message', { signal: AbortSignal.timeout(4000) });
+    await once(ws, 'open');
+    return { ws, stream, send: (type, fields = {}) => ws.send(JSON.stringify({ v: 0, type, ...fields })) };
+  }
+  async function next(client, type) {
+    for (;;) {
+      const { value: [bytes, binary] } = await client.stream.next();
+      if (binary && type === 'snapshot') return bytes;
+      if (!binary) {
+        const message = JSON.parse(bytes);
+        if (message.type === type) return message;
+      }
+    }
+  }
+  // Solo room with collapseShape=1 gets coastline collapse.
+  const modern = await connect('snapshot=binary-v2&squadRank=1&collapseShape=1');
+  modern.send('create_room', { requestId: 1, displayName: 'Modern' });
+  await next(modern, 'joined');
+  modern.send('client_ready', { ready: true });
+  modern.send('start_match');
+  const modernStart = await next(modern, 'match_start');
+  assert.equal(modernStart.collapseShape, 'coastline');
+
+  // Mixed room (one modern + one legacy client without collapseShape=1) falls back to rectangular collapse.
+  const host = await connect('snapshot=binary-v2&squadRank=1&collapseShape=1');
+  host.send('create_room', { requestId: 1, displayName: 'Host' });
+  const joined = await next(host, 'joined');
+  const legacy = await connect('snapshot=binary-v2&squadRank=1');
+  legacy.send('join_room', { requestId: 1, displayName: 'Legacy', inviteCode: joined.inviteCode });
+  await next(legacy, 'joined');
+  for (const client of [host, legacy]) client.send('client_ready', { ready: true });
+  for (;;) {
+    const state = await next(host, 'lobby_state');
+    if (state.squadMembers.length === 2 && state.squadMembers.every(member => member.ready)) break;
+  }
+  host.send('start_match');
+  const hostStart = await next(host, 'match_start');
+  const legacyStart = await next(legacy, 'match_start');
+  assert.equal(hostStart.collapseShape, undefined);
+  assert.equal(legacyStart.collapseShape, undefined);
+  await Promise.all([modern.stream.return(), host.stream.return(), legacy.stream.return()]);
 });
 
 test('resume seats expire and ACK messages validate their counters', () => {

@@ -128,8 +128,8 @@ export class Game {
     this.rooms = new Map();
     this.resumeSeats = new Map();
   }
-  connect(send, { binarySnapshots = false, collapseSnapshots = false, rankedSnapshots = false, standingsSnapshots = false, close } = {}) {
-    return { send, close, binarySnapshots, collapseSnapshots, rankedSnapshots, standingsSnapshots, room: null, player: null, ready: false, startPending: false, highestSeq: 0, ackSeq: 0,
+  connect(send, { binarySnapshots = false, collapseSnapshots = false, rankedSnapshots = false, standingsSnapshots = false, coastlineCollapse = false, close } = {}) {
+    return { send, close, binarySnapshots, collapseSnapshots, rankedSnapshots, standingsSnapshots, coastlineCollapse, room: null, player: null, ready: false, startPending: false, highestSeq: 0, ackSeq: 0,
       pending: null, move: 'none', lastInput: 0, nextMoveTick: 1, connected: true, resumeToken: null, resumeUntil: 0,
       lastAckTick: -1, lastSentTick: -1, fullMapTick: -1, lastAckAt: 0, lastSyncAt: -SYNC_COOLDOWN_MS };
   }
@@ -248,7 +248,11 @@ export class Game {
   start(room) {
     room.phase = 'playing';
     room.matchId = randomUUID();
-    room.combat = new Combat(this.map, TICK_MS);
+    const useCoastline = this.map.name === 'island'
+      && room.members.size > 0
+      && [...room.members].every(member => member.coastlineCollapse);
+    room.combat = new Combat(this.map, TICK_MS, { coastlineCollapse: useCoastline });
+    room.collapseShape = room.combat.islandDistSq ? 'coastline' : 'rectangle';
     room.fullTiles = this.map.tiles;
     room.pendingTiles = new Map();
     room.mapChanges = new Map();
@@ -288,6 +292,7 @@ export class Game {
     const map = client.binarySnapshots ? withoutTiles : this.map;
     client.send('match_start', { matchId: room.matchId, tick: room.tick, map, roster: room.roster,
       matchDurationMs: this.matchDurationMs, finalStageAtMs: this.finalStageMs,
+      ...(room.collapseShape === 'coastline' && { collapseShape: 'coastline' }),
       ...(client.resumeToken && { resumeToken: client.resumeToken }) });
   }
   resumeMatch(client, token) {

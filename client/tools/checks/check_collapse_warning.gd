@@ -53,6 +53,20 @@ func _check_protocol_validation() -> void:
 		"JSON snapshot: inset covering whole map rejected")
 	_check(not ProtocolV0.decode_fields(_json_snapshot({"currentInset": -1, "nextInset": 3}), MAP_SIZE),
 		"JSON snapshot: negative inset rejected")
+	var ms_coast: Dictionary = JSON.parse_string(JSON.stringify({
+		"v": 0, "type": "match_start", "matchId": "m1", "tick": 0, "collapseShape": "coastline",
+		"map": {"width": 3, "height": 1, "tiles": "..."},
+		"roster": [{"playerId": YOU, "squadId": 1, "displayName": "you"}],
+	}))
+	_check(ProtocolV0.decode_fields(ms_coast, Vector2i.ZERO), "JSON match_start: valid collapseShape passes")
+	var ms_bad: Dictionary = JSON.parse_string(JSON.stringify({
+		"v": 0, "type": "match_start", "matchId": "m2", "tick": 0, "collapseShape": "circle",
+		"map": {"width": 3, "height": 1, "tiles": "..."},
+		"roster": [{"playerId": YOU, "squadId": 1, "displayName": "you"}],
+	}))
+	_check(not ProtocolV0.decode_fields(ms_bad, Vector2i.ZERO), "JSON match_start: unknown collapseShape rejected")
+	_check(CollapseWarningView.build_island_dist_sq(["...", "...", "..."]).is_empty(),
+		"build_island_dist_sq: borderless map returns empty array")
 
 
 func _check_binary_v2_warning_decode() -> void:
@@ -67,19 +81,19 @@ func _check_binary_v2_warning_decode() -> void:
 
 func _check_transparent_crack_texture() -> void:
 	var tex := CollapseWarningView.build_crack_texture()
-	_check(tex != null, "crack texture: built from collapse_stages.png")
+	_check(tex != null, "crack texture: built 16x16 pixel-art fracture atlas")
 	var img := tex.get_image()
 	_check(img != null and not img.is_empty(), "crack texture: image readable")
 	if img != null and not img.is_empty():
-		_check(img.get_pixel(0, 0).a == 0.0, "crack texture: floor background keyed to transparent")
+		_check(img.get_width() == 16 * CollapseWarningView.CRACK_COLUMNS and img.get_height() == 32,
+			"crack texture: 16 pre-oriented variants x 2 stages of 16x16 pixel art")
+		_check(img.get_pixel(0, 0).a == 0.0, "crack texture: background is transparent")
 		var opaque_crack_pixels := 0
-		@warning_ignore("integer_division")
-		var crack_end_x := (img.get_width() * 2) / 3
 		for y in range(img.get_height()):
-			for x in range(crack_end_x):
+			for x in range(img.get_width()):
 				if img.get_pixel(x, y).a > 0.5:
 					opaque_crack_pixels += 1
-		_check(opaque_crack_pixels > 0, "crack texture: crack art pixels preserved")
+		_check(opaque_crack_pixels > 0, "crack texture: fracture pixels drawn")
 
 
 func _check_warning_lifecycle() -> void:
@@ -191,18 +205,57 @@ func _check_island_compatibility() -> void:
 	var size := Island.size()
 	var tiles := _server_file("island.txt")
 	var terrain := _server_file("island_terrain.txt")
+
+	# Without collapseShape: "coastline" (older server or mixed room), island stays in rectangular fallback.
+	var fallback_start := _match_start("island-rect", size, tiles)
+	fallback_start.map["name"] = Island.NAME
+	fallback_start.map["terrain"] = terrain
+	view.start_match(fallback_start, YOU)
+	var map: Node2D = view.get_node("Map")
+	var warning_view: CollapseWarningView = map.get_collapse_warning_view()
+	_check(not warning_view.is_island_shaped(), "island: defaults to rectangular fallback when collapseShape omitted")
+
+	# With collapseShape: "coastline", island switches to connectivity-pruned coastline collapse.
 	var start := _match_start("island-warn", size, tiles)
+	start["collapseShape"] = "coastline"
 	start.map["name"] = Island.NAME
 	start.map["terrain"] = terrain
 	view.start_match(start, YOU)
+	_check(warning_view.is_island_shaped(), "island: warning switches to coastline-shaped collapse when negotiated")
 
-	var map: Node2D = view.get_node("Map")
-	var warning_view: CollapseWarningView = map.get_collapse_warning_view()
 	_apply(view, "island-warn", 1100, 55000, {"currentInset": 0, "nextInset": 5})
-	_check(warning_view.is_warning_active() and warning_view.is_tile_warning(Vector2i(2, 50)),
-		"island: warning activates cleanly on 100x100 island map")
-	_check(not warning_view.is_tile_warning(Vector2i(50, 50)),
-		"island: centre of island stays safe during wave 1")
+	_check(warning_view.is_warning_active(), "island: warning activates cleanly on 100x100 island map")
+	_check(not warning_view.is_tile_warning(Vector2i(0, 0)), "island: ocean corner never flashes")
+	_check(not warning_view.is_tile_warning(Vector2i(50, 50)), "island: centre of island stays safe during wave 1")
+	_check(warning_view.is_tile_warning(Vector2i(50, 6)) and warning_view.is_tile_warning(Vector2i(68, 12)),
+		"island: disconnected Wave 1 pockets (50, 6) and (68, 12) fold into Wave 1 warning")
+	_check(warning_view.get_contour_segment_count() > 0, "island: generates organic safe-zone contour border")
+	var wave1_warning_tiles := 0
+	for y in range(size.y):
+		for x in range(size.x):
+			if warning_view.is_tile_warning(Vector2i(x, y)):
+				wave1_warning_tiles += 1
+	_check(wave1_warning_tiles == 1236, "island: wave 1 warning matches server coastline band (got %d)" % wave1_warning_tiles)
+
+	# Wave 6 folds disconnected pocket (54, 69) into Wave 6 warning.
+	_apply(view, "island-warn", 2600, 130000, {"currentInset": 25, "nextInset": 30})
+	_check(warning_view.is_tile_warning(Vector2i(54, 69)),
+		"island: disconnected Wave 6 pocket (54, 69) folds into Wave 6 warning")
+
+	# Wave 9 leaves the exact 99-tile central compass arena matching server/test/game.test.js.
+	_apply(view, "island-warn", 3500, 175000, {"currentInset": 40, "nextInset": 45})
+	var wave9_safe := 0
+	for y in range(size.y):
+		for x in range(size.x):
+			if warning_view.is_tile_safe_after_wave(Vector2i(x, y)):
+				wave9_safe += 1
+	_check(wave9_safe == 99 and warning_view.is_tile_safe_after_wave(Vector2i(50, 50)),
+		"island: wave 9 leaves the exact 99-tile central compass arena (got %d)" % wave9_safe)
+
+	# Collapse status banner must sit clear of the area-name label (AREA_TOP = 100, height ~50).
+	var status_container: Control = view._match_status.get_parent()
+	_check(status_container.offset_top >= view._map_overlay.AREA_TOP + 50.0,
+		"layout: collapse status banner stays clear of area name label")
 	view.free()
 
 
