@@ -1,8 +1,7 @@
 import { directions } from './protocol.js';
 
-const FUSE_MS = 3000;
+export const FUSE_MS = 3000;
 const BLAST_RANGE = 1;
-const MAX_ACTIVE_BOMBS = 1;
 const INVULNERABILITY_MS = 1000;
 const EXPLOSION_DURATION_MS = 650;
 export const MAX_HEARTS = 3;
@@ -16,6 +15,7 @@ export class Combat {
     this.tiles = Array.from(tiles);
     this.tickMs = tickMs;
     this.bombs = new Map();
+    this.activeBombOwners = new Set();
     this.explosions = [];
     this.nextBombId = 1;
   }
@@ -32,17 +32,21 @@ export class Combat {
 
   placeBomb(player, tick) {
     const { x, y } = player;
-    if (!this.isOpenFloor(x, y)) return;
+    if (this.activeBombOwners.has(player.playerId) || !this.isOpenFloor(x, y)) return;
     const tile = y * this.width + x;
-    let active = 0;
-    for (const { ownerPlayerId } of this.bombs.values()) {
-      if (ownerPlayerId === player.playerId) active++;
-    }
-    if (active >= MAX_ACTIVE_BOMBS) return;
     this.bombs.set(tile, {
       bombId: this.nextBombId++, x, y, ownerPlayerId: player.playerId, ownerSquadId: player.squadId,
       detonateAtMs: tick * this.tickMs + FUSE_MS
     });
+    this.activeBombOwners.add(player.playerId);
+  }
+
+  removeBomb(tile) {
+    const bomb = this.bombs.get(tile);
+    if (!bomb) return;
+    this.bombs.delete(tile);
+    this.activeBombOwners.delete(bomb.ownerPlayerId);
+    return bomb;
   }
 
   blastTiles({ x, y }) {
@@ -65,15 +69,19 @@ export class Combat {
     return { x: tile % this.width, y: Math.floor(tile / this.width) };
   }
 
+  isInsideInset(x, y, inset) {
+    return x >= inset && x < this.width - inset && y >= inset && y < this.height - inset;
+  }
+
   collapse(inset, tick, players) {
     const changes = [];
     for (let y = 0; y < this.height; y++) {
       for (let x = 0; x < this.width; x++) {
-        if (x >= inset && x < this.width - inset && y >= inset && y < this.height - inset) continue;
+        if (this.isInsideInset(x, y, inset)) continue;
         const tile = y * this.width + x;
         if (this.tiles[tile] === '~') continue;
         this.tiles[tile] = '~';
-        this.bombs.delete(tile);
+        this.removeBomb(tile);
         changes.push({ x, y, tile: '~' });
       }
     }
@@ -91,8 +99,7 @@ export class Combat {
     const queue = [];
     for (const [tile, bomb] of this.bombs) {
       if (bomb.detonateAtMs > elapsedMs) continue;
-      queue.push(bomb);
-      this.bombs.delete(tile);
+      queue.push(this.removeBomb(tile));
     }
     if (queue.length === 0) return [];
 
@@ -103,11 +110,8 @@ export class Combat {
       this.explosions.push({ explosionId: bomb.bombId, x: bomb.x, y: bomb.y,
         cells: tiles.map(tile => this.coordinates(tile)), endsAtMs: elapsedMs + EXPLOSION_DURATION_MS });
       for (const tile of tiles) {
-        const chained = this.bombs.get(tile);
-        if (chained) {
-          queue.push(chained);
-          this.bombs.delete(tile);
-        }
+        const chained = this.removeBomb(tile);
+        if (chained) queue.push(chained);
         if (this.tiles[tile] === '+') brokenWalls.add(tile);
         if (!hits.has(tile)) hits.set(tile, []);
         hits.get(tile).push(bomb);

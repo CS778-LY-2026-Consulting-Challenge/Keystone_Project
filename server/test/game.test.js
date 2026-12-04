@@ -75,6 +75,7 @@ test('collapse warns five seconds early, applies tile deltas and preserves the f
   s.start();
   const { client, messages } = s.clients[0];
   const room = client.room;
+  room.botControllers.clear();
   const stepAt = ms => {
     room.tick = ms / 50 - 1;
     s.game.tick();
@@ -111,6 +112,7 @@ test('time limit ranks survivors by total hearts and gives equal totals the same
   s.start();
   const { client, messages } = s.clients[0];
   const room = client.room;
+  room.botControllers.clear();
   const homeSquad = client.player.squadId;
   const squads = new Set(room.players.map(player => player.squadId));
   squads.delete(homeSquad);
@@ -134,6 +136,7 @@ test('collapse settles both surviving squads together and freezes the match', ()
     s.start();
     const { client, messages } = s.clients[0];
     const room = client.room;
+    room.botControllers.clear();
     const first = room.players[0];
     const other = room.players.find(player => player.squadId !== first.squadId);
     for (const player of room.players) Object.assign(player, { hp: 0 });
@@ -157,6 +160,7 @@ test('collapse and bomb eliminations on the same tick settle together and honor 
   s.start();
   const { client, messages } = s.clients[0];
   const room = client.room;
+  room.botControllers.clear();
   const collapseVictim = room.players[0];
   const bombVictim = room.players.find(player => player.squadId !== collapseVictim.squadId);
   const attacker = room.players.find(player => player.squadId !== collapseVictim.squadId && player.squadId !== bombVictim.squadId);
@@ -225,6 +229,7 @@ test('detonating a bomb publishes the broken wall and clears it for the next mov
   const s = setup({ movementSpeed: 20 });
   const { client, messages } = s.clients[0];
   s.start();
+  client.room.botControllers.clear();
   const latest = () => messages.at(-1);
   const { players, bombs, explosions, tileChanges } = latest();
   assert.deepEqual({ bombs, explosions, tileChanges }, { bombs: [], explosions: [], tileChanges: [] });
@@ -262,6 +267,7 @@ test('players can leave a bomb tile but cannot enter it until the tick after det
   s.game.handle(newcomer, { type: 'join_room', requestId: 1, inviteCode: owner.room.inviteCode, displayName: 'C' });
   s.game.handle(newcomer, { type: 'client_ready', ready: true });
   s.start();
+  owner.room.botControllers.clear();
   const latest = () => s.clients[0].messages.at(-1);
   const input = (client, seq, move, placeBomb = false) => {
     s.game.handle(client, { type: 'input', seq, move, placeBomb });
