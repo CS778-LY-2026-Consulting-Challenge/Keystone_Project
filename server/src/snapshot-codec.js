@@ -122,7 +122,9 @@ export function encodeSnapshot(snapshot, rosterSlots, map,
         if (!squadSlots.has(player.squadId)) squadSlots.set(player.squadId, rosterSlots.get(player.playerId));
       }
       for (const [index, entry] of entries.entries()) {
-        rankSection[1 + index * 2] = squadSlots.get(entry.squadId);
+        const slot = squadSlots.get(entry.squadId);
+        if (slot === undefined) throw new Error('Invalid snapshot standing');
+        rankSection[1 + index * 2] = slot;
         rankSection[2 + index * 2] = entry.rank;
       }
       rankSection[rankSection.length - 1] = entries.length;

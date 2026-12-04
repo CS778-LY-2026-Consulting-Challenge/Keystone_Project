@@ -3,6 +3,17 @@
 [ext_resource type="Script" path="res://screens/results/results.gd" id="1_results"]
 [ext_resource type="Theme" path="res://screens/squad_theme.tres" id="2_theme"]
 
+[sub_resource type="StyleBoxFlat" id="StandingsBox"]
+content_margin_left = 18.0
+content_margin_top = 11.0
+content_margin_right = 18.0
+content_margin_bottom = 11.0
+bg_color = Color(0.055, 0.10, 0.12, 1)
+corner_radius_top_left = 8
+corner_radius_top_right = 8
+corner_radius_bottom_left = 8
+corner_radius_bottom_right = 8
+
 [node name="Results" type="CanvasLayer"]
 layer = 12
 visible = false
@@ -89,11 +100,23 @@ visible = false
 layout_mode = 2
 text = "Squad standings"
 
-[node name="Standings" type="ItemList" parent="Screen/Center/Card/Content"]
+[node name="StandingsPanel" type="PanelContainer" parent="Screen/Center/Card/Content"]
 unique_name_in_owner = true
 visible = false
 custom_minimum_size = Vector2(0, 260)
 layout_mode = 2
+theme_override_styles/panel = SubResource("StandingsBox")
+
+[node name="StandingsScroll" type="ScrollContainer" parent="Screen/Center/Card/Content/StandingsPanel"]
+unique_name_in_owner = true
+layout_mode = 2
+horizontal_scroll_mode = 0
+
+[node name="Standings" type="VBoxContainer" parent="Screen/Center/Card/Content/StandingsPanel/StandingsScroll"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_constants/separation = 10
 
 [node name="Actions" type="HBoxContainer" parent="Screen/Center/Card/Content"]
 layout_mode = 2

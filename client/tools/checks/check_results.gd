@@ -17,8 +17,9 @@ var _failures := 0
 func _initialize() -> void:
 	await _check_knockout_causes_and_spectate()
 	await _check_survivor_spectate_and_optional_rank()
+	await _check_long_standings_wrap_and_space_safety()
 	_check_protocol_v0_results()
-	_check_binary_v3_codec()
+	_check_binary_codec()
 	if _failures == 0:
 		print("All %d results checks passed." % _checks)
 	quit(1 if _failures > 0 else 0)
@@ -40,7 +41,8 @@ func _check_knockout_causes_and_spectate() -> void:
 	var your_squad: Label = results.get_node("%YourSquad")
 	var summary: Label = results.get_node("%Summary")
 	var result_cause: Label = results.get_node("%ResultCause")
-	var standings_list: ItemList = results.get_node("%Standings")
+	var standings_panel: PanelContainer = results.get_node("%StandingsPanel")
+	var standings_list: VBoxContainer = results.get_node("%Standings")
 	var result_play_again: Button = results.get_node("%ResultPlayAgain")
 	var result_spectate: Button = results.get_node("%ResultSpectate")
 	var prev_target: Button = results.get_node("%PrevTarget")
@@ -123,6 +125,19 @@ func _check_knockout_causes_and_spectate() -> void:
 	view._process(0.016)
 	_check(view._camera_player_id == 4 and title.text == "Watching Rival1",
 		"spectate: cycles back to previous remaining survivor")
+	# Keyboard move_right / move_left (A / D / Left / Right) also cycles targets while spectating.
+	view._input(_key_event(KEY_D))
+	view._process(0.016)
+	_check(view._camera_player_id == 5 and title.text == "Watching Rival2", "spectate: D cycles next")
+	view._input(_key_event(KEY_A))
+	view._process(0.016)
+	_check(view._camera_player_id == 4 and title.text == "Watching Rival1", "spectate: A cycles prev")
+	view._input(_key_event(KEY_RIGHT))
+	view._process(0.016)
+	_check(view._camera_player_id == 5 and title.text == "Watching Rival2", "spectate: Right arrow cycles next")
+	view._input(_key_event(KEY_LEFT))
+	view._process(0.016)
+	_check(view._camera_player_id == 4 and title.text == "Watching Rival1", "spectate: Left arrow cycles prev")
 
 	# Match finishes: switches to dedicated full-screen results screen with rank, squads, member names and cause.
 	_apply(view, 5, [
@@ -143,9 +158,9 @@ func _check_knockout_causes_and_spectate() -> void:
 	_check(your_squad.visible and your_squad.text == "Your squad: Me, Mate1, Mate2", "results: displays your squad members")
 	_check(summary.visible and summary.text == "Last squad standing.", "results: displays match end reason")
 	_check(result_cause.visible and result_cause.text == "You were hit by a bomb placed by Rival1.", "results: keeps knockout cause")
-	_check(standings_list.visible and standings_list.item_count == 3, "results: displays all ranked squads")
-	_check(standings_list.get_item_text(0) == "#1  Squad 1 — Rival1", "results: row 1 shows winning squad and member")
-	_check(standings_list.get_item_text(2) == "#3  Your squad — Me, Mate1, Mate2", "results: row 3 shows your squad and members")
+	_check(standings_panel.visible and standings_list.get_child_count() == 3, "results: displays all ranked squads")
+	_check((standings_list.get_child(0) as Label).text == "#1  Squad 1 — Rival1", "results: row 1 shows winning squad and member")
+	_check((standings_list.get_child(2) as Label).text == "#3  Your squad — Me, Mate1, Mate2", "results: row 3 shows your squad and members")
 	_check(result_play_again.visible and result_spectate.visible, "results: Play again and Spectate visible")
 
 	# Clicking Spectate from the results screen temporarily inspects the board, and toggling off returns to results.
@@ -193,6 +208,52 @@ func _check_survivor_spectate_and_optional_rank() -> void:
 	view.free()
 
 
+func _check_long_standings_wrap_and_space_safety() -> void:
+	var view := await _start_match(1, [
+		{"playerId": 1, "squadId": 1, "displayName": "A".repeat(24)},
+		{"playerId": 2, "squadId": 1, "displayName": "B".repeat(24)},
+		{"playerId": 3, "squadId": 1, "displayName": "C".repeat(24)},
+		{"playerId": 4, "squadId": 2, "displayName": "Charlie Martin"},
+		{"playerId": 5, "squadId": 2, "displayName": "Morgan Ngata"},
+		{"playerId": 6, "squadId": 2, "displayName": "Taylor Patel"},
+	])
+	var results: CanvasLayer = view._results
+	var play_again_fired := [false]
+	results.play_again_requested.connect(func() -> void: play_again_fired[0] = true)
+
+	_apply(view, 1, [
+		_player(1, 1, 4, 4, 3),
+		_player(2, 1, 4, 5, 3),
+		_player(3, 1, 5, 4, 3),
+		_player(4, 2, 8, 8, 0, {"cause": "collapse", "tick": 1}),
+		_player(5, 2, 8, 9, 0, {"cause": "collapse", "tick": 1}),
+		_player(6, 2, 9, 8, 0, {"cause": "collapse", "tick": 1}),
+	], {"winnerSquadId": 1, "reason": "last_squad"}, 1, [
+		{"squadId": 1, "rank": 1},
+		{"squadId": 2, "rank": 2},
+	])
+	await process_frame
+	await process_frame
+
+	# Space (place_bomb / ui_accept) right after match end must not auto-trigger Play again.
+	_check(root.gui_get_focus_owner() == null, "results: releases focus so Space does not dismiss screen")
+	root.push_input(_key_event(KEY_SPACE, true))
+	root.push_input(_key_event(KEY_SPACE, false))
+	await process_frame
+	_check(not play_again_fired[0], "results: Space press+release does not trigger Play again")
+
+	# Long 24-character names and standard bot names wrap cleanly inside the scroll container without horizontal clipping.
+	var scroll: ScrollContainer = results.get_node("%StandingsScroll")
+	var standings_list: VBoxContainer = results.get_node("%Standings")
+	var long_row := standings_list.get_child(0) as Label
+	var bot_row := standings_list.get_child(1) as Label
+	_check(long_row.autowrap_mode == TextServer.AUTOWRAP_WORD_SMART, "standings: rows wrap long names")
+	_check(long_row.get_line_count() > 1 and long_row.size.x <= scroll.size.x + 1.0,
+		"standings: 3x24-char row wraps inside scroll width without clipping")
+	_check(bot_row.size.x <= scroll.size.x + 1.0, "standings: standard 3-bot row fits inside scroll width")
+	view.free()
+
+
 func _check_protocol_v0_results() -> void:
 	var base := {
 		"v": 0, "type": "snapshot", "matchId": "check", "tick": 10, "ackSeq": 0, "elapsedMs": 500,
@@ -223,8 +284,32 @@ func _check_protocol_v0_results() -> void:
 	var last_squad_draw := _round_trip(base.merged({"result": {"winnerSquadId": null, "reason": "last_squad"}, "squadRank": 1}))
 	_check(not ProtocolV0.decode_fields(last_squad_draw, MAP_SIZE), "ProtocolV0: rejects last_squad with null winner")
 
+	var standings_while_active := _round_trip(base.merged({"standings": [{"squadId": 1, "rank": 1}]}))
+	_check(not ProtocolV0.decode_fields(standings_while_active, MAP_SIZE), "ProtocolV0: rejects standings without result")
 
-func _check_binary_v3_codec() -> void:
+	var empty_standings := _round_trip(base.merged({"result": {"winnerSquadId": 1, "reason": "last_squad"}, "standings": []}))
+	_check(not ProtocolV0.decode_fields(empty_standings, MAP_SIZE), "ProtocolV0: rejects empty standings array")
+
+	var duplicate_standings := _round_trip(base.merged({
+		"result": {"winnerSquadId": 1, "reason": "last_squad"},
+		"standings": [{"squadId": 1, "rank": 1}, {"squadId": 1, "rank": 2}],
+	}))
+	_check(not ProtocolV0.decode_fields(duplicate_standings, MAP_SIZE), "ProtocolV0: rejects duplicate squadId in standings")
+
+	var zero_rank_standings := _round_trip(base.merged({
+		"result": {"winnerSquadId": 1, "reason": "last_squad"},
+		"standings": [{"squadId": 1, "rank": 0}],
+	}))
+	_check(not ProtocolV0.decode_fields(zero_rank_standings, MAP_SIZE), "ProtocolV0: rejects rank 0 in standings")
+
+	var high_rank_standings := _round_trip(base.merged({
+		"result": {"winnerSquadId": 1, "reason": "last_squad"},
+		"standings": [{"squadId": 1, "rank": 3}],
+	}))
+	_check(not ProtocolV0.decode_fields(high_rank_standings, MAP_SIZE), "ProtocolV0: rejects rank above player count in standings")
+
+
+func _check_binary_codec() -> void:
 	var roster: Array[Dictionary] = [
 		{"playerId": 1, "squadId": 10},
 		{"playerId": 2, "squadId": 20},
@@ -244,6 +329,9 @@ func _check_binary_v3_codec() -> void:
 	_check(not active_v4.is_empty() and not active_v4.has("squadRank") and not active_v4.has("standings") and not active_v4.has("result"),
 		"SnapshotCodec v4: decodes active frame with rank 0 and no standings")
 
+	var bad_active_standings_v4 := SnapshotCodec.decode(_binary_frame(4, 0, 255, 0, [[0, 1]]), roster, MAP_SIZE)
+	_check(bad_active_standings_v4.is_empty(), "SnapshotCodec v4: rejects non-zero standingCount while active")
+
 	var finished_v4 := SnapshotCodec.decode(_binary_frame(4, 3, 1, 2, [[1, 1], [0, 2]]), roster, MAP_SIZE)
 	_check(not finished_v4.is_empty() and finished_v4.squadRank == 2 and finished_v4.result.winnerSquadId == 20
 		and finished_v4.result.reason == "time_limit" and finished_v4.standings.size() == 2
@@ -258,6 +346,18 @@ func _check_binary_v3_codec() -> void:
 
 	var missing_standings_v4 := SnapshotCodec.decode(_binary_frame(4, 3, 1, 2, []), roster, MAP_SIZE)
 	_check(missing_standings_v4.is_empty(), "SnapshotCodec v4: rejects finished frame without standings")
+
+	var duplicate_squad_v4 := SnapshotCodec.decode(_binary_frame(4, 3, 1, 2, [[1, 1], [1, 2]]), roster, MAP_SIZE)
+	_check(duplicate_squad_v4.is_empty(), "SnapshotCodec v4: rejects duplicate squadId in standings")
+
+	var bad_slot_v4 := SnapshotCodec.decode(_binary_frame(4, 3, 1, 2, [[2, 1], [0, 2]]), roster, MAP_SIZE)
+	_check(bad_slot_v4.is_empty(), "SnapshotCodec v4: rejects out-of-range memberSlot in standings")
+
+	var zero_entry_rank_v4 := SnapshotCodec.decode(_binary_frame(4, 3, 1, 2, [[1, 0], [0, 2]]), roster, MAP_SIZE)
+	_check(zero_entry_rank_v4.is_empty(), "SnapshotCodec v4: rejects zero entryRank in standings")
+
+	var high_entry_rank_v4 := SnapshotCodec.decode(_binary_frame(4, 3, 1, 2, [[1, 3], [0, 2]]), roster, MAP_SIZE)
+	_check(high_entry_rank_v4.is_empty(), "SnapshotCodec v4: rejects entryRank above roster size")
 
 	var v2_draw := SnapshotCodec.decode(_binary_frame(2, 3, 255), roster, MAP_SIZE)
 	_check(not v2_draw.is_empty() and v2_draw.result.winnerSquadId == null and not v2_draw.has("squadRank"),
@@ -331,6 +431,14 @@ func _player(id: int, squad_id: int, x: int, y: int, hp: int, knockout: Dictiona
 	if not knockout.is_empty():
 		player["knockout"] = knockout
 	return player
+
+
+func _key_event(keycode: Key, pressed: bool = true) -> InputEventKey:
+	var event := InputEventKey.new()
+	event.keycode = keycode
+	event.physical_keycode = keycode
+	event.pressed = pressed
+	return event
 
 
 func _round_trip(data: Dictionary) -> Dictionary:

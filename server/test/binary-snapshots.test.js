@@ -5,6 +5,7 @@ import { WebSocket } from 'ws';
 import { Game } from '../src/game.js';
 import { createGameServer } from '../src/server.js';
 import { decode } from '../src/protocol.js';
+import { encodeSnapshot } from '../src/snapshot-codec.js';
 import snapshotReader from '../../shared/snapshot-reader.js';
 
 const map = { width: 100, height: 100, tiles: '+'.repeat(50) + '.'.repeat(9950) };
@@ -130,6 +131,10 @@ test('binary v4 preserves full squad standings on recovery while v3 peers stay c
   const badActiveRank = Uint8Array.from(first.last());
   badActiveRank[badActiveRank.length - 2] = 1;
   assert.equal(snapshotReader.decodeBinarySnapshot(badActiveRank.buffer, start), null);
+  const badActiveStandings = Buffer.concat([first.last().subarray(0, first.last().length - 1), Buffer.from([0, 1, 1])]);
+  assert.equal(snapshotReader.decodeBinarySnapshot(
+    badActiveStandings.buffer.slice(badActiveStandings.byteOffset, badActiveStandings.byteOffset + badActiveStandings.byteLength), start
+  ), null);
   const room = first.client.room;
   const homeSquad = first.client.player.squadId;
   for (const player of room.players) {
@@ -156,9 +161,33 @@ test('binary v4 preserves full squad standings on recovery while v3 peers stay c
   resumed.send({ type: 'resume_match', token: start.resumeToken });
   const recovered = readSnapshot(resumed.last(), resumed.last('match_start'));
   assert.deepEqual(recovered.standings, last.standings);
-  const missingStandings = Uint8Array.from(resumed.last());
-  missingStandings[missingStandings.length - 1] = 0;
-  assert.equal(snapshotReader.decodeBinarySnapshot(missingStandings.buffer, start), null);
+
+  const decodeBuf = (buf) => snapshotReader.decodeBinarySnapshot(buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength), start);
+  const finalFrame = resumed.last();
+  const standingsStart = finalFrame.length - 1 - last.standings.length * 2;
+  // Finished v4 frame with standingCount = 0 and no standings entries hits the !standingCount check.
+  const missingStandings = Buffer.concat([finalFrame.subarray(0, standingsStart), Buffer.from([0])]);
+  assert.equal(decodeBuf(missingStandings), null);
+  // Duplicate squadId in standings.
+  const duplicateSquad = Buffer.from(finalFrame);
+  duplicateSquad[standingsStart + 2] = duplicateSquad[standingsStart];
+  assert.equal(decodeBuf(duplicateSquad), null);
+  // Out-of-range memberSlot in standings.
+  const badSlot = Buffer.from(finalFrame);
+  badSlot[standingsStart] = start.roster.length;
+  assert.equal(decodeBuf(badSlot), null);
+  // Zero and out-of-range entryRank in standings.
+  for (const badEntryRank of [0, start.roster.length + 1]) {
+    const badRank = Buffer.from(finalFrame);
+    badRank[standingsStart + 1] = badEntryRank;
+    assert.equal(decodeBuf(badRank), null);
+  }
+  // Encoding a v4 snapshot fails fast if a standing's squadId is absent from players.
+  assert.throws(() => encodeSnapshot({
+    tick: 1, ackSeq: 0, players: [room.players[0]], remainingMs: 0, finalStage: true, collapseWarning: null,
+    result: { winnerSquadId: room.players[0].squadId, reason: 'last_squad' }, squadRank: 1,
+    standings: [{ squadId: 999999999, rank: 1 }],
+  }, room.rosterSlots, { baseTick: 0, changes: [] }, undefined, undefined, 4), /Invalid snapshot standing/);
 });
 
 test('binary snapshot reader rejects malformed v2 trailers, truncated frames and v1 collapse data', () => {
@@ -356,7 +385,7 @@ test('real WebSocket resumes the same player and receives the full map in its fi
   await resumed.stream.return();
 });
 
-test('real WebSocket negotiates binary v3 with squadRank=1 and v2 without it', { timeout: 5000 }, async t => {
+test('real WebSocket negotiates binary v4, v3 and v2 by query params', { timeout: 5000 }, async t => {
   const server = createGameServer({ map });
   t.after(() => server.close());
   const { port } = await server.listen(0);

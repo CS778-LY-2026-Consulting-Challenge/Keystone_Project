@@ -26,7 +26,9 @@ var _finished := false
 @onready var _result_cause: Label = %ResultCause
 @onready var _standings_separator: HSeparator = %StandingsSeparator
 @onready var _standings_label: Label = %StandingsLabel
-@onready var _standings_list: ItemList = %Standings
+@onready var _standings_panel: PanelContainer = %StandingsPanel
+@onready var _standings_scroll: ScrollContainer = %StandingsScroll
+@onready var _standings_list: VBoxContainer = %Standings
 @onready var _result_play_again: Button = %ResultPlayAgain
 @onready var _result_spectate: Button = %ResultSpectate
 @onready var _dock: Control = %Dock
@@ -60,7 +62,7 @@ func reset() -> void:
 	_watching_total = 0
 	_watching_squad_only = false
 	_spectate.set_pressed_no_signal(false)
-	_standings_list.clear()
+	_clear_standings()
 	_screen.hide()
 	_dock.hide()
 
@@ -100,7 +102,9 @@ func show_result(
 	_populate_standings()
 	_refresh()
 	show()
-	_result_play_again.grab_focus()
+	# Release focus so an in-flight bomb key (Space) cannot immediately trigger Play again or Spectate.
+	if get_viewport() != null:
+		get_viewport().gui_release_focus()
 
 
 func is_spectating() -> bool:
@@ -125,8 +129,15 @@ func _toggle_spectate_from_results() -> void:
 	_spectate.button_pressed = true
 
 
+func _clear_standings() -> void:
+	for child: Node in _standings_list.get_children():
+		_standings_list.remove_child(child)
+		child.queue_free()
+
+
 func _populate_standings() -> void:
-	_standings_list.clear()
+	_clear_standings()
+	_standings_scroll.scroll_vertical = 0
 	for i in range(_standings.size()):
 		var entry: Dictionary = _standings[i]
 		var entry_rank := int(entry.get("rank", i + 1))
@@ -134,10 +145,14 @@ func _populate_standings() -> void:
 		var members: PackedStringArray = entry.get("members", PackedStringArray())
 		var squad_label := "Your squad" if is_local else "Squad %d" % (i + 1)
 		var text := "#%d  %s — %s" % [entry_rank, squad_label, ", ".join(members)] if not members.is_empty() else "#%d  %s" % [entry_rank, squad_label]
-		var idx := _standings_list.add_item(text)
-		_standings_list.set_item_selectable(idx, false)
+		var row := Label.new()
+		row.text = text
+		row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		row.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		row.add_theme_font_size_override("font_size", 24)
 		if is_local:
-			_standings_list.set_item_custom_fg_color(idx, LOCAL_SQUAD_COLOR)
+			row.add_theme_color_override("font_color", LOCAL_SQUAD_COLOR)
+		_standings_list.add_child(row)
 
 
 func _refresh() -> void:
@@ -158,7 +173,7 @@ func _refresh() -> void:
 	var has_standings := not _standings.is_empty()
 	_standings_separator.visible = has_standings
 	_standings_label.visible = has_standings
-	_standings_list.visible = has_standings
+	_standings_panel.visible = has_standings
 
 	_title.text = _heading
 	_prev_target.visible = spectating and _watching_total > 1
