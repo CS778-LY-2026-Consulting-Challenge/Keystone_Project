@@ -36,9 +36,9 @@ const EDITOR_PREVIEW_PLAYERS: Array[Dictionary] = [
 ]
 ## A bomb and an explosion shown in the editor only, like EDITOR_PREVIEW_PLAYERS. Each blast reaches range tiles and
 ## stops at the preview map's walls, as the server's does. The bomb's countdown stays at fuse_ms of fuse_duration_ms
-## (3000 ms in shared/protocol-v0.md).
+## (2500 ms in shared/protocol-v0.md).
 const EDITOR_PREVIEW_BOMBS: Array[Dictionary] = [
-	{"tile": Vector2i(10, 6), "range": 2, "fuse_ms": 1800.0, "fuse_duration_ms": 3000.0},
+	{"tile": Vector2i(10, 6), "range": 2, "fuse_ms": 1500.0, "fuse_duration_ms": 2500.0},
 ]
 const EDITOR_PREVIEW_EXPLOSIONS: Array[Dictionary] = [
 	{"tile": Vector2i(3, 2), "range": 2},
@@ -48,6 +48,11 @@ const EXPLOSIONS_Z_INDEX := 6
 
 var _match_id := ""
 var _local_player_id := 0
+## Your power-ups in the latest snapshot (#145), so the HUD is only rebuilt when they change.
+var _local_power_ups: Dictionary = {}
+## Your hearts in the latest snapshot, to notice a hit or a heal. -1 before the first snapshot.
+var _local_hp := -1
+var _shake_tween: Tween
 var _last_snapshot_tick := -1
 var _display_names: Dictionary[int, String] = {}
 ## playerId -> squadId from the roster. 0 means the roster gave no squad.
@@ -323,6 +328,8 @@ func start_match(match_start: Dictionary, local_player_id: int) -> void:
 	_camera.align()
 	_overlap_badges.configure(float(_map.tile_size().y), _camera.zoom.y)
 	_overlap_badges.set_badges([])
+	_local_power_ups = {}
+	_local_hp = -1
 	_hud.start(_optional_ms(match_start, "matchDurationMs", 1), _optional_ms(match_start, "finalStageAtMs", 0))
 	_hud.set_player_count(_display_names.size(), _display_names.size())
 	_last_warning_inset = 0
@@ -377,12 +384,82 @@ func _update_hud(snapshot: Dictionary) -> bool:
 		if int(state.get("hp", HudView.ProtocolV0.MAX_HEARTS)) > 0 and not state.has("knockout"):
 			alive_ids[int(state.playerId)] = true
 		if int(state.playerId) == _local_player_id:
-			_hud.set_hearts(int(state.get("hp", HudView.ProtocolV0.MAX_HEARTS)))
+			var hp := int(state.get("hp", HudView.ProtocolV0.MAX_HEARTS))
+			_hud.set_hearts(hp)
+			var power_ups: Variant = state.get("powerUps", {})
+			if not (power_ups is Dictionary):
+				power_ups = {}
+			_react_to_local_changes(hp, power_ups)
+			_local_hp = hp
+			if power_ups != _local_power_ups:
+				_local_power_ups = power_ups
+				_hud.set_power_ups(power_ups)
 	_hud.set_player_count(alive_ids.size(), _display_names.size())
 	_hud.set_controls_visible(not _match_finished and _knockout_cause.is_empty())
 	if snapshot.has("elapsedMs"):
 		return _hud.set_elapsed(int(snapshot.elapsedMs))
 	return false
+
+
+## Feedback for what just happened to you (#145): a word over your head for each power-up picked up, and a shake
+## of the camera when you are hit or your shield breaks.
+func _react_to_local_changes(hp: int, power_ups: Dictionary) -> void:
+	if _local_hp < 0:
+		return
+	var before := _local_power_ups
+	var words: Array[String] = []
+	if int(power_ups.get("bombs", 1)) > int(before.get("bombs", 1)):
+		words.append("+1 Bomb")
+	if int(power_ups.get("range", 1)) > int(before.get("range", 1)):
+		words.append("+1 Range")
+	if int(power_ups.get("speed", 0)) > int(before.get("speed", 0)):
+		words.append("Speed up")
+	for key: String in ["kick", "shield", "remote", "pierce"]:
+		if power_ups.get(key, false) and not before.get(key, false):
+			words.append({"kick": "Kick", "shield": "Shield", "remote": "Remote: press E", "pierce": "Pierce"}[key])
+	if hp > _local_hp:
+		words.append("+1 Heart")
+	var shield_broke: bool = before.get("shield", false) and not power_ups.get("shield", false)
+	if shield_broke:
+		words.append("Shield broke")
+	if hp < _local_hp or shield_broke:
+		_shake_camera(18.0 if hp < _local_hp else 9.0)
+	for i in words.size():
+		_pop_word(words[i], i)
+
+
+## A word that rises from your player and fades out.
+func _pop_word(text: String, index: int) -> void:
+	var me: PlayerView = _player_views.get(_local_player_id)
+	if me == null:
+		return
+	var label := Label.new()
+	label.text = text
+	label.z_index = 7
+	label.add_theme_font_size_override("font_size", 40)
+	label.add_theme_color_override("font_color", Color("ffe18d"))
+	label.add_theme_color_override("font_outline_color", Color("1b1826"))
+	label.add_theme_constant_override("outline_size", 10)
+	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	label.size = Vector2(480, 56)
+	var tile := float(_map.tile_size().y)
+	# A child of MatchView, not of Players, so the order of the players there stays as it is.
+	label.position = _players.position + me.position - Vector2(240, tile * 1.1 + 48 * index)
+	add_child(label)
+	var tween := label.create_tween().set_parallel()
+	tween.tween_property(label, "position:y", label.position.y - tile * 0.8, 1.0).set_ease(Tween.EASE_OUT)
+	tween.tween_property(label, "modulate:a", 0.0, 0.4).set_delay(0.6)
+	tween.chain().tween_callback(label.queue_free)
+
+
+func _shake_camera(strength: float) -> void:
+	if _shake_tween != null:
+		_shake_tween.kill()
+	_shake_tween = _camera.create_tween()
+	for i in 6:
+		var offset := Vector2(randf_range(-1.0, 1.0), randf_range(-1.0, 1.0)) * strength * (1.0 - i / 6.0)
+		_shake_tween.tween_property(_camera, "offset", offset, 0.04)
+	_shake_tween.tween_property(_camera, "offset", Vector2.ZERO, 0.05)
 
 
 ## Shows you and your squadmates who are still in on the minimap (#121).

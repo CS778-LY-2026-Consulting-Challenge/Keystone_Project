@@ -70,12 +70,18 @@ function decodeBinarySnapshot(bytes, match) {
   const headerBytes = 14, playerBytes = 6, mapHeaderBytes = 9, entityBytes = 6;
   if (view.byteLength < headerBytes + mapHeaderBytes + entityBytes) return null;
   const version = view.getUint8(0);
-  if (version < 1 || version > 4) return null;
+  if (version < 1 || version > 5) return null;
   const collapse = version >= 2;
   const ranked = version >= 3;
-  const hasStandings = version === 4;
-  const standingCount = hasStandings ? view.getUint8(view.byteLength - 1) : 0;
-  const combatEnd = view.byteLength - (hasStandings ? 13 + standingCount * 2 : ranked ? 12 : collapse ? 11 : 0);
+  const hasStandings = version >= 4;
+  const hasPowerUps = version === 5;
+  // Version 5 ends with the power-up section: 5 bytes a player, then their count.
+  const powerUpCount = hasPowerUps ? view.getUint8(view.byteLength - 1) : 0;
+  const powerUpBytes = hasPowerUps ? powerUpCount * 5 + 1 : 0;
+  if (powerUpBytes > view.byteLength) return null;
+  const standingCount = hasStandings ? view.getUint8(view.byteLength - powerUpBytes - 1) : 0;
+  const combatEnd = view.byteLength - powerUpBytes -
+    (hasStandings ? 13 + standingCount * 2 : ranked ? 12 : collapse ? 11 : 0);
   if (combatEnd < headerBytes + mapHeaderBytes + entityBytes) return null;
   const count = view.getUint8(13);
   const tick = view.getUint32(1, true);
@@ -111,7 +117,7 @@ function decodeBinarySnapshot(bytes, match) {
   if (mode === 1) {
     const tiles = new TextDecoder().decode(new Uint8Array(bytes, dataOffset, tileCount));
     if (tileCount !== cells || mapBaseTick !== tick || tiles.length !== tileCount ||
-        (collapse ? /[^.#+~]/ : /[^.#+]/).test(tiles)) return null;
+        (hasPowerUps ? /[^.#+~brskphdx]/ : collapse ? /[^.#+~]/ : /[^.#+]/).test(tiles)) return null;
     snapshot.fullTiles = tiles;
   } else {
     const changes = new Map();
@@ -119,7 +125,7 @@ function decodeBinarySnapshot(bytes, match) {
       const offset = dataOffset + i * 5;
       const index = view.getUint32(offset, true);
       const tile = String.fromCharCode(view.getUint8(offset + 4));
-      if (index >= cells || changes.has(index) || !(collapse ? '.#+~' : '.#+').includes(tile)) return null;
+      if (index >= cells || changes.has(index) || !(hasPowerUps ? '.#+~brskphdx' : collapse ? '.#+~' : '.#+').includes(tile)) return null;
       changes.set(index, tile);
     }
     snapshot.tileChanges = changes;
@@ -156,6 +162,19 @@ function decodeBinarySnapshot(bytes, match) {
         standings.push({ squadId: member.squadId, rank: entryRank });
       }
       snapshot.standings = standings;
+    }
+  }
+  if (hasPowerUps) {
+    const start = view.byteLength - powerUpBytes;
+    const seen = new Set();
+    for (let i = 0; i < powerUpCount; i++) {
+      const offset = start + i * 5;
+      const player = playersBySlot.get(view.getUint8(offset));
+      const flags = view.getUint8(offset + 4);
+      if (!player || seen.has(player) || flags > 15) return null;
+      seen.add(player);
+      player.powerUps = { bombs: view.getUint8(offset + 1), range: view.getUint8(offset + 2), speed: view.getUint8(offset + 3),
+        kick: (flags & 1) === 1, shield: (flags & 2) === 2, remote: (flags & 4) === 4, pierce: (flags & 8) === 8 };
     }
   }
   return snapshot;

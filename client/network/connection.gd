@@ -179,12 +179,16 @@ func send(message: Dictionary) -> bool:
 	return _socket.send_text(JSON.stringify(data)) == OK
 
 
-## Sends an `input` message with the next `seq`. `seq` starts at 1 on each connection.
-func send_input(move: String, place_bomb: bool) -> bool:
+## Sends an `input` message with the next `seq`. `seq` starts at 1 on each connection. `detonate` is only sent when true,
+## so servers without power-ups (#145) see the same message as before.
+func send_input(move: String, place_bomb: bool, detonate := false) -> bool:
 	if _socket == null or _socket.get_ready_state() != WebSocketPeer.STATE_OPEN:
 		return false
 	_input_seq += 1
-	return send({"type": "input", "seq": _input_seq, "move": move, "placeBomb": place_bomb})
+	var message := {"type": "input", "seq": _input_seq, "move": move, "placeBomb": place_bomb}
+	if detonate:
+		message["detonate"] = true
+	return send(message)
 
 
 func _process(_delta: float) -> void:
@@ -314,7 +318,7 @@ func _open_socket() -> void:
 	_socket_opened_msec = Time.get_ticks_msec()
 	var url := server_url
 	if not url.contains("snapshot="):
-		url += ("&" if url.contains("?") else "?") + "snapshot=binary-v2&squadRank=1&standings=1&collapseShape=1"
+		url += ("&" if url.contains("?") else "?") + "snapshot=binary-v2&squadRank=1&standings=1&collapseShape=1&powerUps=1"
 	var err := _socket.connect_to_url(url)
 	if err != OK:
 		push_warning("Connection: could not open %s (error %d)." % [server_url, err])

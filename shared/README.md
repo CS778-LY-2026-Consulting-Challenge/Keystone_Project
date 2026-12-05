@@ -13,3 +13,7 @@ See [Protocol v0](protocol-v0.md) for the JSON v0 messages, field types, sequenc
 ## Bomb rules (#101)
 
 See [Bomb rules (#101)](bomb-rules.md) for bomb placement, collision, detonation, damage and server tick order.
+
+## Power-ups (#145)
+
+See [Power-ups (#145)](power-ups.md) for the power-ups hidden in breakable walls, what each one does and when players pick them up.

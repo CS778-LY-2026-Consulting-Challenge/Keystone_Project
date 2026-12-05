@@ -1,4 +1,4 @@
-# Sprites (#118, #119, #121)
+# Sprites (#118, #119, #121, #145)
 
 Builds every sprite in `assets/` from the Ninja Adventure art in `ninja/`, and checks that they all follow the same rules.
 
@@ -18,8 +18,8 @@ godot --headless --script client/tools/sprites/make_sprites.gd
 
 It writes two versions of each file:
 
-- `map_tiles.png`, `collapse_stages.png`, `bomb.png`, `explosion.png`, `player_local.png` and `player_remote.png` here, at 16 px. Look at or edit these.
-- The same files in `assets/map/`, `assets/bomb/` and `assets/player/`, scaled up 6 times. The game uses these.
+- `map_tiles.png`, `collapse_stages.png`, `bomb.png`, `explosion.png`, `power_ups.png`, `player_local.png` and `player_remote.png` here, at 16 px. Look at or edit these.
+- The same files in `assets/map/`, `assets/bomb/`, `assets/power_ups/` and `assets/player/`, scaled up 6 times. The game uses these.
 
 The script moves every pixel to the nearest palette colour, so source art with a few other colours still fits. To change a sprite, change `make_sprites.gd` and run it again. Then update the asset register in `assets/README.md` if the change is new.
 
@@ -35,4 +35,4 @@ It checks every PNG in `assets/` against the rules above, and that every file in
 
 ## Source art
 
-`ninja/` holds files from the [Ninja Adventure Asset Pack](https://pixel-boy.itch.io/ninja-adventure-asset-pack) by pixel-boy, with its CC0 licence, unchanged. The character sheets are renamed after their folder in the pack: `NinjaGreen.png` is `Actor/Character/NinjaGreen/SpriteSheet.png`. `Bomb.png` is `Items/Projectile/Bomb.png`, `Explosion.png` is `FX/Elemental/Explosion/SpriteSheet.png` and `Spark.png` is `FX/Particle/Spark.png`. This folder has a `.gdignore`, so Godot doesn't import it and the web build leaves it out.
+`ninja/` holds files from the [Ninja Adventure Asset Pack](https://pixel-boy.itch.io/ninja-adventure-asset-pack) by pixel-boy, with its CC0 licence, unchanged. The character sheets are renamed after their folder in the pack: `NinjaGreen.png` is `Actor/Character/NinjaGreen/SpriteSheet.png`. `Bomb.png` is `Items/Projectile/Bomb.png`, `Explosion.png` is `FX/Elemental/Explosion/SpriteSheet.png` and `Spark.png` is `FX/Particle/Spark.png`. The power-up icons are drawn as letter pictures in `make_sprites.gd`, after the pack's skill icons listed in the [asset register](../../assets/README.md), so their source files are not here. This folder has a `.gdignore`, so Godot doesn't import it and the web build leaves it out.

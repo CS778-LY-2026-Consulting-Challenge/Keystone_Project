@@ -15,7 +15,8 @@ export function decode(data, binary = false) {
   const { type } = message;
   if (type === 'input') {
     if (!positive(message.seq) || typeof message.move !== 'string' ||
-        !Object.hasOwn(directions, message.move) || typeof message.placeBomb !== 'boolean') return fail();
+        !Object.hasOwn(directions, message.move) || typeof message.placeBomb !== 'boolean' ||
+        (message.detonate !== undefined && typeof message.detonate !== 'boolean')) return fail();
     return { message };
   }
   if (type === 'start_match') return { message };

@@ -44,7 +44,7 @@ Every message in both tables also requires the common fields `v: 0` and `type: s
 | `start_match` | None beyond the common fields | Ask to start immediately. Returns non-fatal `INVALID_ACTION` outside the lobby, for a non-host, or while a member is unready. |
 | `client_ready` | `ready: boolean` | Assets are ready, or the player has withdrawn readiness. |
 | `switch_squad` | `squadId: integer >= 1` | In the lobby, move to that squad of the room. Readiness is kept. The server ignores a switch to the player's own squad, answers a full squad with non-fatal `SQUAD_FULL` and an unknown squad or a switch outside the lobby with `INVALID_ACTION`. |
-| `input` | `seq: integer >= 1`, `move: "none" \| "up" \| "down" \| "left" \| "right"`, `placeBomb: boolean` | Current held movement direction and one bomb key press. |
+| `input` | `seq: integer >= 1`, `move: "none" \| "up" \| "down" \| "left" \| "right"`, `placeBomb: boolean`, optional `detonate: boolean` | Current held movement direction, one bomb key press and, with the remote [power-up](power-ups.md) (#145), one detonate key press. Presses in a burst fold together like `placeBomb`. |
 
 `requestId` starts at 1; clients use a fresh value for each create/join attempt, including retries. The server validates only that it is a positive safe integer, not uniqueness or monotonicity; it is a correlation value, not an idempotency key. For a recognized create/join request with a valid `requestId`, echo it in `joined` or `error`, including errors in other fields. Omit `error.requestId` if it is missing/invalid or the message is not a recognized create/join request. `seq` starts at 1 on each connection and increases for every input; no wraparound. Track the highest accepted sequence and ignore repeated or older inputs. WebSocket delivers messages in order, so fold each newly accepted input immediately into one pending `{move, placeBomb, lastSeq}` per connection: replace `move`, OR `placeBomb` with its pending value (initially `false`), and set `lastSeq` to the accepted `seq`. This uses constant memory without a per-tick input queue. At each 50 ms tick, consume the pending state, apply movement once using its final direction, and set that client's `snapshot.ackSeq` to `lastSeq`. Clear the pending state after consumption; retain `ackSeq` until newer input is processed, and hold the movement direction until newer input or the movement timeout. If the pending state requests a bomb, the server attempts one placement after movement. The request is consumed even if placement fails. With no pending input, continue the held direction and retain `ackSeq`. A blocked move is still processed and acknowledged. At a tick, a non-`"none"` resulting movement direction sets `facing` even when a wall or map boundary blocks displacement; `move: "none"` retains the previous facing. Snapshots carry the authoritative facing. Missing sequences need no wait. `ackSeq: 0` means no input has been processed yet. This lets the scripted client time input confirmation using its own monotonic clock.
 
@@ -81,7 +81,7 @@ Servers with combat enabled include all three snapshot arrays and both player fi
 | `Player` | `hp: integer 0–3`, `invulnerableUntilMs: integer >= 0` | A player starts with 3 hearts. A living player is invulnerable while `elapsedMs < invulnerableUntilMs`. |
 | `Player` | Optional `knockout: Knockout` | Present once `hp` reaches 0 and kept in subsequent snapshots. Knocked-out players can no longer move or place bombs. |
 | `snapshot` | `bombs: Bomb[]`, `explosions: Explosion[]` | Full current sets of bombs and visible explosions. Each array is empty when there are no entries of that kind. |
-| `snapshot` | `tileChanges: {x, y, tile: "." or "~"}[]` | A floor replaces each wall destroyed this tick. A hole replaces each cell that collapsed this tick. |
+| `snapshot` | `tileChanges: {x, y, tile: "." or "~"}[]` | A floor replaces each wall destroyed this tick. A hole replaces each cell that collapsed this tick. With power-ups, a tile can also become a power-up, and a power-up becomes floor when picked up or burned. |
 
 | Type | Fields |
 |---|---|
@@ -95,6 +95,17 @@ The `Cell` bounds apply to `x` and `y` on bombs, explosions and tile changes. An
 The server computes `bombs[].blastCells` from that bomb's projected cardinal blast alone. For bombs that are still active after a wall is destroyed, the preview uses the updated grid in the same snapshot that carries the wall change. `explosions[].cells` contains the actual detonation cells for that explosion. Both lists include the origin and the client draws them directly. Each remaining time is in simulation milliseconds and is at most the corresponding duration.
 
 Apply `tileChanges` from every received snapshot to the initial map before discarding intermediate render states. Client acknowledgements, replay and full-map recovery are tracked in #113.
+
+### Power-ups (#145)
+
+A client opts into [power-ups](power-ups.md) with `powerUps=1` in the `/ws` query: on its own for JSON snapshots, or with the version 4 binary options for [binary version 5](binary-snapshots.md). Every client plays by the same rules; a client that did not opt in sees power-up tiles as `.` and gets no `powerUps` field.
+
+| Location | Added fields | Meaning |
+|---|---|---|
+| `Player` | Optional `powerUps: {bombs: integer 1–4, range: integer 1–4, speed: integer 0–2, kick: boolean, shield: boolean, remote: boolean, pierce: boolean}` | Present only while the player's power-ups differ from the start: 1 bomb, range 1, speed 0, no kick, shield, remote or pierce. |
+| `snapshot` | `tileChanges[].tile` may also be `b`, `r`, `s`, `k`, `p`, `h`, `d` or `x` | A wall broke and left that power-up. |
+
+`map.tiles` in `match_start` never shows a power-up, because they are all hidden when a match starts.
 
 ### Match timer and final stage (#106, #107)
 
@@ -127,16 +138,16 @@ Collapse warnings last 5 seconds and leave tiles passable. At 60 seconds and eve
 | Setting | Value |
 |---|---|
 | Arena | 100 × 100 tiles with solid and breakable walls. Each spawn has at least two adjacent floor tiles. Read dimensions and the initial grid from `match_start.map`. |
-| Bomb fuse | 3000 ms (60 ticks) |
-| Blast reach | Up to 1 tile in each cardinal direction, plus the origin. An unobstructed blast covers 5 tiles. |
-| Active bombs per player | 1 |
+| Bomb fuse | 2500 ms (50 ticks) since #145, 3000 ms (60 ticks) before |
+| Blast reach | Up to 1 tile in each cardinal direction at the start, plus the origin, and up to 4 with [power-ups](power-ups.md). An unobstructed range-1 blast covers 5 tiles. |
+| Active bombs per player | 1, up to 4 with power-ups |
 | Health | 3 hearts at spawn, 1 heart lost per damaging tick |
 | Invulnerability after surviving a hit | 1000 ms (20 ticks) |
 | Explosion display | 650 ms (13 ticks) |
 
 - Each tick resolves movement and bomb placement before detonations. Process placement attempts in ascending `playerId` order for both humans and bots. A floor tile can hold one active bomb, so the eligible player with the lowest `playerId` gets the tile. Assign increasing `bombId` values within the match as placements succeed. A bomb releases its owner's slot when it detonates.
 - Players already on a tile when a bomb is placed can move off it. An active bomb blocks all movement into its tile, including a return by a player who left it. A blocked step updates `facing` and uses the usual movement cooldown, as with a wall. Players can enter the tile starting on the tick after detonation, subject to normal movement rules.
-- A bomb placed on tick `T` starts with `fuseRemainingMs: 3000` and counts down by 50 ms per tick. Unless a chain triggers it earlier, the last bomb snapshot is on `T + 59` with 50 ms left, and it detonates on `T + 60`. A bomb that detonates on its placement tick appears only as an explosion. An explosion starts with `remainingMs: 650` on detonation tick `D`, has 50 ms left on `D + 12` and is absent from `D + 13` onward.
+- A bomb placed on tick `T` starts with `fuseRemainingMs: 2500` and counts down by 50 ms per tick. Unless a chain triggers it earlier, the last bomb snapshot is on `T + 49` with 50 ms left, and it detonates on `T + 50`. A bomb that detonates on its placement tick appears only as an explosion. An explosion starts with `remainingMs: 650` on detonation tick `D`, has 50 ms left on `D + 12` and is absent from `D + 13` onward.
 - A solid wall stops a blast before its tile. A breakable wall is included in the blast and stops it there. Any bomb reached detonates immediately in the same tick. All blasts in that tick use the same pre-detonation walls. Destroyed walls become floor before the next tick.
 - Damage happens on the detonation tick. Each bomb keeps the player who placed it as its owner, including when triggered by another bomb. Each blast can damage its own bomb's owner and opponents. Other members of that owner's squad are immune. A living player can take damage again when `elapsedMs >= invulnerableUntilMs`. A disconnected player can still be hit, and already placed bombs still detonate.
 - Everyone who reaches 0 hearts on the same tick is knocked out together. If several bombs can damage a player that tick, the lowest `bombId` among them supplies the cause. Record that bomb's ID, placer's player ID and placer's squad ID in `knockout.bombId`, `knockout.ownerPlayerId` and `knockout.ownerSquadId`. For example, if A's Bomb 1 triggers B's Bomb 2 and only Bomb 2 hits C, check C's immunity against B's squad. If that blast knocks C out, record Bomb 2 and B's player and squad IDs.

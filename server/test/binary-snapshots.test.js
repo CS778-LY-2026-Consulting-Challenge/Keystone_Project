@@ -20,7 +20,7 @@ function readSnapshot(frame, match) {
 
 function setup({ secondBinary = true, secondCollapse = false, secondRanked = false, collapseSnapshots = false, rankedSnapshots = false, standingsSnapshots = false } = {}) {
   let now = 0;
-  const game = new Game({ map, now: () => now });
+  const game = new Game({ map, now: () => now, powerUpShare: 0, fuseMs: 3000, startRange: 1 });
   function connect(binarySnapshots = true, collapse = false, ranked = false, standings = false) {
     const messages = [];
     const client = game.connect((type, fields) => messages.push([type, fields]),
