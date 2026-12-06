@@ -132,7 +132,7 @@ func start(match_duration_ms: int, final_stage_at_ms: int) -> void:
 	_final_stage.hide()
 	_timer.add_theme_color_override("font_color", TIMER_COLOR)
 	_timer.text = _format_time(0)
-	_hearts.hearts = ProtocolV0.MAX_HEARTS
+	_hearts.reset()
 	set_power_ups({})
 	_controls_hint.show()
 	_player_count.hide()
@@ -183,7 +183,7 @@ func _add_power_up(kind: int, text: String) -> void:
 	_power_ups.add_child(row)
 
 
-## Your hearts from the latest snapshot. Losing one makes it flash.
+## Your hearts from the latest snapshot. Losing or gaining one makes it flash.
 func set_hearts(hearts: int) -> void:
 	_hearts.hearts = hearts
 

@@ -111,6 +111,8 @@ static func _read_match_start(message: Dictionary) -> bool:
 		return false
 	if message.has("finalStageAtMs") and not _read_ints(message, ["finalStageAtMs"]):
 		return false
+	if message.has("healCooldownMs") and not _read_ints(message, ["healCooldownMs"], 1):
+		return false
 	if message.has("collapseShape") and (
 		not message.collapseShape is String or message.collapseShape not in ["rectangle", "coastline"]
 	):
@@ -168,6 +170,13 @@ static func _read_snapshot(message: Dictionary, map_size: Vector2i) -> bool:
 			return false
 	if message.has("remainingMs") and not _read_ints(message, ["remainingMs"]):
 		return false
+	# Healing tiles that are resting (#144). Older servers send none.
+	if message.has("healCooldowns"):
+		if not message.healCooldowns is Array:
+			return false
+		for entry: Variant in message.healCooldowns:
+			if not _read_cell(entry, map_size) or not _read_ints(entry, ["remainingMs"], 1):
+				return false
 	if message.has("finalStage") and not message.finalStage is bool:
 		return false
 	var warning: Variant = message.get("collapseWarning")

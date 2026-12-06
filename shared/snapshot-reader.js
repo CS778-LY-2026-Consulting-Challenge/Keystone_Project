@@ -70,18 +70,22 @@ function decodeBinarySnapshot(bytes, match) {
   const headerBytes = 14, playerBytes = 6, mapHeaderBytes = 9, entityBytes = 6;
   if (view.byteLength < headerBytes + mapHeaderBytes + entityBytes) return null;
   const version = view.getUint8(0);
-  if (version < 1 || version > 5) return null;
+  if (version < 1 || version > 6) return null;
   const collapse = version >= 2;
   const ranked = version >= 3;
   const hasStandings = version >= 4;
-  const hasPowerUps = version === 5;
-  // Version 5 ends with the power-up section: 5 bytes a player, then their count.
-  const powerUpCount = hasPowerUps ? view.getUint8(view.byteLength - 1) : 0;
+  const hasPowerUps = version >= 5;
+  // Version 6 ends with the healing tile cooldowns (#144): 6 bytes a tile, then a u16 count.
+  const healCount = version >= 6 ? view.getUint16(view.byteLength - 2, true) : 0;
+  const healStart = view.byteLength - (version >= 6 ? 2 + healCount * 6 : 0);
+  if (healStart < 1) return null;
+  // Before that, version 5 and later end with the power-up section: 5 bytes a player, then their count.
+  const powerUpCount = hasPowerUps ? view.getUint8(healStart - 1) : 0;
   const powerUpBytes = hasPowerUps ? powerUpCount * 5 + 1 : 0;
-  if (powerUpBytes > view.byteLength) return null;
-  const standingCount = hasStandings ? view.getUint8(view.byteLength - powerUpBytes - 1) : 0;
-  const combatEnd = view.byteLength - powerUpBytes -
-    (hasStandings ? 13 + standingCount * 2 : ranked ? 12 : collapse ? 11 : 0);
+  if (powerUpBytes >= healStart) return null;
+  const powerUpStart = healStart - powerUpBytes;
+  const standingCount = hasStandings ? view.getUint8(powerUpStart - 1) : 0;
+  const combatEnd = powerUpStart - (hasStandings ? 13 + standingCount * 2 : ranked ? 12 : collapse ? 11 : 0);
   if (combatEnd < headerBytes + mapHeaderBytes + entityBytes) return null;
   const count = view.getUint8(13);
   const tick = view.getUint32(1, true);
@@ -165,10 +169,9 @@ function decodeBinarySnapshot(bytes, match) {
     }
   }
   if (hasPowerUps) {
-    const start = view.byteLength - powerUpBytes;
     const seen = new Set();
     for (let i = 0; i < powerUpCount; i++) {
-      const offset = start + i * 5;
+      const offset = powerUpStart + i * 5;
       const player = playersBySlot.get(view.getUint8(offset));
       const flags = view.getUint8(offset + 4);
       if (!player || seen.has(player) || flags > 15) return null;
@@ -176,6 +179,17 @@ function decodeBinarySnapshot(bytes, match) {
       player.powerUps = { bombs: view.getUint8(offset + 1), range: view.getUint8(offset + 2), speed: view.getUint8(offset + 3),
         kick: (flags & 1) === 1, shield: (flags & 2) === 2, remote: (flags & 4) === 4, pierce: (flags & 8) === 8 };
     }
+  }
+  if (version >= 6) {
+    const healCooldowns = [];
+    for (let i = 0; i < healCount; i++) {
+      const offset = healStart + i * 6;
+      const x = view.getUint16(offset, true), y = view.getUint16(offset + 2, true);
+      const remainingMs = view.getUint16(offset + 4, true);
+      if (x >= map.width || y >= map.height || !remainingMs) return null;
+      healCooldowns.push({ x, y, remainingMs });
+    }
+    snapshot.healCooldowns = healCooldowns;
   }
   return snapshot;
 }

@@ -60,7 +60,7 @@ Send movement changes and key releases (`move: "none"`). On browser focus loss o
 |---|---|---|
 | `joined` | `requestId: integer >= 1`, `roomId: string`, `inviteCode: string`, `inviteUrl: string`, `playerId: integer >= 1`, `squadId: integer >= 1`, `tickRateHz: integer >= 1` | Confirms identity and gives the shareable room/squad URL. |
 | `lobby_state` | `roomId: string`, `phase: "lobby"`, `seatCount: integer >= 0`, `maxSeats: integer >= 1`, `countdownMs: integer >= 0 or null`, `hostPlayerId: integer >= 1`, `squadId: integer >= 1`, `squadMembers: {playerId: integer >= 1, displayName: string, ready: boolean}[]`, optional `squads: {squadId: integer >= 1, members: {playerId: integer >= 1, displayName: string, ready: boolean}[]}[]` | Replaces the visible lobby state whenever it changes. |
-| `match_start` | `matchId: string`, `tick: integer >= 0`, `map: {width: integer >= 1, height: integer >= 1, tiles: string, name?: string, terrain?: string}`, `roster: {playerId: integer >= 1, squadId: integer >= 1, displayName: string}[]` | Initial map and names/squads. |
+| `match_start` | `matchId: string`, `tick: integer >= 0`, `map: {width: integer >= 1, height: integer >= 1, tiles: string, name?: string, terrain?: string}`, `roster: {playerId: integer >= 1, squadId: integer >= 1, displayName: string}[]`, `healCooldownMs?: integer >= 1` | Initial map and names/squads. |
 | `snapshot` | `matchId: string`, `tick: integer >= 0`, `ackSeq: integer >= 0`, `elapsedMs: integer >= 0`, `players: Player[]` | Full current player state, sent to each client. Servers with #101 also send the combat fields below. |
 | `error` | `code: string`, `message: string`, `fatal: boolean`, optional `requestId: integer >= 1` | Validation or action error. `requestId` links a failed create/join. Clients branch on `code`, not text. |
 
@@ -68,7 +68,20 @@ Send movement changes and key releases (`move: "none"`). On browser focus loss o
 
 `map.tiles` is a row-major ASCII string of exactly `width * height` characters: `.` means floor, `#` means solid wall and `+` means breakable wall. No other characters are valid. Tile `(x, y)` is the character at index `y * width + x`. Both wall kinds block movement while present. `Player` is `{playerId: integer >= 1, squadId: integer >= 1, x: integer >= 0, y: integer >= 0, facing: "up" | "down" | "left" | "right"}` with `x < map.width` and `y < map.height`. `roster` maps IDs to names and squads. Neither IDs, roster ordering nor `lobby_state` may identify bots to players.
 
-`map.name` and `map.terrain` are optional (#121). `name` tells the client which art to draw; a client that doesn't know it draws plain tiles. `terrain` has one character per tile in the order of `tiles`: `.` plain, `i` ice, `m` mud, `q` quicksand, `v` vent, `g` cover. It never changes during a match and has no rules yet: every open tile behaves like floor. Both are sent in `match_start` with binary snapshots too.
+`map.name` and `map.terrain` are optional (#121). `name` tells the client which art to draw; a client that doesn't know it draws plain tiles. `terrain` has one character per tile in the order of `tiles`: `.` plain, `i` ice, `m` mud, `q` quicksand, `v` vent, `g` cover, `h` healing. It never changes during a match. Only healing has rules (below); every other open tile behaves like floor. Both are sent in `match_start` with binary snapshots too.
+
+#### Healing tiles (#144)
+
+A healing tile (`h`) gives back one heart to a player who steps onto it, then rests for `match_start.healCooldownMs` (20 seconds). The rules:
+
+- It heals only on the tick a player arrives. Standing on it, or walking on with full hearts, does nothing, and a full-health player leaves it ready for someone else.
+- It never takes a player above 3 hearts or brings back a knocked-out player.
+- If several players arrive on the same tick, the lowest `playerId` gets the heart.
+- Healing happens after the collapse and before blasts on the same tick. A tile that has collapsed no longer heals.
+
+Snapshots carry `healCooldowns: [{x, y, remainingMs}, ...]`: the healing tiles that are resting, in row order. A tile not in the list is ready. Older servers send neither field. Binary clients get them in [version 6](binary-snapshots.md) by adding `heal=1` to the version 5 options.
+
+The healing tile is `h` in `map.terrain`, the ground under a tile. It is not the heal power-up, which is `h` in `map.tiles` ([power-ups](power-ups.md)). Healing tiles never sit under a wall, so a heal power-up never lies on one.
 
 Each snapshot's `players` array contains every player and replaces the previous array. On `match_start` for a new `matchId`, reset the last accepted snapshot tick to `-1`. Compare incoming ticks only against the previous accepted `snapshot.tick`, never against `match_start.tick`, so the initial tick-0 snapshot is accepted. Ignore snapshots for other match IDs and snapshots whose tick is not newer. Tick gaps are allowed for slow clients; each v0 snapshot replaces the full player state. `elapsedMs` is simulation time derived from `floor(tick * 1000 / tickRateHz)` (50 ms per tick in v0), not wall-clock time.
 
