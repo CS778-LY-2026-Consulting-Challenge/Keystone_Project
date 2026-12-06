@@ -22,8 +22,28 @@ const CHARACTER_COLUMNS: Array[int] = [0, 2, 3, 1]
 ## The first rows of a Ninja Adventure character sheet are its walk cycle. Row 0 is also the standing pose.
 const WALK_FRAMES := 4
 ## Characters used for the players. Players keep their sprite colours; the ring shows the side (#117).
+## They stay as the sprites for a player whose roster entry has no known character (older servers).
 const LOCAL_CHARACTER := "NinjaGreen"
 const REMOTE_CHARACTER := "NinjaBlue"
+## The characters the server picks from at match start (#236): every Ninja Adventure character whose sheet has the
+## usual 4x7 layout, except Spirit, which looks like a ghost. Each is ninja/<Name>.png. Its name in the roster is
+## <Name> in snake_case, for example ninja_blue_2. This script also writes the list of names to CHARACTERS_JSON
+## for the server, so the two never drift apart.
+const CHARACTERS: Array[String] = [
+	"Boy", "CamouflageGreen", "CamouflageRed", "CaveLion", "CaveLion2", "Cavegirl", "Cavegirl2", "Caveman",
+	"Caveman2", "DemonGreen", "DemonRed", "EggBoy", "EggGirl", "Eskimo", "FighterRed", "FighterWhite", "Flam",
+	"GladiatorBlue", "GoldStatue", "GreenPig", "Hunter", "Inspector", "Knight", "KnightGold", "Lion", "LionBoy",
+	"LionOrange", "LionYellow", "ManGreen", "MaskFrog", "MaskGoldRacoon", "MaskRacoon", "Master", "Monk",
+	"Monk2", "Monkey", "MonkeyBoxerBlue", "MonkeyBoxerRed", "NinjaBlue", "NinjaBlue2", "NinjaBomb", "NinjaDark",
+	"NinjaEskimo", "NinjaFire", "NinjaGray", "NinjaGreen", "NinjaLeaf", "NinjaMageBlack", "NinjaMageOrange",
+	"NinjaMasked", "NinjaRed", "NinjaRed2", "NinjaThunder", "NinjaWater", "NinjaYellow", "Noble", "OldMan",
+	"OldMan2", "OldMan3", "Pig", "Princess", "RedGladiator", "RedNinja3", "RobotCamouflage", "RobotGreen",
+	"RobotGrey", "Samurai", "SamuraiBlue", "Shaman", "ShamanLion", "Skeleton", "SkeletonDemon", "SorcererBlack",
+	"SorcererOrange", "Statue", "Sultan", "Sultan2", "Tengu", "Tengu2", "Vampire", "Village6", "Villager",
+	"Villager2", "Villager3", "Villager4", "Villager5", "Villager6", "Woman",
+]
+## Read by server/src/roster.js.
+const CHARACTERS_JSON := "../../../server/src/characters.json"
 ## Where the 12x13 bomb sits in its tile, and where its fuse ends.
 const BOMB_AT := Vector2i(2, 3)
 const BOMB_FUSE_TIP := Vector2i(12, 3)
@@ -66,7 +86,27 @@ func _init() -> void:
 
 	_save(_character(LOCAL_CHARACTER), "player_local.png", assets.path_join("player"))
 	_save(_character(REMOTE_CHARACTER), "player_remote.png", assets.path_join("player"))
+	DirAccess.make_dir_recursive_absolute(_here.path_join("characters"))
+	DirAccess.make_dir_recursive_absolute(assets.path_join("player/characters"))
+	var names: Array[String] = []
+	for source: String in CHARACTERS:
+		var character := character_name(source)
+		names.append(character)
+		_save(_darkest_to_outline(_character(source)), "characters/%s.png" % character, assets.path_join("player"))
+	var json := FileAccess.open(_here.path_join(CHARACTERS_JSON).simplify_path(), FileAccess.WRITE)
+	json.store_string(JSON.stringify(names, "  ") + "\n")
+	print("saved characters.json")
 	quit()
+
+
+## The roster name of a character sheet: NinjaBlue2 -> ninja_blue_2.
+static func character_name(source: String) -> String:
+	var out := ""
+	for i in source.length():
+		var c := source[i]
+		var starts_word := i > 0 and (c != c.to_lower() or (c.is_valid_int() and not source[i - 1].is_valid_int()))
+		out += ("_" if starts_word else "") + c.to_lower()
+	return out
 
 
 ## The shared palette: every colour in ninja/Palette.png, plus OUTLINE.
@@ -202,10 +242,11 @@ func _border(img: Image) -> Image:
 	return out
 
 
+## Recolours the darkest pixels, the outline of Ninja Adventure art, to our OUTLINE.
 func _darkest_to_outline(img: Image) -> Image:
 	var out: Image = img.duplicate()
-	for y in TILE:
-		for x in TILE:
+	for y in out.get_height():
+		for x in out.get_width():
 			var p := out.get_pixel(x, y)
 			if p.a > 0 and p.get_luminance() < 0.2:
 				out.set_pixel(x, y, Color(OUTLINE, p.a))

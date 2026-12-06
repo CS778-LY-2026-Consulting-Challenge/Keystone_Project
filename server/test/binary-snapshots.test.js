@@ -73,6 +73,7 @@ test('binary v2 carries collapse warnings, hole deltas, knockouts and the result
   const resumedStart = resumed.last('match_start');
   assert.equal(resumedStart.matchDurationMs, 210_000);
   assert.equal(resumedStart.finalStageAtMs, 175_000);
+  assert.deepEqual(resumedStart.roster, start.roster, 'a resumed client sees the same characters');
   const recovered = readSnapshot(resumed.last(), resumedStart);
   assert.deepEqual(recovered.result, result);
   assert.equal(recovered.fullTiles[101], '~');
