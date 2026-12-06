@@ -75,7 +75,7 @@ func _ready() -> void:
 	_controls_hint.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_LEFT)
 	_controls_hint.grow_vertical = Control.GROW_DIRECTION_BEGIN
 	_controls_hint.offset_left = 32
-	_controls_hint.offset_top = -152
+	_controls_hint.offset_top = -196
 	_controls_hint.offset_right = 378
 	_controls_hint.offset_bottom = -32
 
@@ -83,22 +83,30 @@ func _ready() -> void:
 	rows.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	rows.add_theme_constant_override("separation", 10)
 	_controls_hint.add_child(rows)
-	for action: String in ["Move", "Place bomb"]:
+	for entry: Dictionary in [
+		{"caps": PackedStringArray(["W", "A", "S", "D"]), "key_width": 36, "action": "Move"},
+		{"caps": PackedStringArray(["Space"]), "key_width": 162, "action": "Place bomb"},
+		{"caps": PackedStringArray(["Esc"]), "key_width": 68, "action": "Menu"},
+	]:
 		var row := HBoxContainer.new()
 		row.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		row.add_theme_constant_override("separation", 6)
 		rows.add_child(row)
-		var keys := PackedStringArray(["W", "A", "S", "D"] if action == "Move" else ["Space"])
-		for key: String in keys:
-			var keycap := _hint_label(key)
-			keycap.custom_minimum_size = Vector2(36 if action == "Move" else 162, 38)
+		var keys_box := HBoxContainer.new()
+		keys_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		keys_box.custom_minimum_size = Vector2(162, 38)
+		keys_box.add_theme_constant_override("separation", 6)
+		row.add_child(keys_box)
+		for cap: String in entry.caps:
+			var keycap := _hint_label(cap)
+			keycap.custom_minimum_size = Vector2(int(entry.key_width), 38)
 			keycap.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 			var style := StyleBoxFlat.new()
 			style.bg_color = Color("2c4148")
 			style.set_corner_radius_all(4)
 			keycap.add_theme_stylebox_override("normal", style)
-			row.add_child(keycap)
-		var caption := _hint_label("  " + action)
+			keys_box.add_child(keycap)
+		var caption := _hint_label("  " + str(entry.action))
 		row.add_child(caption)
 
 

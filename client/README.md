@@ -26,7 +26,7 @@ Each part of the game has its own folder. The folder holds the part's scenes (`.
 | `match/ghost/` | Ghosts and the ghost bomb cooldown (#112) |
 | `assets/` | Art, fonts and sounds (#83). Log every file in the [asset register](assets/README.md) (#120). |
 | `sandbox/` | Practice scenes (#95) and experiments. Put yours in `sandbox/<your-github-name>/`, in lowercase, for example `sandbox/huiyugao26/`. This folder is not part of the game, so the web build leaves it out. |
-| `tools/` | Scripts that build files for the game, run by hand. `tools/sprites/` builds and checks the map tiles, player, bomb, explosion and power-up sprites (#118, #119, #121, #145). `tools/web/` writes the web build's licence notices (#222). `tools/checks/` checks the lobby's squad board, how the match view shows players (#104), the HUD (#106), collapse warnings (#108), the reconnecting notice (#114), the island map (#121) and power-ups (#145). Each tool folder has a `.gdignore`, so Godot doesn't import it and the web build leaves it out. |
+| `tools/` | Scripts that build files for the game, run by hand. `tools/sprites/` builds and checks the map tiles, player, bomb, explosion and power-up sprites (#118, #119, #121, #145). `tools/web/` writes the web build's licence notices (#222). `tools/checks/` checks the lobby's squad board, how the match view shows players (#104), the HUD (#106), the in-match Esc menu (#241), collapse warnings (#108), the reconnecting notice (#114), the island map (#121) and power-ups (#145). Each tool folder has a `.gdignore`, so Godot doesn't import it and the web build leaves it out. |
 | `web/` | The page around the web build, with the loading screen (#92). See [Web build](#web-build-92). |
 
 If your work needs a folder that is not listed here, add the folder and a row in this table in the same PR.
@@ -176,12 +176,13 @@ If the connection drops:
 | Move left | A / ← | `move_left` |
 | Move right | D / → | `move_right` |
 | Place bomb | Space | `place_bomb` |
+| Match menu | Esc | *(handled in `match.gd`, #241)* |
 
 The input actions are defined in `project.godot` using `physical_keycode` for keyboard layout independence.
 
 When several direction keys are held, the last one pressed that is still held wins. While a direction is held, it is resent every second so the server does not time it out. When the window loses focus, the held keys are cleared and `"none"` is sent.
 
-`InputHandler` is created as a child of `MatchView` in `match.gd`, and `MatchView.start_match()` calls its `start()`, so other code does not need to. Call `stop()` when the match ends but `MatchView` stays on screen, for example behind the results screen (#109). If `MatchView` is freed, the handler is freed with it.
+`InputHandler` is created as a child of `MatchView` in `match.gd`, and `MatchView.start_match()` calls its `start()`, so other code does not need to. Call `suspend()` to immediately send `"none"` and pause input while an overlay such as the in-match menu (#241) is open, then call `start()` to resume. Call `stop()` when the match ends but `MatchView` stays on screen, for example behind the results screen (#109). If `MatchView` is freed, the handler is freed with it.
 
 ## Home and lobby (#100)
 
@@ -220,7 +221,8 @@ Open [`sound_effects_preview.tscn`](sandbox/wwan509/sound_effects_preview.tscn) 
 [`match/hud/hud.tscn`](match/hud/hud.tscn) shows your hearts at the top left, the match timer at the top centre and a **FINAL STAGE** notice. `MatchView` adds it from `match.gd`. It is a `CanvasLayer` (layer 10), so it stays put while the camera moves.
 
 - **Hearts.** Your `hp` from each snapshot, out of 3. A snapshot without `hp` counts as 3. A heart you lose, or get back from a healing tile, flashes for `LOSS_FLASH_TIME`. [`hearts.gd`](match/hud/hearts.gd) draws them in code at the map's pixel size (one art pixel is 4 screen pixels), so they need no image file.
-- **Controls.** A bottom-left panel shows **W A S D — Move** and **Space — Place bomb** while you are playing. It hides after knockout or match completion and does not capture mouse clicks or keyboard focus.
+- **Controls.** A bottom-left panel shows **W A S D — Move**, **Space — Place bomb** and **Esc — Menu** while you are playing. It hides after knockout or match completion and does not capture mouse clicks or keyboard focus.
+- **In-match menu (#241).** Pressing **Esc** during an active match opens [`match/match_menu.gd`](match/match_menu.gd) over the match view and suspends movement/bomb input until closed. Use the mouse or movement keys (**W A S D** / arrow keys) and **Enter** to navigate; **Space** is ignored while the menu is open so an in-flight bomb press cannot trigger a button. Choosing **Leave match** asks for confirmation and warns that you will not be able to rejoin the match; confirming leaves the connection and returns to the home screen. Pressing **Esc** closes the menu (or backs out of the confirmation step), and the menu closes automatically when the match ends. To check it without a server, run [`check_match_menu.gd`](tools/checks/check_match_menu.gd) as its first lines explain.
 - **Players.** The top-right **Alive N / Total** counter counts living players from each snapshot against the starting roster size. Humans and bots are counted together; knocked-out players are excluded even while they remain in the roster.
 - **Timer.** It reads the snapshot's `elapsedMs`, the server's match time. If `match_start` has `matchDurationMs`, it counts down to 0:00, rounded up to whole seconds. Otherwise it counts up from 0:00.
 - **Final stage.** If `match_start` has `finalStageAtMs`, the notice pops up when `elapsedMs` reaches it and fades out `FINAL_STAGE_NOTICE_TIME` (3 s) later, and the timer turns red. A client that arrives late shows only what is left of those 3 seconds.
