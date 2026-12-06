@@ -89,6 +89,12 @@ var _music: AudioStreamPlayer
 var _music_tween: Tween
 var _music_streams: Dictionary[Music, AudioStream] = {}
 var _music_track := Music.MATCH
+## True from _start_music() until the music is stopped. While muted the player is paused, and Godot then reports
+## playing as false, so this flag, not playing, says whether there is music to pause, resume or stop.
+var _music_active := false
+## Headless runs play no music, because a stream still playing at quit is reported as a leak. Checks that test the
+## music turn this on and stop the music before they quit.
+var music_in_headless := false
 
 
 func _ready() -> void:
@@ -145,9 +151,10 @@ func play_music() -> void:
 
 ## Fades the match track out and starts the final-stage track, looping. Does nothing if it is already playing.
 func play_final_stage_music() -> void:
-	if _music != null and _music.playing and _music_track == Music.FINAL_STAGE and _music_tween == null:
+	if _is_music_active() and _music_track == Music.FINAL_STAGE and _music_tween == null:
 		return
-	if _music == null or not _music.playing or _music_tween != null:
+	# Muted music switches at once: there is nothing to hear fade.
+	if not _is_music_active() or _music_tween != null or _muted or not is_inside_tree():
 		_start_music(Music.FINAL_STAGE)
 		return
 	_music_tween = create_tween()
@@ -160,7 +167,7 @@ func current_music() -> Music:
 
 
 func _start_music(track: Music) -> void:
-	if not is_inside_tree() or DisplayServer.get_name() == "headless":
+	if not is_inside_tree() or (DisplayServer.get_name() == "headless" and not music_in_headless):
 		return
 	_ensure_music()
 	var stream: AudioStream = _music_streams.get(track)
@@ -170,25 +177,42 @@ func _start_music(track: Music) -> void:
 	_music_track = track
 	_music.stream = stream
 	_music.volume_db = _music_volume_db()
-	_music.stream_paused = _muted
+	# play() clears stream_paused, so pause after it: muted music must stay silent.
 	_music.play()
+	_music.stream_paused = _muted
+	_music_active = true
 
 
 ## Fades the match music out, or stops it at once when fade is false.
+## Muted music stops at once: there is nothing to hear fade.
 func stop_music(fade := true) -> void:
-	if _music == null or not _music.playing:
+	if not _is_music_active():
 		return
 	_kill_music_tween()
-	if not fade or not is_inside_tree():
-		_music.stop()
+	if not fade or _muted or not is_inside_tree():
+		_stop_music_now()
 		return
 	_music_tween = create_tween()
 	_music_tween.tween_property(_music, "volume_db", MIN_VOLUME_DB, MUSIC_FADE_SECONDS)
-	_music_tween.tween_callback(_music.stop)
+	_music_tween.tween_callback(_stop_music_now)
 
 
 func is_music_playing() -> bool:
-	return _music != null and _music.playing and not _music.stream_paused
+	return _is_music_active() and _music.playing and not _music.stream_paused
+
+
+func _is_music_active() -> bool:
+	return _music != null and _music_active
+
+
+## Stops the music so that unmuting later does not resume it.
+func _stop_music_now() -> void:
+	_music_tween = null
+	_music_active = false
+	if _music == null:
+		return
+	_music.stop()
+	_music.stream_paused = false
 
 
 ## Plays a registered sound effect. Returns true if playback started, or false
@@ -228,7 +252,7 @@ func set_muted(muted: bool) -> void:
 	_muted = muted
 	if _muted:
 		stop_all()
-	if _music != null:
+	if _is_music_active():
 		_music.stream_paused = _muted
 	muted_changed.emit(_muted)
 
@@ -250,7 +274,7 @@ func set_volume_db(db: float) -> void:
 	for i in _players.size():
 		if _players[i].playing:
 			_players[i].volume_db = _effective_volume_db(_player_sounds[i])
-	if _music != null and _music.playing and _music_tween == null:
+	if _is_music_active() and _music_tween == null:
 		_music.volume_db = _music_volume_db()
 
 

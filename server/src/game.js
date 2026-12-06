@@ -520,7 +520,8 @@ export class Game {
         if (now - client.lastInput >= 2000) client.move = 'none';
         this.movePlayer(client.player, client, client.move, room);
         if (pending?.placeBomb) bombPlacements.push(client.player);
-        if (pending?.detonate && client.player.remote) detonations.push(client.player);
+        // The remote is checked after pick-ups below, so a player who steps onto it can use it the same tick.
+        if (pending?.detonate) detonations.push(client.player);
       }
       const elapsedMs = room.tick * TICK_MS;
       const nextWave = this.collapseWaves[room.collapseWave];
@@ -540,7 +541,7 @@ export class Game {
       }
       bombPlacements.sort((a, b) => a.playerId - b.playerId);
       for (const player of bombPlacements) room.combat.placeBomb(player, room.tick);
-      for (const player of detonations) room.combat.detonateOwn(player, room.tick);
+      for (const player of detonations) if (player.remote) room.combat.detonateOwn(player, room.tick);
       const healthBefore = squadHealth(room.players);
       while (this.collapseWaves[room.collapseWave]?.atMs <= elapsedMs) {
         const wave = this.collapseWaves[room.collapseWave++];
