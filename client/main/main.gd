@@ -35,6 +35,7 @@ func _ready() -> void:
 	Connection.message_received.connect(_on_message_received)
 	Connection.status_changed.connect(_on_status_changed)
 	Connection.match_stalled_changed.connect(_reconnecting.set_visible)
+	SoundEffects.play_lobby_music()
 
 
 func _on_message_received(message: Dictionary) -> void:
@@ -64,12 +65,15 @@ func _on_status_changed(status: Connection.Status) -> void:
 			_home.hide()
 			_lobby.open(Connection.invite_code, Connection.invite_url)
 			Connection.send({"type": "client_ready", "ready": true})
+			if _match_view == null:
+				SoundEffects.play_lobby_music()
 		Connection.Status.RECONNECTING:
 			_lobby.show_reconnecting()
 		Connection.Status.OFFLINE:
 			_close_match()
 			_lobby.close()
 			_home.show_with_status(_connection_message())
+			SoundEffects.play_lobby_music()
 
 
 func _on_start_requested() -> void:
