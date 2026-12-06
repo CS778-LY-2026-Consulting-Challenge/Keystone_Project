@@ -346,12 +346,13 @@ test('server and JavaScript reader reject a trailing non-tile byte in a full map
   assert.equal(snapshotReader.decodeBinarySnapshot(frame.buffer, first.last('match_start')), null);
 });
 
-test('real WebSocket resumes the same player and receives the full map in its first reply', { timeout: 5000 }, async t => {
+test('real WebSocket resumes as a ghost, receives the full map and can place a bomb', { timeout: 5000 }, async t => {
   const server = createGameServer({ map });
+  server.game.configureGhosts({ ghostsEnabled: true });
   t.after(() => server.close());
   const { port } = await server.listen(0);
   async function connect() {
-    const ws = new WebSocket(`ws://127.0.0.1:${port}/ws?snapshot=binary`);
+    const ws = new WebSocket(`ws://127.0.0.1:${port}/ws?snapshot=binary-v2&ghosts=1`);
     const stream = on(ws, 'message', { signal: AbortSignal.timeout(4000) });
     await once(ws, 'open');
     return { ws, stream, send: (type, fields = {}) => ws.send(JSON.stringify({ v: 0, type, ...fields })) };
@@ -372,6 +373,9 @@ test('real WebSocket resumes the same player and receives the full map in its fi
   old.send('client_ready', { ready: true });
   old.send('start_match');
   const start = await next(old, 'match_start');
+  assert.equal(start.ghostControls, true);
+  assert.equal(start.ghostsEnabled, true);
+  server.game.rooms.get(joined.inviteCode).botControllers.clear();
   const original = readSnapshot(await next(old, 'snapshot'), start);
   const closed = once(old.ws, 'close');
   old.ws.terminate();
@@ -381,11 +385,41 @@ test('real WebSocket resumes the same player and receives the full map in its fi
   const resumed = await connect();
   resumed.send('resume_match', { token: start.resumeToken });
   const resumedStart = await next(resumed, 'match_start');
+  const ghosts = await next(resumed, 'ghost_state');
+  assert.deepEqual(ghosts.players, [{ playerId: joined.playerId, mode: 'ghost', wasGhost: true, disconnected: true }]);
   const snapshot = readSnapshot(await next(resumed, 'snapshot'), resumedStart);
   assert.equal(resumedStart.matchId, start.matchId);
   assert.equal(snapshot.fullTiles, map.tiles);
-  assert.deepEqual(snapshot.players.find(p => p.playerId === joined.playerId), original.players.find(p => p.playerId === joined.playerId));
+  const previous = original.players.find(p => p.playerId === joined.playerId);
+  const { knockout, ...player } = snapshot.players.find(p => p.playerId === joined.playerId);
+  assert.deepEqual(player, { ...previous, hp: 0 });
+  assert.equal(knockout.cause, 'collapse'); // Legacy non-bomb encoding. ghost_state has the actual reason.
+  resumed.send('knockout_choice', { choice: 'ghost' });
+  assert.equal((await next(resumed, 'error')).code, 'INVALID_ACTION');
+  resumed.send('input', { seq: 1, move: 'none', placeBomb: true });
+  const placed = await next(resumed, 'ghost_state');
+  assert.equal(placed.players[0].lastBombAtMs, placed.tick * 50);
+  const after = readSnapshot(await next(resumed, 'snapshot'), resumedStart);
+  assert.equal(after.ackSeq, 1);
+  assert.ok(after.bombs.some(bomb => bomb.x === player.x && bomb.y === player.y));
+  resumed.send('knockout_choice', { choice: 'spectate' });
+  const spectating = await next(resumed, 'ghost_state');
+  assert.equal(spectating.players[0].mode, 'spectating');
+  assert.equal(spectating.players[0].wasGhost, true);
+  assert.equal(readSnapshot(await next(resumed, 'snapshot'), resumedStart).bombs.length, 1);
+  resumed.send('knockout_choice', { choice: 'ghost' });
+  const returned = await next(resumed, 'ghost_state');
+  assert.equal(returned.players[0].mode, 'ghost');
+  assert.equal(returned.players[0].lastBombAtMs, placed.players[0].lastBombAtMs);
+  const left = once(resumed.ws, 'close');
+  resumed.ws.close(4001);
+  await left;
   await resumed.stream.return();
+
+  const rejoin = await connect();
+  rejoin.send('resume_match', { token: start.resumeToken });
+  assert.equal((await next(rejoin, 'error')).code, 'MATCH_RESUME_EXPIRED');
+  await rejoin.stream.return();
 });
 
 test('real WebSocket negotiates binary v4, v3 and v2 by query params', { timeout: 5000 }, async t => {
@@ -504,7 +538,7 @@ test('resume seats expire and ACK messages validate their counters', () => {
   }
 });
 
-test('snapshot_sync is throttled per client and resume_match preserves movement cooldown', () => {
+test('snapshot_sync is throttled per client and resuming a live socket also stops participation', () => {
   const { first, connect, advance } = setup();
   const { resumeToken } = first.last('match_start');
   const beforeSync = first.messages.length;
@@ -526,11 +560,9 @@ test('snapshot_sync is throttled per client and resume_match preserves movement 
   const resumed = connect();
   resumed.send({ type: 'resume_match', token: resumeToken });
   resumed.send({ type: 'input', seq: 1, move: 'right', placeBomb: false });
-  // Cooldown is 4 ticks at 5 tiles/s: next 3 ticks must not step again.
-  for (let i = 0; i < 3; i++) {
-    advance(50);
-    assert.equal(resumed.client.player.x, 51);
-  }
-  advance(50);
-  assert.equal(resumed.client.player.x, 52);
+  for (let i = 0; i < 5; i++) advance(50);
+  assert.equal(resumed.client.player.x, 51);
+  assert.equal(resumed.client.player.hp, 0);
+  assert.equal(resumed.client.player.ghostMode, 'spectating');
+  assert.equal(resumed.client.ackSeq, 1);
 });

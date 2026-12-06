@@ -199,13 +199,14 @@ export class Combat {
 
   placeBomb(player, tick) {
     const { x, y } = player;
-    if (this.activeBombOwners.has(player.playerId) || !this.isOpenFloor(x, y)) return;
+    if (this.activeBombOwners.has(player.playerId) || !this.isOpenFloor(x, y)) return false;
     const tile = y * this.width + x;
     this.bombs.set(tile, {
       bombId: this.nextBombId++, x, y, ownerPlayerId: player.playerId, ownerSquadId: player.squadId,
       detonateAtMs: tick * this.tickMs + FUSE_MS
     });
     this.activeBombOwners.add(player.playerId);
+    return true;
   }
 
   removeBomb(tile) {

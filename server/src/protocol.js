@@ -1,4 +1,5 @@
 const positive = (n) => Number.isSafeInteger(n) && n > 0;
+export const MATCH_LEFT_CLOSE_CODE = 4001;
 export const directions = { up: [0, -1], down: [0, 1], left: [-1, 0], right: [1, 0], none: [0, 0] };
 
 // Return normalized input or a protocol error; never coerce JSON field types.
@@ -19,6 +20,9 @@ export function decode(data, binary = false) {
     return { message };
   }
   if (type === 'start_match') return { message };
+  if (type === 'knockout_choice') {
+    return ['ghost', 'spectate'].includes(message.choice) ? { message } : fail();
+  }
   if (type === 'snapshot_ack' || type === 'snapshot_sync') {
     const minimum = type === 'snapshot_ack' ? 0 : -1;
     return Number.isSafeInteger(message.tick) && message.tick >= minimum ? { message } : fail();

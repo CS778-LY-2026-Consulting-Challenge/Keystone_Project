@@ -1,10 +1,15 @@
 extends CanvasLayer
 
 signal play_again_requested
+signal leave_requested
+signal knockout_choice_requested(choice: String)
 signal spectate_prev_requested
 signal spectate_next_requested
+signal spectate_player_requested(player_id: int)
 
 const LOCAL_SQUAD_COLOR := Color(0.50, 0.88, 0.72, 1)
+const OTHER_PLAYER_COLOR := Color("e5eff5")
+const KNOCKOUT_ATTACKER_COLOR := Color("ff7480")
 
 var _heading := ""
 var _rank := 0
@@ -15,8 +20,13 @@ var _standings: Array[Dictionary] = []
 var _watching := ""
 var _watching_index := 0
 var _watching_total := 0
-var _watching_squad_only := false
 var _finished := false
+var _ghost_mode := ""
+var _can_return_as_ghost := false
+var _ghost_cooldown := ""
+var _become_ghost: Button
+var _players_toggle: Button
+var _spectator_list: ItemList
 
 @onready var _screen: Control = %Screen
 @onready var _result_title: Label = %ResultTitle
@@ -37,20 +47,69 @@ var _finished := false
 @onready var _next_target: Button = %NextTarget
 @onready var _cause_label: Label = %Cause
 @onready var _spectate: Button = %Spectate
+@onready var _play_again: Button = %PlayAgain
 
 
 func _ready() -> void:
-	%PlayAgain.pressed.connect(func() -> void: play_again_requested.emit())
+	_play_again.pressed.connect(func() -> void: play_again_requested.emit())
 	_result_play_again.pressed.connect(func() -> void: play_again_requested.emit())
 	_result_spectate.pressed.connect(_toggle_spectate_from_results)
 	_prev_target.pressed.connect(func() -> void: spectate_prev_requested.emit())
 	_next_target.pressed.connect(func() -> void: spectate_next_requested.emit())
-	_spectate.toggled.connect(func(_enabled: bool) -> void: _refresh())
+	_spectate.toggled.connect(_on_spectate_toggled)
+	_become_ghost = Button.new()
+	_become_ghost.name = "BecomeGhost"
+	_become_ghost.text = "Become a ghost"
+	_become_ghost.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_become_ghost.theme_type_variation = &"PrimaryButton"
+	_become_ghost.hide()
+	var actions := _spectate.get_parent()
+	actions.add_child(_become_ghost)
+	actions.move_child(_become_ghost, 0)
+	_become_ghost.pressed.connect(_request_choice.bind("ghost"))
+	var leave_match := Button.new()
+	leave_match.name = "LeaveMatch"
+	leave_match.text = "Leave match"
+	leave_match.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	actions.add_child(leave_match)
+	leave_match.pressed.connect(func() -> void: leave_requested.emit())
+	_create_spectator_list()
+
+
+func _create_spectator_list() -> void:
+	var content := _cause_label.get_parent()
+	_players_toggle = Button.new()
+	_players_toggle.name = "PlayersToggle"
+	_players_toggle.text = "Show players"
+	_players_toggle.toggle_mode = true
+	_players_toggle.hide()
+	content.add_child(_players_toggle)
+	content.move_child(_players_toggle, _cause_label.get_index() + 1)
+	_players_toggle.toggled.connect(func(expanded: bool) -> void:
+		_refresh_spectator_list()
+		if expanded:
+			_spectator_list.ensure_current_is_visible()
+	)
+
+	_spectator_list = ItemList.new()
+	_spectator_list.name = "SpectatorPlayers"
+	_spectator_list.custom_minimum_size.y = 220.0
+	_spectator_list.add_theme_font_size_override("font_size", 24)
+	_spectator_list.add_theme_constant_override("v_separation", 8)
+	_spectator_list.hide()
+	content.add_child(_spectator_list)
+	content.move_child(_spectator_list, _players_toggle.get_index() + 1)
+	_spectator_list.item_selected.connect(func(index: int) -> void:
+		spectate_player_requested.emit(int(_spectator_list.get_item_metadata(index)))
+	)
 
 
 func reset() -> void:
 	hide()
 	_finished = false
+	_ghost_mode = ""
+	_can_return_as_ghost = false
+	_ghost_cooldown = ""
 	_heading = ""
 	_rank = 0
 	_cause = ""
@@ -60,8 +119,9 @@ func reset() -> void:
 	_watching = ""
 	_watching_index = 0
 	_watching_total = 0
-	_watching_squad_only = false
 	_spectate.set_pressed_no_signal(false)
+	_spectator_list.clear()
+	_refresh_spectator_list()
 	_clear_standings()
 	_screen.hide()
 	_dock.hide()
@@ -77,6 +137,23 @@ func show_knockout(cause: String) -> void:
 	_standings = []
 	_refresh()
 	show()
+	get_viewport().gui_release_focus()
+
+
+func set_ghost_mode(mode: String, can_return: bool) -> void:
+	_ghost_mode = mode
+	_can_return_as_ghost = can_return
+	_spectate.set_pressed_no_signal(mode == "spectating")
+	get_viewport().gui_release_focus()
+	_refresh()
+
+
+func set_ghost_cooldown(remaining_ms: int) -> void:
+	var seconds := ceili(remaining_ms / 1000.0)
+	var text := "Bomb ready — Space" if seconds <= 0 else "Bomb ready in %d s" % seconds
+	if _ghost_cooldown != text:
+		_ghost_cooldown = text
+		_refresh()
 
 
 func show_result(
@@ -88,6 +165,8 @@ func show_result(
 		standings: Array[Dictionary] = []
 ) -> void:
 	_finished = true
+	_ghost_mode = ""
+	_can_return_as_ghost = false
 	_heading = heading
 	_rank = rank
 	_cause = cause
@@ -97,7 +176,6 @@ func show_result(
 	_watching = ""
 	_watching_index = 0
 	_watching_total = 0
-	_watching_squad_only = false
 	_spectate.set_pressed_no_signal(false)
 	_populate_standings()
 	_refresh()
@@ -111,22 +189,68 @@ func is_spectating() -> bool:
 	return visible and _spectate.button_pressed
 
 
-func set_spectator_target(display_name: String, index: int = 0, total: int = 0, squad_only: bool = false) -> void:
+func set_spectator_target(display_name: String, index: int = 0, total: int = 0) -> void:
 	if (
 		display_name != _watching
 		or index != _watching_index
 		or total != _watching_total
-		or squad_only != _watching_squad_only
 	):
 		_watching = display_name
 		_watching_index = index
 		_watching_total = total
-		_watching_squad_only = squad_only
 		_refresh()
+	if total > 0 and index < _spectator_list.item_count and not _spectator_list.is_selected(index):
+		_spectator_list.select(index)
+		if _spectator_list.visible:
+			_spectator_list.ensure_current_is_visible()
+
+
+## The match calls this when the set of living targets changes.
+func set_spectator_players(players: Array[Dictionary]) -> void:
+	var previous_id := 0
+	var selected := _spectator_list.get_selected_items()
+	if not selected.is_empty():
+		previous_id = int(_spectator_list.get_item_metadata(selected[0]))
+	_spectator_list.clear()
+	for player: Dictionary in players:
+		var text: String = player.display_name
+		var color := LOCAL_SQUAD_COLOR if player.squadmate else OTHER_PLAYER_COLOR
+		if player.eliminated_you:
+			text += " — eliminated you"
+			color = KNOCKOUT_ATTACKER_COLOR
+		var index := _spectator_list.add_item(text)
+		_spectator_list.set_item_custom_fg_color(index, color)
+		_spectator_list.set_item_metadata(index, player.player_id)
+		if player.player_id == previous_id:
+			_spectator_list.select(index)
+	_refresh_spectator_list()
+
+
+func _refresh_spectator_list() -> void:
+	var available := is_spectating() and _spectator_list.item_count > 0
+	_players_toggle.visible = available
+	if not available:
+		_players_toggle.set_pressed_no_signal(false)
+	var expanded := _players_toggle.button_pressed
+	_players_toggle.text = "Hide players" if expanded else "Show players"
+	_spectator_list.visible = expanded
 
 
 func _toggle_spectate_from_results() -> void:
 	_spectate.button_pressed = true
+
+
+func _on_spectate_toggled(pressed: bool) -> void:
+	if pressed and _ghost_mode in ["choosing", "ghost"]:
+		_spectate.set_pressed_no_signal(false)
+		_request_choice("spectate")
+	else:
+		_refresh()
+
+
+func _request_choice(choice: String) -> void:
+	get_viewport().gui_release_focus()
+	knockout_choice_requested.emit(choice)
 
 
 func _clear_standings() -> void:
@@ -160,6 +284,10 @@ func _refresh() -> void:
 	var show_results_screen := _finished and not spectating
 	_screen.visible = show_results_screen
 	_dock.visible = not show_results_screen
+	_become_ghost.visible = _ghost_mode == "choosing" or _can_return_as_ghost
+	_become_ghost.text = "Return as a ghost" if _can_return_as_ghost else "Become a ghost"
+	_play_again.visible = _ghost_mode not in ["choosing", "ghost"]
+	_spectate.visible = _ghost_mode != "spectating"
 
 	_result_title.text = _heading
 	_rank_label.text = "Squad rank #%d" % _rank
@@ -178,15 +306,19 @@ func _refresh() -> void:
 	_title.text = _heading
 	_prev_target.visible = spectating and _watching_total > 1
 	_next_target.visible = spectating and _watching_total > 1
+	_refresh_spectator_list()
 	if spectating:
 		_title.text = "Spectating" if _watching.is_empty() else "Watching %s" % _watching
 		if _watching_total > 0:
-			var label := "Squadmate" if _watching_squad_only else "Survivor"
-			_cause_label.text = "%s %d / %d" % [label, _watching_index + 1, _watching_total]
+			_cause_label.text = "Survivor %d / %d" % [_watching_index + 1, _watching_total]
 			_cause_label.visible = true
 		else:
 			_cause_label.text = ""
 			_cause_label.visible = false
+	elif _ghost_mode == "ghost":
+		_title.text = "Ghost"
+		_cause_label.text = _ghost_cooldown
+		_cause_label.visible = true
 	else:
 		_cause_label.text = _cause
 		_cause_label.visible = not _cause.is_empty()

@@ -887,7 +887,8 @@ test('the island map loads, and match_start carries its name and terrain', () =>
   assert.equal(edged.terrainAt(width - 1, 0), 'i');
   for (const [x, y] of [[width, 0], [-1, 1], [0, -1], [0, height], [-1, -1]]) assert.equal(edged.terrainAt(x, y), '.');
   const sent = [];
-  const client = { room: { matchId: 'm', tick: 0, roster: [] }, send: (type, message) => sent.push(message) };
+  const client = { room: { matchId: 'm', tick: 0, roster: [], settings: game.settings },
+    send: (type, message) => sent.push(message) };
   game.sendMatchStart(client);
   game.sendMatchStart({ ...client, binarySnapshots: true });
   assert.deepEqual(sent[0].map, { ...island });

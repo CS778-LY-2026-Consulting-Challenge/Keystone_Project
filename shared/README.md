@@ -13,3 +13,7 @@ See [Protocol v0](protocol-v0.md) for the JSON v0 messages, field types, sequenc
 ## Bomb rules (#101)
 
 See [Bomb rules (#101)](bomb-rules.md) for bomb placement, collision, detonation, damage and server tick order.
+
+## Ghost rules (#111)
+
+See [Ghost rules](ghost-rules.md) for choices after knockout, ghost movement and bombs, and what happens when a player disconnects.

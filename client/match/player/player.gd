@@ -48,6 +48,9 @@ const CHARACTERS_DIR := "res://assets/player/characters/"
 const CHARACTER_WALK_FRAMES := 4
 ## Frames per second of a character's walk, as in me_frames.tres and others_frames.tres.
 const CHARACTER_FPS := 8.0
+const GHOST_COLOR := Color(0.66, 0.86, 1.0, 0.68)
+const GHOST_FADE_SEC := 0.35
+const GHOST_STEP_TIME := STEP_TIME / 0.8
 
 ## Warnings already logged, so a bad facing or a missing animation logs once instead of on every snapshot.
 static var _warned: Dictionary[String, bool] = {}
@@ -95,6 +98,9 @@ var _path: Array[Vector2] = []
 ## Pixels per second, set by move_to() so the whole _path takes STEP_TIME.
 var _slide_speed := 0.0
 var _knocked_out := false
+var _ghost := false
+var _ghost_gone := false
+var _ghost_fade: Tween
 ## Seconds of invulnerability left, so of blinking. Each snapshot sets it again.
 var _invulnerable_left := 0.0
 ## Seconds since the blink started, so the blink keeps its rhythm when a snapshot updates _invulnerable_left.
@@ -144,8 +150,9 @@ func set_knocked_out(knocked_out: bool) -> void:
 	if knocked_out == _knocked_out:
 		return
 	_knocked_out = knocked_out
-	_body.material = _grey() if knocked_out else null
-	modulate.a = ArtStyle.KNOCKED_OUT_OPACITY if knocked_out else 1.0
+	if not _ghost and not _ghost_gone:
+		_body.material = _grey() if knocked_out else null
+		modulate.a = ArtStyle.KNOCKED_OUT_OPACITY if knocked_out else 1.0
 	_name_label.visible = not knocked_out
 	if knocked_out:
 		set_invulnerable(0.0)
@@ -162,6 +169,29 @@ func set_knocked_out(knocked_out: bool) -> void:
 
 func is_knocked_out() -> bool:
 	return _knocked_out
+
+
+## Ghosts keep their character with a blue tint, fade while spectating, and reappear if they return.
+func set_ghost_state(active: bool, gone: bool) -> void:
+	if active == _ghost and gone == _ghost_gone:
+		return
+	var fade := _ghost and gone
+	_ghost = active
+	_ghost_gone = gone
+	if _ghost_fade != null:
+		_ghost_fade.kill()
+		_ghost_fade = null
+	if active:
+		_body.material = null
+		modulate = GHOST_COLOR
+	elif fade:
+		_ghost_fade = create_tween()
+		_ghost_fade.tween_property(self, "modulate:a", 0.0, GHOST_FADE_SEC)
+	elif gone:
+		modulate.a = 0.0
+	else:
+		_body.material = _grey() if _knocked_out else null
+		modulate = Color(1.0, 1.0, 1.0, ArtStyle.KNOCKED_OUT_OPACITY if _knocked_out else 1.0)
 
 
 ## Blinks for the given seconds, the invulnerability left after losing a heart. 0 or less stops the blink.
@@ -219,7 +249,7 @@ func move_to(target: Vector2) -> void:
 	var length := position.distance_to(_path[0])
 	for i in range(1, _path.size()):
 		length += _path[i - 1].distance_to(_path[i])
-	_slide_speed = length / STEP_TIME
+	_slide_speed = length / (GHOST_STEP_TIME if _ghost else STEP_TIME)
 	_walk_left = WALK_HOLD
 	set_process(true)
 	_show_state()

@@ -5,6 +5,7 @@ The admin API lets the team check and control the server during playtests and lo
 | Endpoint | Issue | What it does |
 |---|---|---|
 | `GET /admin/api/state` | #74 | Rooms, matches, player counts, timers, match settings and server metrics |
+| `POST /admin/api/config` | #111 | Update ghost settings for matches that start after the request |
 
 ## The admin token
 
@@ -56,9 +57,11 @@ Every response is JSON with `Cache-Control: no-store`, errors included.
 | Status | When |
 |---|---|
 | `200` | The request worked. |
+| `400` | The JSON body or configuration values are invalid. |
 | `401` | The `Authorization` header is missing, is not `Bearer <token>`, or has the wrong token. |
 | `404` | The token is right, but there is no such endpoint. |
 | `405` | The endpoint exists but takes another method. The `Allow` header lists it. |
+| `413` | The configuration request body exceeds 1 KiB. |
 | `503` | The server has no `ADMIN_TOKEN`. |
 
 ## `GET /admin/api/state`
@@ -78,7 +81,8 @@ The server runs many rooms at once: each invite link has its own room of up to 2
   "nextMatchSettings": {
     "map": { "name": "island", "width": 100, "height": 100 },
     "movementSpeed": 5, "countdownMs": 10000, "matchDurationMs": 210000,
-    "collapseStartMs": 60000, "collapseIntervalMs": 15000, "finalStageAtMs": 175000
+    "collapseStartMs": 60000, "collapseIntervalMs": 15000, "finalStageAtMs": 175000,
+    "ghostsEnabled": false, "ghostBombCooldownMs": 10000
   },
   "totals": { "rooms": 2, "lobby": 1, "playing": 1, "finished": 0, "humans": 2, "bots": 98, "alive": 99, "ghosts": 0 },
   "rooms": [
@@ -95,7 +99,7 @@ The server runs many rooms at once: each invite link has its own room of up to 2
 |---|---|
 | `uptimeSeconds` | Seconds since the server process started. It drops to 0 after a deploy or restart. |
 | `metrics` | The server metrics from #115. The [server README](README.md#server-metrics-115) explains each field. |
-| `nextMatchSettings` | The settings the next match starts with. Today they come from the environment when the server starts, so every match uses the same ones. `POST /admin/api/config` (#111) will change them. |
+| `nextMatchSettings` | The settings the next match starts with. `POST /admin/api/config` updates the ghost settings. |
 | `totals` | `rooms` and the number of rooms in each phase, then `humans`, `bots`, `alive` and `ghosts` added up over all rooms. |
 | `rooms` | One entry per room, oldest first. |
 
@@ -109,6 +113,7 @@ Match settings:
 | `matchDurationMs` | Time limit of a match. |
 | `collapseStartMs`, `collapseIntervalMs` | When the first collapse wave hits, and the time between waves. |
 | `finalStageAtMs` | When the final stage starts, as in `match_start`. |
+| `ghostsEnabled`, `ghostBombCooldownMs` | Ghost toggle and minimum time between ghost bombs, in milliseconds. |
 
 Each room:
 
@@ -120,10 +125,25 @@ Each room:
 | `connected` | all | Humans whose connection is open. In a match, a player on the binary client can resume their seat within 30 seconds of disconnecting. |
 | `bots` | all | Bot seats. 0 in the lobby, because bots fill the seats when the match starts. |
 | `alive` | all | Players with at least one heart. 0 in the lobby. |
-| `ghosts` | all | Knocked-out players playing as ghosts. Always 0 until ghosts arrive in #111. |
+| `ghosts` | all | Players in ghost mode, including disconnected players whose seats can still be resumed. |
 | `ready` | lobby | People who pressed ready. |
 | `countdownMs` | lobby | Time left on the countdown, `0` when the host started the match, `null` when no countdown is running. |
 | `matchId` | match | The match ID from `match_start`. |
 | `elapsedMs`, `remainingMs` | match | Match time so far and time left, counted in ticks like `elapsedMs` in snapshots. They stop when the match finishes. |
 | `result` | match | `null` while playing, then `{ "winnerSquadId", "reason" }` as in the snapshot's `result`. |
 | `settings` | match | The settings this match started with, with the same fields as `nextMatchSettings`. |
+
+## `POST /admin/api/config`
+
+```sh
+curl -fsS -H "Authorization: Bearer $ADMIN_TOKEN" \
+  -H 'Content-Type: application/json' \
+  --data '{"ghostsEnabled":true,"ghostBombCooldownMs":10000}' \
+  http://127.0.0.1:3000/admin/api/config
+```
+
+Send either field or both. `ghostsEnabled` is a boolean and `ghostBombCooldownMs` is an integer of at least `10000`. Unknown fields and empty objects are rejected. The response contains the updated `nextMatchSettings`. Settings take effect when a room starts a match, including rooms already in the lobby. A running match keeps its original settings, including on reconnect.
+
+For the live server, use `https://cs778.gaoharry.com/admin/api/config` in the same command. Collapse timing uses separate settings for the first wave and time between waves, so this endpoint accepts only the two ghost fields.
+
+Updates last until the process restarts. The startup defaults are in [ghost-config.json](src/ghost-config.json).

@@ -65,6 +65,8 @@ var _hud: HudView
 var _map_overlay: MapOverlay
 var _camera_player_id := 0
 var _spectator_target_id := 0
+var _spectator_candidates: Array[int] = []
+var _knockout_attacker_id := 0
 ## Someone was sliding or blinking last frame, so overlaps still need updating this frame.
 var _was_animating := false
 var _last_warning_inset := 0
@@ -72,6 +74,11 @@ var _match_status: Label
 var _results: ResultsView
 var _knockout_cause := ""
 var _match_finished := false
+var _ghost_states: Dictionary = {}
+var _local_ghost_mode := ""
+var _ghost_bomb_cooldown_ms := 0
+var _ghost_final_at_ms := -1
+var _can_return_as_ghost := false
 
 @onready var _map: MapView = $Map
 @onready var _players: Node2D = $Players
@@ -132,8 +139,13 @@ func _ready() -> void:
 	_results = RESULTS_SCENE.instantiate() as ResultsView
 	add_child(_results)
 	_results.play_again_requested.connect(Connection.play_again)
+	_results.leave_requested.connect(Connection.leave)
+	_results.knockout_choice_requested.connect(func(choice: String) -> void:
+		Connection.send({"type": "knockout_choice", "choice": choice})
+	)
 	_results.spectate_prev_requested.connect(_cycle_spectator.bind(-1))
 	_results.spectate_next_requested.connect(_cycle_spectator.bind(1))
+	_results.spectate_player_requested.connect(_select_spectator_target)
 
 
 func _input(event: InputEvent) -> void:
@@ -165,19 +177,18 @@ func _process(_delta: float) -> void:
 	# Follow the current target as they slide. The drag margins decide when the view moves.
 	var target_id := _local_player_id
 	if _results.is_spectating():
-		var pool := _spectator_pool()
-		var candidates: Array[int] = pool.candidates
+		var candidates := _spectator_candidates
 		if candidates.is_empty():
 			_spectator_target_id = 0
 			target_id = 0
-			_results.set_spectator_target("", 0, 0, false)
+			_results.set_spectator_target("")
 		else:
 			var index := candidates.find(_spectator_target_id)
 			if index < 0:
 				index = 0
 				_spectator_target_id = candidates[0]
 			target_id = _spectator_target_id
-			_results.set_spectator_target(_display_names.get(target_id, ""), index, candidates.size(), pool.squad_only)
+			_results.set_spectator_target(_display_names.get(target_id, ""), index, candidates.size())
 	else:
 		_spectator_target_id = 0
 	var player: PlayerView = _player_views.get(target_id)
@@ -189,8 +200,8 @@ func _process(_delta: float) -> void:
 		_camera_player_id = target_id
 
 
-## Returns living squadmates while any remain; only opens up to all remaining living players once your squad is eliminated.
-func _spectator_pool() -> Dictionary:
+## All living players are available. Put squadmates first so the default view stays with your squad.
+func _spectator_pool() -> Array[int]:
 	var squadmates: Array[int] = []
 	var others: Array[int] = []
 	for player_id: int in _player_views:
@@ -200,26 +211,49 @@ func _spectator_pool() -> Dictionary:
 			squadmates.append(player_id)
 		else:
 			others.append(player_id)
-	if not squadmates.is_empty():
-		squadmates.sort()
-		return {"candidates": squadmates, "squad_only": true}
+	squadmates.sort()
 	others.sort()
-	return {"candidates": others, "squad_only": false}
+	squadmates.append_array(others)
+	return squadmates
+
+
+func _update_spectator_candidates() -> void:
+	var candidates := _spectator_pool()
+	if candidates == _spectator_candidates:
+		return
+	_spectator_candidates = candidates
+	var rows: Array[Dictionary] = []
+	for player_id: int in candidates:
+		rows.append({
+			"player_id": player_id,
+			"display_name": _display_names.get(player_id, ""),
+			"squadmate": _side_of(player_id) == ArtStyle.Side.SQUAD,
+			"eliminated_you": player_id == _knockout_attacker_id,
+		})
+	_results.set_spectator_players(rows)
 
 
 func _cycle_spectator(step: int) -> void:
 	if _results == null or not _results.is_spectating():
 		return
-	var pool := _spectator_pool()
-	var candidates: Array[int] = pool.candidates
+	var candidates := _spectator_candidates
 	if candidates.size() <= 1:
 		return
 	var current_index := candidates.find(_spectator_target_id)
 	if current_index < 0:
 		current_index = 0
 	var next_index := posmod(current_index + step, candidates.size())
-	_spectator_target_id = candidates[next_index]
-	_results.set_spectator_target(_display_names.get(_spectator_target_id, ""), next_index, candidates.size(), pool.squad_only)
+	_select_spectator_target(candidates[next_index])
+
+
+func _select_spectator_target(player_id: int) -> void:
+	if not _results.is_spectating():
+		return
+	var index := _spectator_candidates.find(player_id)
+	if index < 0:
+		return
+	_spectator_target_id = player_id
+	_results.set_spectator_target(_display_names.get(player_id, ""), index, _spectator_candidates.size())
 
 
 ## Shows the EDITOR_PREVIEW_* players, bombs and explosions on nodes with no owner. Godot saves only nodes the scene
@@ -309,6 +343,8 @@ func start_match(match_start: Dictionary, local_player_id: int) -> void:
 	_last_snapshot_tick = -1
 	_camera_player_id = 0
 	_spectator_target_id = 0
+	_spectator_candidates.clear()
+	_knockout_attacker_id = 0
 	for player: PlayerView in _player_views.values():
 		_players.remove_child(player)
 		player.queue_free()
@@ -326,12 +362,18 @@ func start_match(match_start: Dictionary, local_player_id: int) -> void:
 	_camera.align()
 	_overlap_badges.configure(float(_map.tile_size().y), _camera.zoom.y)
 	_overlap_badges.set_badges([])
-	_hud.start(_optional_ms(match_start, "matchDurationMs", 1), _optional_ms(match_start, "finalStageAtMs", 0))
+	var final_at_ms := _optional_ms(match_start, "finalStageAtMs", 0)
+	_hud.start(_optional_ms(match_start, "matchDurationMs", 1), final_at_ms)
 	_hud.set_player_count(_display_names.size(), _display_names.size())
 	_last_warning_inset = 0
 	_match_status.text = ""
 	_knockout_cause = ""
 	_match_finished = false
+	_ghost_states = {}
+	_local_ghost_mode = ""
+	_ghost_bomb_cooldown_ms = maxi(0, _optional_ms(match_start, "ghostBombCooldownMs", 10000))
+	_ghost_final_at_ms = final_at_ms if match_start.get("ghostControls") == true and match_start.get("ghostsEnabled") == true else -1
+	_can_return_as_ghost = false
 	_results.reset()
 	_map_overlay.start(_map)
 	_input_handler.start()
@@ -356,13 +398,15 @@ func apply_snapshot(snapshot: Dictionary, full_map_loaded: bool = false) -> bool
 	elif tick > _last_snapshot_tick and snapshot.has("tileChanges"):
 		_map.apply_tile_changes(snapshot.tileChanges)
 	var elapsed_ms := int(snapshot.elapsedMs) if snapshot.has("elapsedMs") else -1
-	if tick == _last_snapshot_tick:
+	var ghost_states: Dictionary = snapshot.get("ghostStates", {})
+	if tick == _last_snapshot_tick and ghost_states == _ghost_states:
 		if snapshot.has("fullTiles"):
 			_map.show_collapse_warning(snapshot.get("collapseWarning"), elapsed_ms)
 			_map_overlay.show_collapse_warning(snapshot.get("collapseWarning"))
 		return snapshot.has("fullTiles")
 
 	_last_snapshot_tick = tick
+	_ghost_states = ghost_states
 	var warning: Variant = snapshot.get("collapseWarning")
 	_map.show_collapse_warning(warning, elapsed_ms)
 	_apply_entities(snapshot)
@@ -382,7 +426,7 @@ func _update_hud(snapshot: Dictionary) -> bool:
 		if int(state.playerId) == _local_player_id:
 			_hud.set_hearts(int(state.get("hp", HudView.ProtocolV0.MAX_HEARTS)))
 	_hud.set_player_count(alive_ids.size(), _display_names.size())
-	_hud.set_controls_visible(not _match_finished and _knockout_cause.is_empty())
+	_hud.set_controls_visible(not _match_finished and (_knockout_cause.is_empty() or _local_ghost_mode == "ghost"))
 	if snapshot.has("elapsedMs"):
 		return _hud.set_elapsed(int(snapshot.elapsedMs))
 	return false
@@ -430,6 +474,9 @@ func _apply_entities(snapshot: Dictionary) -> void:
 			player.set_side(_side_of(player_id), float(_map.tile_size().y), _camera.zoom.y)
 			_player_views[player_id] = player
 
+		var ghost_state: Dictionary = _ghost_states.get(player_id, {})
+		var is_ghost: bool = ghost_state.get("mode") == "ghost"
+		player.set_ghost_state(is_ghost, not is_ghost and ghost_state.get("wasGhost") == true)
 		player.set_facing(str(state.facing))
 		player.move_to(_map.tile_center(Vector2i(int(state.x), int(state.y))))
 		# Servers without combat send no hp: 3 hearts, never invulnerable (shared/protocol-v0.md).
@@ -456,14 +503,37 @@ func _apply_entities(snapshot: Dictionary) -> void:
 	apply_bombs(snapshot.get("bombs", []))
 	apply_explosions(snapshot.get("explosions", []))
 	_update_match_status(snapshot, local_state)
+	if _results.visible:
+		_update_spectator_candidates()
 
 
 func _update_match_status(snapshot: Dictionary, local_state: Dictionary) -> void:
+	var ghost_state: Dictionary = _ghost_states.get(_local_player_id, {})
 	if not local_state.is_empty() and _knockout_cause.is_empty():
-		_knockout_cause = _describe_knockout(local_state.get("knockout", {}))
+		var knockout: Dictionary = local_state.get("knockout", {})
+		var attacker_id := int(knockout.get("ownerPlayerId", 0))
+		if knockout.get("cause") == "bomb" and attacker_id > 0 and _side_of(attacker_id) == ArtStyle.Side.OTHER_SQUAD:
+			_knockout_attacker_id = attacker_id
+		_knockout_cause = "Your connection dropped." if ghost_state.get("disconnected") == true else _describe_knockout(knockout)
 		_input_handler.stop()
 		_results.show_knockout(_knockout_cause)
+	var mode := str(ghost_state.get("mode", ""))
+	var elapsed := int(snapshot.get("elapsedMs", -1))
 	var result: Variant = snapshot.get("result")
+	var can_return := mode == "spectating" and elapsed >= 0 and elapsed < _ghost_final_at_ms and result == null
+	if not _match_finished:
+		if mode != _local_ghost_mode or can_return != _can_return_as_ghost:
+			_results.set_ghost_mode(mode, can_return)
+		_can_return_as_ghost = can_return
+		if mode != _local_ghost_mode:
+			_local_ghost_mode = mode
+			if mode == "ghost":
+				_input_handler.start(false)
+			else:
+				_input_handler.stop()
+	if mode == "ghost":
+		var last_bomb := int(ghost_state.get("lastBombAtMs", -1))
+		_results.set_ghost_cooldown(0 if last_bomb < 0 else maxi(0, _ghost_bomb_cooldown_ms - (elapsed - last_bomb)))
 	if result is Dictionary:
 		if not _match_finished:
 			var heading := "Draw"

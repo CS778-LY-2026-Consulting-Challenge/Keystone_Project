@@ -33,10 +33,10 @@ func _ready() -> void:
 
 ## Call once the match_start message has been processed. Defers key sampling
 ## to the next idle frame so the join screen has already lost focus.
-func start() -> void:
+func start(sample_held: bool = true) -> void:
 	_held_keys.clear()
 	_pending_start = true
-	_sample_held_keys.call_deferred()
+	_start_input.call_deferred(sample_held)
 
 
 ## Stops accepting input and cancels the heartbeat. Call when the match ends
@@ -53,7 +53,7 @@ func stop() -> void:
 ## Runs one idle frame after start(), after the join screen is hidden.
 ## Sets _in_match here (not in start()) to avoid a race where keys pressed
 ## between start() and this callback corrupt the press order.
-func _sample_held_keys() -> void:
+func _start_input(sample_held: bool) -> void:
 	if not _pending_start:
 		return
 	_pending_start = false
@@ -63,7 +63,7 @@ func _sample_held_keys() -> void:
 	# in its Input state), so a key held when focus left during the lobby may
 	# still read as pressed here. That is rare and pressing the key again fixes
 	# it, so this is acceptable for now.
-	if get_window().has_focus():
+	if sample_held and get_window().has_focus():
 		for action in ACTIONS:
 			var dir := _action_to_move(action)
 			for event in InputMap.action_get_events(action):

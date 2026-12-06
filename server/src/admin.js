@@ -25,6 +25,16 @@ export function adminRouter({ game, metrics, token }) {
   router.route('/state')
     .get((req, res) => { res.json(adminState(game, metrics)); })
     .all(methodNotAllowed('GET, HEAD'));
+  router.route('/config')
+    .post(express.json({ limit: '1kb' }), (req, res) => {
+      if (!game.configureGhosts(req.body)) {
+        return res.status(400).json({
+          error: 'send ghostsEnabled (boolean), ghostBombCooldownMs (integer >= 10000), or both'
+        });
+      }
+      res.json({ nextMatchSettings: game.settings });
+    })
+    .all(methodNotAllowed('POST'));
   router.use((req, res) => { res.status(404).json({ error: 'not found' }); });
   return router;
 }
@@ -68,8 +78,7 @@ function matchState(room) {
     connected: [...room.members].filter(client => client.connected).length,
     bots: room.bots.length,
     alive: room.players.filter(player => player.hp > 0).length,
-    // Ghosts arrive with 7.1 (#111).
-    ghosts: 0,
+    ghosts: room.players.filter(player => player.ghostMode === 'ghost').length,
     elapsedMs, remainingMs: Math.max(0, room.settings.matchDurationMs - elapsedMs),
     result: room.result, settings: room.settings };
 }

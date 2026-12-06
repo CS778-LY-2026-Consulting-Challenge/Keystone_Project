@@ -42,6 +42,8 @@ const ACK_INTERVAL_MSEC := 150
 const SYNC_INTERVAL_MSEC := 750
 const RESUME_WINDOW_MSEC := 30000
 const MATCH_REPLACED_CLOSE_CODE := 4000
+const MATCH_LEFT_CLOSE_CODE := 4001
+const LEAVE_CLOSE_TIMEOUT_MSEC := 1000
 ## A full 99-player snapshot uses about 8 KiB. Leave room for queued snapshots on the web.
 const INBOUND_BUFFER_BYTES := 512 * 1024
 ## Protocol v0: after these close codes the client waits for the player to try again.
@@ -90,6 +92,9 @@ var _match_id := ""
 var _match_map_size := Vector2i.ZERO
 var _last_json_snapshot_tick := -1
 var _match_roster: Array[Dictionary] = []
+var _ghost_controls := false
+var _ghost_state_tick := -1
+var _ghost_states: Dictionary = {}
 var _tick_rate_hz := 20
 var _resume_token := ""
 var _resume_deadline_msec := 0
@@ -245,6 +250,7 @@ func _handle_binary(packet: PackedByteArray) -> void:
 	_last_message_msec = Time.get_ticks_msec()
 	snapshot["matchId"] = _match_id
 	snapshot["elapsedMs"] = floori(int(snapshot.tick) * 1000.0 / _tick_rate_hz)
+	_attach_ghost_states(snapshot)
 	if snapshot.has("result"):
 		_match_finished = true
 	message_received.emit(snapshot)
@@ -315,6 +321,8 @@ func _open_socket() -> void:
 	var url := server_url
 	if not url.contains("snapshot="):
 		url += ("&" if url.contains("?") else "?") + "snapshot=binary-v2&squadRank=1&standings=1&collapseShape=1"
+	if not url.contains("ghosts="):
+		url += ("&" if url.contains("?") else "?") + "ghosts=1"
 	var err := _socket.connect_to_url(url)
 	if err != OK:
 		push_warning("Connection: could not open %s (error %d)." % [server_url, err])
@@ -361,10 +369,19 @@ func _handle_text(text: String) -> void:
 		return
 	message.v = PROTOCOL_VERSION
 	var type: String = message.type
+	if type == "ghost_state":
+		if _in_match and _ghost_controls and message.matchId == _match_id and message.tick >= _ghost_state_tick:
+			var states: Dictionary = {}
+			for state: Dictionary in message.players:
+				states[state.playerId] = state
+			_ghost_states = states
+			_ghost_state_tick = message.tick
+		return
 	if type == "snapshot":
 		if not _in_match or message.matchId != _match_id or message.tick <= _last_json_snapshot_tick:
 			return
 		_last_json_snapshot_tick = message.tick
+		_attach_ghost_states(message)
 	_last_message_msec = Time.get_ticks_msec()
 	if type == "joined":
 		_on_joined(message)
@@ -402,18 +419,29 @@ func _on_match_start(message: Dictionary) -> void:
 		_last_applied_tick = -1
 		_last_ack_tick = -1
 		_last_json_snapshot_tick = -1
+	else:
+		match_input_suspended.emit()
 	_match_id = match_id
 	_in_match = true
 	_resume_token = str(message.get("resumeToken", ""))
 	_resume_deadline_msec = 0
 	_joined_on_socket = true
 	_retry_count = 0
+	_ghost_controls = message.get("ghostControls") == true
+	_ghost_state_tick = -1
+	_ghost_states = {}
 	_match_roster.clear()
 	_match_map_size = Vector2i(message.map.width, message.map.height)
 	if _resume_token.is_empty():
 		return
 	for member: Dictionary in message.roster:
 		_match_roster.append({"playerId": member.playerId, "squadId": member.squadId})
+
+
+func _attach_ghost_states(snapshot: Dictionary) -> void:
+	snapshot.erase("ghostStates") # This is a client-side field, filled only from validated ghost_state messages.
+	if _ghost_controls and _ghost_state_tick >= 0 and _ghost_state_tick <= snapshot.tick:
+		snapshot["ghostStates"] = _ghost_states
 
 
 func _invite_link(fallback: String) -> String:
@@ -478,7 +506,13 @@ func _schedule_retry() -> void:
 
 
 func _stop(reason: StopReason) -> void:
-	_close_socket()
+	if reason == StopReason.LEFT and _in_match and _socket != null and _socket.get_ready_state() == WebSocketPeer.STATE_OPEN:
+		var leaving_socket := _socket
+		_socket = null
+		leaving_socket.close(MATCH_LEFT_CLOSE_CODE)
+		_finish_leave(leaving_socket)
+	else:
+		_close_socket()
 	_retry_at_msec = -1
 	_in_room = false
 	_in_match = false
@@ -507,6 +541,14 @@ func _close_socket() -> void:
 	if _socket != null:
 		_socket.close()
 		_socket = null
+
+
+## Keep the old socket alive for the voluntary close, even if Play again opens another socket.
+func _finish_leave(socket: WebSocketPeer) -> void:
+	var deadline := Time.get_ticks_msec() + LEAVE_CLOSE_TIMEOUT_MSEC
+	while socket.get_ready_state() != WebSocketPeer.STATE_CLOSED and Time.get_ticks_msec() < deadline:
+		await get_tree().process_frame
+		socket.poll()
 
 
 func _set_status(new_status: Status) -> void:

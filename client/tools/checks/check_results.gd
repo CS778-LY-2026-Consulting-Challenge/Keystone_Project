@@ -18,6 +18,7 @@ func _initialize() -> void:
 	await _check_knockout_causes_and_spectate()
 	await _check_survivor_spectate_and_optional_rank()
 	await _check_long_standings_wrap_and_space_safety()
+	await _check_ghost_actions()
 	_check_protocol_v0_results()
 	_check_binary_codec()
 	if _failures == 0:
@@ -49,8 +50,11 @@ func _check_knockout_causes_and_spectate() -> void:
 	var next_target: Button = results.get_node("%NextTarget")
 	var title: Label = results.get_node("%Title")
 	var cause: Label = results.get_node("%Cause")
+	var players_toggle: Button = cause.get_parent().get_node("PlayersToggle")
+	var player_list: ItemList = cause.get_parent().get_node("SpectatorPlayers")
 	var play_again: Button = results.get_node("%PlayAgain")
 	var spectate: Button = results.get_node("%Spectate")
+	var leave_match: Button = play_again.get_parent().get_node("LeaveMatch")
 
 	_apply(view, 1, [
 		_player(1, 1, 1, 1, 3),
@@ -59,9 +63,9 @@ func _check_knockout_causes_and_spectate() -> void:
 		_player(4, 2, 8, 8, 3),
 		_player(5, 3, 7, 7, 3),
 	])
-	_check(not results.visible, "active match: results overlay hidden")
+	_check(not results.visible and not players_toggle.is_visible_in_tree(), "active match: spectator picker hidden")
 
-	# Knocked out by another player's bomb: shows bottom dock (not full results screen) with both actions.
+	# Knocked out by another player's bomb: the bottom dock shows the knockout actions.
 	_apply(view, 2, [
 		_player(1, 1, 1, 1, 0, {"cause": "bomb", "tick": 2, "bombId": 1, "ownerPlayerId": 4, "ownerSquadId": 2}),
 		_player(2, 1, 2, 2, 3),
@@ -73,26 +77,50 @@ func _check_knockout_causes_and_spectate() -> void:
 	_check(title.text == "Knocked out", "knockout: title")
 	_check(cause.visible and cause.text == "You were hit by a bomb placed by Rival1.", "knockout: bomb attacker cause")
 	_check(play_again.visible and spectate.visible, "knockout: Play again and Spectate visible")
+	_check(leave_match.is_visible_in_tree() and leave_match.text == "Leave match", "knockout: Leave match visible")
+	var leave_requests: Array[int] = []
+	results.leave_requested.connect(func() -> void: leave_requests.append(1))
+	leave_match.pressed.emit()
+	_check(leave_requests.size() == 1, "knockout: Leave match emits one leave request")
 
-	# While squadmates are alive, cycling stays strictly within living squadmates.
+	# Start with the squad and allow cycling to rivals while squadmates still live.
 	spectate.button_pressed = true
 	view._process(0.016)
 	_check(view._camera_player_id == 2, "spectate: starts on first living squadmate")
 	_check(title.text == "Watching Mate1", "spectate: shows first squadmate name")
-	_check(cause.visible and cause.text == "Squadmate 1 / 2", "spectate: shows squadmate counter")
-	_check(prev_target.visible and next_target.visible, "spectate: shows switch buttons when multiple squadmates live")
+	_check(cause.visible and cause.text == "Survivor 1 / 4", "spectate: counter includes every survivor")
+	_check(prev_target.visible and next_target.visible, "spectate: shows switch buttons when multiple players live")
 	_check(play_again.visible and spectate.visible, "spectate: Play again and Spectate stay visible")
+	_check(players_toggle.is_visible_in_tree() and not player_list.visible, "spectate: player list starts collapsed")
+	players_toggle.button_pressed = true
+	_check(player_list.is_visible_in_tree() and player_list.item_count == 4, "spectate: expandable list includes all survivors")
+	_check(player_list.get_item_text(0) == "Mate1" and player_list.get_item_text(2) == "Rival1 — eliminated you",
+		"spectate: list uses player names and labels the bomb attacker")
+	_check(player_list.get_item_custom_fg_color(0) == results.LOCAL_SQUAD_COLOR
+		and player_list.get_item_custom_fg_color(2) == results.KNOCKOUT_ATTACKER_COLOR
+		and player_list.get_item_custom_fg_color(3) == results.OTHER_PLAYER_COLOR,
+		"spectate: squadmate, attacker and other rivals have distinct colors")
+	player_list.item_selected.emit(2)
+	view._process(0.016)
+	_check(view._camera_player_id == 4 and player_list.is_selected(2), "spectate: picking the attacker jumps directly to them")
+	player_list.item_selected.emit(0)
+	view._process(0.016)
+	_check(view._camera_player_id == 2, "spectate: picking a squadmate jumps back")
 
 	next_target.pressed.emit()
 	view._process(0.016)
-	_check(view._camera_player_id == 3 and title.text == "Watching Mate2" and cause.text == "Squadmate 2 / 2",
+	_check(view._camera_player_id == 3 and title.text == "Watching Mate2" and cause.text == "Survivor 2 / 4",
 		"spectate: cycles to second squadmate")
 	next_target.pressed.emit()
 	view._process(0.016)
-	_check(view._camera_player_id == 2 and title.text == "Watching Mate1",
-		"spectate: wraps within squadmates without jumping to rivals")
+	_check(view._camera_player_id == 4 and title.text == "Watching Rival1" and cause.text == "Survivor 3 / 4",
+		"spectate: cycles to a rival with squadmates alive")
+	next_target.pressed.emit()
+	next_target.pressed.emit()
+	view._process(0.016)
+	_check(view._camera_player_id == 2 and title.text == "Watching Mate1", "spectate: wraps across all survivors")
 
-	# When only one squadmate remains, lock onto them and hide switch buttons.
+	# When the watched player is knocked out, prefer the remaining squadmate.
 	_apply(view, 3, [
 		_player(1, 1, 1, 1, 0, {"cause": "bomb", "tick": 2, "bombId": 1, "ownerPlayerId": 4, "ownerSquadId": 2}),
 		_player(2, 1, 2, 2, 0, {"cause": "collapse", "tick": 3}),
@@ -102,10 +130,12 @@ func _check_knockout_causes_and_spectate() -> void:
 	])
 	view._process(0.016)
 	_check(view._camera_player_id == 3 and title.text == "Watching Mate2", "spectate: switches to last living squadmate")
-	_check(cause.text == "Squadmate 1 / 1" and not prev_target.visible and not next_target.visible,
-		"spectate: single living squadmate hides switch buttons")
+	_check(cause.text == "Survivor 1 / 3" and prev_target.visible and next_target.visible,
+		"spectate: switch buttons stay available with one squadmate and two rivals")
+	_check(player_list.item_count == 3 and player_list.get_item_metadata(0) == 3 and player_list.is_selected(0),
+		"spectate: eliminated targets disappear and the fallback is selected")
 
-	# Once all squadmates are eliminated, cycling opens up across all remaining living players.
+	# Once all squadmates are eliminated, only the other survivors remain.
 	_apply(view, 4, [
 		_player(1, 1, 1, 1, 0, {"cause": "bomb", "tick": 2, "bombId": 1, "ownerPlayerId": 4, "ownerSquadId": 2}),
 		_player(2, 1, 2, 2, 0, {"cause": "collapse", "tick": 3}),
@@ -397,7 +427,95 @@ func _binary_frame(version: int, reason: int, winner_slot: int, rank: int = 0, s
 	return bytes
 
 
-func _start_match(you_id: int, roster: Array[Dictionary]) -> Node2D:
+func _check_ghost_actions() -> void:
+	var view := await _start_match(1, [
+		{"playerId": 1, "squadId": 1, "displayName": "Me"},
+		{"playerId": 2, "squadId": 1, "displayName": "Mate"},
+		{"playerId": 3, "squadId": 2, "displayName": "Rival"},
+	], {"ghostControls": true, "ghostsEnabled": true, "ghostBombCooldownMs": 15000, "finalStageAtMs": 1000})
+	var results: CanvasLayer = view._results
+	var spectate: Button = results.get_node("%Spectate")
+	var become_ghost: Button = spectate.get_parent().get_node("BecomeGhost")
+	var leave_match: Button = spectate.get_parent().get_node("LeaveMatch")
+	var player_list: ItemList = results.get_node("%Cause").get_parent().get_node("SpectatorPlayers")
+	var players_toggle: Button = player_list.get_parent().get_node("PlayersToggle")
+	var actions: Array[String] = []
+	results.knockout_choice_requested.connect(func(choice: String) -> void: actions.append(choice))
+	var local := _player(1, 1, 1, 1, 0, {"cause": "collapse", "tick": 1})
+	var snapshot := {
+		"matchId": "check", "tick": 1, "elapsedMs": 50, "tileChanges": [],
+		"players": [local, _player(2, 1, 2, 2, 3), _player(3, 2, 6, 6, 3)],
+		"ghostStates": {1: {"mode": "choosing"}},
+	}
+	_check(view.apply_snapshot(snapshot), "ghost: choosing snapshot applies")
+	_check(become_ghost.is_visible_in_tree() and spectate.is_visible_in_tree() and leave_match.is_visible_in_tree(),
+		"ghost: all three choices are visible")
+	become_ghost.pressed.emit()
+	_check(actions == ["ghost"] and not view._input_handler._in_match, "ghost: request waits for server confirmation")
+
+	# A reconnect can change ghost mode without advancing the snapshot tick.
+	snapshot["fullTiles"] = ".".repeat(MAP_SIZE.x * MAP_SIZE.y)
+	snapshot["ghostStates"] = {1: {"mode": "ghost", "wasGhost": true, "lastBombAtMs": 50}}
+	_check(view.apply_snapshot(snapshot), "ghost: same-tick resync applies the new mode")
+	await process_frame
+	_check(view._input_handler._in_match and view._input_handler._held_keys.is_empty(), "ghost: input starts without stale keys")
+	_check(view._player_views[1].modulate.a < 1.0 and view._player_views[1].modulate.b == 1.0, "ghost: blue and translucent")
+	_check(not become_ghost.visible and spectate.is_visible_in_tree() and leave_match.is_visible_in_tree(),
+		"ghost: spectate and leave remain available after becoming a ghost")
+	_check(results.get_node("%Cause").text == "Bomb ready in 15 s", "ghost: uses the server's cooldown")
+	spectate.button_pressed = true
+	_check(actions == ["ghost", "spectate"] and not results.is_spectating(), "ghost: spectate waits for server confirmation")
+
+	snapshot["tick"] = 2
+	snapshot["elapsedMs"] = 100
+	snapshot["ghostStates"] = {1: {"mode": "spectating", "wasGhost": true}}
+	_check(view.apply_snapshot(snapshot), "ghost: spectate snapshot applies")
+	_check(results.is_spectating() and not view._input_handler._in_match, "ghost: spectating stops controls")
+	_check(become_ghost.is_visible_in_tree() and become_ghost.text == "Return as a ghost", "ghost: Return is offered while spectating")
+	view._process(0.016)
+	_check(view._camera_player_id == 2, "ghost: returnable spectator starts on a living squadmate")
+	players_toggle.button_pressed = true
+	player_list.item_selected.emit(1)
+	view._process(0.016)
+	_check(view._camera_player_id == 3 and become_ghost.visible and player_list.visible,
+		"ghost: picking a rival from the list leaves Return available")
+
+	snapshot["tick"] = 3
+	snapshot["elapsedMs"] = 150
+	snapshot["players"][1] = _player(2, 1, 2, 2, 0)
+	_check(view.apply_snapshot(snapshot), "ghost: last squadmate knockout applies")
+	view._process(0.016)
+	_check(view._camera_player_id == 3 and results.get_node("%Cause").text == "Survivor 1 / 1",
+		"ghost: spectator keeps watching a living rival after the squad is eliminated")
+	become_ghost.pressed.emit()
+	_check(actions == ["ghost", "spectate", "ghost"], "ghost: Return sends the ghost choice")
+
+	snapshot["tick"] = 4
+	snapshot["elapsedMs"] = 200
+	snapshot["ghostStates"] = {1: {"mode": "ghost", "wasGhost": true, "lastBombAtMs": 50}}
+	_check(view.apply_snapshot(snapshot), "ghost: returning applies")
+	await create_timer(0.45).timeout
+	_check(view._input_handler._in_match and view._player_views[1].modulate.a > 0.0,
+		"ghost: returning before a fade ends restores input and the visible sprite")
+	_check(not player_list.visible and not players_toggle.button_pressed, "ghost: returning collapses the spectator list")
+	_check(results.get_node("%Cause").text == "Bomb ready in 15 s", "ghost: returning preserves the cooldown")
+
+	snapshot["tick"] = 19
+	snapshot["elapsedMs"] = 950
+	snapshot["ghostStates"] = {1: {"mode": "spectating", "wasGhost": true}}
+	_check(view.apply_snapshot(snapshot) and become_ghost.visible, "ghost: can still return one tick before the final warning")
+	snapshot["tick"] = 20
+	snapshot["elapsedMs"] = 1000
+	_check(view.apply_snapshot(snapshot) and not become_ghost.visible, "ghost: final warning removes Return without a mode change")
+	view._process(0.016)
+	_check(view._camera_player_id == 3, "ghost: the final warning does not change the spectator's target")
+	await create_timer(0.45).timeout
+	_check(is_zero_approx(view._player_views[1].modulate.a), "ghost: previous position fades out")
+	view.queue_free()
+	await process_frame
+
+
+func _start_match(you_id: int, roster: Array[Dictionary], settings: Dictionary = {}) -> Node2D:
 	var view: Node2D = (load(MATCH_SCENE_PATH) as PackedScene).instantiate()
 	root.add_child(view)
 	await process_frame
@@ -405,7 +523,7 @@ func _start_match(you_id: int, roster: Array[Dictionary]) -> Node2D:
 		"matchId": "check", "tick": 0,
 		"map": {"width": MAP_SIZE.x, "height": MAP_SIZE.y, "tiles": ".".repeat(MAP_SIZE.x * MAP_SIZE.y)},
 		"roster": roster,
-	}, you_id)
+	}.merged(settings), you_id)
 	return view
 
 
