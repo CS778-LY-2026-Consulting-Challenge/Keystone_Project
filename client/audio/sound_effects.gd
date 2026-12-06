@@ -24,10 +24,25 @@ const MIN_VOLUME_DB := -60.0
 const MAX_VOLUME_DB := 0.0
 const SFX_BUS_NAME := &"SFX"
 const MUSIC_BUS_NAME := &"Music"
-const MUSIC_PATH := "res://assets/music/match.ogg"
-## The music sits under the sound effects so bombs stay easy to hear.
+## The match track plays until the final stage, when the last collapse is under way, and then the final-stage track.
+enum Music {
+	MATCH,
+	FINAL_STAGE,
+}
+const _MUSIC_PATHS: Dictionary[Music, String] = {
+	Music.MATCH: "res://assets/music/match.ogg",
+	Music.FINAL_STAGE: "res://assets/music/final_stage.ogg",
+}
+## The music sits under the sound effects so bombs stay easy to hear. The match track is about 4 dB louder than the
+## final-stage track, so it is turned down to match.
 const MUSIC_VOLUME_DB := -14.0
+const _MUSIC_TRIM_DB: Dictionary[Music, float] = {
+	Music.MATCH: -4.0,
+	Music.FINAL_STAGE: 0.0,
+}
 const MUSIC_FADE_SECONDS := 1.5
+## How long the match track takes to fade out before the final-stage track starts.
+const MUSIC_SWITCH_SECONDS := 0.8
 const _LIMITER_CEILING_DB := -0.5
 const _LIMITER_THRESHOLD_DB := -1.0
 
@@ -72,6 +87,8 @@ var _muted := false
 var _volume_db := 0.0
 var _music: AudioStreamPlayer
 var _music_tween: Tween
+var _music_streams: Dictionary[Music, AudioStream] = {}
+var _music_track := Music.MATCH
 
 
 func _ready() -> void:
@@ -85,6 +102,7 @@ func _exit_tree() -> void:
 	stop_music(false)
 	if _music != null:
 		_music.stream = null
+	_music_streams.clear()
 	for player in _players:
 		player.stream = null
 	_streams.clear()
@@ -119,15 +137,38 @@ func play_knockout() -> bool:
 	return play(Sound.KNOCKOUT)
 
 
-## Starts the match music from the beginning, looping. While muted it starts when sound is turned back on.
+## Starts the match track from the beginning, looping. While muted it starts when sound is turned back on.
 ## Headless runs (checks, the server preview) play no music: a stream still playing at quit is reported as a leak.
 func play_music() -> void:
+	_start_music(Music.MATCH)
+
+
+## Fades the match track out and starts the final-stage track, looping. Does nothing if it is already playing.
+func play_final_stage_music() -> void:
+	if _music != null and _music.playing and _music_track == Music.FINAL_STAGE and _music_tween == null:
+		return
+	if _music == null or not _music.playing or _music_tween != null:
+		_start_music(Music.FINAL_STAGE)
+		return
+	_music_tween = create_tween()
+	_music_tween.tween_property(_music, "volume_db", MIN_VOLUME_DB, MUSIC_SWITCH_SECONDS)
+	_music_tween.tween_callback(_start_music.bind(Music.FINAL_STAGE))
+
+
+func current_music() -> Music:
+	return _music_track
+
+
+func _start_music(track: Music) -> void:
 	if not is_inside_tree() or DisplayServer.get_name() == "headless":
 		return
 	_ensure_music()
-	if _music.stream == null:
+	var stream: AudioStream = _music_streams.get(track)
+	if stream == null:
 		return
 	_kill_music_tween()
+	_music_track = track
+	_music.stream = stream
 	_music.volume_db = _music_volume_db()
 	_music.stream_paused = _muted
 	_music.play()
@@ -310,12 +351,13 @@ func _ensure_music() -> void:
 	_music.bus = MUSIC_BUS_NAME
 	_music.playback_type = AudioServer.PLAYBACK_TYPE_STREAM
 	add_child(_music)
-	var stream := load(MUSIC_PATH) as AudioStreamOggVorbis
-	if stream == null:
-		push_error("SoundEffects: failed to load music at %s." % MUSIC_PATH)
-		return
-	stream.loop = true
-	_music.stream = stream
+	for track: Music in _MUSIC_PATHS:
+		var stream := load(_MUSIC_PATHS[track]) as AudioStreamOggVorbis
+		if stream == null:
+			push_error("SoundEffects: failed to load music at %s." % _MUSIC_PATHS[track])
+			continue
+		stream.loop = true
+		_music_streams[track] = stream
 
 
 func _kill_music_tween() -> void:
@@ -325,4 +367,4 @@ func _kill_music_tween() -> void:
 
 
 func _music_volume_db() -> float:
-	return clampf(_volume_db + MUSIC_VOLUME_DB, MIN_VOLUME_DB, MAX_VOLUME_DB)
+	return clampf(_volume_db + MUSIC_VOLUME_DB + float(_MUSIC_TRIM_DB.get(_music_track, 0.0)), MIN_VOLUME_DB, MAX_VOLUME_DB)
