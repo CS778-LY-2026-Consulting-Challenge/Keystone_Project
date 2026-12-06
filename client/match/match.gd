@@ -11,6 +11,7 @@ const ArtStyle = preload("res://match/art_style.gd")
 const OverlapBadges = preload("res://match/overlap_badges.gd")
 const MapOverlay = preload("res://match/map/map_overlay.gd")
 const HudView = preload("res://match/hud/hud.gd")
+const MatchMenu = preload("res://match/match_menu.gd")
 const ResultsView = preload("res://screens/results/results.gd")
 const PLAYER_SCENE := preload("res://match/player/player.tscn")
 const BOMB_SCENE := preload("res://match/bomb/bomb.tscn")
@@ -70,6 +71,7 @@ var _was_animating := false
 var _last_warning_inset := 0
 var _match_status: Label
 var _results: ResultsView
+var _match_menu: MatchMenu
 var _knockout_cause := ""
 var _match_finished := false
 
@@ -134,12 +136,26 @@ func _ready() -> void:
 	_results.play_again_requested.connect(Connection.play_again)
 	_results.spectate_prev_requested.connect(_cycle_spectator.bind(-1))
 	_results.spectate_next_requested.connect(_cycle_spectator.bind(1))
+	_match_menu = MatchMenu.new()
+	add_child(_match_menu)
+	_match_menu.opened.connect(_on_match_menu_opened)
+	_match_menu.closed.connect(_on_match_menu_closed)
+	_match_menu.leave_requested.connect(_on_leave_match_requested)
 
 
 func _input(event: InputEvent) -> void:
+	var key := event as InputEventKey
+	if key != null and key.pressed and not key.echo and not key.ctrl_pressed and not key.alt_pressed and not key.meta_pressed:
+		if (key.keycode == KEY_ESCAPE or key.physical_keycode == KEY_ESCAPE) and not _match_id.is_empty() and not _match_finished and _match_menu != null:
+			_match_menu.handle_escape()
+			get_viewport().set_input_as_handled()
+			return
+	if _match_menu != null and _match_menu.is_open():
+		if key != null and _match_menu.handle_key_input(key):
+			get_viewport().set_input_as_handled()
+		return
 	if _results == null or not _results.is_spectating():
 		return
-	var key := event as InputEventKey
 	if key == null or not key.pressed or key.echo or key.ctrl_pressed or key.alt_pressed or key.meta_pressed:
 		return
 	if key.is_action("move_left"):
@@ -148,6 +164,20 @@ func _input(event: InputEvent) -> void:
 	elif key.is_action("move_right"):
 		_cycle_spectator(1)
 		get_viewport().set_input_as_handled()
+
+
+func _on_match_menu_opened() -> void:
+	_input_handler.suspend()
+
+
+func _on_match_menu_closed() -> void:
+	if not _match_finished and _knockout_cause.is_empty():
+		_input_handler.start()
+
+
+func _on_leave_match_requested() -> void:
+	_input_handler.stop()
+	Connection.leave()
 
 
 func _process(_delta: float) -> void:
@@ -333,6 +363,7 @@ func start_match(match_start: Dictionary, local_player_id: int) -> void:
 	_knockout_cause = ""
 	_match_finished = false
 	_results.reset()
+	_match_menu.close()
 	_map_overlay.start(_map)
 	_input_handler.start()
 
@@ -472,6 +503,7 @@ func _update_match_status(snapshot: Dictionary, local_state: Dictionary) -> void
 				heading = "Your squad wins" if int(winner) == _squad_ids.get(_local_player_id, 0) else "Another squad wins"
 			_match_finished = true
 			_input_handler.stop()
+			_match_menu.close()
 			_match_status.text = ""
 			var local_squad: int = _squad_ids.get(_local_player_id, 0)
 			var members_by_squad := _squad_members_by_id()

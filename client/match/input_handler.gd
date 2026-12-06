@@ -49,6 +49,13 @@ func stop() -> void:
 	_heartbeat.stop()
 
 
+## Temporarily stops accepting input and sends "none" so the server halts
+## movement immediately (e.g. while an in-match menu is open). Call start() to resume.
+func suspend() -> void:
+	_clear_held_input()
+	stop()
+
+
 ## Reads already-held direction keys and sends the initial input to the server.
 ## Runs one idle frame after start(), after the join screen is hidden.
 ## Sets _in_match here (not in start()) to avoid a race where keys pressed
