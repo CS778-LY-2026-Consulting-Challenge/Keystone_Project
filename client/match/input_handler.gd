@@ -23,6 +23,9 @@ var _in_match := false
 var _pending_start := false
 var _heartbeat: Timer
 
+## Emitted with each input sent to the server. Checks listen to it.
+signal input_sent(move: String, place_bomb: bool, detonate: bool)
+
 
 func _ready() -> void:
 	_heartbeat = Timer.new()
@@ -125,6 +128,7 @@ func _on_heartbeat() -> void:
 ## Sends the current direction and starts or stops the heartbeat to match.
 func _send_current(place_bomb: bool, detonate := false) -> void:
 	Connection.send_input(_current_move(), place_bomb, detonate)
+	input_sent.emit(_current_move(), place_bomb, detonate)
 	if _held_keys.is_empty():
 		_heartbeat.stop()
 	else:

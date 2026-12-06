@@ -1,10 +1,14 @@
-## Checks power-ups (#145): version 5 snapshots, power-up tiles on the map and your power-ups in the HUD.
+## Checks power-ups (#145): version 5 snapshots, JSON snapshots with power-ups, power-up tiles on the map, your
+## power-ups in the HUD, the E key for the remote, and the music's mute, stop, final-stage and lobby switches.
 ## Run from the repo root:
 ##   godot --headless --path client --script res://tools/checks/check_power_ups.gd
 ## It prints each failed check and exits with code 1 if there are any.
 extends SceneTree
 
 const SnapshotCodec = preload("res://network/snapshot_codec.gd")
+const ProtocolV0 = preload("res://network/protocol_v0.gd")
+## Loaded when the checks start, not preloaded: input_handler.gd uses the Connection autoload.
+const INPUT_HANDLER_PATH := "res://match/input_handler.gd"
 const MATCH_SCENE_PATH := "res://match/match.tscn"
 
 const MAP_SIZE := Vector2i(10, 10)
@@ -15,7 +19,10 @@ var _failures := 0
 
 func _initialize() -> void:
 	_check_codec()
+	_check_json()
 	await _check_match_view()
+	await _check_detonate_key()
+	await _check_music()
 	if _failures == 0:
 		print("All %d power-up checks passed." % _checks)
 	quit(1 if _failures > 0 else 0)
@@ -44,6 +51,119 @@ func _check_codec() -> void:
 		"v5: reads the rare pierce tile and the remote and pierce flags")
 	_check(SnapshotCodec.decode(_frame(5, ".", [[0, 1, 1, 0, 0], [0, 2, 1, 0, 0]]), roster, MAP_SIZE).is_empty(),
 		"v5: rejects a player listed twice")
+
+
+func _check_json() -> void:
+	var player := {"playerId": 1, "squadId": 1, "x": 0, "y": 0, "facing": "down"}
+	var snapshot := func(tile: Variant, power_ups: Variant) -> Dictionary:
+		var me := player.duplicate()
+		if power_ups != null:
+			me["powerUps"] = power_ups
+		return {"type": "snapshot", "matchId": "m", "tick": 1, "ackSeq": 0, "elapsedMs": 50, "players": [me],
+			"tileChanges": [{"x": 1, "y": 0, "tile": tile}]}
+	var all_power_ups := {"bombs": 2, "range": 4, "speed": 2, "kick": true, "shield": false, "remote": false, "pierce": true}
+	for tile: String in SnapshotCodec.POWER_UP_TILES:
+		_check(ProtocolV0.decode_fields(snapshot.call(tile, null), MAP_SIZE), "JSON: accepts the %s power-up tile" % tile)
+	_check(ProtocolV0.decode_fields(snapshot.call(".", all_power_ups), MAP_SIZE), "JSON: accepts player.powerUps")
+	_check(not ProtocolV0.decode_fields(snapshot.call("z", null), MAP_SIZE), "JSON: rejects an unknown tile")
+	_check(not ProtocolV0.decode_fields(snapshot.call("bb", null), MAP_SIZE), "JSON: rejects a two-letter tile")
+	for broken: Dictionary in [{"bombs": 0}, {"range": 5}, {"speed": 3}, {"kick": 1}, {"pierce": null}]:
+		var power_ups := all_power_ups.duplicate()
+		power_ups.merge(broken, true)
+		_check(not ProtocolV0.decode_fields(snapshot.call(".", power_ups), MAP_SIZE), "JSON: rejects powerUps %s" % broken)
+	_check(not ProtocolV0.decode_fields(snapshot.call(".", "lots"), MAP_SIZE), "JSON: rejects powerUps that is not an object")
+
+
+func _check_detonate_key() -> void:
+	var handler: Node = load(INPUT_HANDLER_PATH).new()
+	root.add_child(handler)
+	var sent: Array = []
+	handler.input_sent.connect(func(move: String, place_bomb: bool, detonate: bool) -> void:
+		sent.append([move, place_bomb, detonate]))
+	handler.start()
+	await process_frame
+	await process_frame
+	var press := func(keycode: Key, pressed := true, ctrl := false) -> void:
+		var key := InputEventKey.new()
+		key.physical_keycode = keycode
+		key.keycode = keycode
+		key.pressed = pressed
+		key.ctrl_pressed = ctrl
+		handler._unhandled_input(key)
+	sent.clear()
+	press.call(KEY_E)
+	_check(sent == [["none", false, true]], "E key: sends detonate")
+	sent.clear()
+	press.call(KEY_E, false)
+	_check(sent.is_empty(), "E key: releasing it sends nothing")
+	press.call(KEY_E, true, true)
+	_check(sent.is_empty(), "E key: Ctrl+E is ignored")
+	handler.stop()
+	press.call(KEY_E)
+	_check(sent.is_empty(), "E key: does nothing after the match")
+	handler.queue_free()
+
+
+func _check_music() -> void:
+	var sfx: Node = root.get_node("SoundEffects")
+	sfx.music_in_headless = true
+	var player := func() -> AudioStreamPlayer: return sfx.get_node("MusicPlayer")
+
+	# Muted before the match starts: the track starts paused and stays silent.
+	sfx.set_muted(true)
+	sfx.play_music()
+	await process_frame
+	_check(player.call().stream_paused and not sfx.is_music_playing(), "music: muted before the match, it starts paused")
+	sfx.set_muted(false)
+	await process_frame
+	_check(sfx.is_music_playing() and sfx.current_music() == sfx.Music.MATCH, "music: unmuting plays the match track")
+
+	# Muted during the match: the final-stage track starts paused too.
+	sfx.set_muted(true)
+	sfx.play_final_stage_music()
+	await process_frame
+	_check(sfx.current_music() == sfx.Music.FINAL_STAGE and player.call().stream_paused and not sfx.is_music_playing(),
+		"music: the final-stage track starts paused while muted")
+	sfx.play_final_stage_music()
+	_check(sfx.current_music() == sfx.Music.FINAL_STAGE, "music: asking again keeps the final-stage track")
+
+	# Stopped while muted: unmuting later does not bring the old track back.
+	sfx.stop_music()
+	sfx.set_muted(false)
+	await process_frame
+	_check(not player.call().playing and not player.call().stream_paused and not sfx.is_music_playing(),
+		"music: a track stopped while muted does not resume on unmute")
+
+	# Volume changes while muted reach the music.
+	sfx.play_music()
+	sfx.set_muted(true)
+	sfx.set_volume_db(-10.0)
+	_check(is_equal_approx(player.call().volume_db, -10.0 + sfx.MUSIC_VOLUME_DB + sfx._MUSIC_TRIM_DB[sfx.Music.MATCH]),
+		"music: the volume changes while muted")
+	sfx.set_volume_db(0.0)
+	sfx.set_muted(false)
+
+	# Not muted: stopping fades out, then the music is off.
+	sfx.stop_music()
+	_check(sfx.is_music_playing(), "music: still fading right after stop")
+	await create_timer(sfx.MUSIC_FADE_SECONDS + 0.2).timeout
+	_check(not player.call().playing and not sfx.is_music_playing(), "music: off after the fade")
+
+	# The lobby track (#239) follows the same rules, and stop_match_music() leaves it playing.
+	sfx.set_muted(true)
+	sfx.play_lobby_music()
+	await process_frame
+	_check(sfx.current_music() == sfx.Music.LOBBY and player.call().stream_paused and not sfx.is_music_playing(),
+		"music: the lobby track starts paused while muted")
+	sfx.stop_match_music()
+	_check(sfx._is_music_active() and sfx.current_music() == sfx.Music.LOBBY, "music: stop_match_music() leaves the lobby track")
+	sfx.set_muted(false)
+	await process_frame
+	_check(sfx.is_music_playing(), "music: unmuting plays the lobby track")
+
+	sfx.stop_music(false)
+	sfx.music_in_headless = false
+	await process_frame
 
 
 func _check_match_view() -> void:

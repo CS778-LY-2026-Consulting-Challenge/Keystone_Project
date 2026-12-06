@@ -60,7 +60,7 @@ Send movement changes and key releases (`move: "none"`). On browser focus loss o
 |---|---|---|
 | `joined` | `requestId: integer >= 1`, `roomId: string`, `inviteCode: string`, `inviteUrl: string`, `playerId: integer >= 1`, `squadId: integer >= 1`, `tickRateHz: integer >= 1` | Confirms identity and gives the shareable room/squad URL. |
 | `lobby_state` | `roomId: string`, `phase: "lobby"`, `seatCount: integer >= 0`, `maxSeats: integer >= 1`, `countdownMs: integer >= 0 or null`, `hostPlayerId: integer >= 1`, `squadId: integer >= 1`, `squadMembers: {playerId: integer >= 1, displayName: string, ready: boolean}[]`, optional `squads: {squadId: integer >= 1, members: {playerId: integer >= 1, displayName: string, ready: boolean}[]}[]` | Replaces the visible lobby state whenever it changes. |
-| `match_start` | `matchId: string`, `tick: integer >= 0`, `map: {width: integer >= 1, height: integer >= 1, tiles: string, name?: string, terrain?: string}`, `roster: {playerId: integer >= 1, squadId: integer >= 1, displayName: string}[]` | Initial map and names/squads. |
+| `match_start` | `matchId: string`, `tick: integer >= 0`, `map: {width: integer >= 1, height: integer >= 1, tiles: string, name?: string, terrain?: string}`, `roster: {playerId: integer >= 1, squadId: integer >= 1, displayName: string, character?: string}[]` | Initial map and names/squads. |
 | `snapshot` | `matchId: string`, `tick: integer >= 0`, `ackSeq: integer >= 0`, `elapsedMs: integer >= 0`, `players: Player[]` | Full current player state, sent to each client. Servers with #101 also send the combat fields below. |
 | `error` | `code: string`, `message: string`, `fatal: boolean`, optional `requestId: integer >= 1` | Validation or action error. `requestId` links a failed create/join. Clients branch on `code`, not text. |
 
@@ -106,6 +106,10 @@ A client opts into [power-ups](power-ups.md) with `powerUps=1` in the `/ws` quer
 | `snapshot` | `tileChanges[].tile` may also be `b`, `r`, `s`, `k`, `p`, `h`, `d` or `x` | A wall broke and left that power-up. |
 
 `map.tiles` in `match_start` never shows a power-up, because they are all hidden when a match starts.
+
+### Player characters (#236)
+
+Each `match_start.roster` entry can carry an optional `character: string`, the look of that player for the whole match. At match start the server picks one at random for every player, bots included, and sends the same roster to every client, so everyone sees the same character for the same player. A resumed client gets the same roster again. The names are lowercase snake_case, such as `knight` or `ninja_blue_2`. The full list, 88 names, is [`server/src/characters.json`](../server/src/characters.json), which `client/tools/sprites/make_sprites.gd` writes along with the sprites. New names may be added at any time. The character says nothing about side: several players, on any squads, can share one, and clients show who is you, your squad or an enemy with the ring, arrow and name colour as before. A client draws its default player sprites for a missing or unknown name, and older clients ignore the field. Snapshots carry nothing new: binary snapshots name players by roster index, and the roster comes from `match_start`.
 
 ### Match timer and final stage (#106, #107)
 
@@ -208,7 +212,7 @@ Client A creates a room; client B joins the returned invite code:
 Each client sends `{"v":0,"type":"client_ready","ready":true}`. Intermediate readiness updates use `lobby_state` (omitted here). On the final ready input, this example server starts immediately and skips the final ready-state `lobby_state`:
 
 ```json
-{"v":0,"type":"match_start","matchId":"match-1","tick":0,"map":{"width":3,"height":1,"tiles":"..."},"roster":[{"playerId":12,"squadId":4,"displayName":"Boni"},{"playerId":13,"squadId":4,"displayName":"Harry"}]}
+{"v":0,"type":"match_start","matchId":"match-1","tick":0,"map":{"width":3,"height":1,"tiles":"..."},"roster":[{"playerId":12,"squadId":4,"displayName":"Boni","character":"knight"},{"playerId":13,"squadId":4,"displayName":"Harry","character":"mask_frog"}]}
 ```
 
 Immediately after `match_start`, the server sends the initial snapshot:

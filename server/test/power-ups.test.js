@@ -1,9 +1,12 @@
 import assert from 'node:assert/strict';
+import { on, once } from 'node:events';
 import test from 'node:test';
+import { WebSocket } from 'ws';
 import { Combat, FUSE_MS, MAX_HEARTS } from '../src/combat.js';
 import { Game } from '../src/game.js';
 import { MAX, pickPowerUp, POWER_UP_TILES, START } from '../src/power-ups.js';
 import { decode, directions } from '../src/protocol.js';
+import { createGameServer } from '../src/server.js';
 import snapshotReader from '../../shared/snapshot-reader.js';
 
 const TICK_MS = 50;
@@ -135,6 +138,23 @@ test('a kicked bomb slides until a wall, another bomb or a player stops it', () 
   combat.kickBomb(5, 0, directions.right, 20);
   for (let tick = 21; tick <= 40; tick++) combat.slideBombs(tick, []);
   assert.deepEqual([...combat.bombs.keys()], [8]);
+
+  // Another bomb stops it on the tile before.
+  const twoBombs = new Combat(makeMap(['#........#']), TICK_MS);
+  twoBombs.placeBomb(makePlayer(1, 1, 0), 0);
+  twoBombs.placeBomb(makePlayer(2, 6, 0), 0);
+  twoBombs.kickBomb(1, 0, directions.right, 0);
+  for (let tick = 1; tick <= 20; tick++) twoBombs.slideBombs(tick, []);
+  assert.deepEqual([...twoBombs.bombs.keys()].sort((a, b) => a - b), [5, 6]);
+});
+
+test('a kick past the edge of a map with no border does nothing, instead of wrapping to another row', () => {
+  const combat = new Combat(makeMap(['...', '...']), TICK_MS);
+  combat.placeBomb(makePlayer(1, 0, 1), 0);
+  // (3, 0) is off the right edge; without the bounds check it would be tile 3, the bomb at (0, 1).
+  assert.equal(combat.kickBomb(3, 0, directions.right, 0), false);
+  assert.equal(combat.kickBomb(-1, 1, directions.left, 0), false);
+  assert.equal(combat.bombs.get(3).slide, undefined);
 });
 
 test('in a match, speed shortens steps and kick moves the bomb instead of blocking', () => {
@@ -205,6 +225,29 @@ test('the detonate key sets off all your bombs at once, but only with the remote
   game.tick();
   assert.equal(room.combat.bombs.size, 0, 'both bombs went off');
   assert.equal(room.combat.explosions.length, 2);
+});
+
+test('a player who steps onto the remote can use it on the same tick', () => {
+  const game = new Game({ map: makeMap(Array(100).fill('.'.repeat(100))), now: () => 0, powerUpShare: 0 });
+  const client = game.connect(() => {});
+  game.handle(client, { type: 'create_room', requestId: 1, displayName: 'Remote' });
+  game.handle(client, { type: 'client_ready', ready: true });
+  game.handle(client, { type: 'start_match' });
+  game.tick();
+  const room = client.room;
+  room.botControllers.clear();
+  for (const bot of room.bots) Object.assign(bot, { x: 99, y: 99 });
+  const player = client.player;
+  Object.assign(player, { x: 20, y: 10 });
+  room.combat.placeBomb(player, room.tick);
+  Object.assign(player, { x: 10, y: 10 });
+  client.nextMoveTick = 0;
+  room.combat.tiles[10 * 100 + 11] = 'd';
+  game.handle(client, { type: 'input', seq: 1, move: 'right', placeBomb: false, detonate: true });
+  game.tick();
+  assert.equal(player.x, 11);
+  assert.equal(player.remote, true);
+  assert.equal(room.combat.bombs.size, 0, 'the press on the pick-up tick set the bomb off');
 });
 
 test('input may carry detonate, which must be a boolean', () => {
@@ -298,4 +341,107 @@ test('the power-up share must be from 0 to 1', () => {
   assert.throws(() => new Game({ powerUpShare: -0.1 }), /Power-up share/);
   assert.throws(() => new Game({ powerUpShare: 2 }), /Power-up share/);
   assert.throws(() => new Game({ powerUpShare: Number.NaN }), /Power-up share/);
+});
+
+
+// A version 5 frame for one player with 2 bombs, from a real match.
+function powerUpFrame() {
+  const game = new Game({ map: makeMap(Array(100).fill('.'.repeat(100))), now: () => 0, powerUpShare: 0 });
+  const messages = [];
+  const client = game.connect((type, fields) => messages.push([type, fields]), { binarySnapshots: true,
+    collapseSnapshots: true, rankedSnapshots: true, standingsSnapshots: true, powerUpSnapshots: true });
+  game.handle(client, { type: 'create_room', requestId: 1, displayName: 'Frame' });
+  game.handle(client, { type: 'client_ready', ready: true });
+  game.handle(client, { type: 'start_match' });
+  game.tick();
+  client.player.maxBombs = 2;
+  game.tick();
+  const start = messages.findLast(([type]) => type === 'match_start')[1];
+  const frame = messages.findLast(([type]) => type === 'snapshot')[1];
+  return { bytes: Uint8Array.from(frame), start: { ...start, map: { width: 100, height: 100 } } };
+}
+
+test('the snapshot reader returns null for malformed version 5 power-up sections instead of throwing', () => {
+  const { bytes, start } = powerUpFrame();
+  const read = frame => snapshotReader.decodeBinarySnapshot(frame.buffer, start);
+  assert.equal(read(bytes.slice()).players.find(p => p.powerUps)?.powerUps.bombs, 2, 'the real frame reads');
+
+  // The count says the section fills the whole frame, leaving no byte for the standings count.
+  const whole = new Uint8Array(31);
+  whole[0] = 5;
+  whole[30] = 6;
+  assert.doesNotThrow(() => read(whole));
+  assert.equal(read(whole), null);
+
+  // Bombs or range of 0 never happen: both start at 1.
+  const count = bytes.at(-1);
+  const entry = bytes.length - 1 - count * 5;
+  for (const offset of [1, 2]) {
+    const broken = bytes.slice();
+    broken[entry + offset] = 0;
+    assert.equal(read(broken), null, offset === 1 ? 'bombs 0' : 'range 0');
+  }
+});
+
+test('collapse clears hidden and uncovered power-ups', () => {
+  const combat = combatWith(['+++++', '+...+', '+...+', '+...+', '+++++']);
+  assert.equal(combat.hiddenPowerUps.size, 16);
+  combat.tiles[1 * 5 + 1] = 'b';
+  combat.collapse(1, 0, []);
+  for (let y = 0; y < 5; y++) {
+    for (let x = 0; x < 5; x++) {
+      const edge = x === 0 || y === 0 || x === 4 || y === 4;
+      if (edge) assert.equal(combat.tiles[y * 5 + x], '~');
+    }
+  }
+  assert.equal(combat.hiddenPowerUps.size, 0, 'no power-up stays hidden under a hole');
+  combat.collapse(2, 1, []);
+  assert.equal(combat.tiles[1 * 5 + 1], '~', 'an uncovered power-up falls with its tile');
+});
+
+test('real WebSocket negotiates power-ups with powerUps=1', { timeout: 5000 }, async t => {
+  const server = createGameServer({ map: makeMap(['+' + '.'.repeat(99), ...Array(99).fill('.'.repeat(100))]) });
+  t.after(() => server.close());
+  const { port } = await server.listen(0);
+  async function connect(query) {
+    const ws = new WebSocket(`ws://127.0.0.1:${port}/ws?${query}`);
+    const stream = on(ws, 'message', { signal: AbortSignal.timeout(4000) });
+    await once(ws, 'open');
+    return { ws, stream, send: (type, fields = {}) => ws.send(JSON.stringify({ v: 0, type, ...fields })) };
+  }
+  async function next(client, type) {
+    for (;;) {
+      const { value: [bytes, binary] } = await client.stream.next();
+      if (binary && type === 'snapshot') return bytes;
+      if (!binary) {
+        const message = JSON.parse(bytes);
+        if (message.type === type) return message;
+      }
+    }
+  }
+  const v5 = await connect('snapshot=binary-v2&squadRank=1&standings=1&powerUps=1');
+  v5.send('create_room', { requestId: 1, displayName: 'Five' });
+  const joined = await next(v5, 'joined');
+  const v4 = await connect('snapshot=binary-v2&squadRank=1&standings=1');
+  const json = await connect('powerUps=1');
+  // powerUps=1 needs standings for binary snapshots, so this one stays on version 2.
+  const v2 = await connect('snapshot=binary-v2&powerUps=1');
+  for (const [client, name] of [[v4, 'Four'], [json, 'Json'], [v2, 'Two']]) {
+    client.send('join_room', { requestId: 1, displayName: name, inviteCode: joined.inviteCode });
+    await next(client, 'joined');
+  }
+  const clients = [v5, v4, json, v2];
+  for (const client of clients) client.send('client_ready', { ready: true });
+  for (;;) {
+    const state = await next(v5, 'lobby_state');
+    if (state.squadMembers.length === 3 && state.squadMembers.every(member => member.ready)) break;
+  }
+  v5.send('start_match');
+  for (const client of clients) await next(client, 'match_start');
+  assert.equal((await next(v5, 'snapshot'))[0], 5);
+  assert.equal((await next(v4, 'snapshot'))[0], 4);
+  assert.equal((await next(v2, 'snapshot'))[0], 2);
+  const jsonSnapshot = await next(json, 'snapshot');
+  assert.ok(Array.isArray(jsonSnapshot.players), 'powerUps=1 on its own gets JSON snapshots');
+  await Promise.all(clients.map(client => client.stream.return()));
 });

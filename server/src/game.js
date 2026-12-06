@@ -3,7 +3,7 @@ import { BotController, forecastDanger } from './bots.js';
 import { Combat, FUSE_MS, MAX_HEARTS } from './combat.js';
 import { POWER_UP_SHARE, POWER_UP_TILES, START, hasDefaultPowerUps, powerUpState } from './power-ups.js';
 import { directions } from './protocol.js';
-import { fillBots, shuffle, unusedId } from './roster.js';
+import { fillBots, randomCharacter, shuffle, unusedId } from './roster.js';
 import { encodePlayers, encodeSnapshot, encodeCombat } from './snapshot-codec.js';
 
 export const TICK_RATE = 20;
@@ -326,12 +326,14 @@ export class Game {
     players.forEach((player, index) => {
       const tile = tiles[index];
       Object.assign(player, { x: tile % this.map.width, y: Math.floor(tile / this.map.width), facing: 'down',
-        hp: MAX_HEARTS, invulnerableUntilMs: 0, maxBombs: START.bombs, blastRange: this.startRange, speed: START.speed,
-        kick: START.kick, shield: START.shield, remote: START.remote, pierce: START.pierce });
+        hp: MAX_HEARTS, invulnerableUntilMs: 0, character: randomCharacter(), maxBombs: START.bombs,
+        blastRange: this.startRange, speed: START.speed, kick: START.kick, shield: START.shield, remote: START.remote,
+        pierce: START.pierce });
     });
     // Keep participant IDs and wire order independent of human or bot status.
     room.players = shuffle(players);
-    room.roster = room.players.map(({ playerId, squadId, displayName }) => ({ playerId, squadId, displayName }));
+    room.roster = room.players.map(({ playerId, squadId, displayName, character }) => ({
+      playerId, squadId, displayName, character }));
     room.rosterSlots = new Map(room.roster.map((player, index) => [player.playerId, index]));
     for (const client of room.members) {
       client.startPending = false;
@@ -518,7 +520,8 @@ export class Game {
         if (now - client.lastInput >= 2000) client.move = 'none';
         this.movePlayer(client.player, client, client.move, room);
         if (pending?.placeBomb) bombPlacements.push(client.player);
-        if (pending?.detonate && client.player.remote) detonations.push(client.player);
+        // The remote is checked after pick-ups below, so a player who steps onto it can use it the same tick.
+        if (pending?.detonate) detonations.push(client.player);
       }
       const elapsedMs = room.tick * TICK_MS;
       const nextWave = this.collapseWaves[room.collapseWave];
@@ -538,7 +541,7 @@ export class Game {
       }
       bombPlacements.sort((a, b) => a.playerId - b.playerId);
       for (const player of bombPlacements) room.combat.placeBomb(player, room.tick);
-      for (const player of detonations) room.combat.detonateOwn(player, room.tick);
+      for (const player of detonations) if (player.remote) room.combat.detonateOwn(player, room.tick);
       const healthBefore = squadHealth(room.players);
       while (this.collapseWaves[room.collapseWave]?.atMs <= elapsedMs) {
         const wave = this.collapseWaves[room.collapseWave++];

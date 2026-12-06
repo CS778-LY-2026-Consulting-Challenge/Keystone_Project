@@ -11,6 +11,94 @@ Every file in `assets/` is listed here with where it came from, whether we may u
 | `map/island/map_tiles.png` | `map/map_tiles.png` (#121) | CC0 1.0 | The floor around the crate is cleared. | No |
 | `player/player_local.png` | [Ninja Adventure](https://pixel-boy.itch.io/ninja-adventure-asset-pack) by pixel-boy: `Actor/Character/NinjaGreen/SpriteSheet.png` (#119) | CC0 1.0 | The 4 walk frames (first 4 rows), with the facing columns reordered to down, left, right, up. Scaled up 6 times with no smoothing to fit the 96 px grid. | No |
 | `player/player_remote.png` | [Ninja Adventure](https://pixel-boy.itch.io/ninja-adventure-asset-pack) by pixel-boy: `Actor/Character/NinjaBlue/SpriteSheet.png` (#119) | CC0 1.0 | Same as `player_local.png`. | No |
+| `player/characters/boy.png` | [Ninja Adventure](https://pixel-boy.itch.io/ninja-adventure-asset-pack) by pixel-boy: `Actor/Character/Boy/SpriteSheet.png` (#236) | CC0 1.0 | The 4 walk frames (first 4 rows), with the facing columns reordered to down, left, right, up. Dark outline recoloured to `#1B1826`. Scaled up 6 times with no smoothing to fit the 96 px grid. | No |
+| `player/characters/camouflage_green.png` | Same pack: `Actor/Character/CamouflageGreen/SpriteSheet.png` (#236) | CC0 1.0 | Same as `player/characters/boy.png`. | No |
+| `player/characters/camouflage_red.png` | Same pack: `Actor/Character/CamouflageRed/SpriteSheet.png` (#236) | CC0 1.0 | Same as `player/characters/boy.png`. | No |
+| `player/characters/cave_lion.png` | Same pack: `Actor/Character/CaveLion/SpriteSheet.png` (#236) | CC0 1.0 | Same as `player/characters/boy.png`. | No |
+| `player/characters/cave_lion_2.png` | Same pack: `Actor/Character/CaveLion2/SpriteSheet.png` (#236) | CC0 1.0 | Same as `player/characters/boy.png`. | No |
+| `player/characters/cavegirl.png` | Same pack: `Actor/Character/Cavegirl/SpriteSheet.png` (#236) | CC0 1.0 | Same as `player/characters/boy.png`. | No |
+| `player/characters/cavegirl_2.png` | Same pack: `Actor/Character/Cavegirl2/SpriteSheet.png` (#236) | CC0 1.0 | Same as `player/characters/boy.png`. | No |
+| `player/characters/caveman.png` | Same pack: `Actor/Character/Caveman/SpriteSheet.png` (#236) | CC0 1.0 | Same as `player/characters/boy.png`. | No |
+| `player/characters/caveman_2.png` | Same pack: `Actor/Character/Caveman2/SpriteSheet.png` (#236) | CC0 1.0 | Same as `player/characters/boy.png`. | No |
+| `player/characters/demon_green.png` | Same pack: `Actor/Character/DemonGreen/SpriteSheet.png` (#236) | CC0 1.0 | Same as `player/characters/boy.png`. | No |
+| `player/characters/demon_red.png` | Same pack: `Actor/Character/DemonRed/SpriteSheet.png` (#236) | CC0 1.0 | Same as `player/characters/boy.png`. | No |
+| `player/characters/egg_boy.png` | Same pack: `Actor/Character/EggBoy/SpriteSheet.png` (#236) | CC0 1.0 | Same as `player/characters/boy.png`. | No |
+| `player/characters/egg_girl.png` | Same pack: `Actor/Character/EggGirl/SpriteSheet.png` (#236) | CC0 1.0 | Same as `player/characters/boy.png`. | No |
+| `player/characters/eskimo.png` | Same pack: `Actor/Character/Eskimo/SpriteSheet.png` (#236) | CC0 1.0 | Same as `player/characters/boy.png`. | No |
+| `player/characters/fighter_red.png` | Same pack: `Actor/Character/FighterRed/SpriteSheet.png` (#236) | CC0 1.0 | Same as `player/characters/boy.png`. | No |
+| `player/characters/fighter_white.png` | Same pack: `Actor/Character/FighterWhite/SpriteSheet.png` (#236) | CC0 1.0 | Same as `player/characters/boy.png`. | No |
+| `player/characters/flam.png` | Same pack: `Actor/Character/Flam/SpriteSheet.png` (#236) | CC0 1.0 | Same as `player/characters/boy.png`. | No |
+| `player/characters/gladiator_blue.png` | Same pack: `Actor/Character/GladiatorBlue/SpriteSheet.png` (#236) | CC0 1.0 | Same as `player/characters/boy.png`. | No |
+| `player/characters/gold_statue.png` | Same pack: `Actor/Character/GoldStatue/SpriteSheet.png` (#236) | CC0 1.0 | Same as `player/characters/boy.png`. | No |
+| `player/characters/green_pig.png` | Same pack: `Actor/Character/GreenPig/SpriteSheet.png` (#236) | CC0 1.0 | Same as `player/characters/boy.png`. | No |
+| `player/characters/hunter.png` | Same pack: `Actor/Character/Hunter/SpriteSheet.png` (#236) | CC0 1.0 | Same as `player/characters/boy.png`. | No |
+| `player/characters/inspector.png` | Same pack: `Actor/Character/Inspector/SpriteSheet.png` (#236) | CC0 1.0 | Same as `player/characters/boy.png`. | No |
+| `player/characters/knight.png` | Same pack: `Actor/Character/Knight/SpriteSheet.png` (#236) | CC0 1.0 | Same as `player/characters/boy.png`. | No |
+| `player/characters/knight_gold.png` | Same pack: `Actor/Character/KnightGold/SpriteSheet.png` (#236) | CC0 1.0 | Same as `player/characters/boy.png`. | No |
+| `player/characters/lion.png` | Same pack: `Actor/Character/Lion/SpriteSheet.png` (#236) | CC0 1.0 | Same as `player/characters/boy.png`. | No |
+| `player/characters/lion_boy.png` | Same pack: `Actor/Character/LionBoy/SpriteSheet.png` (#236) | CC0 1.0 | Same as `player/characters/boy.png`. | No |
+| `player/characters/lion_orange.png` | Same pack: `Actor/Character/LionOrange/SpriteSheet.png` (#236) | CC0 1.0 | Same as `player/characters/boy.png`. | No |
+| `player/characters/lion_yellow.png` | Same pack: `Actor/Character/LionYellow/SpriteSheet.png` (#236) | CC0 1.0 | Same as `player/characters/boy.png`. | No |
+| `player/characters/man_green.png` | Same pack: `Actor/Character/ManGreen/SpriteSheet.png` (#236) | CC0 1.0 | Same as `player/characters/boy.png`. | No |
+| `player/characters/mask_frog.png` | Same pack: `Actor/Character/MaskFrog/SpriteSheet.png` (#236) | CC0 1.0 | Same as `player/characters/boy.png`. | No |
+| `player/characters/mask_gold_racoon.png` | Same pack: `Actor/Character/MaskGoldRacoon/SpriteSheet.png` (#236) | CC0 1.0 | Same as `player/characters/boy.png`. | No |
+| `player/characters/mask_racoon.png` | Same pack: `Actor/Character/MaskRacoon/SpriteSheet.png` (#236) | CC0 1.0 | Same as `player/characters/boy.png`. | No |
+| `player/characters/master.png` | Same pack: `Actor/Character/Master/SpriteSheet.png` (#236) | CC0 1.0 | Same as `player/characters/boy.png`. | No |
+| `player/characters/monk.png` | Same pack: `Actor/Character/Monk/SpriteSheet.png` (#236) | CC0 1.0 | Same as `player/characters/boy.png`. | No |
+| `player/characters/monk_2.png` | Same pack: `Actor/Character/Monk2/SpriteSheet.png` (#236) | CC0 1.0 | Same as `player/characters/boy.png`. | No |
+| `player/characters/monkey.png` | Same pack: `Actor/Character/Monkey/SpriteSheet.png` (#236) | CC0 1.0 | Same as `player/characters/boy.png`. | No |
+| `player/characters/monkey_boxer_blue.png` | Same pack: `Actor/Character/MonkeyBoxerBlue/SpriteSheet.png` (#236) | CC0 1.0 | Same as `player/characters/boy.png`. | No |
+| `player/characters/monkey_boxer_red.png` | Same pack: `Actor/Character/MonkeyBoxerRed/SpriteSheet.png` (#236) | CC0 1.0 | Same as `player/characters/boy.png`. | No |
+| `player/characters/ninja_blue.png` | Same pack: `Actor/Character/NinjaBlue/SpriteSheet.png` (#236) | CC0 1.0 | Same as `player/characters/boy.png`. | No |
+| `player/characters/ninja_blue_2.png` | Same pack: `Actor/Character/NinjaBlue2/SpriteSheet.png` (#236) | CC0 1.0 | Same as `player/characters/boy.png`. | No |
+| `player/characters/ninja_bomb.png` | Same pack: `Actor/Character/NinjaBomb/SpriteSheet.png` (#236) | CC0 1.0 | Same as `player/characters/boy.png`. | No |
+| `player/characters/ninja_dark.png` | Same pack: `Actor/Character/NinjaDark/SpriteSheet.png` (#236) | CC0 1.0 | Same as `player/characters/boy.png`. | No |
+| `player/characters/ninja_eskimo.png` | Same pack: `Actor/Character/NinjaEskimo/SpriteSheet.png` (#236) | CC0 1.0 | Same as `player/characters/boy.png`. | No |
+| `player/characters/ninja_fire.png` | Same pack: `Actor/Character/NinjaFire/SpriteSheet.png` (#236) | CC0 1.0 | Same as `player/characters/boy.png`. | No |
+| `player/characters/ninja_gray.png` | Same pack: `Actor/Character/NinjaGray/SpriteSheet.png` (#236) | CC0 1.0 | Same as `player/characters/boy.png`. | No |
+| `player/characters/ninja_green.png` | Same pack: `Actor/Character/NinjaGreen/SpriteSheet.png` (#236) | CC0 1.0 | Same as `player/characters/boy.png`. | No |
+| `player/characters/ninja_leaf.png` | Same pack: `Actor/Character/NinjaLeaf/SpriteSheet.png` (#236) | CC0 1.0 | Same as `player/characters/boy.png`. | No |
+| `player/characters/ninja_mage_black.png` | Same pack: `Actor/Character/NinjaMageBlack/SpriteSheet.png` (#236) | CC0 1.0 | Same as `player/characters/boy.png`. | No |
+| `player/characters/ninja_mage_orange.png` | Same pack: `Actor/Character/NinjaMageOrange/SpriteSheet.png` (#236) | CC0 1.0 | Same as `player/characters/boy.png`. | No |
+| `player/characters/ninja_masked.png` | Same pack: `Actor/Character/NinjaMasked/SpriteSheet.png` (#236) | CC0 1.0 | Same as `player/characters/boy.png`. | No |
+| `player/characters/ninja_red.png` | Same pack: `Actor/Character/NinjaRed/SpriteSheet.png` (#236) | CC0 1.0 | Same as `player/characters/boy.png`. | No |
+| `player/characters/ninja_red_2.png` | Same pack: `Actor/Character/NinjaRed2/SpriteSheet.png` (#236) | CC0 1.0 | Same as `player/characters/boy.png`. | No |
+| `player/characters/ninja_thunder.png` | Same pack: `Actor/Character/NinjaThunder/SpriteSheet.png` (#236) | CC0 1.0 | Same as `player/characters/boy.png`. | No |
+| `player/characters/ninja_water.png` | Same pack: `Actor/Character/NinjaWater/SpriteSheet.png` (#236) | CC0 1.0 | Same as `player/characters/boy.png`. | No |
+| `player/characters/ninja_yellow.png` | Same pack: `Actor/Character/NinjaYellow/SpriteSheet.png` (#236) | CC0 1.0 | Same as `player/characters/boy.png`. | No |
+| `player/characters/noble.png` | Same pack: `Actor/Character/Noble/SpriteSheet.png` (#236) | CC0 1.0 | Same as `player/characters/boy.png`. | No |
+| `player/characters/old_man.png` | Same pack: `Actor/Character/OldMan/SpriteSheet.png` (#236) | CC0 1.0 | Same as `player/characters/boy.png`. | No |
+| `player/characters/old_man_2.png` | Same pack: `Actor/Character/OldMan2/SpriteSheet.png` (#236) | CC0 1.0 | Same as `player/characters/boy.png`. | No |
+| `player/characters/old_man_3.png` | Same pack: `Actor/Character/OldMan3/SpriteSheet.png` (#236) | CC0 1.0 | Same as `player/characters/boy.png`. | No |
+| `player/characters/pig.png` | Same pack: `Actor/Character/Pig/SpriteSheet.png` (#236) | CC0 1.0 | Same as `player/characters/boy.png`. | No |
+| `player/characters/princess.png` | Same pack: `Actor/Character/Princess/SpriteSheet.png` (#236) | CC0 1.0 | Same as `player/characters/boy.png`. | No |
+| `player/characters/red_gladiator.png` | Same pack: `Actor/Character/RedGladiator/SpriteSheet.png` (#236) | CC0 1.0 | Same as `player/characters/boy.png`. | No |
+| `player/characters/red_ninja_3.png` | Same pack: `Actor/Character/RedNinja3/SpriteSheet.png` (#236) | CC0 1.0 | Same as `player/characters/boy.png`. | No |
+| `player/characters/robot_camouflage.png` | Same pack: `Actor/Character/RobotCamouflage/SpriteSheet.png` (#236) | CC0 1.0 | Same as `player/characters/boy.png`. | No |
+| `player/characters/robot_green.png` | Same pack: `Actor/Character/RobotGreen/SpriteSheet.png` (#236) | CC0 1.0 | Same as `player/characters/boy.png`. | No |
+| `player/characters/robot_grey.png` | Same pack: `Actor/Character/RobotGrey/SpriteSheet.png` (#236) | CC0 1.0 | Same as `player/characters/boy.png`. | No |
+| `player/characters/samurai.png` | Same pack: `Actor/Character/Samurai/SpriteSheet.png` (#236) | CC0 1.0 | Same as `player/characters/boy.png`. | No |
+| `player/characters/samurai_blue.png` | Same pack: `Actor/Character/SamuraiBlue/SpriteSheet.png` (#236) | CC0 1.0 | Same as `player/characters/boy.png`. | No |
+| `player/characters/shaman.png` | Same pack: `Actor/Character/Shaman/SpriteSheet.png` (#236) | CC0 1.0 | Same as `player/characters/boy.png`. | No |
+| `player/characters/shaman_lion.png` | Same pack: `Actor/Character/ShamanLion/SpriteSheet.png` (#236) | CC0 1.0 | Same as `player/characters/boy.png`. | No |
+| `player/characters/skeleton.png` | Same pack: `Actor/Character/Skeleton/SpriteSheet.png` (#236) | CC0 1.0 | Same as `player/characters/boy.png`. | No |
+| `player/characters/skeleton_demon.png` | Same pack: `Actor/Character/SkeletonDemon/SpriteSheet.png` (#236) | CC0 1.0 | Same as `player/characters/boy.png`. | No |
+| `player/characters/sorcerer_black.png` | Same pack: `Actor/Character/SorcererBlack/SpriteSheet.png` (#236) | CC0 1.0 | Same as `player/characters/boy.png`. | No |
+| `player/characters/sorcerer_orange.png` | Same pack: `Actor/Character/SorcererOrange/SpriteSheet.png` (#236) | CC0 1.0 | Same as `player/characters/boy.png`. | No |
+| `player/characters/statue.png` | Same pack: `Actor/Character/Statue/SpriteSheet.png` (#236) | CC0 1.0 | Same as `player/characters/boy.png`. | No |
+| `player/characters/sultan.png` | Same pack: `Actor/Character/Sultan/SpriteSheet.png` (#236) | CC0 1.0 | Same as `player/characters/boy.png`. | No |
+| `player/characters/sultan_2.png` | Same pack: `Actor/Character/Sultan2/SpriteSheet.png` (#236) | CC0 1.0 | Same as `player/characters/boy.png`. | No |
+| `player/characters/tengu.png` | Same pack: `Actor/Character/Tengu/SpriteSheet.png` (#236) | CC0 1.0 | Same as `player/characters/boy.png`. | No |
+| `player/characters/tengu_2.png` | Same pack: `Actor/Character/Tengu2/SpriteSheet.png` (#236) | CC0 1.0 | Same as `player/characters/boy.png`. | No |
+| `player/characters/vampire.png` | Same pack: `Actor/Character/Vampire/SpriteSheet.png` (#236) | CC0 1.0 | Same as `player/characters/boy.png`. | No |
+| `player/characters/village_6.png` | Same pack: `Actor/Character/Village6/SpriteSheet.png` (#236) | CC0 1.0 | Same as `player/characters/boy.png`. | No |
+| `player/characters/villager.png` | Same pack: `Actor/Character/Villager/SpriteSheet.png` (#236) | CC0 1.0 | Same as `player/characters/boy.png`. | No |
+| `player/characters/villager_2.png` | Same pack: `Actor/Character/Villager2/SpriteSheet.png` (#236) | CC0 1.0 | Same as `player/characters/boy.png`. | No |
+| `player/characters/villager_3.png` | Same pack: `Actor/Character/Villager3/SpriteSheet.png` (#236) | CC0 1.0 | Same as `player/characters/boy.png`. | No |
+| `player/characters/villager_4.png` | Same pack: `Actor/Character/Villager4/SpriteSheet.png` (#236) | CC0 1.0 | Same as `player/characters/boy.png`. | No |
+| `player/characters/villager_5.png` | Same pack: `Actor/Character/Villager5/SpriteSheet.png` (#236) | CC0 1.0 | Same as `player/characters/boy.png`. | No |
+| `player/characters/villager_6.png` | Same pack: `Actor/Character/Villager6/SpriteSheet.png` (#236) | CC0 1.0 | Same as `player/characters/boy.png`. | No |
+| `player/characters/woman.png` | Same pack: `Actor/Character/Woman/SpriteSheet.png` (#236) | CC0 1.0 | Same as `player/characters/boy.png`. | No |
 | `bomb/bomb.png` | [Ninja Adventure](https://pixel-boy.itch.io/ninja-adventure-asset-pack) by pixel-boy: bomb from `Items/Projectile/Bomb.png`, fuse spark from `FX/Particle/Spark.png` (#121) | CC0 1.0 | Bomb placed in a 16 px tile. Spark recoloured from blue to fire colours and placed on the fuse, small and big. Two more frames with the body recoloured red for the last second. Scaled up 6 times with no smoothing to fit the 96 px grid. | No |
 | `bomb/explosion.png` | [Ninja Adventure](https://pixel-boy.itch.io/ninja-adventure-asset-pack) by pixel-boy: `FX/Elemental/Explosion/SpriteSheet.png` (#121) | CC0 1.0 | 16 px tiles cut from the middle of 4 of its frames. Wavy edge with a 1 px `#E46D3A` outline added on the sides where the blast ends, one version for each mix of neighbouring blast tiles. Colours not in the pack's palette moved to the nearest palette colour. Scaled up 6 times with no smoothing to fit the 96 px grid. | No |
 | `power_ups/power_ups.png` | Drawn in [`make_sprites.gd`](../tools/sprites/make_sprites.gd) after icons in [Ninja Adventure](https://pixel-boy.itch.io/ninja-adventure-asset-pack) by pixel-boy: bomb from `Items/Projectile/Bomb.png`, boot from `Ui/Skill Icon/Items & Weapon/Boot.png`, glove after `Ui/Skill Icon/Job & Action/Punch.png`, shield after `Ui/Skill Icon/Spell/DefenseUpgrade.png`, heart after `Ui/Receptacle/IconHeart.png` (#145) | CC0 1.0 | Eight icons. The bomb is the pack's 12×13 bomb as it is. The other five are redrawn at 16 px in palette colours, because the pack's skill icons are 24 px: the boot recoloured blue, a white glove with black lines, a light blue shield with white stripes, the heart, and a cross of fire drawn in code. The bomb and the heart have a white plus. The rare remote (a box with a red button) and pierce (an arrow through a crate) are drawn in code, with a rainbow outer edge in palette colours. Scaled up 6 times with no smoothing to fit the 96 px grid. | No |
@@ -30,9 +118,9 @@ Every file in `assets/` is listed here with where it came from, whether we may u
 | `music/lobby.ogg` | [Ninja Adventure](https://pixel-boy.itch.io/ninja-adventure-asset-pack) by pixel-boy: `Audio/Musics/31 - Sunny.ogg` | CC0 1.0 | Renamed to `lobby.ogg`. Loops on the home and lobby screens. | No |
 | `music/final_stage.ogg` | [Ninja Adventure](https://pixel-boy.itch.io/ninja-adventure-asset-pack) by pixel-boy: `Audio/Musics/24 - Final Area.ogg` | CC0 1.0 | Renamed to `final_stage.ogg`. Loops in the game from the final stage. | No |
 
-The #118 and #119 map and player sheets, and the #145 power-ups, are built by [`tools/sprites/make_sprites.gd`](../tools/sprites/make_sprites.gd). Their source art is kept beside that script. The #122 sheets in `sprites/bonihe/` use the source files listed above. Their pixels were cropped, recoloured and scaled from the CC0 pack.
+The #118 and #119 map and player sheets, the #236 characters and the #145 power-ups are built by [`tools/sprites/make_sprites.gd`](../tools/sprites/make_sprites.gd). Their source art is kept beside that script. The #122 sheets in `sprites/bonihe/` use the source files listed above. Their pixels were cropped, recoloured and scaled from the CC0 pack.
 
-**Player sprites are a stand-in:** `player_local.png` and `player_remote.png` are Ninja Adventure characters cut and reordered, not our own art. They will be replaced by the player sprite from #122, which changes an open-source asset or is drawn from scratch.
+**Player sprites are a stand-in:** `player_local.png` and `player_remote.png` are Ninja Adventure characters cut and reordered, not our own art. They will be replaced by the player sprite from #122, which changes an open-source asset or is drawn from scratch. Since #236 they only show for a player whose roster entry has no character the client knows, for example from an older server.
 
 **Shared size and palette (#119):** every PNG here is 16 px art scaled up 6 times and uses only the Ninja Adventure palette plus `#1B1826`, except `map/island/ground.png` and `overhang.png`: they are pictures of the whole map at 16 px per tile, with colours outside the palette. [`tools/sprites/check_sprites.gd`](../tools/sprites/check_sprites.gd) checks this.
 

@@ -18,8 +18,10 @@ godot --headless --script client/tools/sprites/make_sprites.gd
 
 It writes two versions of each file:
 
-- `map_tiles.png`, `collapse_stages.png`, `bomb.png`, `explosion.png`, `power_ups.png`, `player_local.png` and `player_remote.png` here, at 16 px. Look at or edit these.
+- `map_tiles.png`, `collapse_stages.png`, `bomb.png`, `explosion.png`, `power_ups.png`, `player_local.png`, `player_remote.png` and the player characters in `characters/` (#236) here, at 16 px. Look at or edit these.
 - The same files in `assets/map/`, `assets/bomb/`, `assets/power_ups/` and `assets/player/`, scaled up 6 times. The game uses these.
+
+The player characters are every Ninja Adventure character with the usual sheet layout, except `Spirit`, which looks like a ghost. The script also writes their names to `server/src/characters.json`, which the server picks from. To add one, put its sheet in `ninja/`, add it to `CHARACTERS` in `make_sprites.gd`, run the script and add a row to the asset register.
 
 The script moves every pixel to the nearest palette colour, so source art with a few other colours still fits. To change a sprite, change `make_sprites.gd` and run it again. Then update the asset register in `assets/README.md` if the change is new.
 
@@ -35,4 +37,4 @@ It checks every PNG in `assets/` against the rules above, and that every file in
 
 ## Source art
 
-`ninja/` holds files from the [Ninja Adventure Asset Pack](https://pixel-boy.itch.io/ninja-adventure-asset-pack) by pixel-boy, with its CC0 licence, unchanged. The character sheets are renamed after their folder in the pack: `NinjaGreen.png` is `Actor/Character/NinjaGreen/SpriteSheet.png`. `Bomb.png` is `Items/Projectile/Bomb.png`, `Explosion.png` is `FX/Elemental/Explosion/SpriteSheet.png` and `Spark.png` is `FX/Particle/Spark.png`. The power-up icons are drawn as letter pictures in `make_sprites.gd`, after the pack's skill icons listed in the [asset register](../../assets/README.md), so their source files are not here. This folder has a `.gdignore`, so Godot doesn't import it and the web build leaves it out.
+`ninja/` holds files from the [Ninja Adventure Asset Pack](https://pixel-boy.itch.io/ninja-adventure-asset-pack) by pixel-boy, with its CC0 licence, unchanged. The character sheets are renamed after their folder in the pack: `NinjaGreen.png` is `Actor/Character/NinjaGreen/SpriteSheet.png`, and the same goes for every other character sheet, such as `Knight.png`. `Bomb.png` is `Items/Projectile/Bomb.png`, `Explosion.png` is `FX/Elemental/Explosion/SpriteSheet.png` and `Spark.png` is `FX/Particle/Spark.png`. The power-up icons are drawn as letter pictures in `make_sprites.gd`, after the pack's skill icons listed in the [asset register](../../assets/README.md), so their source files are not here. This folder has a `.gdignore`, so Godot doesn't import it and the web build leaves it out.

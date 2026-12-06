@@ -57,6 +57,8 @@ var _last_snapshot_tick := -1
 var _display_names: Dictionary[int, String] = {}
 ## playerId -> squadId from the roster. 0 means the roster gave no squad.
 var _squad_ids: Dictionary[int, int] = {}
+## playerId -> character name from the roster (#236). Players missing here keep the default sprites.
+var _characters: Dictionary[int, String] = {}
 var _player_views: Dictionary[int, PlayerView] = {}
 var _bomb_views: Dictionary[int, BombView] = {}
 var _explosion_views: Dictionary[int, ExplosionView] = {}
@@ -320,6 +322,7 @@ func start_match(match_start: Dictionary, local_player_id: int) -> void:
 	_clear_explosions()
 	_display_names = display_names
 	_squad_ids = _read_squads(match_start.get("roster"))
+	_characters = _read_characters(match_start.get("roster"))
 
 	_camera.zoom = Vector2.ONE * _camera_zoom()
 	_camera.make_current()
@@ -376,7 +379,9 @@ func apply_snapshot(snapshot: Dictionary, full_map_loaded: bool = false) -> bool
 	_map.show_collapse_warning(warning, elapsed_ms)
 	_apply_entities(snapshot)
 	var final_stage_started := _update_hud(snapshot)
-	if final_stage_started and not _match_finished:
+	# Switch on the snapshot's finalStage, not the 3-second notice, so a player who joins or returns late still
+	# gets the final-stage track. play_final_stage_music() does nothing once that track is playing.
+	if (final_stage_started or snapshot.get("finalStage", false)) and not _match_finished:
 		_play_sfx(&"play_final_stage_music")
 	_update_warning_cues(warning, final_stage_started)
 	_update_map_overlay(snapshot)
@@ -513,6 +518,7 @@ func _apply_entities(snapshot: Dictionary) -> void:
 			player = PLAYER_SCENE.instantiate() as PlayerView
 			_players.add_child(player)
 			player.configure(_display_names.get(player_id, ""), player_id == _local_player_id)
+			player.set_character(_characters.get(player_id, ""))
 			player.set_side(_side_of(player_id), float(_map.tile_size().y), _camera.zoom.y)
 			_player_views[player_id] = player
 
@@ -977,6 +983,17 @@ func _read_squads(roster: Variant) -> Dictionary[int, int]:
 		var squad_id: Variant = member.get("squadId")
 		squad_ids[int(member.playerId)] = int(squad_id) if _is_positive_int(squad_id) else 0
 	return squad_ids
+
+
+## Returns playerId -> character name for members whose optional character is a non-empty string (#236).
+## The roster is already checked by _read_roster(). PlayerView decides whether it knows the name.
+func _read_characters(roster: Variant) -> Dictionary[int, String]:
+	var characters: Dictionary[int, String] = {}
+	for member: Dictionary in roster:
+		var character: Variant = member.get("character")
+		if character is String and not character.is_empty():
+			characters[int(member.playerId)] = character
+	return characters
 
 
 ## Stops the camera at the edges of the board. On an axis where the board is smaller than the screen,

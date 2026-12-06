@@ -1,4 +1,5 @@
 import { randomInt } from 'node:crypto';
+import characterNames from './characters.json' with { type: 'json' };
 
 const firstNames = ['Ari', 'Alex', 'Charlie', 'Eden', 'Hana', 'Jamie', 'Jules', 'Kai',
   'Leo', 'Mika', 'Morgan', 'Noor', 'Riley', 'Sam', 'Taylor', 'Tui'];
@@ -12,6 +13,15 @@ const names = [...firstNames, ...nicknames, ...firstNames.flatMap(first => [
   ...lastInitials.map(initial => `${first} ${initial}.`),
   ...lastNames.map(last => `${first}${last}`),
 ])];
+
+// Player characters (#236). client/tools/sprites/make_sprites.gd writes characters.json along with the sprites,
+// and the client draws each name from client/assets/player/characters/<name>.png. A client that doesn't know a
+// name keeps its old sprites.
+export const CHARACTERS = Object.freeze(characterNames);
+
+export function randomCharacter() {
+  return CHARACTERS[randomInt(CHARACTERS.length)];
+}
 
 export function unusedId(ids) {
   let id;
