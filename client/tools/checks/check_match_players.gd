@@ -1,4 +1,4 @@
-## Checks how the match view shows players from snapshots (#104): knocked-out players, the blink after a hit,
+## Checks how the match view shows players from snapshots (#104): each player's character from the roster (#236), knocked-out players, the blink after a hit,
 ## players hidden on a shared tile, and a knockout during a step. It needs no server: it feeds snapshots straight
 ## to match.tscn, and one through the JSON checks in network/protocol_v0.gd (#103).
 ## Run from the repo root. The first command is only needed once on a fresh clone, to import the art:
@@ -25,6 +25,7 @@ func _initialize() -> void:
 	await _check_hidden_player_blinks_on_marker()
 	await _check_knockout_during_a_step()
 	await _check_json_snapshot()
+	await _check_characters()
 	if _failures == 0:
 		print("All %d match player checks passed." % _checks)
 	quit(1 if _failures > 0 else 0)
@@ -149,15 +150,42 @@ func _check_json_snapshot() -> void:
 	view.free()
 
 
+## Every player is drawn as their roster character, you and your squad included, and keeps the side ring and
+## name colour. A missing or unknown character keeps the default sprite, and a knocked-out character turns grey.
+func _check_characters() -> void:
+	var characters := {1: "knight", 2: "mask_frog", 3: "knight", 4: "not-a-character"}
+	var view := await _start_match(1, 5, characters)
+	var views := _views(view)
+	_apply(view, 1, [_player(1, 2, 2), _player(2, 3, 3), _player(3, 4, 4), _player(4, 5, 5), _player(5, 6, 6, 0)])
+	var knight := _body(views[1]).sprite_frames
+	_check(knight != null and knight.has_animation("walk_left") and knight.get_frame_count("walk_left") == 4,
+		"character: four walk frames per facing")
+	_check(knight.get_frame_count("idle_up") == 1, "character: one standing frame per facing")
+	_check((knight.get_frame_texture("idle_down", 0) as AtlasTexture).atlas.resource_path.ends_with("characters/knight.png"),
+		"character: drawn from its sheet")
+	_check(_body(views[3]).sprite_frames == knight, "same character: same sprites, you and an enemy alike")
+	_check(_body(views[2]).sprite_frames != knight, "different character: different sprites")
+	var defaults: SpriteFrames = views[4].others
+	_check(_body(views[4]).sprite_frames == defaults, "unknown character: default sprites")
+	_check(_body(views[5]).sprite_frames == defaults, "no character: default sprites")
+	_check(views[1].get_side() == ArtStyle.Side.SELF and views[2].get_side() == ArtStyle.Side.SQUAD
+		and views[3].get_side() == ArtStyle.Side.OTHER_SQUAD, "character: sides still told apart by ring and name")
+	_apply(view, 2, [_player(1, 2, 2), _player(2, 3, 3), _player(3, 4, 4, 0), _player(4, 5, 5), _player(5, 6, 6, 0)])
+	_check(views[3].is_knocked_out() and _body(views[3]).material != null, "knocked-out character: grey")
+	view.free()
+
+
 ## Starts a match on an open MAP_SIZE map with players 1 to player_count, where you are you_id and players 1 and 2
-## share squad 1.
-func _start_match(you_id: int, player_count: int) -> Node2D:
+## share squad 1. characters maps playerId to the roster's optional character.
+func _start_match(you_id: int, player_count: int, characters := {}) -> Node2D:
 	var view: Node2D = (load(MATCH_SCENE_PATH) as PackedScene).instantiate()
 	root.add_child(view)
 	await process_frame
 	var roster: Array[Dictionary] = []
 	for id in range(1, player_count + 1):
 		roster.append({"playerId": id, "squadId": _squad(id), "displayName": "p%d" % id})
+		if characters.has(id):
+			roster.back()["character"] = characters[id]
 	view.start_match({"matchId": "check", "tick": 0, "map": {
 		"width": MAP_SIZE.x, "height": MAP_SIZE.y, "tiles": ".".repeat(MAP_SIZE.x * MAP_SIZE.y),
 	}, "roster": roster}, you_id)
