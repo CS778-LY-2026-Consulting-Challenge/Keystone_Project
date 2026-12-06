@@ -1,6 +1,7 @@
 extends Node
 ## Plays open-source bomb and danger warning sound effects (#143), the power-up, heal, hit and knockout sounds and
-## the match music.
+## the lobby and match music. Adds the sound button and volume slider (audio_controls.gd) and remembers their
+## settings between visits.
 ##
 ## Runs as the autoload `SoundEffects` so any match or screen script can play
 ## audio without modifying another owner's scene. Uses a fixed pool of
@@ -24,22 +25,29 @@ const MIN_VOLUME_DB := -60.0
 const MAX_VOLUME_DB := 0.0
 const SFX_BUS_NAME := &"SFX"
 const MUSIC_BUS_NAME := &"Music"
-## The match track plays until the final stage, when the last collapse is under way, and then the final-stage track.
+## The lobby track plays on the home and lobby screens. In a match the match track plays until the final stage, when
+## the last collapse is under way, and then the final-stage track.
 enum Music {
 	MATCH,
 	FINAL_STAGE,
+	LOBBY,
 }
 const _MUSIC_PATHS: Dictionary[Music, String] = {
 	Music.MATCH: "res://assets/music/match.ogg",
 	Music.FINAL_STAGE: "res://assets/music/final_stage.ogg",
+	Music.LOBBY: "res://assets/music/lobby.ogg",
 }
-## The music sits under the sound effects so bombs stay easy to hear. The match track is about 4 dB louder than the
-## final-stage track, so it is turned down to match.
+## The music sits under the sound effects so bombs stay easy to hear. The tracks are trimmed to the loudness of the
+## final-stage track: the match track is about 4 dB louder and the lobby track about 2 dB quieter.
 const MUSIC_VOLUME_DB := -14.0
 const _MUSIC_TRIM_DB: Dictionary[Music, float] = {
 	Music.MATCH: -4.0,
 	Music.FINAL_STAGE: 0.0,
+	Music.LOBBY: 2.0,
 }
+const AudioControls = preload("res://audio/audio_controls.gd")
+## Where the sound button and slider settings are kept (IndexedDB in the web build).
+const SETTINGS_PATH := "user://audio.cfg"
 const MUSIC_FADE_SECONDS := 1.5
 ## How long the match track takes to fade out before the final-stage track starts.
 const MUSIC_SWITCH_SECONDS := 0.8
@@ -101,6 +109,10 @@ func _ready() -> void:
 	_ensure_sfx_bus()
 	_ensure_streams()
 	_ensure_pool()
+	# Checks run headless: they start from the defaults, keep no settings and have no controls on screen.
+	if DisplayServer.get_name() != "headless":
+		_load_settings()
+		add_child(AudioControls.new(self))
 
 
 func _exit_tree() -> void:
@@ -143,6 +155,19 @@ func play_knockout() -> bool:
 	return play(Sound.KNOCKOUT)
 
 
+## Starts the lobby track, looping, unless it is already playing. Fades out the match music first.
+func play_lobby_music() -> void:
+	if _is_music_active() and _music_track == Music.LOBBY and _music_tween == null:
+		return
+	_switch_music(Music.LOBBY)
+
+
+## Fades out the match or final-stage track. Leaves the lobby track playing.
+func stop_match_music() -> void:
+	if _music_track != Music.LOBBY:
+		stop_music()
+
+
 ## Starts the match track from the beginning, looping. While muted it starts when sound is turned back on.
 ## Headless runs (checks, the server preview) play no music: a stream still playing at quit is reported as a leak.
 func play_music() -> void:
@@ -153,13 +178,20 @@ func play_music() -> void:
 func play_final_stage_music() -> void:
 	if _is_music_active() and _music_track == Music.FINAL_STAGE and _music_tween == null:
 		return
-	# Muted music switches at once: there is nothing to hear fade.
+	_switch_music(Music.FINAL_STAGE)
+
+
+## Fades out what is playing, then starts track. Starts it at once when nothing is playing,
+## and when muted: there is nothing to hear fade.
+func _switch_music(track: Music) -> void:
 	if not _is_music_active() or _music_tween != null or _muted or not is_inside_tree():
-		_start_music(Music.FINAL_STAGE)
+		_start_music(track)
 		return
+	# The new track counts as current from now, so stop_match_music() during the fade leaves the lobby track alone.
+	_music_track = track
 	_music_tween = create_tween()
 	_music_tween.tween_property(_music, "volume_db", MIN_VOLUME_DB, MUSIC_SWITCH_SECONDS)
-	_music_tween.tween_callback(_start_music.bind(Music.FINAL_STAGE))
+	_music_tween.tween_callback(_start_music.bind(track))
 
 
 func current_music() -> Music:
@@ -254,6 +286,7 @@ func set_muted(muted: bool) -> void:
 		stop_all()
 	if _is_music_active():
 		_music.stream_paused = _muted
+	_save_settings()
 	muted_changed.emit(_muted)
 
 
@@ -280,6 +313,33 @@ func set_volume_db(db: float) -> void:
 
 func get_volume_db() -> float:
 	return _volume_db
+
+
+## The volume as the slider shows it: 0 is silent and 1 is full volume.
+func get_volume() -> float:
+	return 0.0 if _volume_db <= MIN_VOLUME_DB else db_to_linear(_volume_db)
+
+
+func set_volume(linear: float) -> void:
+	set_volume_db(MIN_VOLUME_DB if linear <= 0.0 else linear_to_db(clampf(linear, 0.0, 1.0)))
+	_save_settings()
+
+
+func _load_settings() -> void:
+	var config := ConfigFile.new()
+	if config.load(SETTINGS_PATH) != OK:
+		return
+	set_volume_db(float(config.get_value("audio", "volume_db", 0.0)))
+	_muted = bool(config.get_value("audio", "muted", false))
+
+
+func _save_settings() -> void:
+	if DisplayServer.get_name() == "headless":
+		return
+	var config := ConfigFile.new()
+	config.set_value("audio", "volume_db", _volume_db)
+	config.set_value("audio", "muted", _muted)
+	config.save(SETTINGS_PATH)
 
 
 func stop_all() -> void:
