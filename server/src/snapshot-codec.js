@@ -95,7 +95,7 @@ export function encodePowerUps(players, rosterSlots) {
 
 export function encodeSnapshot(snapshot, rosterSlots, map,
   playerBytes = encodePlayers(snapshot.players, rosterSlots), combatBytes = EMPTY_ENTITY_COUNTS, version = 1) {
-  const { tick, ackSeq, players, remainingMs, finalStage, collapseWarning, result, squadRank, standings } = snapshot;
+  const { tick, ackSeq, players, remainingMs, finalStage, collapseWarning, result, squadRank, standings, healCooldowns } = snapshot;
   const header = Buffer.alloc(HEADER_BYTES);
 
   header.writeUInt8(version, 0);
@@ -149,6 +149,18 @@ export function encodeSnapshot(snapshot, rosterSlots, map,
       sections.push(rankSection);
     }
     if (version >= 5) sections.push(encodePowerUps(players, rosterSlots));
+    if (version >= 6) {
+      // Healing tile cooldowns (#144), read from the end like the standings: entries, then a trailing count.
+      const cooldowns = healCooldowns ?? [];
+      const heal = Buffer.alloc(cooldowns.length * 6 + 2);
+      for (const [index, { x, y, remainingMs: healMs }] of cooldowns.entries()) {
+        heal.writeUInt16LE(x, index * 6);
+        heal.writeUInt16LE(y, index * 6 + 2);
+        heal.writeUInt16LE(healMs, index * 6 + 4);
+      }
+      heal.writeUInt16LE(cooldowns.length, heal.length - 2);
+      sections.push(heal);
+    }
   }
   return Buffer.concat(sections);
 }

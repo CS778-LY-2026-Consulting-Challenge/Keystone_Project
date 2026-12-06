@@ -29,6 +29,8 @@ const COLLAPSE_INTERVAL_MS = 15_000;
 const MATCH_DURATION_MS = 210_000;
 const COLLAPSE_WAVE_COUNT = 9;
 const COLLAPSE_STEP = ARENA_BLOCK_SIZE / 2;
+// A healing tile ('h' in map.terrain) gives one heart, then rests this long.
+export const HEAL_COOLDOWN_MS = 20_000;
 
 function squadHealth(players) {
   const totals = new Map();
@@ -60,12 +62,14 @@ function isPassage(offset) {
   return offset === 4 || offset === 5;
 }
 
+function arenaCells(cell) {
+  return Array.from({ length: MAP_WIDTH * MAP_HEIGHT }, (_, i) => cell(i % MAP_WIDTH, Math.floor(i / MAP_WIDTH))).join('');
+}
+
 export const MAP = Object.freeze({
   width: MAP_WIDTH,
   height: MAP_HEIGHT,
-  tiles: Array.from({ length: MAP_WIDTH * MAP_HEIGHT }, (_, i) => {
-    const x = i % MAP_WIDTH;
-    const y = Math.floor(i / MAP_WIDTH);
+  tiles: arenaCells((x, y) => {
     if (x === 0 || y === 0 || x === MAP_WIDTH - 1 || y === MAP_HEIGHT - 1) return '#';
     const blockX = x % ARENA_BLOCK_SIZE;
     const blockY = y % ARENA_BLOCK_SIZE;
@@ -74,7 +78,12 @@ export const MAP = Object.freeze({
     const ring = blockX >= 3 && blockX <= 7 && blockY >= 3 && blockY <= 7;
     if (ring && (blockX + blockY) % 2 === 0 && (blockX === 3 || blockX === 7 || blockY === 3 || blockY === 7)) return '+';
     return '.';
-  }).join('')
+  }),
+  // One healing tile in the middle of every third block, nine in all.
+  terrain: arenaCells((x, y) => {
+    const blockX = Math.floor(x / ARENA_BLOCK_SIZE), blockY = Math.floor(y / ARENA_BLOCK_SIZE);
+    return blockX % 3 === 1 && blockY % 3 === 1 && x % ARENA_BLOCK_SIZE === 5 && y % ARENA_BLOCK_SIZE === 5 ? 'h' : '.';
+  })
 });
 const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
 const POWER_UP_PATTERN = new RegExp(`^[${POWER_UP_TILES}]$`);
@@ -156,8 +165,8 @@ export class Game {
     this.resumeSeats = new Map();
   }
   connect(send, { binarySnapshots = false, collapseSnapshots = false, rankedSnapshots = false, standingsSnapshots = false,
-    powerUpSnapshots = false, coastlineCollapse = false, close } = {}) {
-    return { send, close, binarySnapshots, collapseSnapshots, rankedSnapshots, standingsSnapshots, powerUpSnapshots, coastlineCollapse, room: null, player: null, ready: false, startPending: false, highestSeq: 0, ackSeq: 0,
+    powerUpSnapshots = false, healSnapshots = false, coastlineCollapse = false, close } = {}) {
+    return { send, close, binarySnapshots, collapseSnapshots, rankedSnapshots, standingsSnapshots, powerUpSnapshots, healSnapshots, coastlineCollapse, room: null, player: null, ready: false, startPending: false, highestSeq: 0, ackSeq: 0,
       pending: null, move: 'none', lastInput: 0, nextMoveTick: 1, connected: true, resumeToken: null, resumeUntil: 0,
       lastAckTick: -1, lastSentTick: -1, fullMapTick: -1, lastAckAt: 0, lastSyncAt: -SYNC_COOLDOWN_MS };
   }
@@ -318,6 +327,8 @@ export class Game {
     room.squadEliminations = new Map();
     room.squadRanks = new Map();
     room.squadStandings = [];
+    // Tile index -> elapsedMs when that healing tile works again.
+    room.healReadyAtMs = new Map();
     const humans = [...room.members].map(client => client.player);
     room.bots = fillBots(humans, room.playerIds, MAX_SEATS, SQUAD_SIZE);
     room.botControllers = new Map(room.bots.map(bot => [bot, new BotController(this.botRandom)]));
@@ -351,7 +362,7 @@ export class Game {
     const { tiles, ...withoutTiles } = this.map;
     const map = client.binarySnapshots ? withoutTiles : this.map;
     client.send('match_start', { matchId: room.matchId, tick: room.tick, map, roster: room.roster,
-      matchDurationMs: this.matchDurationMs, finalStageAtMs: this.finalStageMs,
+      matchDurationMs: this.matchDurationMs, finalStageAtMs: this.finalStageMs, healCooldownMs: HEAL_COOLDOWN_MS,
       ...(room.collapseShape === 'coastline' && { collapseShape: 'coastline' }),
       ...(client.resumeToken && { resumeToken: client.resumeToken }) });
   }
@@ -394,6 +405,7 @@ export class Game {
     const plainTile = tile => (POWER_UP_PATTERN.test(tile) ? '.' : tile);
     const plainChanges = tileChanges.map(change => ({ ...change, tile: plainTile(change.tile) }));
     const combat = room.combat.snapshot(room.tick);
+    const healCooldowns = this.healCooldowns(room, elapsedMs);
     const now = this.now();
     let playerBytes, combatBytes, legacyPlayers, legacyPlayerBytes, legacyCombatBytes;
     for (const client of recipients) {
@@ -413,6 +425,7 @@ export class Game {
           standings: room.squadStandings,
         }),
         players: shown,
+        healCooldowns,
       };
       if (!client.binarySnapshots) {
         client.send('snapshot', { ...snapshot, ...combat, tileChanges: client.powerUpSnapshots ? tileChanges : plainChanges });
@@ -445,7 +458,7 @@ export class Game {
         playerBytes ??= encodePlayers(players, room.rosterSlots);
         combatBytes ??= encodeCombat(players, room.rosterSlots, combat);
         client.send('snapshot', encodeSnapshot({ ...snapshot, players }, room.rosterSlots, map, playerBytes, combatBytes,
-          client.powerUpSnapshots ? 5 : client.standingsSnapshots ? 4 : client.rankedSnapshots ? 3 : 2));
+          client.healSnapshots ? 6 : client.powerUpSnapshots ? 5 : client.standingsSnapshots ? 4 : client.rankedSnapshots ? 3 : 2));
       } else {
         legacyPlayers ??= players.filter(player => player.knockout?.cause !== 'collapse');
         legacyPlayerBytes ??= encodePlayers(legacyPlayers, room.rosterSlots);
@@ -466,20 +479,49 @@ export class Game {
   ticksPerStep(_x, _y, speed = 0) {
     return Math.max(1, Math.round(this.moveInterval * 3 / (3 + speed)));
   }
+  // Returns true when the player stepped onto a new tile this tick.
   movePlayer(player, movement, move, room) {
     // Idle ticks expire old cooldowns without shortening a future one.
     if (move === 'none') {
       movement.nextMoveTick = Math.max(movement.nextMoveTick, room.tick + 1);
-      return;
+      return false;
     }
     player.facing = move;
-    if (room.tick < movement.nextMoveTick) return;
+    if (room.tick < movement.nextMoveTick) return false;
     movement.nextMoveTick = room.tick + this.ticksPerStep(player.x, player.y, player.speed);
     const [dx, dy] = directions[move];
     const x = player.x + dx, y = player.y + dy;
     // Check the destination so players already on a bomb tile can leave it.
-    if (room.combat.isOpenFloor(x, y)) Object.assign(player, { x, y });
-    else if (player.kick) room.combat.kickBomb(x, y, directions[move], room.tick);
+    if (room.combat.isOpenFloor(x, y)) {
+      Object.assign(player, { x, y });
+      return true;
+    }
+    if (player.kick) room.combat.kickBomb(x, y, directions[move], room.tick);
+    return false;
+  }
+  // Players heal only on the tick they step onto a ready healing tile, so standing still does nothing.
+  // When several arrive together, the lowest playerId gets the heart. Full-health players leave the tile ready.
+  heal(room, arrivals, elapsedMs) {
+    arrivals.sort((a, b) => a.playerId - b.playerId);
+    for (const player of arrivals) {
+      if (player.hp === 0 || player.hp >= MAX_HEARTS || this.terrainAt(player.x, player.y) !== 'h') continue;
+      const index = player.y * this.map.width + player.x;
+      if (room.combat.tiles[index] === '~' || (room.healReadyAtMs.get(index) ?? 0) > elapsedMs) continue;
+      player.hp++;
+      room.healReadyAtMs.set(index, elapsedMs + HEAL_COOLDOWN_MS);
+    }
+  }
+  // Healing tiles that are resting, in tile order. Ready tiles and tiles lost to the collapse are left out.
+  healCooldowns(room, elapsedMs) {
+    const cooldowns = [];
+    for (const [index, readyAtMs] of room.healReadyAtMs) {
+      if (readyAtMs <= elapsedMs || room.combat.tiles[index] === '~') {
+        room.healReadyAtMs.delete(index);
+        continue;
+      }
+      cooldowns.push({ x: index % this.map.width, y: Math.floor(index / this.map.width), remainingMs: readyAtMs - elapsedMs });
+    }
+    return cooldowns.sort((a, b) => a.y - b.y || a.x - b.x);
   }
   tick() {
     const now = this.now();
@@ -509,6 +551,7 @@ export class Game {
       room.pendingTiles.clear();
       const bombPlacements = [];
       const detonations = [];
+      const arrivals = [];
       for (const client of room.members) {
         const pending = client.pending;
         if (pending) {
@@ -518,7 +561,7 @@ export class Game {
         }
         if (!client.connected || client.player.hp === 0) continue;
         if (now - client.lastInput >= 2000) client.move = 'none';
-        this.movePlayer(client.player, client, client.move, room);
+        if (this.movePlayer(client.player, client, client.move, room)) arrivals.push(client.player);
         if (pending?.placeBomb) bombPlacements.push(client.player);
         // The remote is checked after pick-ups below, so a player who steps onto it can use it the same tick.
         if (pending?.detonate) detonations.push(client.player);
@@ -530,7 +573,7 @@ export class Game {
       for (const [bot, controller] of room.botControllers) {
         if (bot.hp === 0 || room.tick < controller.nextMoveTick) continue;
         const move = controller.chooseMove(bot, room, dangerAt, this.moveInterval);
-        this.movePlayer(bot, controller, move, room);
+        if (this.movePlayer(bot, controller, move, room)) arrivals.push(bot);
         if (controller.wantsBomb(bot, room, dangerAt, this.moveInterval)) bombPlacements.push(bot);
       }
       room.combat.slideBombs(room.tick, room.players);
@@ -549,6 +592,8 @@ export class Game {
           tileChanges.set(change.y * this.map.width + change.x, change);
         }
       }
+      // After the collapse, so a tile that just sank no longer heals; before blasts, so a heart can absorb one.
+      this.heal(room, arrivals, elapsedMs);
       for (const change of room.combat.advance(room.tick, room.players)) {
         tileChanges.set(change.y * this.map.width + change.x, change);
       }
