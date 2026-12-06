@@ -119,7 +119,8 @@ function endGhostPlay(room) {
 }
 
 function ghostPlayOpen(room) {
-  return room.settings.ghostsEnabled && room.tick * TICK_MS < room.settings.finalStageAtMs;
+  return room.phase === 'playing' && room.settings.ghostsEnabled &&
+    room.tick * TICK_MS < room.settings.finalStageAtMs;
 }
 
 // A collapse can take the floor away before a player chooses, or under an active ghost.
@@ -450,18 +451,32 @@ export class Game {
   resumeMatch(client, token) {
     if (client.room || !client.binarySnapshots) return this.error(client, 'INVALID_ACTION');
     const previous = this.resumeSeats.get(token);
-    if (!previous || (!previous.connected && previous.resumeUntil <= this.now())) {
+    const now = this.now();
+    if (!previous || (!previous.connected && previous.resumeUntil <= now)) {
       return this.error(client, 'MATCH_RESUME_EXPIRED');
     }
-    const { room } = previous;
+
+    // Replacing a live socket has the same knockout rules as a dropped connection.
+    // A previously disconnected seat already has its post-knockout mode.
+    const { room, player } = previous;
     this.disconnect(previous);
-    previous.close?.(MATCH_REPLACED_CLOSE_CODE);
     room.members.delete(previous);
-    Object.assign(client, { room, player: previous.player, resumeToken: token, lastAckAt: this.now(),
-      nextMoveTick: Math.max(previous.nextMoveTick, room.tick + 1) });
-    if (client.player.ghostMode === 'ghost' && !client.ghostControls) setGhostMode(client, 'spectating');
+
+    // The player holds their ghost mode and bomb timing. Input sequence numbers,
+    // pending input and the snapshot baseline belong to the new connection.
+    Object.assign(client, {
+      room, player, resumeToken: token, lastAckAt: now,
+      nextMoveTick: Math.max(previous.nextMoveTick, room.tick + 1)
+    });
+    if (player.ghostMode === 'ghost' && !client.ghostControls) {
+      setGhostMode(client, 'spectating');
+    }
+
+    // Publish the new owner before closing the old socket so a late leave can
+    // only release the seat if it still belongs to the connection that left.
     room.members.add(client);
     this.resumeSeats.set(token, client);
+    previous.close?.(MATCH_REPLACED_CLOSE_CODE);
     this.sendMatchStart(client);
     this.snapshot(room, [client], { forceFull: true });
   }
@@ -470,19 +485,43 @@ export class Game {
     if (!client.ghostControls || room?.phase !== 'playing') {
       return this.error(client, 'INVALID_ACTION');
     }
-    if (choice === 'spectate' && ['choosing', 'ghost'].includes(player.ghostMode)) {
+    const mode = player.ghostMode;
+    if (choice === 'spectate' && (mode === 'choosing' || mode === 'ghost')) {
       return setGhostMode(client, 'spectating');
     }
-    if (choice !== 'ghost' || !['choosing', 'spectating'].includes(player.ghostMode) || !ghostPlayOpen(room)) {
+
+    const canChooseGhost = mode === 'choosing' || mode === 'spectating';
+    if (choice !== 'ghost' || !canChooseGhost || !ghostPlayOpen(room)) {
       return this.error(client, 'INVALID_ACTION');
     }
-    if (targetPlayerId !== undefined) {
-      if (player.ghostMode !== 'spectating') return this.error(client, 'INVALID_ACTION');
-      // Resolve after movement and combat, so the landing matches the target's next visible position.
-      client.pendingGhostReturnTargetId = targetPlayerId;
-      return;
+    if (targetPlayerId === undefined) {
+      return becomeGhost(client);
     }
-    becomeGhost(client);
+    if (mode !== 'spectating') return this.error(client, 'INVALID_ACTION');
+
+    // Possession only supplies the target ID. The target and map may change
+    // before the next tick settles movement, combat and the match result.
+    client.pendingGhostReturnTargetId = targetPlayerId;
+  }
+  updateGhostAfterCombat(client) {
+    const { room, player } = client;
+    const returnTargetId = client.pendingGhostReturnTargetId;
+    if (returnTargetId !== undefined) {
+      client.pendingGhostReturnTargetId = undefined;
+      if (client.connected && player.ghostMode === 'spectating') {
+        // Both the final warning and a result end ghost play. Recheck after
+        // combat so a return can't briefly teleport a spectator on the result tick.
+        if (!ghostPlayOpen(room)) return this.error(client, 'INVALID_ACTION');
+        return becomeGhost(client, findGhostLandingBeside(room, returnTargetId));
+      }
+    }
+
+    if (player.hp === 0 && !player.ghostMode) {
+      const canChoose = client.connected && client.ghostControls && ghostPlayOpen(room);
+      setGhostMode(client, canChoose ? 'choosing' : 'spectating');
+    } else if (player.ghostMode === 'ghost' && !ensureGhostFloor(player, room.combat)) {
+      setGhostMode(client, 'spectating');
+    }
   }
   setTile(room, x, y, tile) {
     if (room.phase !== 'playing' || !Number.isInteger(x) || !Number.isInteger(y) ||
@@ -537,7 +576,7 @@ export class Game {
         ackSeq: client.ackSeq,
         elapsedMs,
         remainingMs: Math.max(0, this.matchDurationMs - elapsedMs),
-        finalStage: elapsedMs >= this.finalStageMs,
+        finalStage: elapsedMs >= room.settings.finalStageAtMs,
         collapseWarning: warning,
         result: room.result,
         ...(room.result && {
@@ -641,8 +680,11 @@ export class Game {
       if (room.phase === 'finished') continue;
       room.tick++;
       const elapsedMs = room.tick * TICK_MS;
-      const finalStage = elapsedMs >= room.settings.finalStageAtMs;
-      if (finalStage && elapsedMs - TICK_MS < room.settings.finalStageAtMs) endGhostPlay(room);
+      const warningAtMs = room.settings.finalStageAtMs;
+      const finalWarningBegins = elapsedMs >= warningAtMs && elapsedMs - TICK_MS < warningAtMs;
+      // Shut down ghost controls before consuming this tick's queued input.
+      // Already placed bombs continue through the normal combat steps below.
+      if (finalWarningBegins) endGhostPlay(room);
       const tileChanges = new Map();
       for (const [index, tile] of room.pendingTiles) {
         if (room.combat.tiles[index] === tile) continue;
@@ -706,22 +748,6 @@ export class Game {
       for (const change of room.combat.advance(room.tick, room.players)) {
         tileChanges.set(change.y * this.map.width + change.x, change);
       }
-      for (const client of room.members) {
-        const { player } = client;
-        const returnTargetId = client.pendingGhostReturnTargetId;
-        if (returnTargetId !== undefined && client.connected && player.ghostMode === 'spectating') {
-          client.pendingGhostReturnTargetId = undefined;
-          // A request accepted before the cutoff can reach this step on the first warning tick.
-          if (finalStage) this.error(client, 'INVALID_ACTION');
-          else becomeGhost(client, findGhostLandingBeside(room, returnTargetId));
-        }
-        if (player.hp === 0 && !player.ghostMode) {
-          const canChoose = client.connected && client.ghostControls && ghostPlayOpen(room);
-          setGhostMode(client, canChoose ? 'choosing' : 'spectating');
-        } else if (player.ghostMode === 'ghost' && !ensureGhostFloor(player, room.combat)) {
-          setGhostMode(client, 'spectating');
-        }
-      }
       for (const index of tileChanges.keys()) room.mapChanges.set(index, room.tick);
       if (tileChanges.size) {
         room.fullTiles = null;
@@ -744,6 +770,8 @@ export class Game {
         finishMatch(room, health, survivingSquads === 1 ? 'last_squad'
           : survivingSquads === 0 ? 'all_eliminated' : 'time_limit');
       }
+      // Landing uses settled combat tiles and only runs while the match is still playing.
+      for (const client of room.members) this.updateGhostAfterCombat(client);
       this.snapshot(room, room.members, { tileChanges: [...tileChanges.values()] });
     }
   }
@@ -778,11 +806,14 @@ export class Game {
         player.hp = 0;
         player.knockout = { cause: 'disconnect', tick: room.tick };
       }
+      // An explicit spectator choice survives a drop. The other modes only
+      // keep or gain a ghost if the seat is resumable and the deadline allows it.
       if (player.ghostMode !== 'spectating') {
-        if (client.resumeToken && ghostPlayOpen(room)) {
-          if (player.ghostMode !== 'ghost') becomeGhost(client);
-        } else {
+        const canResumeAsGhost = client.resumeToken && ghostPlayOpen(room);
+        if (!canResumeAsGhost) {
           setGhostMode(client, 'spectating');
+        } else if (player.ghostMode !== 'ghost') {
+          becomeGhost(client);
         }
       }
     }

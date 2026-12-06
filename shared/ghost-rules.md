@@ -36,7 +36,8 @@ A ghost cannot move or place bombs while possessing someone. **Return as a ghost
 ends possession and restores control of your own ghost.
 
 1. The client sends the watched player's ID with the return request. The server
-   waits until after movement, collapse and explosions on the next simulation tick.
+   waits for the next simulation tick to settle movement, collapse, explosions
+   and the match result.
 2. If the target is alive in the same match, the server checks the tile above,
    to the left, to the right and below them, in that order. The ghost lands on
    the first in-bounds floor tile with no bomb. Exposed power-ups and other
@@ -48,8 +49,8 @@ ends possession and restores control of your own ghost.
    floor has collapsed, the server uses the nearest open floor by Manhattan
    distance. Ties go to the topmost tile, then to the leftmost. If no floor is
    available, the player spectates.
-4. If the final warning begins on the tick that would resolve the return,
-   the server rejects it and the player keeps spectating.
+4. If the final warning begins or the match ends on that tick, the server
+   rejects the return. The spectator's tile and ghost history stay as they were.
 
 For example, if a survivor moves right to `(75, 60)` on the return tick and
 their upper and left tiles are blocked, a ghost can land at `(76, 60)` if it
@@ -71,7 +72,9 @@ resuming with a client that supports ghost controls. The seat can be resumed
 for 30 seconds. Ghost play is unavailable on resume if the final warning has
 started, the match has ended, or the client does not support ghost controls.
 An expired seat cannot be resumed. Replacing a connection the server still
-considers open also knocks out a living player.
+considers open also knocks out a living player. The replacement socket owns
+the seat before the old socket is closed, so a late close from the old socket
+cannot release it. The new socket starts its input sequence from the beginning.
 
 **Leave match** releases the seat immediately, so there is no automatic ghost
 conversion or later resume. If multiple squads lose their last living player
@@ -109,9 +112,9 @@ See [Bomb rules](bomb-rules.md) and [Power-ups](power-ups.md) for combat details
 
 At `finalStageAtMs`, the start of the final collapse warning, active ghosts
 and players still choosing switch to spectating before the server processes
-movement or bomb placement. With the default schedule on a 100 × 100 map,
-the warning starts at 175 seconds and the final wave removes tiles at 180
-seconds. A result reached earlier also ends ghost play. Bombs left by ghosts
+movement, bomb placement or remote detonation for that tick. With the default
+schedule on a 100 × 100 map, the warning starts at 175 seconds and the final
+wave removes tiles at 180 seconds. A result reached earlier also ends ghost play. Bombs left by ghosts
 continue to follow the normal fuse, chain reaction and collapse rules while
 the match is still running.
 

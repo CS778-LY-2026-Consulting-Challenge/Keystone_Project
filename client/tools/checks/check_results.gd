@@ -19,6 +19,7 @@ func _initialize() -> void:
 	await _check_survivor_spectate_and_optional_rank()
 	await _check_long_standings_wrap_and_space_safety()
 	await _check_ghost_actions()
+	await _check_final_warning_with_ghost_menu_open()
 	_check_protocol_v0_results()
 	_check_binary_codec()
 	if _failures == 0:
@@ -521,6 +522,54 @@ func _check_ghost_actions() -> void:
 	_check(view._camera_player_id == 3, "ghost: the final warning does not change the spectator's target")
 	await create_timer(0.45).timeout
 	_check(is_zero_approx(view._player_views[1].modulate.a), "ghost: previous position fades out")
+	view.queue_free()
+	await process_frame
+
+
+func _check_final_warning_with_ghost_menu_open() -> void:
+	var view := await _start_match(1, [
+		{"playerId": 1, "squadId": 1, "displayName": "Me"},
+		{"playerId": 2, "squadId": 2, "displayName": "Rival"},
+	], {"ghostControls": true, "ghostsEnabled": true, "finalStageAtMs": 1000})
+	var results: CanvasLayer = view._results
+	var return_button: Button = results.get_node("%Spectate").get_parent().get_node("BecomeGhost")
+	var local := _player(1, 1, 1, 1, 0, {"cause": "collapse", "tick": 1})
+	var snapshot := {
+		"matchId": "check", "tick": 19, "elapsedMs": 950, "tileChanges": [],
+		"players": [local, _player(2, 2, 2, 1, 3)],
+		"ghostStates": {1: {"mode": "ghost", "wasGhost": true}},
+	}
+	_check(view.apply_snapshot(snapshot), "ghost cutoff: active ghost snapshot applies")
+	await process_frame
+	_check(view._input_handler._in_match, "ghost cutoff: active ghost can move before the warning")
+	view._input(_key_event(KEY_ESCAPE))
+	_check(view._match_menu.is_open(), "ghost cutoff: menu is open when the warning arrives")
+
+	snapshot.merge({
+		"tick": 20, "elapsedMs": 1000, "finalStage": true,
+		"ghostStates": {1: {"mode": "spectating", "wasGhost": true}},
+	}, true)
+	_check(view.apply_snapshot(snapshot), "ghost cutoff: warning snapshot applies")
+	view._input(_key_event(KEY_ESCAPE))
+	await process_frame
+	_check(not view._match_menu.is_open() and not view._input_handler._in_match,
+		"ghost cutoff: closing the menu cannot restore ghost controls")
+	_check(results.is_spectating() and not return_button.visible,
+		"ghost cutoff: spectator view remains available without Return")
+	await create_timer(0.45).timeout
+	_check(is_zero_approx(view._player_views[1].modulate.a), "ghost cutoff: the active ghost fades out")
+
+	view._input(_key_event(KEY_ESCAPE))
+	snapshot.merge({
+		"tick": 21, "elapsedMs": 1050,
+		"result": {"winnerSquadId": 2, "reason": "last_squad"},
+	}, true)
+	_check(view.apply_snapshot(snapshot), "ghost cutoff: result snapshot applies")
+	await process_frame
+	_check(results.get_node("%Screen").visible and not view._match_menu.is_open(),
+		"ghost cutoff: the result closes the open menu")
+	_check(not view._input_handler._in_match and not return_button.visible,
+		"ghost cutoff: the result leaves controls and Return disabled")
 	view.queue_free()
 	await process_frame
 

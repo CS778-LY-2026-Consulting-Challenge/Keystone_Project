@@ -653,47 +653,70 @@ func _update_match_status(snapshot: Dictionary, local_state: Dictionary) -> void
 		_knockout_cause = "Your connection dropped." if ghost_state.get("disconnected") == true else _describe_knockout(knockout)
 		_input_handler.stop()
 		_results.show_knockout(_knockout_cause)
-	var mode := str(ghost_state.get("mode", ""))
-	var elapsed := int(snapshot.get("elapsedMs", -1))
+
+	if _match_finished:
+		return
 	var result: Variant = snapshot.get("result")
-	var can_return := mode == "spectating" and elapsed >= 0 and elapsed < _ghost_final_at_ms and result == null
-	if not _match_finished:
-		if mode != _local_ghost_mode or can_return != _can_return_as_ghost:
-			_results.set_ghost_mode(mode, can_return)
-		_can_return_as_ghost = can_return
-		if mode != _local_ghost_mode:
-			_local_ghost_mode = mode
-			if mode == "ghost" and not _match_menu.is_open():
-				# Require fresh input so keys held while spectating cannot move the ghost on arrival.
-				_input_handler.start(false)
-			else:
-				_input_handler.stop()
-	if mode == "ghost":
-		var last_bomb := int(ghost_state.get("lastBombAtMs", -1))
-		_results.set_ghost_cooldown(0 if last_bomb < 0 else maxi(0, _ghost_bomb_cooldown_ms - (elapsed - last_bomb)))
 	if result is Dictionary:
-		if not _match_finished:
-			var heading := "Draw"
-			var winner: Variant = result.get("winnerSquadId")
-			if winner != null:
-				heading = "Your squad wins" if int(winner) == _squad_ids.get(_local_player_id, 0) else "Another squad wins"
-			_match_finished = true
+		_local_ghost_mode = str(ghost_state.get("mode", ""))
+		_show_match_result(snapshot, result)
+		return
+	_apply_local_ghost_state(ghost_state, int(snapshot.get("elapsedMs", -1)))
+
+
+func _apply_local_ghost_state(ghost_state: Dictionary, elapsed_ms: int) -> void:
+	var mode := str(ghost_state.get("mode", ""))
+	var mode_changed := mode != _local_ghost_mode
+	# Once the warning starts, an existing spectator stays on their target
+	# and loses the Return action even if the server's mode hasn't changed.
+	var before_cutoff := elapsed_ms >= 0 and elapsed_ms < _ghost_final_at_ms
+	var can_return := mode == "spectating" and before_cutoff
+	if mode_changed or can_return != _can_return_as_ghost:
+		_results.set_ghost_mode(mode, can_return)
+	_can_return_as_ghost = can_return
+
+	if mode_changed:
+		_local_ghost_mode = mode
+		if mode == "ghost" and not _match_menu.is_open():
+			# Possession and reconnect restore control only after server confirmation.
+			# Require fresh input so held movement can't carry into the ghost.
+			_input_handler.start(false)
+		else:
 			_input_handler.stop()
-			_match_menu.close()
-			_play_sfx(&"stop_music")
-			_match_status.text = ""
-			var local_squad: int = _squad_ids.get(_local_player_id, 0)
-			var members_by_squad := _squad_members_by_id()
-			var local_members: PackedStringArray = members_by_squad.get(local_squad, PackedStringArray())
-			var standings_rows := _build_standings_rows(snapshot.get("standings", []), members_by_squad, local_squad)
-			_results.show_result(
-				heading,
-				int(snapshot.get("squadRank", 0)),
-				_knockout_cause,
-				_describe_result_reason(str(result.get("reason", ""))),
-				local_members,
-				standings_rows
-			)
+	if mode == "ghost":
+		var last_bomb_ms := int(ghost_state.get("lastBombAtMs", -1))
+		var remaining_ms := 0
+		if last_bomb_ms >= 0:
+			remaining_ms = maxi(0, _ghost_bomb_cooldown_ms - (elapsed_ms - last_bomb_ms))
+		_results.set_ghost_cooldown(remaining_ms)
+
+
+func _show_match_result(snapshot: Dictionary, result: Dictionary) -> void:
+	var heading := "Draw"
+	var winner: Variant = result.get("winnerSquadId")
+	if winner != null:
+		heading = "Your squad wins" if int(winner) == _squad_ids.get(_local_player_id, 0) else "Another squad wins"
+
+	# Mark the match finished before closing the menu so its close handler
+	# cannot restart movement or ghost controls.
+	_match_finished = true
+	_can_return_as_ghost = false
+	_input_handler.stop()
+	_match_menu.close()
+	_play_sfx(&"stop_music")
+	_match_status.text = ""
+	var local_squad: int = _squad_ids.get(_local_player_id, 0)
+	var members_by_squad := _squad_members_by_id()
+	var local_members: PackedStringArray = members_by_squad.get(local_squad, PackedStringArray())
+	var standings_rows := _build_standings_rows(snapshot.get("standings", []), members_by_squad, local_squad)
+	_results.show_result(
+		heading,
+		int(snapshot.get("squadRank", 0)),
+		_knockout_cause,
+		_describe_result_reason(str(result.get("reason", ""))),
+		local_members,
+		standings_rows
+	)
 
 
 func _update_warning_cues(warning: Variant, final_stage_started: bool) -> void:

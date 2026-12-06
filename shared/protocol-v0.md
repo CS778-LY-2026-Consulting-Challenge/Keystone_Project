@@ -114,8 +114,8 @@ on entering ghost mode and send fresh input using the existing sequence.
 
 A `targetPlayerId` is valid only for a spectator sending `choice: "ghost"`.
 The client sends the selected player ID, and the server resolves it after movement
-and combat on the next tick. A spectator returning beside player 42 can send
-this request.
+and combat on the next tick if the match is still playing. A spectator
+returning beside player 42 can send this request.
 
 ```json
 {"v":0,"type":"knockout_choice","choice":"ghost","targetPlayerId":42}
@@ -124,7 +124,8 @@ this request.
 The server uses the current map and target position. A missing or knocked-out
 target, or a target without an open cardinal neighbor, falls back to the ghost's
 previous position under the [landing rules](ghost-rules.md#spectating-and-possession).
-A pending return that crosses the final warning receives `INVALID_ACTION`.
+A pending return receives `INVALID_ACTION` if the warning begins or the match
+ends on the tick that would resolve it.
 The server reports the landing coordinates in the snapshot.
 
 #### Ghost state and recovery
