@@ -376,6 +376,8 @@ func apply_snapshot(snapshot: Dictionary, full_map_loaded: bool = false) -> bool
 	_map.show_collapse_warning(warning, elapsed_ms)
 	_apply_entities(snapshot)
 	var final_stage_started := _update_hud(snapshot)
+	if final_stage_started and not _match_finished:
+		_play_sfx(&"play_final_stage_music")
 	_update_warning_cues(warning, final_stage_started)
 	_update_map_overlay(snapshot)
 	return true
