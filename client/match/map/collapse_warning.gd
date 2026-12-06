@@ -138,6 +138,7 @@ var _island_solid := PackedByteArray()
 var _safe_masks: Dictionary[int, PackedByteArray] = {}
 var _island_bands: Dictionary[Vector2i, IslandBand] = {}
 var _prepare_inset := 0
+var _web_warning_warmed := false
 ## Pruned safe-land masks for currentInset and nextInset when island coastline collapse is active.
 var _current_safe_mask := PackedByteArray()
 var _next_safe_mask := PackedByteArray()
@@ -164,6 +165,24 @@ class IslandBand:
 	var minimap_border: ImageTexture
 
 
+class WarningShaderWarmup extends Node2D:
+	var band: IslandBand
+	var cracks: Texture2D
+
+	func _draw() -> void:
+		# Exercise the warning's textured, filled and outlined canvas draws offscreen.
+		var area := Rect2(8, 8, 48, 48)
+		draw_texture_rect(band.minimap_band, area, false, Color(1.0, 0.15, 0.08, 0.75))
+		draw_texture_rect(band.minimap_border, area, false, Color(1.0, 0.24, 0.18, 0.9))
+		draw_texture_rect_region(cracks, Rect2(50, 8, 16, 16), Rect2(0, 0, 16, 16), Color(1, 1, 1, 0.75))
+		draw_rect(Rect2(45, 40, 24, 15), Color(1.0, 0.16, 0.08, 0.5))
+		draw_rect(Rect2(46, 41, 22, 13), Color(1.0, 0.87, 0.5, 0.3), false, 2.0)
+		var edges := PackedVector2Array([Vector2(8, 64), Vector2(37, 64), Vector2(37, 64), Vector2(49, 77)])
+		draw_multiline(edges, Color(0.1, 0.09, 0.15, 0.9), 4.0)
+		draw_multiline(edges, Color(1.0, 0.24, 0.18, 0.85), 2.0)
+		RenderingServer.frame_post_draw.connect(get_parent().queue_free, CONNECT_ONE_SHOT | CONNECT_DEFERRED)
+
+
 func _ready() -> void:
 	hide()
 	set_process(false)
@@ -176,7 +195,9 @@ func _process(delta: float) -> void:
 		if _prepare_inset == 0:
 			_safe_mask(0)
 		else:
-			_get_island_band(_prepare_inset - ISLAND_WAVE_STEP, _prepare_inset)
+			var band := _get_island_band(_prepare_inset - ISLAND_WAVE_STEP, _prepare_inset)
+			if _prepare_inset == ISLAND_WAVE_STEP and not _web_warning_warmed and OS.has_feature("web"):
+				_warm_warning_shader.call_deferred(band)
 		_prepare_inset += ISLAND_WAVE_STEP
 	if _active:
 		step_animation(delta)
@@ -186,6 +207,22 @@ func _process(delta: float) -> void:
 
 func _has_pending_island_band() -> bool:
 	return is_island_shaped() and _is_valid_band(0, maxi(_prepare_inset, ISLAND_WAVE_STEP)) and _prepare_inset <= ISLAND_LAST_INSET
+
+
+func _warm_warning_shader(band: IslandBand) -> void:
+	if not is_inside_tree() or _web_warning_warmed or _island_bands.get(Vector2i(0, ISLAND_WAVE_STEP)) != band:
+		return
+	_web_warning_warmed = true
+	# Give WebGL one real draw before the first warning can request its shader.
+	var viewport := SubViewport.new()
+	viewport.size = Vector2i(96, 96)
+	viewport.render_target_update_mode = SubViewport.UPDATE_ONCE
+	var canvas := WarningShaderWarmup.new()
+	canvas.band = band
+	canvas.cracks = _ensure_crack_texture()
+	viewport.add_child(canvas)
+	tree_exiting.connect(viewport.queue_free, CONNECT_ONE_SHOT)
+	get_tree().root.add_child(viewport)
 
 
 ## Advances the flash phase and warning progress by delta seconds. Callable directly by tests.
