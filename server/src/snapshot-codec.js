@@ -75,6 +75,24 @@ export function encodeCombat(players, rosterSlots, { bombs, explosions }) {
   ]);
 }
 
+const POWER_UP_BYTES = 5;
+
+// Version 5: every player whose power-ups differ from the start, then the count of them as the last byte.
+export function encodePowerUps(players, rosterSlots) {
+  const changed = players.filter(player => player.powerUps);
+  const bytes = Buffer.alloc(changed.length * POWER_UP_BYTES + 1);
+  for (const [index, { playerId, powerUps }] of changed.entries()) {
+    const offset = index * POWER_UP_BYTES;
+    bytes[offset] = rosterSlots.get(playerId);
+    bytes[offset + 1] = powerUps.bombs;
+    bytes[offset + 2] = powerUps.range;
+    bytes[offset + 3] = powerUps.speed;
+    bytes[offset + 4] = (powerUps.kick ? 1 : 0) | (powerUps.shield ? 2 : 0) | (powerUps.remote ? 4 : 0) | (powerUps.pierce ? 8 : 0);
+  }
+  bytes[bytes.length - 1] = changed.length;
+  return bytes;
+}
+
 export function encodeSnapshot(snapshot, rosterSlots, map,
   playerBytes = encodePlayers(snapshot.players, rosterSlots), combatBytes = EMPTY_ENTITY_COUNTS, version = 1) {
   const { tick, ackSeq, players, remainingMs, finalStage, collapseWarning, result, squadRank, standings } = snapshot;
@@ -113,7 +131,7 @@ export function encodeSnapshot(snapshot, rosterSlots, map,
     sections.push(state);
     if (version === 3) {
       sections.push(Buffer.from([squadRank ?? 0]));
-    } else if (version === 4) {
+    } else if (version >= 4) {
       const entries = result ? (standings ?? []) : [];
       const rankSection = Buffer.alloc(1 + entries.length * 2 + 1);
       rankSection[0] = squadRank ?? 0;
@@ -130,6 +148,7 @@ export function encodeSnapshot(snapshot, rosterSlots, map,
       rankSection[rankSection.length - 1] = entries.length;
       sections.push(rankSection);
     }
+    if (version >= 5) sections.push(encodePowerUps(players, rosterSlots));
   }
   return Buffer.concat(sections);
 }

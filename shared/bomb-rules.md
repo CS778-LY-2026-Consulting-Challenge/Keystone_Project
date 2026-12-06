@@ -1,13 +1,13 @@
 # Bomb rules (#101)
 
-See [Protocol v0](protocol-v0.md#combat-fields-101) for the message fields and current client–server contract.
+See [Protocol v0](protocol-v0.md#combat-fields-101) for the message fields and current client–server contract. [Power-ups](power-ups.md) (#145) add bombs, range, speed, kicking, shields and hearts on top of these rules.
 
 ## Arena and placement
 
 - The map is 100 × 100 tiles, with solid and breakable walls. The `arena` map has two-tile-wide passages; the `island` map has one-tile corridors between pillars, and wider roads (#121). Each spawn has at least two adjacent floor tiles.
 - Press Space to request a bomb. The server attempts to place it on the player's floor tile after movement. Each request is used once, even if placement fails.
-- Each player can have one active bomb. Each floor tile can hold one bomb. If several players request the same tile on the same tick, the eligible player with the lowest player ID gets it. Successful placements receive increasing bomb IDs within the match.
-- Detonation frees the owner's slot. Placement is evaluated before detonation, so a player whose bomb detonates this tick can place another from the next tick onward.
+- Each player can have one active bomb, or more with bomb power-ups. Each floor tile can hold one bomb. If several players request the same tile on the same tick, the eligible player with the lowest player ID gets it. Successful placements receive increasing bomb IDs within the match.
+- Detonation frees one of the owner's slots. Placement is evaluated before detonation, so a player whose bomb detonates this tick can place another from the next tick onward.
 
 ## Bomb collision
 
@@ -17,9 +17,9 @@ See [Protocol v0](protocol-v0.md#combat-fields-101) for the message fields and c
 
 ## Detonation and walls
 
-- A bomb detonates after 3 seconds (60 ticks). Any bomb hit by a blast detonates in the same tick and can trigger further bombs. Each bomb detonates once. A bomb can be triggered on the tick it is placed.
-- A blast includes its origin and extends one tile up, down, left and right within the map. With no obstruction, it covers five tiles.
-- A solid wall blocks the blast before its tile. A breakable wall is included in the blast, which stops there. All blasts in the same tick, including chain reactions, use the walls that existed before detonation. The server turns destroyed walls into floor after calculating the blasts and reports each changed tile once in that tick's `tileChanges`. Players can enter those tiles starting on the next tick.
+- A bomb detonates after 2.5 seconds (50 ticks; 3 seconds before #145). Any bomb hit by a blast detonates in the same tick and can trigger further bombs. Each bomb detonates once. A bomb can be triggered on the tick it is placed.
+- A blast includes its origin and extends one tile up, down, left and right within the map, or up to four with range power-ups. A bomb keeps the range its owner had when placing it. With no obstruction and range 1, it covers five tiles.
+- A solid wall blocks the blast before its tile. A breakable wall is included in the blast, which stops there. All blasts in the same tick, including chain reactions, use the walls that existed before detonation. The server turns destroyed walls into floor, or into the power-up they hid, after calculating the blasts and reports each changed tile once in that tick's `tileChanges`. Players can enter those tiles starting on the next tick.
 
 ## Damage and knockout
 
@@ -34,9 +34,10 @@ See [Protocol v0](protocol-v0.md#combat-fields-101) for the message fields and c
 The server ticks every 50 ms (20 Hz).
 
 1. Apply player movement using the active bombs and walls at the start of the tick.
-2. Process placement requests in ascending player ID order.
-3. Resolve timed detonations and chain reactions. Keep track of the bomb behind each hit for squad immunity and knockout attribution.
-4. Apply wall changes and resolve damage and knockouts.
-5. Broadcast the resulting snapshot.
+2. Move sliding bombs and pick up power-ups ([Power-ups](power-ups.md#tick-order)).
+3. Process placement requests in ascending player ID order.
+4. Resolve timed detonations and chain reactions. Keep track of the bomb behind each hit for squad immunity and knockout attribution.
+5. Apply wall changes and resolve damage and knockouts.
+6. Broadcast the resulting snapshot.
 
 The server sends bomb positions, fuse times and preview cells in `bombs`, actual blast cells and display times in `explosions`, and wall updates in `tileChanges`. With combat enabled, every player state includes `hp` and `invulnerableUntilMs`. It includes `knockout` once the player reaches zero hearts. The client draws the cells the server sends and applies wall changes from every snapshot in delivery order.

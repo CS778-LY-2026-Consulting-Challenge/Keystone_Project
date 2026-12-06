@@ -11,6 +11,13 @@ const BYTE_FLOOR := 46 # '.'
 const BYTE_SOLID := 35 # '#'
 const BYTE_BREAKABLE := 43 # '+'
 const BYTE_HOLE := 126 # '~'
+## Power-up tiles (#145), in the order of assets/power_ups/power_ups.png: extra bomb, longer blast, speed, kick,
+## shield, heal, and the rare remote and pierce. They are floor that a player picks up by walking onto it.
+const POWER_UP_TILES := "brskphdx"
+## Rare power-ups. Their icons have a coloured outline and pulse on the map.
+const RARE_POWER_UPS := "dx"
+const RARE_PULSE_SECONDS := 0.6
+const POWER_UPS_TEX := preload("res://assets/power_ups/power_ups.png")
 const MAP_TILES_TEX := preload("res://assets/map/map_tiles.png")
 const COLLAPSE_STAGES_TEX := preload("res://assets/map/collapse_stages.png")
 const COLLAPSE_WARNING_SCENE := preload("res://match/map/collapse_warning.tscn")
@@ -94,6 +101,9 @@ var _default_tile_set: TileSet
 var _overhangs: Dictionary[Vector2i, Sprite2D] = {}
 var _faded: Dictionary[Sprite2D, bool] = {}
 var _fade_tweens: Dictionary[Sprite2D, Tween] = {}
+## The icon on each power-up tile, in a layer over the tiles (#145).
+var _power_up_layer: Node2D
+var _power_up_sprites: Dictionary[Vector2i, Sprite2D] = {}
 
 @onready var _tiles: TileMapLayer = $Tiles
 
@@ -114,6 +124,11 @@ func _ready() -> void:
 	add_child(_collapse_overlay)
 	_collapse_overlay.hide()
 	_collapse_overlay.draw.connect(_draw_collapse)
+
+	_power_up_layer = Node2D.new()
+	_power_up_layer.name = "PowerUps"
+	_power_up_layer.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	add_child(_power_up_layer)
 
 	# Instantiated from code so map.tscn stays untouched by #108.
 	_collapse_warning = COLLAPSE_WARNING_SCENE.instantiate() as CollapseWarningView
@@ -179,7 +194,7 @@ func _apply_layout(layout: Dictionary, reset_warning: bool, use_coastline_collap
 	var raw_height: Variant = layout.get("height")
 	var tiles: Variant = layout.get("tiles", null)
 	if not _is_positive_int(raw_width) or not _is_positive_int(raw_height):
-		push_error("Map.set_layout() requires positive integer dimensions and one tile character (., #, +, or ~) per cell.")
+		push_error("Map.set_layout() requires positive integer dimensions and one tile character (., #, +, ~ or a power-up) per cell.")
 		return false
 
 	var width := int(raw_width)
@@ -187,9 +202,9 @@ func _apply_layout(layout: Dictionary, reset_warning: bool, use_coastline_collap
 	if (
 		not (tiles is String)
 		or tiles.length() != width * height
-		or tiles.count(".") + tiles.count("#") + tiles.count("+") + tiles.count("~") != tiles.length()
+		or _count_known_tiles(tiles) != tiles.length()
 	):
-		push_error("Map.set_layout() requires positive integer dimensions and one tile character (., #, +, or ~) per cell.")
+		push_error("Map.set_layout() requires positive integer dimensions and one tile character (., #, +, ~ or a power-up) per cell.")
 		return false
 
 	var map_name: Variant = layout.get("name")
@@ -312,8 +327,16 @@ func _fade(sprite: Sprite2D, alpha: float) -> void:
 
 
 ## Paints a checked map onto layer and keeps its size and tiles for the lookups below.
+static func _count_known_tiles(tiles: String) -> int:
+	var count := tiles.count(".") + tiles.count("#") + tiles.count("+") + tiles.count("~")
+	for ch in POWER_UP_TILES:
+		count += tiles.count(ch)
+	return count
+
+
 func _fill(layer: TileMapLayer, size: Vector2i, tiles: String, reset_warning: bool = true) -> void:
 	layer.clear()
+	_clear_power_ups()
 	var bytes := tiles.to_ascii_buffer()
 	var void_vis := PackedByteArray()
 	void_vis.resize(bytes.size())
@@ -328,6 +351,8 @@ func _fill(layer: TileMapLayer, size: Vector2i, tiles: String, reset_warning: bo
 				void_vis[idx] = 1
 			else:
 				_set_cell_byte(layer, Vector2i(x, y), b)
+				if layer == _tiles:
+					_sync_power_up(Vector2i(x, y), b)
 
 	_size = size
 	_tile_bytes = bytes
@@ -679,7 +704,20 @@ static func _char_to_byte(value: String) -> int:
 		return BYTE_BREAKABLE
 	if value == "~":
 		return BYTE_HOLE
+	if value.length() == 1 and POWER_UP_TILES.contains(value):
+		return value.unicode_at(0)
 	return -1
+
+
+static func is_power_up_byte(tile_byte: int) -> bool:
+	return tile_byte > 0 and POWER_UP_TILES.contains(String.chr(tile_byte))
+
+
+## The kind a collapsing tile falls as: 0 floor, 1 solid wall, 2 breakable wall. Power-ups fall as floor.
+static func _fall_kind_of(tile_byte: int) -> int:
+	if tile_byte == BYTE_FLOOR or is_power_up_byte(tile_byte):
+		return 0
+	return 1 if tile_byte == BYTE_SOLID else 2
 
 
 func is_in_bounds(tile: Vector2i) -> bool:
@@ -699,6 +737,8 @@ func tile_at(tile: Vector2i) -> String:
 		return "+"
 	if b == BYTE_HOLE:
 		return "~"
+	if is_power_up_byte(b):
+		return String.chr(b)
 	return ""
 
 
@@ -740,7 +780,7 @@ func minimap_color(tile: Vector2i) -> Color:
 	var value := tile_at(tile)
 	if _picture != null:
 		return ISLAND_VOID_COLOR if value == "~" else Color.TRANSPARENT
-	return MINIMAP_COLORS.get(value, Color.TRANSPARENT)
+	return MINIMAP_COLORS.get("." if POWER_UP_TILES.contains(value) and value != "" else value, Color.TRANSPARENT)
 
 
 ## Returns the cells reached by a cross-shaped blast from origin up to blast_range tiles in each direction.
@@ -807,6 +847,7 @@ func apply_tile_changes(changes: Variant) -> int:
 			var ty := idx / _size.x
 			_tile_bytes[idx] = next_byte
 			changed.append(Vector2i(tx, ty))
+			_sync_power_up(Vector2i(tx, ty), next_byte)
 			if next_byte == BYTE_HOLE:
 				collapsed_count += 1
 				var depth := _collapse_depth(tx, ty, idx)
@@ -815,7 +856,7 @@ func apply_tile_changes(changes: Variant) -> int:
 				if tx >= vx0 and tx < vx1 and ty >= vy0 and ty < vy1:
 					vis_x.append(tx)
 					vis_y.append(ty)
-					vis_kind.append(0 if prev_byte == BYTE_FLOOR else (1 if prev_byte == BYTE_SOLID else 2))
+					vis_kind.append(_fall_kind_of(prev_byte))
 				else:
 					_tile_void_visible[idx] = 1
 					void_dirty = true
@@ -850,6 +891,7 @@ func apply_tile_changes(changes: Variant) -> int:
 				continue
 			_tile_bytes[idx] = next_byte
 			changed.append(Vector2i(tx, ty))
+			_sync_power_up(Vector2i(tx, ty), next_byte)
 			if next_byte == BYTE_HOLE:
 				collapsed_count += 1
 				var depth := _collapse_depth(tx, ty, idx)
@@ -858,7 +900,7 @@ func apply_tile_changes(changes: Variant) -> int:
 				if tx >= vx0 and tx < vx1 and ty >= vy0 and ty < vy1:
 					vis_x.append(tx)
 					vis_y.append(ty)
-					vis_kind.append(0 if prev_byte == BYTE_FLOOR else (1 if prev_byte == BYTE_SOLID else 2))
+					vis_kind.append(_fall_kind_of(prev_byte))
 				else:
 					_tile_void_visible[idx] = 1
 					void_dirty = true
@@ -917,11 +959,12 @@ func apply_full_tiles(tiles: String) -> bool:
 ## Paints one tile onto layer: Tiles in a match, or the editor preview's layer. Holes are drawn by the void overlay,
 ## and on the island, tiles its picture already shows are left out.
 func _set_cell_byte(layer: TileMapLayer, tile: Vector2i, tile_byte: int) -> void:
-	if tile_byte == BYTE_HOLE or (_picture != null and String.chr(tile_byte) == Island.drawn_tile(tile)):
+	var drawn := "." if is_power_up_byte(tile_byte) else String.chr(tile_byte)
+	if tile_byte == BYTE_HOLE or (_picture != null and drawn == Island.drawn_tile(tile)):
 		layer.erase_cell(tile)
 		return
 	var atlas := FLOOR
-	if tile_byte == BYTE_FLOOR:
+	if tile_byte == BYTE_FLOOR or is_power_up_byte(tile_byte):
 		if (tile.x + tile.y) % 2 == 1:
 			atlas = FLOOR_ALT
 	elif tile_byte == BYTE_SOLID:
@@ -929,6 +972,51 @@ func _set_cell_byte(layer: TileMapLayer, tile: Vector2i, tile_byte: int) -> void
 	else:
 		atlas = BREAKABLE_WALL
 	layer.set_cell(tile, SOURCE_ID, atlas)
+
+
+## Shows the icon of the power-up on tile, or takes it away if the tile has none now.
+func _sync_power_up(tile: Vector2i, tile_byte: int) -> void:
+	if _power_up_layer == null:
+		return
+	var kind := POWER_UP_TILES.find(String.chr(tile_byte)) if is_power_up_byte(tile_byte) else -1
+	var sprite: Sprite2D = _power_up_sprites.get(tile)
+	if kind < 0:
+		if sprite != null:
+			_power_up_sprites.erase(tile)
+			sprite.queue_free()
+		return
+	if sprite == null:
+		sprite = Sprite2D.new()
+		_power_up_sprites[tile] = sprite
+		_power_up_layer.add_child(sprite)
+	var atlas := AtlasTexture.new()
+	@warning_ignore("integer_division")
+	var icon := POWER_UPS_TEX.get_width() / POWER_UP_TILES.length()
+	atlas.atlas = POWER_UPS_TEX
+	atlas.region = Rect2(kind * icon, 0, icon, POWER_UPS_TEX.get_height())
+	sprite.texture = atlas
+	sprite.scale = Vector2(tile_size()) / Vector2(icon, POWER_UPS_TEX.get_height())
+	sprite.position = tile_center(tile)
+	if RARE_POWER_UPS.contains(POWER_UP_TILES[kind]) and not sprite.has_meta("pulse"):
+		# Grow and shrink a little, so rare ones catch the eye.
+		var pulse := sprite.create_tween().set_loops()
+		pulse.tween_property(sprite, "scale", sprite.scale * 1.12, RARE_PULSE_SECONDS).set_trans(Tween.TRANS_SINE)
+		pulse.tween_property(sprite, "scale", sprite.scale, RARE_PULSE_SECONDS).set_trans(Tween.TRANS_SINE)
+		sprite.set_meta("pulse", pulse)
+
+
+func _clear_power_ups() -> void:
+	for sprite: Sprite2D in _power_up_sprites.values():
+		sprite.queue_free()
+	_power_up_sprites.clear()
+
+
+## The power-up tiles on the map now, by tile, as their characters in POWER_UP_TILES.
+func power_ups() -> Dictionary[Vector2i, String]:
+	var found: Dictionary[Vector2i, String] = {}
+	for tile: Vector2i in _power_up_sprites:
+		found[tile] = tile_at(tile)
+	return found
 
 
 func tile_center(tile: Vector2i) -> Vector2:
