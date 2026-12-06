@@ -11,6 +11,7 @@ const ArtStyle = preload("res://match/art_style.gd")
 const OverlapBadges = preload("res://match/overlap_badges.gd")
 const MapOverlay = preload("res://match/map/map_overlay.gd")
 const HudView = preload("res://match/hud/hud.gd")
+const MatchMenu = preload("res://match/match_menu.gd")
 const ResultsView = preload("res://screens/results/results.gd")
 const PLAYER_SCENE := preload("res://match/player/player.tscn")
 const BOMB_SCENE := preload("res://match/bomb/bomb.tscn")
@@ -36,9 +37,9 @@ const EDITOR_PREVIEW_PLAYERS: Array[Dictionary] = [
 ]
 ## A bomb and an explosion shown in the editor only, like EDITOR_PREVIEW_PLAYERS. Each blast reaches range tiles and
 ## stops at the preview map's walls, as the server's does. The bomb's countdown stays at fuse_ms of fuse_duration_ms
-## (3000 ms in shared/protocol-v0.md).
+## (2500 ms in shared/protocol-v0.md).
 const EDITOR_PREVIEW_BOMBS: Array[Dictionary] = [
-	{"tile": Vector2i(10, 6), "range": 2, "fuse_ms": 1800.0, "fuse_duration_ms": 3000.0},
+	{"tile": Vector2i(10, 6), "range": 2, "fuse_ms": 1500.0, "fuse_duration_ms": 2500.0},
 ]
 const EDITOR_PREVIEW_EXPLOSIONS: Array[Dictionary] = [
 	{"tile": Vector2i(3, 2), "range": 2},
@@ -48,6 +49,11 @@ const EXPLOSIONS_Z_INDEX := 6
 
 var _match_id := ""
 var _local_player_id := 0
+## Your power-ups in the latest snapshot (#145), so the HUD is only rebuilt when they change.
+var _local_power_ups: Dictionary = {}
+## Your hearts in the latest snapshot, to notice a hit or a heal. -1 before the first snapshot.
+var _local_hp := -1
+var _shake_tween: Tween
 var _last_snapshot_tick := -1
 var _display_names: Dictionary[int, String] = {}
 ## playerId -> squadId from the roster. 0 means the roster gave no squad.
@@ -72,6 +78,7 @@ var _was_animating := false
 var _last_warning_inset := 0
 var _match_status: Label
 var _results: ResultsView
+var _match_menu: MatchMenu
 var _knockout_cause := ""
 var _match_finished := false
 var _ghost_states: Dictionary = {}
@@ -140,18 +147,30 @@ func _ready() -> void:
 	add_child(_results)
 	_results.play_again_requested.connect(Connection.play_again)
 	_results.leave_requested.connect(Connection.leave)
-	_results.knockout_choice_requested.connect(func(choice: String) -> void:
-		Connection.send({"type": "knockout_choice", "choice": choice})
-	)
+	_results.knockout_choice_requested.connect(_request_knockout_choice)
 	_results.spectate_prev_requested.connect(_cycle_spectator.bind(-1))
 	_results.spectate_next_requested.connect(_cycle_spectator.bind(1))
 	_results.spectate_player_requested.connect(_select_spectator_target)
+	_match_menu = MatchMenu.new()
+	add_child(_match_menu)
+	_match_menu.opened.connect(_on_match_menu_opened)
+	_match_menu.closed.connect(_on_match_menu_closed)
+	_match_menu.leave_requested.connect(_on_leave_match_requested)
 
 
 func _input(event: InputEvent) -> void:
+	var key := event as InputEventKey
+	if key != null and key.pressed and not key.echo and not key.ctrl_pressed and not key.alt_pressed and not key.meta_pressed:
+		if (key.keycode == KEY_ESCAPE or key.physical_keycode == KEY_ESCAPE) and not _match_id.is_empty() and not _match_finished and _match_menu != null:
+			_match_menu.handle_escape()
+			get_viewport().set_input_as_handled()
+			return
+	if _match_menu != null and _match_menu.is_open():
+		if key != null and _match_menu.handle_key_input(key):
+			get_viewport().set_input_as_handled()
+		return
 	if _results == null or not _results.is_spectating():
 		return
-	var key := event as InputEventKey
 	if key == null or not key.pressed or key.echo or key.ctrl_pressed or key.alt_pressed or key.meta_pressed:
 		return
 	if key.is_action("move_left"):
@@ -160,6 +179,24 @@ func _input(event: InputEvent) -> void:
 	elif key.is_action("move_right"):
 		_cycle_spectator(1)
 		get_viewport().set_input_as_handled()
+
+
+func _on_match_menu_opened() -> void:
+	_input_handler.suspend()
+
+
+func _on_match_menu_closed() -> void:
+	if _can_control_player():
+		_input_handler.start(_local_ghost_mode != "ghost")
+
+
+func _can_control_player() -> bool:
+	return not _match_finished and (_knockout_cause.is_empty() or _local_ghost_mode == "ghost")
+
+
+func _on_leave_match_requested() -> void:
+	_input_handler.stop()
+	Connection.leave()
 
 
 func _process(_delta: float) -> void:
@@ -254,6 +291,14 @@ func _select_spectator_target(player_id: int) -> void:
 		return
 	_spectator_target_id = player_id
 	_results.set_spectator_target(_display_names.get(player_id, ""), index, _spectator_candidates.size())
+
+
+func _request_knockout_choice(choice: String) -> void:
+	var message := {"type": "knockout_choice", "choice": choice}
+	# The camera selects a target locally. The server finds the landing and confirms the mode.
+	if choice == "ghost" and _can_return_as_ghost and _spectator_candidates.has(_spectator_target_id):
+		message["targetPlayerId"] = _spectator_target_id
+	Connection.send(message)
 
 
 ## Shows the EDITOR_PREVIEW_* players, bombs and explosions on nodes with no owner. Godot saves only nodes the scene
@@ -362,6 +407,8 @@ func start_match(match_start: Dictionary, local_player_id: int) -> void:
 	_camera.align()
 	_overlap_badges.configure(float(_map.tile_size().y), _camera.zoom.y)
 	_overlap_badges.set_badges([])
+	_local_power_ups = {}
+	_local_hp = -1
 	var final_at_ms := _optional_ms(match_start, "finalStageAtMs", 0)
 	_hud.start(_optional_ms(match_start, "matchDurationMs", 1), final_at_ms)
 	_hud.set_player_count(_display_names.size(), _display_names.size())
@@ -375,8 +422,14 @@ func start_match(match_start: Dictionary, local_player_id: int) -> void:
 	_ghost_final_at_ms = final_at_ms if match_start.get("ghostControls") == true and match_start.get("ghostsEnabled") == true else -1
 	_can_return_as_ghost = false
 	_results.reset()
+	_match_menu.close()
 	_map_overlay.start(_map)
 	_input_handler.start()
+	_play_sfx(&"play_music")
+
+
+func _exit_tree() -> void:
+	_play_sfx(&"stop_music")
 
 
 ## Apply a validated full snapshot from the current match.
@@ -411,6 +464,10 @@ func apply_snapshot(snapshot: Dictionary, full_map_loaded: bool = false) -> bool
 	_map.show_collapse_warning(warning, elapsed_ms)
 	_apply_entities(snapshot)
 	var final_stage_started := _update_hud(snapshot)
+	# Switch on the snapshot's finalStage, not the 3-second notice, so a player who joins or returns late still
+	# gets the final-stage track. play_final_stage_music() does nothing once that track is playing.
+	if (final_stage_started or snapshot.get("finalStage", false)) and not _match_finished:
+		_play_sfx(&"play_final_stage_music")
 	_update_warning_cues(warning, final_stage_started)
 	_update_map_overlay(snapshot)
 	return true
@@ -424,12 +481,86 @@ func _update_hud(snapshot: Dictionary) -> bool:
 		if int(state.get("hp", HudView.ProtocolV0.MAX_HEARTS)) > 0 and not state.has("knockout"):
 			alive_ids[int(state.playerId)] = true
 		if int(state.playerId) == _local_player_id:
-			_hud.set_hearts(int(state.get("hp", HudView.ProtocolV0.MAX_HEARTS)))
+			var hp := int(state.get("hp", HudView.ProtocolV0.MAX_HEARTS))
+			_hud.set_hearts(hp)
+			var power_ups: Variant = state.get("powerUps", {})
+			if not (power_ups is Dictionary):
+				power_ups = {}
+			_react_to_local_changes(hp, power_ups)
+			_local_hp = hp
+			if power_ups != _local_power_ups:
+				_local_power_ups = power_ups
+				_hud.set_power_ups(power_ups)
 	_hud.set_player_count(alive_ids.size(), _display_names.size())
-	_hud.set_controls_visible(not _match_finished and (_knockout_cause.is_empty() or _local_ghost_mode == "ghost"))
+	_hud.set_controls_visible(_can_control_player())
 	if snapshot.has("elapsedMs"):
 		return _hud.set_elapsed(int(snapshot.elapsedMs))
 	return false
+
+
+## Feedback for what just happened to you (#145): a word over your head and a sound for each power-up picked up, and
+## a hit sound and a shake of the camera when you are hit or your shield breaks.
+func _react_to_local_changes(hp: int, power_ups: Dictionary) -> void:
+	if _local_hp < 0:
+		return
+	var before := _local_power_ups
+	var words: Array[String] = []
+	if int(power_ups.get("bombs", 1)) > int(before.get("bombs", 1)):
+		words.append("+1 Bomb")
+	if int(power_ups.get("range", 1)) > int(before.get("range", 1)):
+		words.append("+1 Range")
+	if int(power_ups.get("speed", 0)) > int(before.get("speed", 0)):
+		words.append("Speed up")
+	for key: String in ["kick", "shield", "remote", "pierce"]:
+		if power_ups.get(key, false) and not before.get(key, false):
+			words.append({"kick": "Kick", "shield": "Shield", "remote": "Remote: press E", "pierce": "Pierce"}[key])
+	if not words.is_empty():
+		_play_sfx(&"play_power_up")
+	if hp > _local_hp:
+		words.append("+1 Heart")
+		_play_sfx(&"play_heal")
+	var shield_broke: bool = before.get("shield", false) and not power_ups.get("shield", false)
+	if shield_broke:
+		words.append("Shield broke")
+	if hp < _local_hp or shield_broke:
+		_play_sfx(&"play_hit")
+		_shake_camera(18.0 if hp < _local_hp else 9.0)
+	for i in words.size():
+		_pop_word(words[i], i)
+
+
+## A word that rises from your player and fades out.
+func _pop_word(text: String, index: int) -> void:
+	var me: PlayerView = _player_views.get(_local_player_id)
+	if me == null:
+		return
+	var label := Label.new()
+	label.text = text
+	label.z_index = 7
+	label.add_theme_font_size_override("font_size", 40)
+	label.add_theme_color_override("font_color", Color("ffe18d"))
+	label.add_theme_color_override("font_outline_color", Color("1b1826"))
+	label.add_theme_constant_override("outline_size", 10)
+	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	label.size = Vector2(480, 56)
+	var tile := float(_map.tile_size().y)
+	# A child of MatchView, not of Players, so the order of the players there stays as it is.
+	label.position = _players.position + me.position - Vector2(240, tile * 1.1 + 48 * index)
+	add_child(label)
+	var tween := label.create_tween().set_parallel()
+	tween.tween_property(label, "position:y", label.position.y - tile * 0.8, 1.0).set_ease(Tween.EASE_OUT)
+	tween.tween_property(label, "modulate:a", 0.0, 0.4).set_delay(0.6)
+	tween.chain().tween_callback(label.queue_free)
+
+
+func _shake_camera(strength: float) -> void:
+	if _shake_tween != null:
+		_shake_tween.kill()
+	_shake_tween = _camera.create_tween()
+	for i in 6:
+		var offset := Vector2(randf_range(-1.0, 1.0), randf_range(-1.0, 1.0)) * strength * (1.0 - i / 6.0)
+		_shake_tween.tween_property(_camera, "offset", offset, 0.04)
+	_shake_tween.tween_property(_camera, "offset", Vector2.ZERO, 0.05)
 
 
 ## Shows you and your squadmates who are still in on the minimap (#121).
@@ -466,7 +597,9 @@ func _apply_entities(snapshot: Dictionary) -> void:
 			continue
 		present_players[player_id] = true
 		var player: PlayerView = _player_views.get(player_id)
-		if player == null:
+		# A player seen for the first time may already be knocked out (after a reconnect): no knockout sound.
+		var is_new := player == null
+		if is_new:
 			player = PLAYER_SCENE.instantiate() as PlayerView
 			_players.add_child(player)
 			player.configure(_display_names.get(player_id, ""), player_id == _local_player_id)
@@ -484,6 +617,9 @@ func _apply_entities(snapshot: Dictionary) -> void:
 		if knocked_out and player_id == _local_player_id:
 			local_state = state
 		if knocked_out != player.is_knocked_out():
+			if knocked_out and not is_new and player_id != _local_player_id \
+					and int(state.get("knockout", {}).get("ownerPlayerId", 0)) == _local_player_id:
+				_play_sfx(&"play_knockout")
 			player.set_knocked_out(knocked_out)
 			# The knocked-out go first among the players, so living players on the same z_index draw over them.
 			_players.move_child(player, 0 if knocked_out else -1)
@@ -527,7 +663,8 @@ func _update_match_status(snapshot: Dictionary, local_state: Dictionary) -> void
 		_can_return_as_ghost = can_return
 		if mode != _local_ghost_mode:
 			_local_ghost_mode = mode
-			if mode == "ghost":
+			if mode == "ghost" and not _match_menu.is_open():
+				# Require fresh input so keys held while spectating cannot move the ghost on arrival.
 				_input_handler.start(false)
 			else:
 				_input_handler.stop()
@@ -542,6 +679,8 @@ func _update_match_status(snapshot: Dictionary, local_state: Dictionary) -> void
 				heading = "Your squad wins" if int(winner) == _squad_ids.get(_local_player_id, 0) else "Another squad wins"
 			_match_finished = true
 			_input_handler.stop()
+			_match_menu.close()
+			_play_sfx(&"stop_music")
 			_match_status.text = ""
 			var local_squad: int = _squad_ids.get(_local_player_id, 0)
 			var members_by_squad := _squad_members_by_id()

@@ -1,4 +1,3 @@
-import { FUSE_MS } from './combat.js';
 import { directions } from './protocol.js';
 
 const moves = ['up', 'down', 'left', 'right'];
@@ -97,7 +96,7 @@ export class BotController {
   }
 
   wantsBomb(player, { combat, players, tick }, dangerAt, moveInterval) {
-    if (tick < this.nextBombTick || combat.activeBombOwners.has(player.playerId)) return false;
+    if (tick < this.nextBombTick || !combat.hasBombLeft(player)) return false;
     this.nextBombTick = tick + 8 + Math.floor(this.random() * 28);
 
     const { x, y, squadId } = player;
@@ -107,7 +106,7 @@ export class BotController {
       opponent.hp > 0 && opponent.squadId !== squadId && blast.includes(opponent.y * combat.width + opponent.x))) return false;
 
     const additionalBlastTicks = new Map();
-    markBlast(combat, player, tick + FUSE_MS / combat.tickMs, additionalBlastTicks, new Set());
+    markBlast(combat, player, tick + combat.fuseMs / combat.tickMs, additionalBlastTicks, new Set());
     const dangerWithBombAt = (x, y) => {
       const existing = dangerAt(x, y);
       const additional = additionalBlastTicks.get(y * combat.width + x);

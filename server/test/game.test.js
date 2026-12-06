@@ -7,7 +7,7 @@ import { CHARACTERS } from '../src/roster.js';
 
 function setup(options = {}) {
   let now = 0;
-  const game = new Game({ ...options, now: () => now });
+  const game = new Game({ powerUpShare: 0, fuseMs: 3000, startRange: 1, ...options, now: () => now });
   const clients = [0, 1].map(() => { const messages = []; const client = game.connect((type, data) => messages.push({ type, ...structuredClone(data) })); return { client, messages }; });
   game.handle(clients[0].client, { type: 'create_room', requestId: 1, displayName: 'A' });
   game.handle(clients[1].client, { type: 'join_room', requestId: 1, inviteCode: clients[0].client.room.inviteCode, displayName: 'B' });
@@ -73,7 +73,7 @@ test('burst folds to one pending input; stale seq does not overwrite or refresh 
   const s = setup(); s.start(); const a = s.clients[0].client;
   const spawnX = a.player.x;
   for (let seq = 1; seq <= 120; seq++) s.game.handle(a, { type: 'input', seq, move: seq === 120 ? 'none' : 'right', placeBomb: seq === 50 });
-  assert.deepEqual(a.pending, { move: 'none', placeBomb: true, lastSeq: 120 });
+  assert.deepEqual(a.pending, { move: 'none', placeBomb: true, detonate: false, lastSeq: 120 });
   s.game.tick(); assert.equal(a.pending, null); assert.equal(a.ackSeq, 120); assert.equal(a.player.x, spawnX);
   s.game.handle(a, { type: 'input', seq: 121, move: 'right', placeBomb: false }); s.game.tick();
   const x = a.player.x;
@@ -630,6 +630,8 @@ test('supported movement speeds have constant whole-tick step intervals', () => 
     game.tick();
     game.handle(a, { type: 'input', seq: 1, move: 'right', placeBomb: false });
     Object.assign(a.player, { x: 1, y: 1 });
+    // A bot's bomb on the row would block a step.
+    for (const controller of a.room.botControllers.values()) controller.nextBombTick = Infinity;
     const steps = [];
     for (let tick = 1; steps.length < 4 && tick <= 80; tick++) {
       const x = a.player.x; game.tick();

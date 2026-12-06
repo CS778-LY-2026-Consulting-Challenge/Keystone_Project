@@ -286,6 +286,9 @@ func _refresh() -> void:
 	_dock.visible = not show_results_screen
 	_become_ghost.visible = _ghost_mode == "choosing" or _can_return_as_ghost
 	_become_ghost.text = "Return as a ghost" if _can_return_as_ghost else "Become a ghost"
+	_become_ghost.tooltip_text = ""
+	if _can_return_as_ghost and not _watching.is_empty():
+		_become_ghost.tooltip_text = "Land beside the player you follow if a tile is open. Otherwise, return near your last position."
 	_play_again.visible = _ghost_mode not in ["choosing", "ghost"]
 	_spectate.visible = _ghost_mode != "spectating"
 
@@ -308,7 +311,9 @@ func _refresh() -> void:
 	_next_target.visible = spectating and _watching_total > 1
 	_refresh_spectator_list()
 	if spectating:
-		_title.text = "Spectating" if _watching.is_empty() else "Watching %s" % _watching
+		_title.text = "Spectating"
+		if not _watching.is_empty():
+			_title.text = ("Possessing %s" if _can_return_as_ghost else "Watching %s") % _watching
 		if _watching_total > 0:
 			_cause_label.text = "Survivor %d / %d" % [_watching_index + 1, _watching_total]
 			_cause_label.visible = true

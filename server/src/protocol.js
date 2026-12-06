@@ -16,12 +16,15 @@ export function decode(data, binary = false) {
   const { type } = message;
   if (type === 'input') {
     if (!positive(message.seq) || typeof message.move !== 'string' ||
-        !Object.hasOwn(directions, message.move) || typeof message.placeBomb !== 'boolean') return fail();
+        !Object.hasOwn(directions, message.move) || typeof message.placeBomb !== 'boolean' ||
+        (message.detonate !== undefined && typeof message.detonate !== 'boolean')) return fail();
     return { message };
   }
   if (type === 'start_match') return { message };
   if (type === 'knockout_choice') {
-    return ['ghost', 'spectate'].includes(message.choice) ? { message } : fail();
+    if (!['ghost', 'spectate'].includes(message.choice)) return fail();
+    if (message.targetPlayerId !== undefined && (message.choice !== 'ghost' || !positive(message.targetPlayerId))) return fail();
+    return { message };
   }
   if (type === 'snapshot_ack' || type === 'snapshot_sync') {
     const minimum = type === 'snapshot_ack' ? 0 : -1;

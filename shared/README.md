@@ -17,3 +17,7 @@ See [Bomb rules (#101)](bomb-rules.md) for bomb placement, collision, detonation
 ## Ghost rules (#111)
 
 See [Ghost rules](ghost-rules.md) for choices after knockout, ghost movement and bombs, and what happens when a player disconnects.
+
+## Power-ups (#145)
+
+See [Power-ups (#145)](power-ups.md) for the power-ups hidden in breakable walls, what each one does and when players pick them up.

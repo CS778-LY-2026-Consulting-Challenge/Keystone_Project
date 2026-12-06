@@ -1,4 +1,4 @@
-## Builds every sprite in assets/ (#118, #119, #121) from the Ninja Adventure art in ninja/.
+## Builds every sprite in assets/ (#118, #119, #121, #145) from the Ninja Adventure art in ninja/.
 ## Each sprite is 16 px art, uses only the shared palette (see palette()), and is scaled up 6 times
 ## with no smoothing so it fits the 96 px TileSet. The 16 px versions are written next to this script.
 ## Run from the repo root:
@@ -58,6 +58,145 @@ const EXPLOSION_FRAMES: Array[int] = [2, 3, 4, 5]
 const BLAST_EDGE := Color("e46d3a")
 ## How many pixels the edge of a blast tile moves in, for each pixel along it.
 const BLAST_WAVE: Array[int] = [1, 0, 0, 0, 0, 1, 1, 0, 0, 0, 0, 1, 1, 0, 0, 1]
+## Power-up icons (#145), in the order of their map tiles b, r, s, k, p, h, d, x: extra bomb, longer blast,
+## speed, kick, shield, heal, and the rare remote and pierce, which get a rainbow edge. They are drawn here at 16 px after icons in the Ninja Adventure pack
+## (Items/Projectile/Bomb.png, Ui/Skill Icon/Items & Weapon/Boot.png, Ui/Skill Icon/Job & Action/Punch.png,
+## Ui/Skill Icon/Spell/DefenseUpgrade.png and Ui/Receptacle/IconHeart.png), because most of those are 24 px.
+## In each picture "." is clear and "o" is the outline; the other letters are colours from the palette.
+const POWER_UP_PLUS: Array[String] = [
+	"..ooo..",
+	"..owo..",
+	"ooowooo",
+	"owwwwwo",
+	"ooowooo",
+	"..owo..",
+	"..ooo..",
+]
+const POWER_UP_SPEED: Array[String] = [
+	"....ooooo.......",
+	"...owwwwwo......",
+	"..owbbbbbwo.....",
+	"..owbbbbbwo.....",
+	"..owwbbbwwo.....",
+	"..owwwwwwwo.....",
+	"...owwwwwo......",
+	"...oobbbbo......",
+	"...oyybllo......",
+	"...oyybllbooo...",
+	"..oyybbbbblllo..",
+	"..owyblbbllllo..",
+	"..owwwlblwlllo..",
+	"...ooowwllllwo..",
+	"......oowwwwo...",
+	"........oooo....",
+]
+const POWER_UP_KICK: Array[String] = [
+	"................",
+	".....oooooo.....",
+	"...oowwwwwwoo...",
+	"..owwwwwwwwwwo..",
+	".owwwwwwwwwwwwo.",
+	".owwwwwwwwwwwwo.",
+	".owwwwwwwwwwwwo.",
+	".ooooowwwwwwwwo.",
+	".owwwwowwwwwwwo.",
+	".owwwwwowwwwwwo.",
+	"..owwwwowwwwwo..",
+	"...owwwowwwwo...",
+	"...oooooooooo...",
+	"...owwwwwwwwo...",
+	"...owwwwwwwwo...",
+	"...oooooooooo...",
+]
+const POWER_UP_SHIELD: Array[String] = [
+	"................",
+	"....oooooooooooo",
+	"...ossssssssssso",
+	".ooossssssssssso",
+	"osswwwsssswwwsso",
+	"osswwwwwwwsswsso",
+	"osswwwwwwsswwsso",
+	".osswwwwsswwsso.",
+	".osswwwsswwwsso.",
+	".osswwsswwswsso.",
+	"..osswswwswsso..",
+	"..ossswwswssso..",
+	"...ossswwssso...",
+	"....osssssso....",
+	".....oossoo.....",
+	".......oo.......",
+]
+const POWER_UP_HEART: Array[String] = [
+	"..oooo..oooo..",
+	".orrrroorrrro.",
+	"opprrrrrrrrrro",
+	"opprrrrrrrrrro",
+	"orrrrrrrrrrrro",
+	"orrrrrrrrrrrro",
+	".orrrrrrrrrro.",
+	"..orrrrrrrro..",
+	"...orrrrrro...",
+	"....orrrro....",
+	".....orro.....",
+	"......oo......",
+]
+## The rare remote detonator: a box with a red button and an antenna.
+const POWER_UP_REMOTE: Array[String] = [
+	"..........o.....",
+	".........oyo....",
+	"..........o.....",
+	"..........o.....",
+	"...oooooooooo...",
+	"..ommmmmmmmmmo..",
+	"..omwmmmmmmmmo..",
+	"..ommoooooommo..",
+	"..ommoPRRRommo..",
+	"..ommoRRRRommo..",
+	"..ommoRRRRommo..",
+	"..ommoooooommo..",
+	"..ommmmmmmmmmo..",
+	"..ommmmmmmmmmo..",
+	"...oooooooooo...",
+	"................",
+]
+## The rare pierce: an arrow through a crate. The crate goes first, the arrow over it.
+const POWER_UP_CRATE: Array[String] = [
+	"................",
+	"................",
+	"....oooooooo....",
+	"....oCCCCCCo....",
+	"....oCddddCo....",
+	"....oCddddCo....",
+	"....oCddddCo....",
+	"....oCddddCo....",
+	"....oCddddCo....",
+	"....oCddddCo....",
+	"....oCddddCo....",
+	"....oCddddCo....",
+	"....oCCCCCCo....",
+	"....oooooooo....",
+]
+const POWER_UP_ARROW: Array[String] = [
+	"................",
+	"................",
+	"................",
+	"................",
+	".............o..",
+	".............oo.",
+	"ooooooooooooooRo",
+	"owwwwwwwwwwwwRRo",
+	"owwwwwwwwwwwwRRo",
+	"ooooooooooooooRo",
+	".............oo.",
+	".............o..",
+]
+## The outer edge of a rare icon cycles through these palette colours.
+const RAINBOW: Array[String] = ["e0394c", "ff9554", "ffe18d", "74a334", "71ddee", "a5608b"]
+const POWER_UP_COLOURS := {
+	"o": "1b1826", "w": "ffffff", "b": "2d697b", "l": "79b8ce", "y": "f1c471", "s": "79b8ce",
+	"r": "e66a3a", "p": "ff8b62", "f": "e46d3a", "g": "ffd94a", "h": "fff4c2",
+	"m": "4a5270", "R": "e0394c", "P": "ef9597", "C": "9c6546", "d": "ef914f",
+}
 
 var _here := ""
 var _palette: Array[Color] = []
@@ -83,6 +222,8 @@ func _init() -> void:
 
 	_save(_bomb(), "bomb.png", assets.path_join("bomb"))
 	_save(_explosion(), "explosion.png", assets.path_join("bomb"))
+	DirAccess.make_dir_recursive_absolute(assets.path_join("power_ups"))
+	_save(_power_ups(), "power_ups.png", assets.path_join("power_ups"))
 
 	_save(_character(LOCAL_CHARACTER), "player_local.png", assets.path_join("player"))
 	_save(_character(REMOTE_CHARACTER), "player_remote.png", assets.path_join("player"))
@@ -175,6 +316,76 @@ func _explosion() -> Image:
 			_shape_blast(tile, mask)
 			out.blit_rect(tile, Rect2i(0, 0, TILE, TILE), Vector2i(mask * TILE, row * TILE))
 	return out
+
+
+## The power-up sheet (#145): one 16 px icon per kind, in the order of POWER_UP_* above.
+func _power_ups() -> Image:
+	var bomb := Image.create(TILE, TILE, false, Image.FORMAT_RGBA8)
+	var source := _source("Bomb")
+	bomb.blit_rect(source, Rect2i(Vector2i.ZERO, source.get_size()), Vector2i(0, TILE - source.get_height()))
+	_draw(bomb, POWER_UP_PLUS, Vector2i(TILE - POWER_UP_PLUS[0].length(), 0))
+	var heal := Image.create(TILE, TILE, false, Image.FORMAT_RGBA8)
+	_draw(heal, POWER_UP_HEART, Vector2i(0, TILE - POWER_UP_HEART.size()))
+	_draw(heal, POWER_UP_PLUS, Vector2i(TILE - POWER_UP_PLUS[0].length(), 0))
+	var pierce := _picture(POWER_UP_CRATE)
+	_draw(pierce, POWER_UP_ARROW, Vector2i.ZERO)
+	return _strip([bomb, _blast_icon(), _picture(POWER_UP_SPEED), _picture(POWER_UP_KICK), _picture(POWER_UP_SHIELD), heal,
+		_rainbow_edge(_picture(POWER_UP_REMOTE)), _rainbow_edge(pierce)])
+
+
+## Colours the outer edge of a rare icon: every pixel next to a clear one or the tile's border, in RAINBOW order.
+func _rainbow_edge(img: Image) -> Image:
+	var out: Image = img.duplicate()
+	for y in TILE:
+		for x in TILE:
+			if img.get_pixel(x, y).a == 0.0:
+				continue
+			for d: Vector2i in [Vector2i.UP, Vector2i.DOWN, Vector2i.LEFT, Vector2i.RIGHT]:
+				var n := Vector2i(x, y) + d
+				if n.x < 0 or n.y < 0 or n.x >= TILE or n.y >= TILE or img.get_pixel(n.x, n.y).a == 0.0:
+					out.set_pixel(x, y, Color(RAINBOW[((x + y) / 2) % RAINBOW.size()]))
+					break
+	return out
+
+
+## The longer-blast icon: a cross of fire with pointed tips, outlined, white-hot in the middle.
+func _blast_icon() -> Image:
+	var inside := func(x: int, y: int) -> bool:
+		if x < 0 or y < 0 or x >= TILE or y >= TILE:
+			return false
+		var upright := absf(x - 7.5) < mini(3, mini(y + 1, TILE - y))
+		var across := absf(y - 7.5) < mini(3, mini(x + 1, TILE - x))
+		return upright or across
+	var img := Image.create(TILE, TILE, false, Image.FORMAT_RGBA8)
+	for y in TILE:
+		for x in TILE:
+			if not inside.call(x, y):
+				continue
+			# How far the pixel is from the edge of the cross: 0 is the outline.
+			var depth := 2
+			for d: Vector2i in [Vector2i.UP, Vector2i.DOWN, Vector2i.LEFT, Vector2i.RIGHT]:
+				if not inside.call(x + d.x, y + d.y):
+					depth = 0
+				elif depth > 1 and not inside.call(x + 2 * d.x, y + 2 * d.y):
+					depth = 1
+			var key: String = "h" if x in [7, 8] and y in [7, 8] else ["o", "f", "g"][depth]
+			img.set_pixel(x, y, Color(POWER_UP_COLOURS[key]))
+	return img
+
+
+func _picture(rows: Array[String]) -> Image:
+	var img := Image.create(TILE, TILE, false, Image.FORMAT_RGBA8)
+	_draw(img, rows, Vector2i.ZERO)
+	return img
+
+
+## Draws a picture of POWER_UP_COLOURS letters onto img, with its top left corner at at.
+func _draw(img: Image, rows: Array[String], at: Vector2i) -> void:
+	for y in rows.size():
+		for x in rows[y].length():
+			var key := rows[y][x]
+			if key != ".":
+				img.set_pixel(at.x + x, at.y + y, Color(POWER_UP_COLOURS[key]))
 
 
 ## Cuts the wavy edge on the sides with no neighbour, and outlines it.

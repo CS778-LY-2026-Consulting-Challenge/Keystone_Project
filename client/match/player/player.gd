@@ -184,6 +184,7 @@ func set_ghost_state(active: bool, gone: bool) -> void:
 	if active:
 		_body.material = null
 		modulate = GHOST_COLOR
+		_placed = false # Land at the server's tile immediately on the next position update.
 	elif fade:
 		_ghost_fade = create_tween()
 		_ghost_fade.tween_property(self, "modulate:a", 0.0, GHOST_FADE_SEC)

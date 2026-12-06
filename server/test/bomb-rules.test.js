@@ -5,6 +5,8 @@ import { Game, MAP } from '../src/game.js';
 
 const TICK_MS = 50;
 const FUSE_MS = 3000;
+// These checks were written for the #101 rules: a 3-second fuse (#145 made it 2.5 s) and a blast of one tile.
+const RULES_101 = { fuseMs: FUSE_MS, defaultRange: 1 };
 const EXPLOSION_MS = 650;
 const INVULN_MS = 1000;
 
@@ -34,7 +36,7 @@ function sortCells(cells) {
 
 function setupMatch({ playerCount = 2, movementSpeed = 20 } = {}) {
   let now = 0;
-  const game = new Game({ movementSpeed, now: () => now });
+  const game = new Game({ movementSpeed, now: () => now, powerUpShare: 0, fuseMs: FUSE_MS, startRange: 1 });
   const clients = [];
   for (let i = 0; i < playerCount; i++) {
     const messages = [];
@@ -165,7 +167,7 @@ test('arena is 100x100 with solid walls, breakable walls, two-tile passages and 
   }
 
   // Every initial spawn (before setupMatch parks bots) is a floor tile with >= 2 adjacent floor tiles.
-  const fresh = new Game({ now: () => 0 });
+  const fresh = new Game({ now: () => 0, powerUpShare: 0, fuseMs: FUSE_MS, startRange: 1 });
   const msgs = [];
   const host = fresh.connect((type, data) => msgs.push({ type, ...structuredClone(data) }));
   fresh.handle(host, { type: 'create_room', requestId: 1, displayName: 'Host' });
@@ -367,7 +369,7 @@ test('bomb fuse counts down 3000 ms (60 ticks) and explosion displays for 650 ms
     '.....',
     '.....'
   ]);
-  const combat = new Combat(map, TICK_MS);
+  const combat = new Combat(map, TICK_MS, RULES_101);
   const p = makePlayer(1, 1, 2, 2);
 
   // Place at tick 10.
@@ -430,7 +432,7 @@ test('blast covers five tiles unobstructed, clips at map bounds, stops before so
       '.....',
       '.....'
     ]);
-    const combat = new Combat(map, TICK_MS);
+    const combat = new Combat(map, TICK_MS, RULES_101);
     const p = makePlayer(1, 1, 2, 2);
     combat.placeBomb(p, 1);
     combat.advance(1, [p]);
@@ -453,7 +455,7 @@ test('blast covers five tiles unobstructed, clips at map bounds, stops before so
       '...',
       '...'
     ]);
-    const combat = new Combat(map, TICK_MS);
+    const combat = new Combat(map, TICK_MS, RULES_101);
     const p = makePlayer(1, 1, 0, 0);
     combat.placeBomb(p, 1);
     combat.advance(1, [p]);
@@ -477,7 +479,7 @@ test('blast covers five tiles unobstructed, clips at map bounds, stops before so
       '.....'
     ]);
     // Bomb at (2, 1): up=(2,0) is '#', down=(2,2) is '+', left=(1,1) is '.', right=(3,1) is '.'.
-    const combat = new Combat(map, TICK_MS);
+    const combat = new Combat(map, TICK_MS, RULES_101);
     const p = makePlayer(1, 1, 2, 1);
     combat.placeBomb(p, 1);
     combat.advance(1, [p]);
@@ -515,7 +517,7 @@ test('chain reactions detonate all reached bombs in the same tick, once each, wi
     '.......',
     '.......'
   ]);
-  const combat = new Combat(map, TICK_MS);
+  const combat = new Combat(map, TICK_MS, RULES_101);
   const p1 = makePlayer(1, 1, 1, 2);
   const p2 = makePlayer(2, 2, 2, 2);
   const p3 = makePlayer(3, 3, 3, 2);
@@ -600,7 +602,7 @@ test('multiple blasts hitting the same breakable wall on one tick include it in 
     '.....'
   ]);
   // Two bombs at (2, 0) and (2, 2) both hit the breakable wall at (2, 1) on the same tick.
-  const combat = new Combat(map, TICK_MS);
+  const combat = new Combat(map, TICK_MS, RULES_101);
   const p1 = makePlayer(1, 1, 2, 0);
   const p2 = makePlayer(2, 2, 2, 2);
   const players = [p1, p2];
@@ -645,7 +647,7 @@ test('bomb damages owner and opposing squads, while owner squadmates are immune'
     '.....',
     '.....'
   ]);
-  const combat = new Combat(map, TICK_MS);
+  const combat = new Combat(map, TICK_MS, RULES_101);
   const owner = makePlayer(1, 10, 2, 2);
   const teammate = makePlayer(2, 10, 2, 1);
   const opponent = makePlayer(3, 20, 2, 3);
@@ -675,7 +677,7 @@ test('chain-triggered bomb preserves its own owner and squad for immunity and kn
     '.......',
     '.......'
   ]);
-  const combat = new Combat(map, TICK_MS);
+  const combat = new Combat(map, TICK_MS, RULES_101);
   const playerA = makePlayer(1, 100, 1, 2);
   const teammateA = makePlayer(2, 100, 2, 1); // only hit by B's Bomb 2 at (2, 2)
   const playerB = makePlayer(3, 200, 2, 2);
@@ -714,7 +716,7 @@ test('a player takes at most one heart of damage per tick from overlapping blast
     '.....',
     '.....'
   ]);
-  const combat = new Combat(map, TICK_MS);
+  const combat = new Combat(map, TICK_MS, RULES_101);
   const attacker1 = makePlayer(1, 10, 1, 2);
   const attacker2 = makePlayer(2, 20, 3, 2);
   const attacker3 = makePlayer(3, 30, 2, 1);
@@ -753,7 +755,7 @@ test('invulnerability lasts 1000 ms (20 ticks) and expires on the exact tick ela
     '.......',
     '.......'
   ]);
-  const combat = new Combat(map, TICK_MS);
+  const combat = new Combat(map, TICK_MS, RULES_101);
   const bomber1 = makePlayer(1, 10, 2, 2);
   const bomber2 = makePlayer(2, 10, 3, 2);
   const bomber3 = makePlayer(3, 10, 4, 2);
@@ -800,7 +802,7 @@ test('multiple players reaching zero hearts on the same tick are knocked out tog
     '.....',
     '.....'
   ]);
-  const combat = new Combat(map, TICK_MS);
+  const combat = new Combat(map, TICK_MS, RULES_101);
   const owner = makePlayer(1, 10, 2, 2, { hp: 1 });
   const enemy1 = makePlayer(2, 20, 2, 1, { hp: 1 });
   const enemy2 = makePlayer(3, 30, 3, 2, { hp: 1 });
@@ -835,7 +837,7 @@ test('multi-bomb knockout selects the lowest eligible bombId and ignores immune 
     '.....',
     '.....'
   ]);
-  const combat = new Combat(map, TICK_MS);
+  const combat = new Combat(map, TICK_MS, RULES_101);
   // Victim is in squad 10 with 1 HP at (2, 2).
   // Bomb 1 (lowest ID): placed by victim's teammate (squad 10) -> victim is IMMUNE (ineligible).
   // Bomb 2 (second lowest): placed by enemy B (squad 20) -> ELIGIBLE.
@@ -888,7 +890,7 @@ test('self-bomb is eligible for knockout attribution and wins if it has the lowe
     '.....',
     '.....'
   ]);
-  const combat = new Combat(map, TICK_MS);
+  const combat = new Combat(map, TICK_MS, RULES_101);
   const victim = makePlayer(1, 10, 2, 2, { hp: 1 });
   const enemy = makePlayer(2, 20, 3, 2);
   const players = [victim, enemy];
@@ -956,7 +958,7 @@ test('bombs already placed remain in play after owner is knocked out', () => {
     '.......',
     '.......'
   ]);
-  const combat = new Combat(map, TICK_MS);
+  const combat = new Combat(map, TICK_MS, RULES_101);
   const killer = makePlayer(1, 10, 1, 2);
   const doomed = makePlayer(2, 20, 2, 2, { hp: 1 });
   const target = makePlayer(3, 30, 5, 2, { hp: 1 });
@@ -1032,7 +1034,7 @@ test('bombs cannot be placed on solid walls, breakable walls, or occupied bomb t
     '.....',
     '.....'
   ]);
-  const combat = new Combat(map, TICK_MS);
+  const combat = new Combat(map, TICK_MS, RULES_101);
   const onSolid = makePlayer(1, 1, 0, 0);
   const onBreakable = makePlayer(2, 2, 2, 0);
   const onFloorA = makePlayer(3, 3, 1, 0);
@@ -1056,7 +1058,7 @@ test('chain-detonating a bomb early frees its owner slot starting on the next ti
     '.....',
     '.....'
   ]);
-  const combat = new Combat(map, TICK_MS);
+  const combat = new Combat(map, TICK_MS, RULES_101);
   const p1 = makePlayer(1, 1, 1, 1);
   const p2 = makePlayer(2, 2, 2, 1);
   const players = [p1, p2];
@@ -1102,7 +1104,7 @@ test('chain reaction knockout attribution chooses lowest eligible bombId even wh
     '.....',
     '.....'
   ]);
-  const combat = new Combat(map, TICK_MS);
+  const combat = new Combat(map, TICK_MS, RULES_101);
   const p1 = makePlayer(1, 1, 1, 1); // bombId 1 (timed trigger)
   const p2 = makePlayer(2, 2, 2, 3); // bombId 2 (lowest eligible ID, hits V last at depth 7)
   const p3 = makePlayer(3, 3, 3, 3); // bombId 3
@@ -1146,7 +1148,7 @@ test('a lethal hit does not grant post-hit invulnerability', () => {
     '...',
     '...'
   ]);
-  const combat = new Combat(map, TICK_MS);
+  const combat = new Combat(map, TICK_MS, RULES_101);
   const victim = makePlayer(1, 1, 1, 1, { hp: 1, invulnerableUntilMs: 0 });
 
   combat.placeBomb(victim, 1);

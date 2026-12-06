@@ -5,9 +5,10 @@ import { createHttpApp } from './http-app.js';
 import { decode, MATCH_LEFT_CLOSE_CODE } from './protocol.js';
 
 export function createGameServer({ movementSpeed = 5, countdownMs, inviteBaseUrl, roomCapacity,
-  collapseStartMs, collapseIntervalMs, matchDurationMs, map, adminToken, admissionMs = 30000, pingMs = 30000,
+  collapseStartMs, collapseIntervalMs, matchDurationMs, map, powerUpShare, adminToken, admissionMs = 30000, pingMs = 30000,
   burst = 240, rate = 60, maxPayload = 4096, maxBuffered = 262144, onError = (error) => console.error('Server error:', error) } = {}) {
-  const game = new Game({ movementSpeed, countdownMs, inviteBaseUrl, roomCapacity, collapseStartMs, collapseIntervalMs, matchDurationMs, map });
+  const game = new Game({ movementSpeed, countdownMs, inviteBaseUrl, roomCapacity, collapseStartMs, collapseIntervalMs, matchDurationMs, map,
+    powerUpShare });
   const http = createServer();
   const wss = new WebSocketServer({ server: http, path: '/ws', maxPayload, perMessageDeflate: false });
   const metrics = {
@@ -63,6 +64,7 @@ export function createGameServer({ movementSpeed = 5, countdownMs, inviteBaseUrl
     const collapseSnapshots = snapshotFormat === 'binary-v2';
     const rankedSnapshots = collapseSnapshots && query.get('squadRank') === '1';
     const standingsSnapshots = rankedSnapshots && query.get('standings') === '1';
+    const powerUpSnapshots = query.get('powerUps') === '1' && (standingsSnapshots || snapshotFormat === null);
     const coastlineCollapse = query.get('collapseShape') === '1';
     const ghostControls = query.get('ghosts') === '1' && snapshotFormat !== 'binary';
     const binarySnapshots = collapseSnapshots || snapshotFormat === 'binary';
@@ -81,7 +83,8 @@ export function createGameServer({ movementSpeed = 5, countdownMs, inviteBaseUrl
       if (socket.bufferedAmount > maxBuffered) { close(1008); return; }
       const payload = Buffer.isBuffer(fields) ? fields : JSON.stringify({ v: 0, type, ...fields });
       socket.send(payload);
-    }, { binarySnapshots, collapseSnapshots, rankedSnapshots, standingsSnapshots, coastlineCollapse, ghostControls, close });
+    }, { binarySnapshots, collapseSnapshots, rankedSnapshots, standingsSnapshots, powerUpSnapshots,
+      coastlineCollapse, ghostControls, close });
     let tokens = burst, last = performance.now(), alive = true;
     const admission = setTimeout(() => { if (!client.room) close(1008); }, admissionMs);
     const heartbeat = setInterval(() => {

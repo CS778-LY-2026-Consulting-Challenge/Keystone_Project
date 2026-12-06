@@ -24,7 +24,7 @@ The server listens on `127.0.0.1:3000`: WebSocket at `/ws`, HTTP health check at
 
 - Maps are listed in [`src/maps.js`](src/maps.js). The island's files in `src/maps/` are written by [`make_island.gd`](../client/tools/sprites/make_island.gd), together with the client's picture of it, so change the script and not the files.
 - `match_start.map` carries the map's optional `name` and `terrain`, as [Protocol v0](../shared/protocol-v0.md) describes.
-- **Special ground has no rules yet.** `Game.terrainAt(x, y)` gives the ground under a tile, and `Game.ticksPerStep(x, y)` is the one place that decides how long a step takes. Today it is the same everywhere.
+- **Special ground has no rules yet.** `Game.terrainAt(x, y)` gives the ground under a tile, and `Game.ticksPerStep(x, y, speed)` is the one place that decides how long a step takes. Today it is the same everywhere, apart from speed power-ups.
 
 ## Deployment
 
@@ -51,7 +51,7 @@ A room accepts up to 27 people via its invite link (`ROOM_CAPACITY` in `src/game
 
 ## Bomb rules (#101)
 
-Both maps are 100×100 tiles with solid and breakable walls. Every spawn has at least two adjacent floor tiles. Bombs have a 3-second fuse and reach 1 tile in each cardinal direction. Each player can have one active bomb and gains 1 second of invulnerability after surviving a hit.
+Both maps are 100×100 tiles with solid and breakable walls. Every spawn has at least two adjacent floor tiles. Bombs have a 2.5-second fuse (3 seconds before #145) and reach 1 tile in each cardinal direction. Each player can have one active bomb and gains 1 second of invulnerability after surviving a hit.
 
 - The server applies movement, attempts placements in ascending `playerId` order, then resolves explosions. Successful placements receive increasing `bombId` values. A floor tile can hold one active bomb, so the eligible player with the lowest `playerId` gets the tile when several players request it in the same tick.
 - Any players already on a tile when a bomb is placed can leave. An active bomb blocks entry to that tile, including re-entry. Bumping into a bomb follows the same facing and movement cooldown rules as bumping into a wall. Players can enter the tile starting on the tick after detonation.
@@ -60,6 +60,13 @@ Both maps are 100×100 tiles with solid and breakable walls. Every spawn has at 
 - All players reduced to zero hearts on the same tick are knocked out together. If multiple eligible bombs hit a player that tick, the bomb with the lowest ID supplies that player's knockout cause. The cause records the bomb owner and squad even if the bomb was triggered by another player. A player who disconnects is knocked out immediately. Already placed bombs can still detonate.
 
 The [v0 protocol](../shared/protocol-v0.md#combat-fields-101) defines the snapshot fields, including the wall changes. Knockout presentation is tracked in #109.
+
+## Power-ups (#145)
+
+About a third of the breakable walls (35%) hide a power-up: an extra bomb, a longer blast, speed, kick, a shield or a heart, or rarely a remote detonator or blasts that pierce crates. Blowing up the wall leaves it on the floor for the first player to walk over. [Power-ups](../shared/power-ups.md) has the rules; [`src/power-ups.js`](src/power-ups.js) has the kinds, weights and limits.
+
+- `POWER_UP_SHARE` sets the share of breakable walls that hide one, from `0` to `1` (default `0.35`). `POWER_UP_SHARE=0 npm start --prefix server` plays without them.
+- A client sees power-ups only if it asks with `powerUps=1` in the `/ws` query, as the Godot client does. Other clients, such as the load tool and the browser smoke page, see power-up tiles as floor and no `powerUps` field, but the rules still apply to them.
 
 ## Browser smoke check
 

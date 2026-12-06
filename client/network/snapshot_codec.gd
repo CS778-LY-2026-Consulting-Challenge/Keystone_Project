@@ -4,6 +4,9 @@ const VERSION := 1
 const COLLAPSE_VERSION := 2
 const RANKED_VERSION := 3
 const STANDINGS_VERSION := 4
+## Version 5 (#145) adds power-up tiles to the map and each player's power-ups at the end.
+const POWER_UPS_VERSION := 5
+const POWER_UP_BYTES := 5
 const MATCH_STATE_BYTES := 11
 const HEADER_BYTES := 14
 const PLAYER_BYTES := 6
@@ -11,6 +14,8 @@ const MAP_HEADER_BYTES := 9
 const ENTITY_COUNT_BYTES := 6
 const FACINGS := ["up", "down", "left", "right"]
 const TILE_TYPES := {46: ".", 35: "#", 43: "+", 126: "~"}
+## Power-up tiles (#145): extra bomb, longer blast, speed, kick, shield, heal, and the rare remote and pierce.
+const POWER_UP_TILES := "brskphdx"
 const RESULT_REASONS := ["", "last_squad", "all_eliminated", "time_limit"]
 
 
@@ -20,13 +25,18 @@ static func decode(packet: PackedByteArray, roster: Array[Dictionary], map_size:
 	if packet.size() < HEADER_BYTES + MAP_HEADER_BYTES + ENTITY_COUNT_BYTES:
 		return {}
 	var version := packet[0]
-	if version not in [VERSION, COLLAPSE_VERSION, RANKED_VERSION, STANDINGS_VERSION]:
+	if version not in [VERSION, COLLAPSE_VERSION, RANKED_VERSION, STANDINGS_VERSION, POWER_UPS_VERSION]:
 		return {}
 	var collapse := version >= COLLAPSE_VERSION
 	var ranked := version >= RANKED_VERSION
-	var has_standings := version == STANDINGS_VERSION
-	var standing_count := packet[packet.size() - 1] if has_standings else 0
-	var combat_end := packet.size() - (
+	var has_standings := version >= STANDINGS_VERSION
+	var has_power_ups := version >= POWER_UPS_VERSION
+	var power_up_count := packet[packet.size() - 1] if has_power_ups else 0
+	var power_ups_start := packet.size() - (power_up_count * POWER_UP_BYTES + 1 if has_power_ups else 0)
+	if power_ups_start < 1:
+		return {}
+	var standing_count := packet[power_ups_start - 1] if has_standings else 0
+	var combat_end := power_ups_start - (
 		MATCH_STATE_BYTES + 2 + standing_count * 2 if has_standings
 		else (MATCH_STATE_BYTES + 1 if ranked else (MATCH_STATE_BYTES if collapse else 0))
 	)
@@ -82,7 +92,11 @@ static func decode(packet: PackedByteArray, roster: Array[Dictionary], map_size:
 		if tile_count != cells or base_tick != tick:
 			return {}
 		var tiles := packet.slice(data_offset, entity_offset).get_string_from_ascii()
-		if tiles.count(".") + tiles.count("#") + tiles.count("+") + (tiles.count("~") if collapse else 0) != cells:
+		var known := tiles.count(".") + tiles.count("#") + tiles.count("+") + (tiles.count("~") if collapse else 0)
+		if has_power_ups:
+			for ch in POWER_UP_TILES:
+				known += tiles.count(ch)
+		if known != cells:
 			return {}
 		snapshot["fullTiles"] = tiles
 	else:
@@ -102,6 +116,8 @@ static func decode(packet: PackedByteArray, roster: Array[Dictionary], map_size:
 				ch = "#"
 			elif tile == 43:
 				ch = "+"
+			elif has_power_ups and POWER_UP_TILES.contains(char(tile)):
+				ch = char(tile)
 			else:
 				return {}
 			if index >= cells:
@@ -113,7 +129,27 @@ static func decode(packet: PackedByteArray, roster: Array[Dictionary], map_size:
 		snapshot["tileChanges"] = changes
 	if collapse and not _read_match_state(packet, combat_end, map_size, roster, snapshot, ranked, has_standings, standing_count):
 		return {}
+	if has_power_ups and not _read_power_ups(packet, power_ups_start, power_up_count, players_by_slot):
+		return {}
 	return snapshot
+
+
+## Sets "powerUps" on each listed player: {bombs, range, speed, kick, shield, remote, pierce}. Players not listed have the starting ones.
+static func _read_power_ups(packet: PackedByteArray, offset: int, count: int, players_by_slot: Dictionary) -> bool:
+	var seen := {}
+	for i in range(count):
+		var at := offset + i * POWER_UP_BYTES
+		var slot := packet[at]
+		var flags := packet[at + 4]
+		if not players_by_slot.has(slot) or seen.has(slot) or packet[at + 1] == 0 or packet[at + 2] == 0 or flags > 15:
+			return false
+		seen[slot] = true
+		players_by_slot[slot]["powerUps"] = {
+			"bombs": packet[at + 1], "range": packet[at + 2], "speed": packet[at + 3],
+			"kick": flags & 1 != 0, "shield": flags & 2 != 0, "remote": flags & 4 != 0, "pierce": flags & 8 != 0,
+		}
+	return true
+
 
 static func _read_blasts(packet: PackedByteArray, offset: int, end: int, map_size: Vector2i, bomb: bool) -> Dictionary:
 	if offset + 2 > end:

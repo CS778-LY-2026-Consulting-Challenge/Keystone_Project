@@ -1,0 +1,47 @@
+# Power-ups (#145)
+
+Power-ups hide inside breakable walls. Blowing up the wall leaves the power-up on the floor, and the first living player to stand on it picks it up. See [Bomb rules](bomb-rules.md) for the rest of combat, and [Protocol v0](protocol-v0.md#power-ups-145) and [Binary snapshots](binary-snapshots.md) for how snapshots carry them.
+
+## Kinds
+
+Each kind is one lowercase tile character, next to `.`, `#`, `+` and `~`.
+
+| Tile | Kind | Effect | Limit |
+|---|---|---|---|
+| `b` | Bomb | One more bomb out at a time. | 4 bombs |
+| `r` | Range | The blast reaches one more tile in each direction. | 4 tiles, so 3 pick-ups from the start of 1 |
+| `s` | Speed | Steps take fewer ticks: 4, then 3, then 2 at the default speed of 5 tiles a second. A step takes `max(1, round(moveInterval × 3 / (3 + speed)))` ticks. | Speed 2 |
+| `k` | Kick | Walking into a bomb sends it sliding. | Once |
+| `p` | Shield | The next hit costs no heart, and the player is invulnerable for one second as after a hit. The shield is then gone. | One at a time |
+| `h` | Heal | One heart back. A player with all three hearts leaves it on the floor. | 3 hearts |
+| `d` | Remote (rare) | The detonate key sets off all of the player's bombs on that tick. Fuses still run, so bombs also go off on their own. | Once |
+| `x` | Pierce (rare) | The player's blasts go through breakable walls and break every one they reach. Solid walls still stop them. A bomb keeps the pierce its owner had when placing it. | Once |
+
+A player starts with 1 bomb, range 1, speed 0, and no kick, shield, remote or pierce. Picking up a kind at its limit uses it up and does nothing.
+
+## Hiding and uncovering
+
+- When a match starts, each breakable wall hides a power-up with a chance of 35% (the server's `POWER_UP_SHARE`). The kind is drawn at random with these weights: bomb 24, range 24, speed 14, kick 10, shield 12, heal 16, remote 4, pierce 4. Remote and pierce are rare: about one power-up in 14 is one of them. The client draws them with a coloured outline. Nobody can see a hidden power-up.
+- A blast that breaks a wall turns it into its power-up, or into floor if it hid none. The tile change says which.
+- A blast burns the power-ups already lying in it: they become floor. A power-up uncovered by a blast in the same tick is not burned.
+- A tile that collapses takes its power-up, hidden or not, with it.
+- A power-up tile is floor in every other way: players walk on it, bombs can be placed and slide on it, and blasts pass over it.
+
+## Picking up
+
+After movement and sliding bombs each tick, every living player standing on a power-up picks it up, unless it is a heal they cannot use. The tile becomes floor in that tick's tile changes.
+
+## Kicking
+
+- A player with kick who tries to step into a tile with a bomb sends that bomb sliding in the direction of the step. The player stays where they are. A bomb that is already sliding cannot be kicked again until it stops.
+- A sliding bomb moves one tile every 2 ticks (10 tiles a second). It stops before a tile that is not floor, before another bomb and before a living player. It keeps its fuse, owner and range, and blows up where it is when the fuse runs out or a blast hits it.
+- Sliding bombs move after players and before placement requests, in ascending bomb ID order.
+
+## Tick order
+
+These steps join the [bomb rules](bomb-rules.md#server-tick-and-snapshots) order between movement and placement:
+
+1. Apply player movement. A kick starts here.
+2. Move sliding bombs.
+3. Pick up power-ups.
+4. Process placement requests, then detonate-key presses from players with the remote, then timed detonations, wall changes and damage as before.

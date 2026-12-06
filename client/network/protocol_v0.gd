@@ -5,6 +5,11 @@ const MAX_SAFE_INT := 9007199254740991
 const MAX_MAP_DIMENSION := 0x7fffffff # Vector2i stores signed 32-bit coordinates.
 const MAX_HEARTS := 3
 const FACINGS := ["up", "down", "left", "right"]
+## Power-up tiles a JSON snapshot can show after a wall breaks (#145), the same as SnapshotCodec.POWER_UP_TILES.
+const POWER_UP_TILES := "brskphdx"
+## Each player power-up count and its allowed range, from shared/protocol-v0.md.
+const POWER_UP_RANGES := {"bombs": [1, 4], "range": [1, 4], "speed": [0, 2]}
+const POWER_UP_FLAGS := ["kick", "shield", "remote", "pierce"]
 
 
 static func is_safe_int(value: Variant, minimum := 0) -> bool:
@@ -190,7 +195,8 @@ static func _read_snapshot(message: Dictionary, map_size: Vector2i) -> bool:
 	if not _read_effects(message.explosions, map_size, "explosionId", "remainingMs", "durationMs", "cells"):
 		return false
 	for change: Variant in message.tileChanges:
-		if not _read_cell(change, map_size) or change.get("tile") not in [".", "~"]:
+		var tile: Variant = change.get("tile") if change is Dictionary else null
+		if not _read_cell(change, map_size) or not tile is String or not (tile in [".", "~"] or (tile.length() == 1 and POWER_UP_TILES.contains(tile))):
 			return false
 	if message.has("remainingMs") and not _read_ints(message, ["remainingMs"]):
 		return false
@@ -243,6 +249,8 @@ static func _read_player(player: Variant, map_size: Vector2i) -> bool:
 		return false
 	player.hp = int(hp)
 	player.invulnerableUntilMs = int(invulnerable_until)
+	if player.has("powerUps") and not _read_power_ups(player.powerUps):
+		return false
 	if not player.has("knockout"):
 		return true
 	var knockout: Variant = player.knockout
@@ -255,6 +263,21 @@ static func _read_player(player: Variant, map_size: Vector2i) -> bool:
 			return _read_ints(knockout, ["bombId", "ownerPlayerId", "ownerSquadId"], 1)
 		_:
 			return false
+
+
+## Optional player.powerUps (#145): every count within its range and every flag a boolean.
+static func _read_power_ups(power_ups: Variant) -> bool:
+	if not power_ups is Dictionary:
+		return false
+	for key: String in POWER_UP_RANGES:
+		var value: Variant = power_ups.get(key)
+		if not is_safe_int(value) or value < POWER_UP_RANGES[key][0] or value > POWER_UP_RANGES[key][1]:
+			return false
+		power_ups[key] = int(value)
+	for key: String in POWER_UP_FLAGS:
+		if not power_ups.get(key) is bool:
+			return false
+	return true
 
 
 static func _read_effects(entries: Array, map_size: Vector2i, id: String, remaining: String, duration: String, cells_key: String) -> bool:

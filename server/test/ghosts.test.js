@@ -47,6 +47,11 @@ test('the knockout choice is validated and an eligible spectator can become a gh
     const { error } = decode(JSON.stringify({ v: 0, type: 'knockout_choice', choice }));
     assert.equal(error.code, 'INVALID_MESSAGE');
   }
+  const withTarget = { v: 0, type: 'knockout_choice', choice: 'ghost', targetPlayerId: 42 };
+  assert.deepEqual(decode(JSON.stringify(withTarget)).message, withTarget);
+  for (const payload of [{ targetPlayerId: 0 }, { targetPlayerId: '42' }, { choice: 'spectate' }]) {
+    assert.equal(decode(JSON.stringify({ ...withTarget, ...payload })).error.code, 'INVALID_MESSAGE');
+  }
   const { game, first, second, knockOut } = match();
   assert.equal(first.last('match_start').ghostControls, true);
   assert.deepEqual(first.last('ghost_state').players, []);
@@ -67,6 +72,56 @@ test('the knockout choice is validated and an eligible spectator can become a gh
   game.tick();
   assert.equal(second.last('ghost_state').players[0].mode, 'ghost');
   assert.equal(first.last('snapshot').bombs.length, 0, 'inputs sent before the choice are not replayed');
+});
+
+test('returning beside a watched player uses their latest position and skips blocked tiles', () => {
+  const { game, room, first, second, knockOut } = match();
+  knockOut(first);
+  choose(first, 'ghost');
+  first.client.player.speed = 1; // A power-up acquired before knockout stays with the ghost.
+  input(first, 1, 'none', true);
+  game.tick();
+  const { lastGhostBombAtMs } = first.client.player;
+  choose(first, 'spectate');
+  Object.assign(second.client.player, { x: 74, y: 60 });
+  assert.ok(room.combat.placeBomb(second.client.player, room.tick)); // The target can walk off their bomb.
+  room.combat.tiles[59 * 100 + 75] = '+';
+  room.combat.tiles[60 * 100 + 76] = '~';
+  room.combat.tiles[61 * 100 + 75] = 's';
+  input(second, 1, 'right');
+  first.send({ type: 'knockout_choice', choice: 'ghost', targetPlayerId: second.client.player.playerId });
+  game.tick();
+  assert.deepEqual([second.client.player.x, second.client.player.y], [75, 60]);
+  const { x, y, ghostMode } = first.client.player;
+  assert.deepEqual({ x, y, ghostMode }, { x: 75, y: 61, ghostMode: 'ghost' });
+  assert.equal(first.client.player.lastGhostBombAtMs, lastGhostBombAtMs);
+  assert.equal(first.client.player.hp, 0);
+  game.tick();
+  assert.deepEqual([first.client.player.x, first.client.player.y], [75, 61]);
+  assert.equal(room.combat.tiles[61 * 100 + 75], 's', 'the ghost stands on the floor without picking up the power-up');
+  assert.equal(first.client.player.speed, 1);
+});
+
+test('returning falls back to the original ghost position if the target dies or has no open neighbor', () => {
+  for (const reason of ['knockout', 'blocked']) {
+    const { game, room, first, second, knockOut } = match();
+    knockOut(first);
+    choose(first, 'spectate');
+    const target = second.client.player;
+    Object.assign(target, { x: 75, y: 60 });
+    if (reason === 'knockout') {
+      const enemy = room.bots.find(bot => bot.squadId !== target.squadId);
+      Object.assign(enemy, { x: target.x, y: target.y });
+      target.hp = 1;
+      assert.ok(room.combat.placeBomb(enemy, room.tick - 59));
+    } else {
+      for (const [x, y] of [[75, 59], [74, 60], [76, 60], [75, 61]]) room.combat.tiles[y * 100 + x] = '#';
+    }
+    first.send({ type: 'knockout_choice', choice: 'ghost', targetPlayerId: target.playerId });
+    game.tick();
+    const { x, y, ghostMode } = first.client.player;
+    assert.deepEqual({ x, y, ghostMode }, { x: 49, y: 49, ghostMode: 'ghost' }, reason);
+  }
 });
 
 test('a disabled match or a client without ghost controls goes straight to spectating', () => {
@@ -175,6 +230,29 @@ test('disconnected seats spectate when ghosts are unavailable or when the player
   }
 });
 
+test('a spectator reconnects without replaying a pending possession return', () => {
+  const { game, first, second, knockOut, connect } = match({ binary: true });
+  knockOut(first);
+  choose(first, 'spectate');
+  const target = second.client.player;
+  Object.assign(target, { x: 75, y: 60 });
+  const request = { type: 'knockout_choice', choice: 'ghost', targetPlayerId: target.playerId };
+  first.send(request);
+  assert.equal(first.client.player.ghostMode, 'spectating', 'landing waits for the next tick');
+
+  game.disconnect(first.client);
+  const resumed = resume(connect, first);
+  game.tick();
+  const { player } = resumed.client;
+  assert.equal(player.ghostMode, 'spectating');
+  assert.deepEqual([player.x, player.y], [49, 49]);
+
+  resumed.send(request);
+  game.tick();
+  assert.equal(player.ghostMode, 'ghost');
+  assert.deepEqual([player.x, player.y], [75, 59], 'a new request prefers the open tile above the target');
+});
+
 test('a disconnected ghost expires at the final warning or when the seat expires', () => {
   for (const reason of ['final warning', 'seat expired']) {
     const { game, room, first, second, connect, elapse } = match({ binary: true });
@@ -250,12 +328,15 @@ test('a ghost knocked out by a collapse gets a playable tile, then stops at the 
   game.tick();
   const [bomb] = first.last('snapshot').bombs;
   assert.ok(bomb);
+  choose(second, 'spectate');
+  second.send({ type: 'knockout_choice', choice: 'ghost', targetPlayerId: room.bots[0].playerId });
   input(first, 2, 'right');
   game.tick(); // Final warning starts before movement.
   assert.equal(first.client.player.x, 50);
   const states = first.last('ghost_state').players;
   assert.equal(states.find(state => state.playerId === first.client.player.playerId).mode, 'spectating');
   assert.equal(states.find(state => state.playerId === second.client.player.playerId).mode, 'spectating');
+  assert.equal(second.last('error').code, 'INVALID_ACTION', 'a pending landing cannot cross the final warning');
   choose(first, 'ghost');
   assert.equal(first.last('error').code, 'INVALID_ACTION', 'a former ghost cannot return during the final warning');
   choose(second, 'ghost');

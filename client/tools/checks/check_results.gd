@@ -444,7 +444,7 @@ func _check_ghost_actions() -> void:
 	var local := _player(1, 1, 1, 1, 0, {"cause": "collapse", "tick": 1})
 	var snapshot := {
 		"matchId": "check", "tick": 1, "elapsedMs": 50, "tileChanges": [],
-		"players": [local, _player(2, 1, 2, 2, 3), _player(3, 2, 6, 6, 3)],
+		"players": [local, _player(2, 1, 2, 2, 3), _player(3, 2, 3, 1, 3)],
 		"ghostStates": {1: {"mode": "choosing"}},
 	}
 	_check(view.apply_snapshot(snapshot), "ghost: choosing snapshot applies")
@@ -479,6 +479,8 @@ func _check_ghost_actions() -> void:
 	view._process(0.016)
 	_check(view._camera_player_id == 3 and become_ghost.visible and player_list.visible,
 		"ghost: picking a rival from the list leaves Return available")
+	_check(results.get_node("%Title").text == "Possessing Rival" and not become_ghost.tooltip_text.is_empty(),
+		"ghost: the panel identifies the possession target and explains the landing")
 
 	snapshot["tick"] = 3
 	snapshot["elapsedMs"] = 150
@@ -493,12 +495,20 @@ func _check_ghost_actions() -> void:
 	snapshot["tick"] = 4
 	snapshot["elapsedMs"] = 200
 	snapshot["ghostStates"] = {1: {"mode": "ghost", "wasGhost": true, "lastBombAtMs": 50}}
+	local.x = 2
 	_check(view.apply_snapshot(snapshot), "ghost: returning applies")
+	_check(view._player_views[1].position == view._map.tile_center(Vector2i(2, 1))
+		and not view._player_views[1].is_sliding(), "ghost: the sprite lands immediately at the server's adjacent tile")
 	await create_timer(0.45).timeout
 	_check(view._input_handler._in_match and view._player_views[1].modulate.a > 0.0,
 		"ghost: returning before a fade ends restores input and the visible sprite")
 	_check(not player_list.visible and not players_toggle.button_pressed, "ghost: returning collapses the spectator list")
 	_check(results.get_node("%Cause").text == "Bomb ready in 15 s", "ghost: returning preserves the cooldown")
+	view._input(_key_event(KEY_ESCAPE))
+	_check(view._match_menu.is_open() and not view._input_handler._in_match, "ghost: Esc opens the menu and suspends controls")
+	view._input(_key_event(KEY_ESCAPE))
+	await process_frame
+	_check(not view._match_menu.is_open() and view._input_handler._in_match, "ghost: closing the menu restores controls")
 
 	snapshot["tick"] = 19
 	snapshot["elapsedMs"] = 950

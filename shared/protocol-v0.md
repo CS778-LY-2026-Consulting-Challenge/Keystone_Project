@@ -31,7 +31,7 @@ WebSocket connect
 - When the room is full and everyone in it is ready, the server starts a 10-second countdown. A departure or a readiness withdrawal cancels it. When the room is full of ready players again, a full countdown starts.
 - The creator is the host. If the host leaves the lobby, the earliest remaining member becomes host. The host can send `start_match` to start immediately once everyone in the room is ready, however many players there are. A new arrival or readiness withdrawal before the start tick cancels the request. The host receives a non-fatal `INVALID_ACTION` before the updated lobby state and can retry when everyone is ready. A departure keeps an accepted manual start in effect for the remaining ready players.
 - The server reports `countdownMs: null` when the lobby is waiting and otherwise the remaining whole milliseconds rounded up. Clients round up to seconds for display. The server sends an update when the displayed second changes and sends `countdownMs: 0` before each match, including a manual start. At start, it completes every squad in the room with bots and adds squads of three until the match has 99 players. Bot behavior belongs to #110.
-- Send `match_start` with `tick: 0`, immediately followed by an initial `snapshot` with `tick: 0`, `elapsedMs: 0`, `ackSeq: 0` and every player's spawn position. Humans and bots draw distinct spawn positions from the same shuffled floor tiles. Clients keep the initial map for the match.
+- Send `match_start` with `tick: 0`, then an initial `snapshot` with `tick: 0`, `elapsedMs: 0`, `ackSeq: 0` and every player's spawn position. For clients with ghost controls, a `ghost_state` message precedes that snapshot. Humans and bots draw distinct spawn positions from the same shuffled floor tiles. Clients keep the initial map for the match.
 
 ## Client → server
 
@@ -44,8 +44,8 @@ Every message in both tables also requires the common fields `v: 0` and `type: s
 | `start_match` | None beyond the common fields | Ask to start immediately. Returns non-fatal `INVALID_ACTION` outside the lobby, for a non-host, or while a member is unready. |
 | `client_ready` | `ready: boolean` | Assets are ready, or the player has withdrawn readiness. |
 | `switch_squad` | `squadId: integer >= 1` | In the lobby, move to that squad of the room. Readiness is kept. The server ignores a switch to the player's own squad, answers a full squad with non-fatal `SQUAD_FULL` and an unknown squad or a switch outside the lobby with `INVALID_ACTION`. |
-| `input` | `seq: integer >= 1`, `move: "none" \| "up" \| "down" \| "left" \| "right"`, `placeBomb: boolean` | Current held movement direction and one bomb key press. |
-| `knockout_choice` | `choice: "ghost" \| "spectate"` | Choose after knockout or switch between ghost and spectator modes while eligible. Requires the ghost capability described below. |
+| `input` | `seq: integer >= 1`, `move: "none" \| "up" \| "down" \| "left" \| "right"`, `placeBomb: boolean`, optional `detonate: boolean` | Current held movement direction, one bomb key press and, with the remote [power-up](power-ups.md) (#145), one detonate key press. Presses in a burst fold together like `placeBomb`. |
+| `knockout_choice` | `choice: "ghost" \| "spectate"`, optional `targetPlayerId: integer >= 1` | Choose after knockout or switch between ghost and spectator modes while eligible. A spectator returning to ghost mode may supply the player they are following. |
 
 `requestId` starts at 1; clients use a fresh value for each create/join attempt, including retries. The server validates only that it is a positive safe integer, not uniqueness or monotonicity; it is a correlation value, not an idempotency key. For a recognized create/join request with a valid `requestId`, echo it in `joined` or `error`, including errors in other fields. Omit `error.requestId` if it is missing/invalid or the message is not a recognized create/join request. `seq` starts at 1 on each connection and increases for every input; no wraparound. Track the highest accepted sequence and ignore repeated or older inputs. WebSocket delivers messages in order, so fold each newly accepted input immediately into one pending `{move, placeBomb, lastSeq}` per connection: replace `move`, OR `placeBomb` with its pending value (initially `false`), and set `lastSeq` to the accepted `seq`. This uses constant memory without a per-tick input queue. At each 50 ms tick, consume the pending state, apply movement once using its final direction, and set that client's `snapshot.ackSeq` to `lastSeq`. Clear the pending state after consumption; retain `ackSeq` until newer input is processed, and hold the movement direction until newer input or the movement timeout. If the pending state requests a bomb, the server attempts one placement after movement. The request is consumed even if placement fails. With no pending input, continue the held direction and retain `ackSeq`. A blocked move is still processed and acknowledged. At a tick, a non-`"none"` resulting movement direction sets `facing` even when a wall or map boundary blocks displacement; `move: "none"` retains the previous facing. Snapshots carry the authoritative facing. Missing sequences need no wait. `ackSeq: 0` means no input has been processed yet. This lets the scripted client time input confirmation using its own monotonic clock.
 
@@ -83,7 +83,7 @@ Servers with combat enabled include all three snapshot arrays and both player fi
 | `Player` | `hp: integer 0–3`, `invulnerableUntilMs: integer >= 0` | A player starts with 3 hearts. A living player is invulnerable while `elapsedMs < invulnerableUntilMs`. |
 | `Player` | Optional `knockout: Knockout` | Present once `hp` reaches 0 and kept in subsequent snapshots. Ghost positions use the same player record. |
 | `snapshot` | `bombs: Bomb[]`, `explosions: Explosion[]` | Full current sets of bombs and visible explosions. Each array is empty when there are no entries of that kind. |
-| `snapshot` | `tileChanges: {x, y, tile: "." or "~"}[]` | A floor replaces each wall destroyed this tick. A hole replaces each cell that collapsed this tick. |
+| `snapshot` | `tileChanges: {x, y, tile: "." or "~"}[]` | A floor replaces each wall destroyed this tick. A hole replaces each cell that collapsed this tick. With power-ups, a tile can also become a power-up, and a power-up becomes floor when picked up or burned. |
 
 | Type | Fields |
 |---|---|
@@ -104,16 +104,60 @@ Apply `tileChanges` from every received snapshot to the initial map before disca
 
 Clients advertise ghost controls with `ghosts=1` on `/ws` alongside JSON or `snapshot=binary-v2` (including its rank and standings options). The server replies with `ghostControls: true` in `match_start` when it recognizes the capability. Clients without it get the usual knockout appearance and go straight to spectating.
 
-A `GhostState` entry has `playerId: integer >= 1` and `mode: "choosing" | "ghost" | "spectating"`. The server sends `ghost_state` immediately before the associated snapshot on start, resume, sync and after any change to these entries. Treat `players` as a full replacement and keep it when a later snapshot arrives without another `ghost_state`. Use the snapshot for positions, health and bomb entities. The mode list omits living players and bots.
+#### Choices and possession
 
-- A client in `choosing` can use `knockout_choice` for either option. An active ghost can send `"spectate"`; a spectator can send `"ghost"` while the match has ghosts enabled and `elapsedMs < finalStageAtMs`. The server rejects unavailable choices with non-fatal `INVALID_ACTION`. The next `ghost_state` confirms a successful choice. Clear locally held keys on entering ghost mode and send fresh input using the existing sequence.
+A client in `choosing` can use `knockout_choice` to become a ghost or spectate.
+An active ghost can send `"spectate"`. A spectator can send `"ghost"` while
+ghosts are enabled and `elapsedMs < finalStageAtMs`. The server rejects
+unavailable choices with non-fatal `INVALID_ACTION`. Clear locally held keys
+on entering ghost mode and send fresh input using the existing sequence.
+
+A `targetPlayerId` is valid only for a spectator sending `choice: "ghost"`.
+The client sends the selected player ID, and the server resolves it after movement
+and combat on the next tick. A spectator returning beside player 42 can send
+this request.
+
+```json
+{"v":0,"type":"knockout_choice","choice":"ghost","targetPlayerId":42}
+```
+
+The server uses the current map and target position. A missing or knocked-out
+target, or a target without an open cardinal neighbor, falls back to the ghost's
+previous position under the [landing rules](ghost-rules.md#spectating-and-possession).
+A pending return that crosses the final warning receives `INVALID_ACTION`.
+The server reports the landing coordinates in the snapshot.
+
+#### Ghost state and recovery
+
+A `GhostState` entry has `playerId: integer >= 1` and
+`mode: "choosing" | "ghost" | "spectating"`. The server sends `ghost_state`
+immediately before the associated snapshot on start, resume, sync and after
+any change to these entries. Treat `players` as a full replacement and keep
+it when a later snapshot arrives without another `ghost_state`. This message
+confirms the player's mode. Use the snapshot for positions, health and bombs.
+The mode list omits living players and bots.
+
 - `wasGhost?: true` marks players who entered ghost mode during this match. Fade their sprite when they switch from `ghost` to `spectating`. If a client first sees an already faded ghost on resume, it can hide it immediately.
 - `lastBombAtMs?: integer >= 0` records the elapsed time of the last successful ghost placement and stays fixed when the player switches modes. For a ghost with this field, the remaining cooldown is `max(0, ghostBombCooldownMs - (elapsedMs - lastBombAtMs))`. Without it, the ghost has no cooldown from a previous placement.
 - `disconnected?: true` identifies a knockout caused by a dropped or replaced connection. Base snapshots use the existing non-bomb knockout encoding for compatibility. An opted-in client uses this flag to display the disconnect reason.
-- A disconnect can activate ghost mode without a choice. On resume, use the returned mode to decide whether to enable ghost controls or spectate. If the player resumes as a ghost, `lastBombAtMs` still describes the last successful placement from before the drop.
-- To leave the match intentionally, close the WebSocket with application close code `4001`. The server releases the player's resume seat and does not activate a ghost.
+
+A disconnect can activate ghost mode without a choice. On resume, use the
+returned mode to decide whether to enable ghost controls or spectate. The
+last successful placement timestamp is preserved. An intentional exit uses
+WebSocket close code `4001`, releases the seat, and prevents ghost activation.
 
 See [Ghost rules](ghost-rules.md) for the gameplay transitions.
+
+### Power-ups (#145)
+
+A client opts into [power-ups](power-ups.md) with `powerUps=1` in the `/ws` query: on its own for JSON snapshots, or with the version 4 binary options for [binary version 5](binary-snapshots.md). Every client plays by the same rules; a client that did not opt in sees power-up tiles as `.` and gets no `powerUps` field.
+
+| Location | Added fields | Meaning |
+|---|---|---|
+| `Player` | Optional `powerUps: {bombs: integer 1–4, range: integer 1–4, speed: integer 0–2, kick: boolean, shield: boolean, remote: boolean, pierce: boolean}` | Present only while the player's power-ups differ from the start: 1 bomb, range 1, speed 0, no kick, shield, remote or pierce. |
+| `snapshot` | `tileChanges[].tile` may also be `b`, `r`, `s`, `k`, `p`, `h`, `d` or `x` | A wall broke and left that power-up. |
+
+`map.tiles` in `match_start` never shows a power-up, because they are all hidden when a match starts.
 
 ### Player characters (#236)
 
@@ -150,16 +194,16 @@ Collapse warnings last 5 seconds and leave tiles passable. At 60 seconds and eve
 | Setting | Value |
 |---|---|
 | Arena | 100 × 100 tiles with solid and breakable walls. Each spawn has at least two adjacent floor tiles. Read dimensions and the initial grid from `match_start.map`. |
-| Bomb fuse | 3000 ms (60 ticks) |
-| Blast reach | Up to 1 tile in each cardinal direction, plus the origin. An unobstructed blast covers 5 tiles. |
-| Active bombs per player | 1 |
+| Bomb fuse | 2500 ms (50 ticks) since #145, 3000 ms (60 ticks) before |
+| Blast reach | Up to 1 tile in each cardinal direction at the start, plus the origin, and up to 4 with [power-ups](power-ups.md). An unobstructed range-1 blast covers 5 tiles. |
+| Active bombs per player | 1, up to 4 with power-ups |
 | Health | 3 hearts at spawn, 1 heart lost per damaging tick |
 | Invulnerability after surviving a hit | 1000 ms (20 ticks) |
 | Explosion display | 650 ms (13 ticks) |
 
 - Each tick resolves movement and bomb placement before detonations. Process placement attempts in ascending `playerId` order for both humans and bots. A floor tile can hold one active bomb, so the eligible player with the lowest `playerId` gets the tile. Assign increasing `bombId` values within the match as placements succeed. A bomb releases its owner's slot when it detonates.
 - Players already on a tile when a bomb is placed can move off it. An active bomb blocks all movement into its tile, including a return by a player who left it. A blocked step updates `facing` and uses the usual movement cooldown, as with a wall. Players can enter the tile starting on the tick after detonation, subject to normal movement rules.
-- A bomb placed on tick `T` starts with `fuseRemainingMs: 3000` and counts down by 50 ms per tick. Unless a chain triggers it earlier, the last bomb snapshot is on `T + 59` with 50 ms left, and it detonates on `T + 60`. A bomb that detonates on its placement tick appears only as an explosion. An explosion starts with `remainingMs: 650` on detonation tick `D`, has 50 ms left on `D + 12` and is absent from `D + 13` onward.
+- A bomb placed on tick `T` starts with `fuseRemainingMs: 2500` and counts down by 50 ms per tick. Unless a chain triggers it earlier, the last bomb snapshot is on `T + 49` with 50 ms left, and it detonates on `T + 50`. A bomb that detonates on its placement tick appears only as an explosion. An explosion starts with `remainingMs: 650` on detonation tick `D`, has 50 ms left on `D + 12` and is absent from `D + 13` onward.
 - A solid wall stops a blast before its tile. A breakable wall is included in the blast and stops it there. Any bomb reached detonates immediately in the same tick. All blasts in that tick use the same pre-detonation walls. Destroyed walls become floor before the next tick.
 - Damage happens on the detonation tick. Each bomb keeps the player who placed it as its owner, including when triggered by another bomb. Each blast can damage its own bomb's owner and opponents. Other members of that owner's squad are immune. A living player can take damage again when `elapsedMs >= invulnerableUntilMs`. A disconnected player can still be hit, and already placed bombs still detonate.
 - Everyone who reaches 0 hearts on the same tick is knocked out together. If several bombs can damage a player that tick, the lowest `bombId` among them supplies the cause. Record that bomb's ID, placer's player ID and placer's squad ID in `knockout.bombId`, `knockout.ownerPlayerId` and `knockout.ownerSquadId`. For example, if A's Bomb 1 triggers B's Bomb 2 and only Bomb 2 hits C, check C's immunity against B's squad. If that blast knocks C out, record Bomb 2 and B's player and squad IDs.
