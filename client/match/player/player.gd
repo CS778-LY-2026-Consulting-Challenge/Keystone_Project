@@ -42,10 +42,19 @@ void fragment() {
 }
 """
 
+## Player characters (#236): client/assets/player/characters/<name>.png, built by make_sprites.gd.
+## Each sheet has one column per facing in FACINGS order and one row per walk frame; row 0 is the standing pose.
+const CHARACTERS_DIR := "res://assets/player/characters/"
+const CHARACTER_WALK_FRAMES := 4
+## Frames per second of a character's walk, as in me_frames.tres and others_frames.tres.
+const CHARACTER_FPS := 8.0
+
 ## Warnings already logged, so a bad facing or a missing animation logs once instead of on every snapshot.
 static var _warned: Dictionary[String, bool] = {}
 ## Shared by every knocked-out player. Made on first use.
 static var _grey_material: ShaderMaterial
+## character name -> SpriteFrames, shared by every player with that character. Made on first use.
+static var _character_frames: Dictionary[String, SpriteFrames] = {}
 
 var _side: int = ArtStyle.Side.OTHER_SQUAD
 var _has_side := false
@@ -64,6 +73,9 @@ var _tile_size := float(ArtStyle.TILE_SIZE)
 	set(value):
 		others = value
 		_apply_frames()
+## The roster's character for this player (#236), or null to use me or others.
+var _character: SpriteFrames
+
 ## On: this player is you and uses me. Off: someone else, using others.
 ## configure() sets it in a match. In the editor, untick it to watch the others' walk instead of yours.
 @export var is_me := true:
@@ -96,6 +108,13 @@ func configure(display_name: String, is_local: bool) -> void:
 	is_me = is_local
 	_name_label.text = display_name
 	_name_label.z_index = NAME_LABEL_Z_INDEX
+
+
+## Draws this player as the named character from the roster (#236). An empty or unknown name, for example
+## from an older server or a character this build doesn't have, keeps the default me or others sprites.
+func set_character(character: String) -> void:
+	_character = _frames_for(character) if not character.is_empty() else null
+	_apply_frames()
 
 
 ## Shows which side this player is on (#117). tile_size is the TileSet tile height in pixels and
@@ -226,7 +245,10 @@ func _apply_frames() -> void:
 	# Exported values are set before the Body child is ready; _ready() applies them then.
 	if not is_node_ready():
 		return
-	_body.sprite_frames = me if is_me else others
+	if _character != null:
+		_body.sprite_frames = _character
+	else:
+		_body.sprite_frames = me if is_me else others
 	if Engine.is_editor_hint():
 		# Editor preview: Body plays the animation set on it in player.tscn (walk_down) or the one you pick.
 		# A new SpriteFrames stops Body, so play again, and ticking Is Me shows both characters moving.
@@ -318,6 +340,39 @@ static func _facing_toward(offset: Vector2) -> String:
 	if absf(offset.x) > absf(offset.y):
 		return "right" if offset.x > 0.0 else "left"
 	return "down" if offset.y > 0.0 else "up"
+
+
+## SpriteFrames for a character sheet, with idle_<facing> and walk_<facing> laid out as in me_frames.tres.
+## Returns null, with one warning, when the build has no sheet for the name.
+static func _frames_for(character: String) -> SpriteFrames:
+	if _character_frames.has(character):
+		return _character_frames[character]
+	var path := CHARACTERS_DIR + character + ".png"
+	var frames: SpriteFrames = null
+	if character.is_valid_filename() and ResourceLoader.exists(path):
+		var sheet := load(path) as Texture2D
+		frames = SpriteFrames.new()
+		frames.remove_animation(&"default")
+		var size := Vector2(sheet.get_width() / FACINGS.size(), sheet.get_height() / CHARACTER_WALK_FRAMES)
+		for column in FACINGS.size():
+			var idle := "idle_" + FACINGS[column]
+			var walk := "walk_" + FACINGS[column]
+			for animation in [idle, walk]:
+				frames.add_animation(animation)
+				frames.set_animation_speed(animation, CHARACTER_FPS)
+				frames.set_animation_loop(animation, true)
+			for row in CHARACTER_WALK_FRAMES:
+				var frame := AtlasTexture.new()
+				frame.atlas = sheet
+				frame.region = Rect2(Vector2(column, row) * size, size)
+				frame.filter_clip = true
+				frames.add_frame(walk, frame)
+				if row == 0:
+					frames.add_frame(idle, frame)
+	else:
+		_warn_once("Player has no sprites for character '%s'; drawing the default ones." % character)
+	_character_frames[character] = frames
+	return frames
 
 
 static func _grey() -> ShaderMaterial:

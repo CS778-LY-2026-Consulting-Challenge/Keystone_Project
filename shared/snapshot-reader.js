@@ -82,6 +82,7 @@ function decodeBinarySnapshot(bytes, match) {
   // Before that, version 5 and later end with the power-up section: 5 bytes a player, then their count.
   const powerUpCount = hasPowerUps ? view.getUint8(healStart - 1) : 0;
   const powerUpBytes = hasPowerUps ? powerUpCount * 5 + 1 : 0;
+  // >=: the standing count sits in the byte before this section, so it must exist (#234 review).
   if (powerUpBytes >= healStart) return null;
   const powerUpStart = healStart - powerUpBytes;
   const standingCount = hasStandings ? view.getUint8(powerUpStart - 1) : 0;
@@ -174,7 +175,8 @@ function decodeBinarySnapshot(bytes, match) {
       const offset = powerUpStart + i * 5;
       const player = playersBySlot.get(view.getUint8(offset));
       const flags = view.getUint8(offset + 4);
-      if (!player || seen.has(player) || flags > 15) return null;
+      // Bombs and range start at 1, so 0 is malformed, as in the client's snapshot_codec.gd.
+      if (!player || seen.has(player) || flags > 15 || view.getUint8(offset + 1) === 0 || view.getUint8(offset + 2) === 0) return null;
       seen.add(player);
       player.powerUps = { bombs: view.getUint8(offset + 1), range: view.getUint8(offset + 2), speed: view.getUint8(offset + 3),
         kick: (flags & 1) === 1, shield: (flags & 2) === 2, remote: (flags & 4) === 4, pierce: (flags & 8) === 8 };

@@ -253,6 +253,8 @@ export class Combat {
 
   // Starts a bomb sliding away from a player who walks into it with the kick power-up.
   kickBomb(x, y, [dx, dy], tick) {
+    // Without this a step past the left or right edge would wrap to the next row (#234 review).
+    if (!this.inBounds(x, y)) return false;
     const bomb = this.bombs.get(y * this.width + x);
     if (!bomb || bomb.slide) return false;
     bomb.slide = { dx, dy, nextTick: tick + SLIDE_TICKS };

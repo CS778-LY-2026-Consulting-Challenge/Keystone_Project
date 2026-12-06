@@ -141,7 +141,9 @@ func start(match_duration_ms: int, final_stage_at_ms: int) -> void:
 ## Your power-ups from the latest snapshot: {bombs, range, speed, kick, shield}, or {} for the ones you start with.
 ## Shows how many bombs you may have out, your blast range and speed, and whether you can kick bombs or have a shield.
 func set_power_ups(power_ups: Dictionary) -> void:
+	# Take the old icons out now, not at the end of the frame, so old and new never show together.
 	for child in _power_ups.get_children():
+		_power_ups.remove_child(child)
 		child.queue_free()
 	_power_ups.visible = not power_ups.is_empty()
 	if power_ups.is_empty():

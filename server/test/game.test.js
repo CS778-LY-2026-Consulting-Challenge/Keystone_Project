@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { Game, HEAL_COOLDOWN_MS, MAP, MAX_SEATS, ROOM_CAPACITY, SQUAD_SIZE } from '../src/game.js';
 import { getMap, TERRAIN } from '../src/maps.js';
 import { decode } from '../src/protocol.js';
+import { CHARACTERS } from '../src/roster.js';
 
 function setup(options = {}) {
   let now = 0;
@@ -719,7 +720,7 @@ test('a ready solo player waits for friends and can start manually with 98 bots'
 
   const squads = new Map();
   for (const player of start.roster) {
-    assert.deepEqual(Object.keys(player), ['playerId', 'squadId', 'displayName']);
+    assert.deepEqual(Object.keys(player), ['playerId', 'squadId', 'displayName', 'character']);
     squads.set(player.squadId, (squads.get(player.squadId) ?? 0) + 1);
   }
   assert.equal(squads.size, MAX_SEATS / SQUAD_SIZE);
@@ -1064,4 +1065,44 @@ test('island collapse follows the island coastline, keeps every surviving tile c
   s2.start();
   assert.equal(s2.clients[0].messages.find(m => m.type === 'match_start').collapseShape, undefined);
   assert.equal(s2.clients[0].client.room.combat.islandDistSq, null);
+});
+
+test('match start gives every player, bots included, a random character everyone sees', () => {
+  const { game, clients, start } = setup();
+  start();
+  const [first, second] = clients.map(({ messages }) => messages.find(m => m.type === 'match_start'));
+  assert.equal(first.roster.length, MAX_SEATS);
+  assert.deepEqual(second.roster, first.roster, 'both players get the same character for each player');
+  assert.ok(first.roster.every(({ character }) => CHARACTERS.includes(character)));
+  const bots = new Set(clients[0].client.room.bots.map(bot => bot.playerId));
+  assert.ok(first.roster.some(({ playerId, character }) => bots.has(playerId) && character));
+  assert.ok(first.roster.filter(({ playerId }) => !bots.has(playerId)).every(({ character }) => character));
+  // 99 uniform picks all landing on one character is practically impossible.
+  assert.ok(new Set(first.roster.map(({ character }) => character)).size > 1);
+  const room = clients[0].client.room;
+  for (const player of room.players) {
+    assert.equal(player.character, first.roster[room.rosterSlots.get(player.playerId)].character);
+  }
+  void game;
+});
+
+test('characters are drawn fresh for each match', () => {
+  const picks = Array.from({ length: 20 }, () => {
+    const { clients, start } = setup();
+    start();
+    return clients[0].messages.find(m => m.type === 'match_start').roster
+      .find(({ playerId }) => playerId === clients[0].client.player.playerId).character;
+  });
+  assert.ok(new Set(picks).size > 1, 'the same human does not always get the same character');
+});
+
+test('every character the server can pick has a sprite sheet in the client', async () => {
+  const { existsSync } = await import('node:fs');
+  const dir = new URL('../../client/assets/player/characters/', import.meta.url);
+  assert.ok(CHARACTERS.length >= 4);
+  assert.equal(new Set(CHARACTERS).size, CHARACTERS.length);
+  for (const name of CHARACTERS) {
+    assert.match(name, /^[a-z0-9_]+$/);
+    assert.ok(existsSync(new URL(`${name}.png`, dir)), `${name}.png is missing`);
+  }
 });
