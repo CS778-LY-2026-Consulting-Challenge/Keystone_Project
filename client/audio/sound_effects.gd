@@ -1,5 +1,6 @@
 extends Node
-## Plays open-source bomb and danger warning sound effects (#143).
+## Plays open-source bomb and danger warning sound effects (#143), the power-up, heal, hit and knockout sounds and
+## the match music.
 ##
 ## Runs as the autoload `SoundEffects` so any match or screen script can play
 ## audio without modifying another owner's scene. Uses a fixed pool of
@@ -12,12 +13,21 @@ enum Sound {
 	BOMB_PLACE,
 	BOMB_EXPLODE,
 	WARNING,
+	POWER_UP,
+	HEAL,
+	HIT,
+	KNOCKOUT,
 }
 
 const POOL_SIZE := 8
 const MIN_VOLUME_DB := -60.0
 const MAX_VOLUME_DB := 0.0
 const SFX_BUS_NAME := &"SFX"
+const MUSIC_BUS_NAME := &"Music"
+const MUSIC_PATH := "res://assets/music/match.ogg"
+## The music sits under the sound effects so bombs stay easy to hear.
+const MUSIC_VOLUME_DB := -14.0
+const MUSIC_FADE_SECONDS := 1.5
 const _LIMITER_CEILING_DB := -0.5
 const _LIMITER_THRESHOLD_DB := -1.0
 
@@ -25,12 +35,20 @@ const _STREAM_PATHS: Dictionary[Sound, String] = {
 	Sound.BOMB_PLACE: "res://assets/sounds/bomb_place.ogg",
 	Sound.BOMB_EXPLODE: "res://assets/sounds/bomb_explode.ogg",
 	Sound.WARNING: "res://assets/sounds/warning.ogg",
+	Sound.POWER_UP: "res://assets/sounds/power_up.wav",
+	Sound.HEAL: "res://assets/sounds/heal.wav",
+	Sound.HIT: "res://assets/sounds/hit.wav",
+	Sound.KNOCKOUT: "res://assets/sounds/knockout.wav",
 }
 
 const _BASE_VOLUME_DB: Dictionary[Sound, float] = {
 	Sound.BOMB_PLACE: -4.0,
 	Sound.BOMB_EXPLODE: -2.0,
 	Sound.WARNING: -3.0,
+	Sound.POWER_UP: -6.0,
+	Sound.HEAL: -6.0,
+	Sound.HIT: -3.0,
+	Sound.KNOCKOUT: -4.0,
 }
 
 ## Minimum time between two plays of the same sound so bursts in a 99-player
@@ -39,6 +57,10 @@ const _MIN_INTERVAL_MSEC: Dictionary[Sound, int] = {
 	Sound.BOMB_PLACE: 60,
 	Sound.BOMB_EXPLODE: 80,
 	Sound.WARNING: 250,
+	Sound.POWER_UP: 100,
+	Sound.HEAL: 100,
+	Sound.HIT: 100,
+	Sound.KNOCKOUT: 150,
 }
 
 var _streams: Dictionary[Sound, AudioStream] = {}
@@ -48,6 +70,8 @@ var _player_started_msec: Array[int] = []
 var _last_played_msec: Dictionary[Sound, int] = {}
 var _muted := false
 var _volume_db := 0.0
+var _music: AudioStreamPlayer
+var _music_tween: Tween
 
 
 func _ready() -> void:
@@ -58,6 +82,9 @@ func _ready() -> void:
 
 func _exit_tree() -> void:
 	stop_all()
+	stop_music(false)
+	if _music != null:
+		_music.stream = null
 	for player in _players:
 		player.stream = null
 	_streams.clear()
@@ -73,6 +100,54 @@ func play_bomb_explode() -> bool:
 
 func play_warning() -> bool:
 	return play(Sound.WARNING)
+
+
+func play_power_up() -> bool:
+	return play(Sound.POWER_UP)
+
+
+func play_heal() -> bool:
+	return play(Sound.HEAL)
+
+
+func play_hit() -> bool:
+	return play(Sound.HIT)
+
+
+## Only for a player your own bomb knocks out: match.gd plays nothing for knockouts between other players.
+func play_knockout() -> bool:
+	return play(Sound.KNOCKOUT)
+
+
+## Starts the match music from the beginning, looping. While muted it starts when sound is turned back on.
+## Headless runs (checks, the server preview) play no music: a stream still playing at quit is reported as a leak.
+func play_music() -> void:
+	if not is_inside_tree() or DisplayServer.get_name() == "headless":
+		return
+	_ensure_music()
+	if _music.stream == null:
+		return
+	_kill_music_tween()
+	_music.volume_db = _music_volume_db()
+	_music.stream_paused = _muted
+	_music.play()
+
+
+## Fades the match music out, or stops it at once when fade is false.
+func stop_music(fade := true) -> void:
+	if _music == null or not _music.playing:
+		return
+	_kill_music_tween()
+	if not fade or not is_inside_tree():
+		_music.stop()
+		return
+	_music_tween = create_tween()
+	_music_tween.tween_property(_music, "volume_db", MIN_VOLUME_DB, MUSIC_FADE_SECONDS)
+	_music_tween.tween_callback(_music.stop)
+
+
+func is_music_playing() -> bool:
+	return _music != null and _music.playing and not _music.stream_paused
 
 
 ## Plays a registered sound effect. Returns true if playback started, or false
@@ -112,6 +187,8 @@ func set_muted(muted: bool) -> void:
 	_muted = muted
 	if _muted:
 		stop_all()
+	if _music != null:
+		_music.stream_paused = _muted
 	muted_changed.emit(_muted)
 
 
@@ -132,6 +209,8 @@ func set_volume_db(db: float) -> void:
 	for i in _players.size():
 		if _players[i].playing:
 			_players[i].volume_db = _effective_volume_db(_player_sounds[i])
+	if _music != null and _music.playing and _music_tween == null:
+		_music.volume_db = _music_volume_db()
 
 
 func get_volume_db() -> float:
@@ -216,3 +295,34 @@ func _pick_player_index() -> int:
 
 func _effective_volume_db(sound: Sound) -> float:
 	return clampf(_volume_db + float(_BASE_VOLUME_DB.get(sound, 0.0)), MIN_VOLUME_DB, MAX_VOLUME_DB)
+
+
+func _ensure_music() -> void:
+	if _music != null:
+		return
+	if AudioServer.get_bus_index(MUSIC_BUS_NAME) == -1:
+		var bus_index := AudioServer.bus_count
+		AudioServer.add_bus(bus_index)
+		AudioServer.set_bus_name(bus_index, MUSIC_BUS_NAME)
+		AudioServer.set_bus_send(bus_index, &"Master")
+	_music = AudioStreamPlayer.new()
+	_music.name = "MusicPlayer"
+	_music.bus = MUSIC_BUS_NAME
+	_music.playback_type = AudioServer.PLAYBACK_TYPE_STREAM
+	add_child(_music)
+	var stream := load(MUSIC_PATH) as AudioStreamOggVorbis
+	if stream == null:
+		push_error("SoundEffects: failed to load music at %s." % MUSIC_PATH)
+		return
+	stream.loop = true
+	_music.stream = stream
+
+
+func _kill_music_tween() -> void:
+	if _music_tween != null:
+		_music_tween.kill()
+		_music_tween = null
+
+
+func _music_volume_db() -> float:
+	return clampf(_volume_db + MUSIC_VOLUME_DB, MIN_VOLUME_DB, MAX_VOLUME_DB)
