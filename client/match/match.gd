@@ -341,6 +341,11 @@ func start_match(match_start: Dictionary, local_player_id: int) -> void:
 	_results.reset()
 	_map_overlay.start(_map)
 	_input_handler.start()
+	_play_sfx(&"play_music")
+
+
+func _exit_tree() -> void:
+	_play_sfx(&"stop_music")
 
 
 ## Apply a validated full snapshot from the current match.
@@ -404,8 +409,8 @@ func _update_hud(snapshot: Dictionary) -> bool:
 	return false
 
 
-## Feedback for what just happened to you (#145): a word over your head for each power-up picked up, and a shake
-## of the camera when you are hit or your shield breaks.
+## Feedback for what just happened to you (#145): a word over your head and a sound for each power-up picked up, and
+## a hit sound and a shake of the camera when you are hit or your shield breaks.
 func _react_to_local_changes(hp: int, power_ups: Dictionary) -> void:
 	if _local_hp < 0:
 		return
@@ -420,13 +425,17 @@ func _react_to_local_changes(hp: int, power_ups: Dictionary) -> void:
 	for key: String in ["kick", "shield", "remote", "pierce"]:
 		if power_ups.get(key, false) and not before.get(key, false):
 			words.append({"kick": "Kick", "shield": "Shield", "remote": "Remote: press E", "pierce": "Pierce"}[key])
+	if not words.is_empty():
+		_play_sfx(&"play_power_up")
 	if hp > _local_hp:
 		words.append("+1 Heart")
 		_play_heal_effect()
+		_play_sfx(&"play_heal")
 	var shield_broke: bool = before.get("shield", false) and not power_ups.get("shield", false)
 	if shield_broke:
 		words.append("Shield broke")
 	if hp < _local_hp or shield_broke:
+		_play_sfx(&"play_hit")
 		_shake_camera(18.0 if hp < _local_hp else 9.0)
 	for i in words.size():
 		_pop_word(words[i], i)
@@ -511,7 +520,9 @@ func _apply_entities(snapshot: Dictionary) -> void:
 			continue
 		present_players[player_id] = true
 		var player: PlayerView = _player_views.get(player_id)
-		if player == null:
+		# A player seen for the first time may already be knocked out (after a reconnect): no knockout sound.
+		var is_new := player == null
+		if is_new:
 			player = PLAYER_SCENE.instantiate() as PlayerView
 			_players.add_child(player)
 			player.configure(_display_names.get(player_id, ""), player_id == _local_player_id)
@@ -525,6 +536,9 @@ func _apply_entities(snapshot: Dictionary) -> void:
 		if knocked_out and player_id == _local_player_id:
 			local_state = state
 		if knocked_out != player.is_knocked_out():
+			if knocked_out and not is_new and player_id != _local_player_id \
+					and int(state.get("knockout", {}).get("ownerPlayerId", 0)) == _local_player_id:
+				_play_sfx(&"play_knockout")
 			player.set_knocked_out(knocked_out)
 			# The knocked-out go first among the players, so living players on the same z_index draw over them.
 			_players.move_child(player, 0 if knocked_out else -1)
@@ -560,6 +574,7 @@ func _update_match_status(snapshot: Dictionary, local_state: Dictionary) -> void
 				heading = "Your squad wins" if int(winner) == _squad_ids.get(_local_player_id, 0) else "Another squad wins"
 			_match_finished = true
 			_input_handler.stop()
+			_play_sfx(&"stop_music")
 			_match_status.text = ""
 			var local_squad: int = _squad_ids.get(_local_player_id, 0)
 			var members_by_squad := _squad_members_by_id()

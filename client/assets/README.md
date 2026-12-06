@@ -22,6 +22,11 @@ Every file in `assets/` is listed here with where it came from, whether we may u
 | `sounds/bomb_place.ogg` | `plop_01.ogg` from [100 CC0 SFX](https://opengameart.org/content/100-cc0-sfx) by rubberduck (OpenGameArt, 2018-06-29), recorded by the author | CC0 1.0 | Renamed to `bomb_place.ogg`. | No |
 | `sounds/bomb_explode.ogg` | `explosion_02.ogg` from [50 CC0 Sci-Fi SFX](https://opengameart.org/content/50-cc0-sci-fi-sfx) by rubberduck (OpenGameArt, 2018-07-17) | CC0 1.0 | Renamed to `bomb_explode.ogg`. | No |
 | `sounds/warning.ogg` | `beep_01.ogg` from [50 CC0 Sci-Fi SFX](https://opengameart.org/content/50-cc0-sci-fi-sfx) by rubberduck (OpenGameArt, 2018-07-17) | CC0 1.0 | Renamed to `warning.ogg`. | No |
+| `sounds/power_up.wav` | [Ninja Adventure](https://pixel-boy.itch.io/ninja-adventure-asset-pack) by pixel-boy: `Audio/Sounds/Bonus/PowerUp1.wav` (#145) | CC0 1.0 | Renamed to `power_up.wav`. | No |
+| `sounds/heal.wav` | [Ninja Adventure](https://pixel-boy.itch.io/ninja-adventure-asset-pack) by pixel-boy: `Audio/Sounds/Magic & Skill/Heal.wav` (#145, #144) | CC0 1.0 | Renamed to `heal.wav`. | No |
+| `sounds/hit.wav` | [Ninja Adventure](https://pixel-boy.itch.io/ninja-adventure-asset-pack) by pixel-boy: `Audio/Sounds/Hit & Impact/Hit1.wav` (#145) | CC0 1.0 | Renamed to `hit.wav`. | No |
+| `sounds/knockout.wav` | [Ninja Adventure](https://pixel-boy.itch.io/ninja-adventure-asset-pack) by pixel-boy: `Audio/Jingles/Success1.wav` (#238) | CC0 1.0 | Renamed to `knockout.wav`. | No |
+| `music/match.ogg` | [Ninja Adventure](https://pixel-boy.itch.io/ninja-adventure-asset-pack) by pixel-boy: `Audio/Musics/24 - Final Area.ogg` | CC0 1.0 | Renamed to `match.ogg`. Loops in the game. | No |
 
 The #118 and #119 map and player sheets, and the #145 power-ups, are built by [`tools/sprites/make_sprites.gd`](../tools/sprites/make_sprites.gd). Their source art is kept beside that script. The #122 sheets in `sprites/bonihe/` use the source files listed above. Their pixels were cropped, recoloured and scaled from the CC0 pack.
 
@@ -48,6 +53,7 @@ These have no file: the HUD hearts and timer, bomb countdowns and blast previews
 ## How we know nothing is AI-generated
 
 - Every image above is cut from the Ninja Adventure pack. `make_sprites.gd` and `make_island.gd` only move, recolour and outline its pixels, and `make_island.gd` also draws simple shapes such as the ground and bridges. The #122 sheets in `sprites/bonihe/` were cropped, recoloured and scaled from the same pack. The pack's [itch.io page](https://pixel-boy.itch.io/ninja-adventure-asset-pack) says "No generative AI was used". Pixel-Boy and AAA made it with Aseprite.
-- The sounds come from two packs that rubberduck uploaded in 2018, before AI sound generators were in common use. The first says it was recorded with a phone; for the second, rubberduck writes that they created the sounds.
+- The bomb and warning sounds come from two packs that rubberduck uploaded in 2018, before AI sound generators were in common use. The first says it was recorded with a phone; for the second, rubberduck writes that they created the sounds.
+- The power-up, heal, hit and knockout sounds and the music are from the Ninja Adventure pack, under the same "No generative AI was used" note.
 - The git history shows who added each file and from which source: `git log --follow client/assets/<file>`.
 - AI coding assistants helped write scripts such as `make_sprites.gd`. No image, sound or text generation model made any asset.
