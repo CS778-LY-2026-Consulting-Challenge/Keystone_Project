@@ -1,7 +1,7 @@
 import { directions } from './protocol.js';
+import { applyPowerUp, isPowerUp, pickPowerUp, SLIDE_TICKS, START } from './power-ups.js';
 
-export const FUSE_MS = 3000;
-const BLAST_RANGE = 1;
+export const FUSE_MS = 2500;
 const INVULNERABILITY_MS = 1000;
 const EXPLOSION_DURATION_MS = 650;
 export const MAX_HEARTS = 3;
@@ -169,10 +169,21 @@ export function buildIslandSafeMask(width, height, solid, distSq, inset) {
 }
 
 export class Combat {
-  constructor({ width, height, tiles, name }, tickMs, { coastlineCollapse = false } = {}) {
+  constructor({ width, height, tiles, name }, tickMs, { coastlineCollapse = false, powerUpShare = 0, random = Math.random,
+    fuseMs = FUSE_MS, defaultRange = START.range } = {}) {
+    // How long a fuse burns, and the blast range of a player with no blastRange of their own.
+    this.fuseMs = fuseMs;
+    this.defaultRange = defaultRange;
     this.width = width;
     this.height = height;
     this.tiles = Array.from(tiles);
+    // Breakable walls that hide a power-up: tile index to its tile character (#145).
+    this.hiddenPowerUps = new Map();
+    if (powerUpShare > 0) {
+      this.tiles.forEach((tile, index) => {
+        if (tile === '+' && random() < powerUpShare) this.hiddenPowerUps.set(index, pickPowerUp(random()));
+      });
+    }
     this.islandDistSq = coastlineCollapse && name === 'island' && width === ISLAND_MAP_SIZE && height === ISLAND_MAP_SIZE
       ? buildIslandDistSq(width, height, this.tiles)
       : null;
@@ -182,7 +193,8 @@ export class Combat {
     this.safeMasks = new Map();
     this.tickMs = tickMs;
     this.bombs = new Map();
-    this.activeBombOwners = new Set();
+    // Player ID to the number of that player's bombs on the map.
+    this.activeBombs = new Map();
     this.explosions = [];
     this.nextBombId = 1;
   }
@@ -191,42 +203,105 @@ export class Combat {
     return x >= 0 && x < this.width && y >= 0 && y < this.height;
   }
 
+  // Floor, with or without a power-up on it.
+  isFloor(tile) {
+    return this.tiles[tile] === '.' || isPowerUp(this.tiles[tile]);
+  }
+
   isOpenFloor(x, y) {
     if (!this.inBounds(x, y)) return false;
     const tile = y * this.width + x;
-    return this.tiles[tile] === '.' && !this.bombs.has(tile);
+    return this.isFloor(tile) && !this.bombs.has(tile);
+  }
+
+  // Whether a player may place another bomb: each has `maxBombs` at a time, one to start with.
+  hasBombLeft(player) {
+    return (this.activeBombs.get(player.playerId) ?? 0) < (player.maxBombs ?? START.bombs);
   }
 
   placeBomb(player, tick) {
     const { x, y } = player;
-    if (this.activeBombOwners.has(player.playerId) || !this.isOpenFloor(x, y)) return;
+    if (!this.hasBombLeft(player) || !this.isOpenFloor(x, y)) return;
     const tile = y * this.width + x;
     this.bombs.set(tile, {
       bombId: this.nextBombId++, x, y, ownerPlayerId: player.playerId, ownerSquadId: player.squadId,
-      detonateAtMs: tick * this.tickMs + FUSE_MS
+      range: player.blastRange ?? this.defaultRange, pierce: Boolean(player.pierce), detonateAtMs: tick * this.tickMs + this.fuseMs
     });
-    this.activeBombOwners.add(player.playerId);
+    this.activeBombs.set(player.playerId, (this.activeBombs.get(player.playerId) ?? 0) + 1);
+  }
+
+  // The remote power-up: sets all of a player's bombs to go off on this tick. Returns how many there were.
+  detonateOwn(player, tick) {
+    let count = 0;
+    for (const bomb of this.bombs.values()) {
+      if (bomb.ownerPlayerId !== player.playerId) continue;
+      bomb.detonateAtMs = Math.min(bomb.detonateAtMs, tick * this.tickMs);
+      count++;
+    }
+    return count;
   }
 
   removeBomb(tile) {
     const bomb = this.bombs.get(tile);
     if (!bomb) return;
     this.bombs.delete(tile);
-    this.activeBombOwners.delete(bomb.ownerPlayerId);
+    const left = this.activeBombs.get(bomb.ownerPlayerId) - 1;
+    if (left > 0) this.activeBombs.set(bomb.ownerPlayerId, left);
+    else this.activeBombs.delete(bomb.ownerPlayerId);
     return bomb;
   }
 
-  blastTiles({ x, y }) {
+  // Starts a bomb sliding away from a player who walks into it with the kick power-up.
+  kickBomb(x, y, [dx, dy], tick) {
+    // Without this a step past the left or right edge would wrap to the next row (#234 review).
+    if (!this.inBounds(x, y)) return false;
+    const bomb = this.bombs.get(y * this.width + x);
+    if (!bomb || bomb.slide) return false;
+    bomb.slide = { dx, dy, nextTick: tick + SLIDE_TICKS };
+    return true;
+  }
+
+  // Moves sliding bombs one tile. A bomb stops before anything but open floor, and before a player.
+  slideBombs(tick, players) {
+    const occupied = new Set();
+    for (const player of players) if (player.hp > 0) occupied.add(player.y * this.width + player.x);
+    for (const bomb of [...this.bombs.values()].sort((a, b) => a.bombId - b.bombId)) {
+      if (!bomb.slide || bomb.slide.nextTick > tick) continue;
+      const x = bomb.x + bomb.slide.dx, y = bomb.y + bomb.slide.dy;
+      const tile = y * this.width + x;
+      if (!this.isOpenFloor(x, y) || occupied.has(tile)) {
+        delete bomb.slide;
+        continue;
+      }
+      this.bombs.delete(bomb.y * this.width + bomb.x);
+      Object.assign(bomb, { x, y });
+      this.bombs.set(tile, bomb);
+      bomb.slide.nextTick = tick + SLIDE_TICKS;
+    }
+  }
+
+  // Gives a player the power-up under them. Returns the tile change, or null.
+  collect(player, maxHearts) {
+    const tile = player.y * this.width + player.x;
+    const powerUp = this.tiles[tile];
+    if (!isPowerUp(powerUp) || !applyPowerUp(player, powerUp, maxHearts)) return null;
+    this.tiles[tile] = '.';
+    return { x: player.x, y: player.y, tile: '.' };
+  }
+
+  // The tiles a bomb's blast covers. A player stands in for a bomb they might place.
+  blastTiles({ x, y, range, blastRange, pierce }) {
+    const reach = range ?? blastRange ?? this.defaultRange;
     const tiles = [y * this.width + x];
     for (const [dx, dy] of blastDirections) {
-      for (let step = 1; step <= BLAST_RANGE; step++) {
+      for (let step = 1; step <= reach; step++) {
         const nextX = x + step * dx;
         const nextY = y + step * dy;
         if (!this.inBounds(nextX, nextY)) break;
         const tile = nextY * this.width + nextX;
         if (this.tiles[tile] === '#' || this.tiles[tile] === '~') break;
         tiles.push(tile);
-        if (this.tiles[tile] === '+') break;
+        if (this.tiles[tile] === '+' && !pierce) break;
       }
     }
     return tiles;
@@ -263,6 +338,7 @@ export class Combat {
         const tile = y * this.width + x;
         if (this.tiles[tile] === '~') continue;
         this.tiles[tile] = '~';
+        this.hiddenPowerUps.delete(tile);
         this.removeBomb(tile);
         changes.push({ x, y, tile: '~' });
       }
@@ -300,8 +376,19 @@ export class Combat {
       }
     }
 
-    // Every blast in this tick sees the same walls, including chained blasts.
-    for (const tile of brokenWalls) this.tiles[tile] = '.';
+    // Every blast in this tick sees the same walls, including chained blasts. A blast burns the power-ups lying in it,
+    // but not the ones it uncovers.
+    const changed = [];
+    for (const tile of hits.keys()) {
+      if (!isPowerUp(this.tiles[tile])) continue;
+      this.tiles[tile] = '.';
+      changed.push(tile);
+    }
+    for (const tile of brokenWalls) {
+      this.tiles[tile] = this.hiddenPowerUps.get(tile) ?? '.';
+      this.hiddenPowerUps.delete(tile);
+      changed.push(tile);
+    }
     for (const player of players) {
       if (player.hp === 0 || player.invulnerableUntilMs > elapsedMs) continue;
       const nearbyBombs = hits.get(player.y * this.width + player.x);
@@ -313,6 +400,11 @@ export class Combat {
       }
       if (!source) continue;
 
+      if (player.shield) {
+        player.shield = false;
+        player.invulnerableUntilMs = elapsedMs + INVULNERABILITY_MS;
+        continue;
+      }
       player.hp--;
       if (player.hp === 0) {
         player.knockout = { cause: 'bomb', tick, bombId: source.bombId,
@@ -321,14 +413,14 @@ export class Combat {
         player.invulnerableUntilMs = elapsedMs + INVULNERABILITY_MS;
       }
     }
-    return [...brokenWalls].map(tile => ({ ...this.coordinates(tile), tile: '.' }));
+    return changed.map(tile => ({ ...this.coordinates(tile), tile: this.tiles[tile] }));
   }
 
   snapshot(tick) {
     const elapsedMs = tick * this.tickMs;
     const bombs = Array.from(this.bombs.values(), bomb => ({
       bombId: bomb.bombId, x: bomb.x, y: bomb.y, fuseRemainingMs: bomb.detonateAtMs - elapsedMs,
-      fuseDurationMs: FUSE_MS, blastCells: this.blastTiles(bomb).map(tile => this.coordinates(tile))
+      fuseDurationMs: this.fuseMs, blastCells: this.blastTiles(bomb).map(tile => this.coordinates(tile))
     }));
     const explosions = this.explosions.map(({ endsAtMs, ...explosion }) => ({
       ...explosion, remainingMs: endsAtMs - elapsedMs, durationMs: EXPLOSION_DURATION_MS

@@ -13,6 +13,8 @@ extends Node
 
 const HEARTBEAT_SEC := 1.0
 const ACTIONS: Array[String] = ["move_up", "move_down", "move_left", "move_right"]
+## Sets off all your bombs when you have the remote power-up (#145). A physical key, so project.godot keeps its input map.
+const DETONATE_KEY := KEY_E
 
 ## Held direction keys: physical keycode -> direction, oldest press first.
 ## Dictionaries keep insertion order, so the last entry is the newest press.
@@ -20,6 +22,9 @@ var _held_keys: Dictionary[int, String] = {}
 var _in_match := false
 var _pending_start := false
 var _heartbeat: Timer
+
+## Emitted with each input sent to the server. Checks listen to it.
+signal input_sent(move: String, place_bomb: bool, detonate: bool)
 
 
 func _ready() -> void:
@@ -99,8 +104,9 @@ func _unhandled_input(event: InputEvent) -> void:
 				changed = true
 
 	var bomb_pressed := key.pressed and key.is_action("place_bomb")
-	if changed or bomb_pressed:
-		_send_current(bomb_pressed)
+	var detonate_pressed := key.pressed and key.physical_keycode == DETONATE_KEY
+	if changed or bomb_pressed or detonate_pressed:
+		_send_current(bomb_pressed, detonate_pressed)
 
 
 func _notification(what: int) -> void:
@@ -120,8 +126,9 @@ func _on_heartbeat() -> void:
 
 
 ## Sends the current direction and starts or stops the heartbeat to match.
-func _send_current(place_bomb: bool) -> void:
-	Connection.send_input(_current_move(), place_bomb)
+func _send_current(place_bomb: bool, detonate := false) -> void:
+	Connection.send_input(_current_move(), place_bomb, detonate)
+	input_sent.emit(_current_move(), place_bomb, detonate)
 	if _held_keys.is_empty():
 		_heartbeat.stop()
 	else:

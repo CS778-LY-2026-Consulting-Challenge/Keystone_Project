@@ -1,0 +1,82 @@
+// Power-ups (#145). Some breakable walls hide one; blowing up the wall leaves it on the floor, where the first
+// player to step on it picks it up. Each kind is one lowercase tile character in the map, next to '.', '#', '+' and '~'.
+export const POWER_UPS = Object.freeze({
+  b: 'bomb', // One more bomb at a time.
+  r: 'range', // The blast reaches one more tile.
+  s: 'speed', // Steps take fewer ticks.
+  k: 'kick', // Walking into a bomb sends it sliding.
+  p: 'shield', // The next hit costs no heart.
+  h: 'heal', // One heart back. It stays on the floor while you have all your hearts.
+  d: 'remote', // Rare: the detonate key sets off all your bombs at once.
+  x: 'pierce', // Rare: your blasts go through breakable walls, breaking each one.
+});
+// Rare kinds. The client draws them with a coloured outline.
+export const RARE_POWER_UPS = 'dx';
+export const POWER_UP_TILES = Object.keys(POWER_UPS).join('');
+// Share of breakable walls that hide a power-up when a match starts.
+export const POWER_UP_SHARE = 0.35;
+// How often each kind turns up, relative to the others.
+const WEIGHTS = Object.freeze({ b: 24, r: 24, s: 14, k: 10, p: 12, h: 16, d: 4, x: 4 });
+const TOTAL_WEIGHT = Object.values(WEIGHTS).reduce((sum, weight) => sum + weight, 0);
+export const START = Object.freeze({ bombs: 1, range: 1, speed: 0, kick: false, shield: false, remote: false, pierce: false });
+// Range stops after three range power-ups.
+export const MAX = Object.freeze({ bombs: 4, range: 4, speed: 2 });
+// A kicked bomb moves one tile every this many ticks: 10 tiles a second at 20 Hz.
+export const SLIDE_TICKS = 2;
+
+export function isPowerUp(tile) {
+  return tile.length === 1 && POWER_UP_TILES.includes(tile);
+}
+
+// Picks a kind for a hidden power-up. `roll` is a number in [0, 1).
+export function pickPowerUp(roll) {
+  let left = roll * TOTAL_WEIGHT;
+  for (const [tile, weight] of Object.entries(WEIGHTS)) {
+    left -= weight;
+    if (left < 0) return tile;
+  }
+  return 'b';
+}
+
+// Gives a player the power-up on a tile. Returns false when it does nothing and should stay on the floor.
+export function applyPowerUp(player, tile, maxHearts) {
+  switch (POWER_UPS[tile]) {
+    case 'bomb':
+      player.maxBombs = Math.min(MAX.bombs, player.maxBombs + 1);
+      return true;
+    case 'range':
+      player.blastRange = Math.min(MAX.range, player.blastRange + 1);
+      return true;
+    case 'speed':
+      player.speed = Math.min(MAX.speed, player.speed + 1);
+      return true;
+    case 'kick':
+      player.kick = true;
+      return true;
+    case 'shield':
+      player.shield = true;
+      return true;
+    case 'remote':
+      player.remote = true;
+      return true;
+    case 'pierce':
+      player.pierce = true;
+      return true;
+    case 'heal':
+      if (player.hp >= maxHearts) return false;
+      player.hp++;
+      return true;
+    default:
+      return false;
+  }
+}
+
+// What a snapshot says about one player's power-ups.
+export function powerUpState({ maxBombs, blastRange, speed, kick, shield, remote = false, pierce = false }) {
+  return { bombs: maxBombs, range: blastRange, speed, kick, shield, remote, pierce };
+}
+
+export function hasDefaultPowerUps(player, start = START) {
+  return player.maxBombs === start.bombs && player.blastRange === start.range && player.speed === start.speed &&
+    !player.kick && !player.shield && !player.remote && !player.pierce;
+}

@@ -27,7 +27,7 @@ const CYAN := Color("74dff0")
 const BARRIERS := false
 const ROAD_RADIUS := 31.0  # The ring road, in tiles from the centre.
 const ROAD_HALF := 1.2
-const CRATE_SHARE := 0.36  # Of the open tiles away from roads and gates.
+const CRATE_SHARE := 0.7  # Of the open tiles away from roads and gates.
 const EMPTY_SHARE := 0.2  # A tile of an object with less art than this is floor.
 ## Special ground. Only a proposal: the server has no rules for it, so today it is all plain floor.
 const TERRAIN := {"i": "ice", "m": "mud", "q": "quicksand", "v": "vent", "g": "cover"}
@@ -498,7 +498,7 @@ func _open_barriers(crates: Dictionary) -> void:
 				if near.x % 2 == 0 and near.y % 2 == 0 and _is_land(near) and _keep[_index(near)] != 2 and not crates.has(near) and _is_clear_around(near, ".+"):
 					_add_pillar(near)
 	for cell in _barrier_cells:
-		if _tiles[_index(cell)] == "." and _keep[_index(cell)] != 2 and _rng.randf() < CRATE_SHARE:
+		if _tiles[_index(cell)] == "." and _keep[_index(cell)] != 2 and _can_hold_crate(_index(cell)) and _rng.randf() < CRATE_SHARE:
 			_tiles[_index(cell)] = "+"
 			crates[cell] = true
 
@@ -511,7 +511,13 @@ func _is_clear_around(cell: Vector2i, open := ".") -> bool:
 	return true
 
 
-## Patches of special ground. Crates can stand on them.
+## Vents look like a rock or a hole, so no crate stands on one: the power-up a crate may hide (#145) would then
+## look stuck on it. Other special ground is flat and can hold crates.
+func _can_hold_crate(i: int) -> bool:
+	return _terrain[i] != "v"
+
+
+## Patches of special ground. Crates can stand on them, except vents.
 func _place_terrain() -> void:
 	const KINDS := ["i", "v", "q", "m", "m", "g", "g", ".", "."]
 	for i in SIZE * SIZE:
@@ -592,7 +598,7 @@ func _place_crates() -> void:
 	var crates := {}
 	for i in SIZE * SIZE:
 		var cell := Vector2i(i % SIZE, i / SIZE)
-		if _tiles[i] != "." or _keep[i] == 2:
+		if _tiles[i] != "." or _keep[i] == 2 or not _can_hold_crate(i):
 			continue
 		if _zone[i] == MID and Vector2(cell).distance_to(CENTER) < 10.5:
 			continue
