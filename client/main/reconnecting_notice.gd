@@ -100,7 +100,7 @@ func _init() -> void:
 
 
 func show_status(stalled: bool, resyncing: bool) -> void:
-	_label.text = RESYNC_TEXT if resyncing else TEXT
+	_label.text = TEXT if stalled else RESYNC_TEXT
 	visible = stalled or resyncing
 
 

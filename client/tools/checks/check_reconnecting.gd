@@ -103,18 +103,30 @@ func _check_resync(connection: Node, main: Node, notice: CanvasLayer) -> void:
 	connection._resync_notice_until_msec = 0
 	connection._update_match_resyncing()
 	_check(notice.visible, "tab return: network traffic alone cannot clear the notice")
+	connection._handle_binary(_encode_delta_packet(2, 1))
+	_check(connection._last_applied_tick == 1 and notice.visible, "tab return: buffered binary delta is ignored and cannot clear the notice")
 	var delta := snapshot.duplicate()
 	delta.erase("fullTiles")
-	main._on_message_received(delta)
-	_check(notice.visible, "tab return: match view rejects an already-applied delta")
 	delta["tick"] = 2
 	main._on_message_received(delta)
-	_check(connection._last_applied_tick == 2 and not notice.visible, "tab return: an applied delta clears the notice")
+	_check(notice.visible, "tab return: a delta snapshot cannot clear the notice before the full map")
+	connection._last_message_msec = Time.get_ticks_msec() - connection.STALL_NOTICE_MSEC - 100
+	connection._update_match_stalled()
+	_check(notice.visible and notice._label.text == notice.TEXT, "tab return stall: connection-lost text takes priority over Resyncing")
+	connection._last_message_msec = Time.get_ticks_msec()
+	snapshot["tick"] = 2
+	main._on_message_received(snapshot)
+	connection._resync_notice_until_msec = 0
+	connection._update_match_resyncing()
+	_check(connection._last_applied_tick == 2 and not notice.visible, "tab return: an applied full map clears the notice")
 
+	connection._last_message_msec = Time.get_ticks_msec() - connection.STALL_NOTICE_MSEC - 100
+	connection._update_match_stalled()
+	_check(notice.visible and notice._label.text == notice.TEXT, "reconnect: connection-lost notice shows while stalled")
 	connection._on_closed(-1)
 	connection._on_match_start(start)
 	main._on_message_received(start)
-	_check(notice.visible and notice._label.text == "Resyncing", "reconnect: match_start starts the notice")
+	_check(notice.visible and notice._label.text == "Resyncing", "reconnect: match_start switches to Resyncing")
 	delta["tick"] = 3
 	main._on_message_received(delta)
 	connection._resync_notice_until_msec = 0
@@ -160,6 +172,24 @@ func _check_animation(notice: CanvasLayer) -> void:
 	_check(not notice.is_processing(), "animation: stops when the notice hides")
 	notice.show()
 	_check(notice.lit_arcs() == 0, "animation: starts again from the dot when the notice shows again")
+
+
+## Minimal binary v1 delta snapshot matching the 1-player roster in _check_resync().
+func _encode_delta_packet(tick: int, base_tick: int) -> PackedByteArray:
+	var packet := PackedByteArray()
+	packet.resize(35)
+	packet[0] = 1
+	packet.encode_u32(1, tick)
+	packet.encode_u64(5, 0)
+	packet[13] = 1
+	packet[14] = 0
+	packet.encode_u16(15, 2)
+	packet.encode_u16(17, 2)
+	packet[19] = 1
+	packet[20] = 0
+	packet.encode_u32(21, base_tick)
+	packet.encode_u32(25, 0)
+	return packet
 
 
 func _check(ok: bool, what: String) -> void:

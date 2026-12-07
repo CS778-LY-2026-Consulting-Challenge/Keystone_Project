@@ -18,10 +18,8 @@ signal match_input_suspended
 ## Emitted with true when no message has arrived for STALL_NOTICE_MSEC during an active match, and with false
 ## when one arrives again or the match ends or is left. The screen shows a reconnecting notice in between (#114).
 signal match_stalled_changed(stalled: bool)
-## Emitted while the visible match waits for a usable snapshot after focus or reconnect (#148).
+## Emitted while the visible match waits for a full-map snapshot after focus or reconnect (#148).
 signal match_resyncing_changed(resyncing: bool)
-
-enum Resync { NONE, SNAPSHOT, FULL_MAP }
 
 enum Status {
 	OFFLINE, ## Not connected and not trying to connect.
@@ -113,7 +111,7 @@ var _last_applied_tick := -1
 var _last_ack_tick := -1
 var _last_ack_msec := 0
 var _last_sync_msec := -SYNC_INTERVAL_MSEC
-var _match_resync := Resync.NONE
+var _waiting_for_full_map := false
 var _resync_notice_until_msec := 0
 var _page_visible := true
 var _visibility_callback: JavaScriptObject
@@ -153,11 +151,15 @@ func _set_page_visible(visible: bool) -> void:
 func _resync_after_focus() -> void:
 	if not _in_match or not _joined_on_socket:
 		return
-	_last_message_msec = Time.get_ticks_msec()
 	if not _match_finished and not _resume_token.is_empty():
-		if _match_resync == Resync.NONE:
-			_set_match_resync(Resync.SNAPSHOT)
-		_request_snapshot()
+		_drain_socket_packets(true)
+	if not _in_match or not _joined_on_socket:
+		return
+	_last_message_msec = Time.get_ticks_msec()
+	_update_match_stalled()
+	if not _match_finished and not _resume_token.is_empty():
+		_set_waiting_for_full_map(true)
+		_request_snapshot(true, true)
 
 
 ## Reads the invite from a web link. Native builds can still use the code field.
@@ -246,16 +248,7 @@ func _process(_delta: float) -> void:
 		return
 
 	var socket := _socket
-	socket.poll()
-	# Read packets in every state: an error and the close after it can arrive in the same poll.
-	# The web build keeps those packets after the close. The desktop build drops them (Godot 4.7).
-	while _socket == socket and socket.get_available_packet_count() > 0:
-		var packet := socket.get_packet()
-		if socket.was_string_packet():
-			_handle_text(packet.get_string_from_utf8())
-		else:
-			_handle_binary(packet)
-	if _socket != socket:
+	if not _drain_socket_packets():
 		return # A message stopped or replaced the connection.
 
 	var state := socket.get_ready_state()
@@ -287,13 +280,29 @@ func _process(_delta: float) -> void:
 					_ack_snapshot()
 
 
+func _drain_socket_packets(drop_binary: bool = false) -> bool:
+	if _socket == null:
+		return false
+	var socket := _socket
+	socket.poll()
+	# Read packets in every state: an error and the close after it can arrive in the same poll.
+	# The web build keeps those packets after the close. The desktop build drops them (Godot 4.7).
+	while _socket == socket and socket.get_available_packet_count() > 0:
+		var packet := socket.get_packet()
+		if socket.was_string_packet():
+			_handle_text(packet.get_string_from_utf8())
+		elif not drop_binary:
+			_handle_binary(packet)
+	return _socket == socket
+
+
 func _handle_binary(packet: PackedByteArray) -> void:
 	if _resume_token.is_empty() or not _page_visible:
 		return
 	var snapshot := SnapshotCodec.decode(packet, _match_roster, _match_map_size)
 	if snapshot.is_empty():
 		return
-	if not snapshot.has("fullTiles") and (_match_resync == Resync.FULL_MAP or int(snapshot.mapBaseTick) > _last_applied_tick):
+	if not snapshot.has("fullTiles") and (_waiting_for_full_map or int(snapshot.mapBaseTick) > _last_applied_tick):
 		_request_snapshot(false, true)
 		return
 	_last_message_msec = Time.get_ticks_msec()
@@ -312,8 +321,8 @@ func snapshot_applied(tick: int, full_map: bool, has_tile_changes: bool) -> void
 		_ack_snapshot()
 	if _match_finished:
 		_cancel_match_resync()
-	elif _match_resync == Resync.SNAPSHOT or (_match_resync == Resync.FULL_MAP and full_map):
-		_match_resync = Resync.NONE
+	elif _waiting_for_full_map and full_map:
+		_waiting_for_full_map = false
 		_update_match_stalled()
 		_update_match_resyncing()
 
@@ -331,8 +340,8 @@ func _request_snapshot(immediate: bool = true, full_map: bool = false) -> void:
 	var now := Time.get_ticks_msec()
 	if not immediate and now - _last_sync_msec < SYNC_INTERVAL_MSEC:
 		return
-	# A resume can send its full map while the browser tab is hidden. Ask for it again on return.
-	var applied := -1 if full_map or _match_resync == Resync.FULL_MAP else _last_applied_tick
+	# Ask for a full map while resyncing so buffered deltas from before focus or reconnect cannot pass for a catch-up.
+	var applied := -1 if full_map or _waiting_for_full_map else _last_applied_tick
 	if send({"type": "snapshot_sync", "tick": applied}):
 		_last_sync_msec = now
 
@@ -515,10 +524,12 @@ func _on_match_start(message: Dictionary) -> void:
 	_ghost_states = {}
 	_match_roster.clear()
 	_match_map_size = Vector2i(message.map.width, message.map.height)
+	_last_message_msec = Time.get_ticks_msec()
+	_update_match_stalled()
 	if _resume_token.is_empty():
 		return
 	if resuming and not _match_finished:
-		_set_match_resync(Resync.FULL_MAP)
+		_set_waiting_for_full_map(true)
 	for member: Dictionary in message.roster:
 		_match_roster.append({"playerId": member.playerId, "squadId": member.squadId})
 
@@ -638,19 +649,19 @@ func _stop(reason: StopReason) -> void:
 	_set_status(Status.OFFLINE)
 
 
-func _set_match_resync(mode: Resync) -> void:
-	_match_resync = mode
+func _set_waiting_for_full_map(waiting: bool) -> void:
+	_waiting_for_full_map = waiting
 	_update_match_resyncing()
 
 
 func _cancel_match_resync() -> void:
 	_resync_notice_until_msec = 0
-	_set_match_resync(Resync.NONE)
+	_set_waiting_for_full_map(false)
 
 
 func _update_match_resyncing() -> void:
 	var now := Time.get_ticks_msec()
-	var resyncing := _page_visible and (_match_resync != Resync.NONE or now < _resync_notice_until_msec)
+	var resyncing := _page_visible and (_waiting_for_full_map or now < _resync_notice_until_msec)
 	if resyncing != match_resyncing:
 		match_resyncing = resyncing
 		_resync_notice_until_msec = now + RESYNC_NOTICE_MIN_MSEC if resyncing else 0
