@@ -11,6 +11,7 @@ COPY package.json package-lock.json ./
 RUN npm ci --omit=dev
 
 COPY src ./src
+RUN mkdir data && chown node:node data
 
 # The commit this image was built from, so `docker inspect` shows what is live.
 # It comes last because a new value invalidates the cache of later steps.

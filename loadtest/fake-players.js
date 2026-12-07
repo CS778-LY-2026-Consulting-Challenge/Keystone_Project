@@ -230,6 +230,8 @@ class FakePlayer {
         break;
       }
       case 'match_start':
+        this.clearTimers();
+        if (message.matchId !== this.matchId) this.sentAt.clear();
         this.state = 'playing';
         this.restarting = false;
         this.matchFinished = false;
@@ -240,6 +242,7 @@ class FakePlayer {
         this.startedAt ??= performance.now();
         this.lastSnapshotAt = performance.now();
         this.lastSyncAt = -Infinity;
+        this.lastAckAt = undefined;
         this.sendInput(false); // Protocol: send the current held state on match_start.
         this.schedule(() => this.decide(), random(200, 800));
         this.onChange();

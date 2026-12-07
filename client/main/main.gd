@@ -9,6 +9,7 @@ const ReconnectingNotice := preload("res://main/reconnecting_notice.gd")
 var _home: HomeScreen
 var _lobby: LobbyScreen
 var _match_view: MatchView
+var _active_match_id := ""
 var _pending_match_start: Dictionary = {}
 ## Shown over the match while messages have stopped coming (#114).
 var _reconnecting: ReconnectingNotice
@@ -51,7 +52,8 @@ func _on_message_received(message: Dictionary) -> void:
 		"match_start":
 			if message.get("map", {}).has("tiles"):
 				_show_match(message)
-			elif _match_view == null:
+			elif message.matchId != _active_match_id:
+				_close_match()
 				_pending_match_start = message
 		"snapshot":
 			_apply_snapshot(message)
@@ -84,7 +86,7 @@ func _on_start_requested() -> void:
 func _apply_snapshot(snapshot: Dictionary) -> void:
 	var full_map: bool = snapshot.has("fullTiles")
 	var loaded_map := false
-	if _match_view == null and full_map and not _pending_match_start.is_empty():
+	if full_map and not _pending_match_start.is_empty() and snapshot.matchId == _pending_match_start.matchId:
 		var start := _pending_match_start.duplicate(true)
 		start.map["tiles"] = snapshot.fullTiles
 		_show_match(start)
@@ -97,6 +99,7 @@ func _apply_snapshot(snapshot: Dictionary) -> void:
 
 func _show_match(match_start: Dictionary) -> void:
 	_close_match()
+	_active_match_id = match_start.matchId
 	_home.hide()
 	_lobby.close()
 	_match_view = MATCH_SCENE.instantiate()
@@ -105,6 +108,7 @@ func _show_match(match_start: Dictionary) -> void:
 
 
 func _close_match() -> void:
+	_active_match_id = ""
 	_pending_match_start = {}
 	if _match_view != null:
 		_match_view.queue_free()

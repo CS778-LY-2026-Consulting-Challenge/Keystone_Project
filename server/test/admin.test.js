@@ -1,7 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
+import { mkdtemp, rm, rmdir } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { WebSocket } from 'ws';
+import snapshotReader from '../../shared/snapshot-reader.js';
 import { getMap } from '../src/maps.js';
 import { createGameServer } from '../src/server.js';
 
@@ -18,11 +22,20 @@ async function fixture(t, options = {}) {
       ...init,
       headers: { ...headers, ...(authorization !== undefined && { Authorization: authorization }) }
     });
-  // A binary client keeps its seat for 30 seconds after a disconnect. Its binary snapshots are skipped here.
   const connect = async ({ binary = false } = {}) => {
-    const socket = new WebSocket(`ws://127.0.0.1:${port}/ws${binary ? '?snapshot=binary' : ''}`);
+    const snapshot = binary === true ? 'binary' : binary;
+    const query = binary ? `?snapshot=${snapshot}${snapshot === 'binary-v2' ? '&squadRank=1' : ''}` : '';
+    const socket = new WebSocket(`ws://127.0.0.1:${port}/ws${query}`);
     const messages = [];
-    socket.on('message', (data, isBinary) => { if (!isBinary) messages.push(JSON.parse(data)); });
+    let match;
+    socket.on('message', (data, isBinary) => {
+      if (isBinary && binary !== 'binary-v2') return;
+      const message = isBinary
+        ? snapshotReader.decodeBinarySnapshot(data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength), match)
+        : JSON.parse(data);
+      if (message?.type === 'match_start') match = message;
+      if (message) messages.push(message);
+    });
     await once(socket, 'open');
     t.after(() => socket.terminate());
     return {
@@ -50,6 +63,138 @@ async function fixture(t, options = {}) {
   };
   return { server, admin, connect, state, stateUntil };
 }
+
+const post = body => ({ method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+
+test('admin commands isolate rooms, reload settings, restart clients and publish a final result', async t => {
+  const { server, admin, connect, stateUntil } = await fixture(t);
+  const host = await connect({ binary: 'binary-v2' });
+  const guest = await connect();
+  const dropped = await connect({ binary: true });
+  const other = await connect();
+  host.send({ type: 'create_room', displayName: 'Host', requestId: 1 });
+  other.send({ type: 'create_room', displayName: 'Other', requestId: 1 });
+  const { roomId, inviteCode, playerId, squadId } = await host.wait(m => m.type === 'joined');
+  const { roomId: otherId } = await other.wait(m => m.type === 'joined');
+  for (const client of [guest, dropped]) client.send({ type: 'join_room', inviteCode, displayName: 'Guest', requestId: 1 });
+  await Promise.all([guest, dropped].map(client => client.wait(m => m.type === 'joined')));
+  const command = (type, body = { roomId }) => admin(`/admin/api/match/${type}`, post(body));
+  await assertNoStore(await admin('/admin/api/match/start', { ...post({ roomId }), token: null }), 401);
+  await assertNoStore(await command('start', {}), 400);
+  await assertNoStore(await command('start', { roomId: 'missing' }), 404);
+  await assertNoStore(await command('end', { roomId: otherId }), 409);
+  await assertNoStore(await command('reset', { roomId: otherId }), 409);
+  await assertNoStore(await admin('/admin/api/config', post({ ghostsEnabled: true })), 200);
+  const first = await assertNoStore(await command('start'), 200);
+  assert.equal(first.settings.ghostsEnabled, true);
+  await assertNoStore(await command('start'), 409);
+  const original = await host.wait(m => m.type === 'match_start');
+  const originalDrop = await dropped.wait(m => m.type === 'match_start');
+  assert.equal(original.matchId, first.matchId);
+  dropped.socket.terminate();
+  await stateUntil(({ rooms }) => rooms.find(room => room.roomId === roomId).connected === 2);
+  const room = server.game.rooms.get(inviteCode);
+  const hostSeat = [...room.members].find(client => client.player.playerId === playerId);
+  server.game.handle(hostSeat, { type: 'input', seq: 7, move: 'up', placeBomb: true });
+  await assertNoStore(await admin('/admin/api/config', post({ ghostsEnabled: false })), 200);
+  const restarted = await assertNoStore(await command('reset'), 200);
+  assert.equal(restarted.settings.ghostsEnabled, false);
+  assert.equal(restarted.humans, 2);
+  assert.notEqual(restarted.matchId, first.matchId);
+  const newStart = await host.wait(m => m.type === 'match_start' && m.matchId === restarted.matchId);
+  assert.notEqual(newStart.resumeToken, original.resumeToken);
+  assert.ok(!server.game.resumeSeats.has(original.resumeToken) && !server.game.resumeSeats.has(originalDrop.resumeToken));
+  const opening = await host.wait(m => m.type === 'snapshot' && m.matchId === restarted.matchId && m.tick === 0);
+  assert.equal(opening.fullTiles.length, 10_000);
+  assert.equal(opening.ackSeq, 7);
+  assert.equal(opening.players.find(player => player.playerId === playerId).hp, 3);
+  await guest.wait(m => m.type === 'snapshot' && m.matchId === restarted.matchId && m.tick === 0);
+  assert.equal((await stateUntil(({ rooms }) => rooms.find(room => room.roomId === otherId))).phase, 'lobby');
+
+  // Leave one squad ahead on hearts, but keep the match running until the command.
+  for (const player of room.players) if (player.squadId !== squadId) player.hp = 1;
+  const ended = await assertNoStore(await command('end'), 200);
+  assert.deepEqual(ended.result, { winnerSquadId: squadId, reason: 'time_limit' });
+  await host.wait(m => m.type === 'snapshot' && m.matchId === restarted.matchId && m.result?.winnerSquadId === squadId);
+  await assertNoStore(await command('end'), 409);
+
+  // Resetting a finished room starts a new match without emitting a second match_end for the finished match.
+  const afterFinish = await assertNoStore(await command('reset'), 200);
+  assert.equal(afterFinish.phase, 'playing');
+  assert.equal(afterFinish.result, null);
+  assert.notEqual(afterFinish.matchId, restarted.matchId);
+  await host.wait(m => m.type === 'snapshot' && m.matchId === afterFinish.matchId && m.tick === 0);
+
+  const { events } = await assertNoStore(await admin('/admin/api/events'), 200);
+  const matchEvents = events.filter(event => event.type === 'match_start' || event.type === 'match_end');
+  assert.deepEqual(matchEvents.map(event => [event.type, event.reason, event.matchId]), [
+    ['match_start', 'admin_start', first.matchId], ['match_end', 'admin_reset', first.matchId],
+    ['match_start', 'admin_reset', restarted.matchId], ['match_end', 'admin_end', restarted.matchId],
+    ['match_start', 'admin_reset', afterFinish.matchId]
+  ]);
+  assert.equal(matchEvents[0].settings.ghostsEnabled, true);
+  assert.equal(matchEvents[2].settings.ghostsEnabled, false);
+  assert.equal(matchEvents[3].winnerSquadId, squadId);
+  assert.equal(matchEvents[3].elapsedMs, ended.elapsedMs);
+  assert.equal(matchEvents[3].humans + matchEvents[3].bots, 99);
+});
+
+test('recent events wrap at 200 while JSONL retains all events across server restarts', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'keystone-event-test-'));
+  const eventLogPath = join(directory, 'events.jsonl');
+  const create = () => createGameServer({ adminToken: TOKEN, eventLogPath });
+  let server = create();
+  t.after(async () => {
+    await server.close();
+    await rm(eventLogPath, { force: true });
+    await rmdir(directory);
+  });
+  let address = await server.listen(0);
+  const request = (path, token = TOKEN) => fetch(`http://127.0.0.1:${address.port}/admin/api/${path}`, {
+    headers: { Authorization: `Bearer ${token}` }
+  });
+  const emptyLog = await request('log');
+  assert.equal(emptyLog.status, 200);
+  assert.equal(emptyLog.headers.get('cache-control'), 'no-store');
+  assert.match(emptyLog.headers.get('content-type'), /^application\/x-ndjson/);
+  assert.equal(await emptyLog.text(), '');
+  for (let i = 0; i < 105; i++) {
+    const client = server.game.connect(() => {});
+    server.game.handle(client, { type: 'create_room', displayName: `Guest ${i}` });
+    server.game.disconnect(client);
+  }
+  await assertNoStore(await request('events', 'wrong'), 401);
+  await assertNoStore(await request('log', 'wrong'), 401);
+  for (const limit of ['0', '201', '1.5', '1&limit=2']) {
+    await assertNoStore(await request(`events?limit=${limit}`), 400);
+  }
+  const { events: recent } = await assertNoStore(await request('events?limit=200'), 200);
+  assert.equal(recent.length, 200);
+  assert.equal(recent[0].displayName, 'Guest 5');
+  assert.equal(recent.at(-1).displayName, 'Guest 104');
+  assert.deepEqual(await assertNoStore(await request('events'), 200), { events: recent.slice(-50) });
+  assert.deepEqual(await assertNoStore(await request('events?limit=1'), 200), { events: recent.slice(-1) });
+
+  async function download() {
+    const response = await request('log');
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get('cache-control'), 'no-store');
+    assert.match(response.headers.get('content-type'), /^application\/x-ndjson/);
+    assert.match(response.headers.get('content-disposition'), /attachment;.*events\.jsonl/);
+    const body = await response.text();
+    assert.ok(body.endsWith('\n'));
+    assert.ok(!body.includes('127.0.0.1') && !body.includes(TOKEN));
+    return body.trimEnd().split('\n').map(line => JSON.parse(line));
+  }
+  const history = await download();
+  assert.equal(history.length, 210);
+  assert.deepEqual(history.slice(-200), recent);
+  await server.close();
+  server = create();
+  address = await server.listen(0);
+  assert.deepEqual(await assertNoStore(await request('events'), 200), { events: [] });
+  assert.deepEqual(await download(), history);
+});
 
 async function assertNoStore(response, status) {
   assert.equal(response.status, status);
@@ -266,7 +411,7 @@ test('admin state shows the lobby countdown', async t => {
 });
 
 test('admin state follows a match through a disconnect, an expired seat and the finish', async t => {
-  const { server, connect, state, stateUntil } = await fixture(t, { map: getMap('island') });
+  const { server, admin, connect, state, stateUntil } = await fixture(t, { map: getMap('island') });
   const host = await connect();
   host.send({ type: 'create_room', displayName: 'Host', requestId: 1 });
   const { inviteCode, squadId } = await host.wait(m => m.type === 'joined');
@@ -306,4 +451,12 @@ test('admin state follows a match through a disconnect, an expired seat and the 
   await new Promise(resolve => setTimeout(resolve, 150));
   const after = roomIn(await state());
   assert.deepEqual([after.elapsedMs, after.remainingMs], [finished.elapsedMs, finished.remainingMs], 'timers stop when the match finishes');
+  const { events } = await assertNoStore(await admin('/admin/api/events'), 200);
+  const summaries = events.filter(event => event.type === 'match_end' && event.matchId === matchId);
+  assert.equal(summaries.length, 1);
+  assert.deepEqual(summaries[0], {
+    type: 'match_end', at: summaries[0].at, roomId: finished.roomId, matchId, tick: room.tick,
+    reason: 'last_squad', winnerSquadId: squadId, elapsedMs: finished.elapsedMs,
+    humans: 2, connected: 1, bots: 97, alive: 2, ghosts: 0
+  });
 });
