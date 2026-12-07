@@ -512,6 +512,15 @@ func _update_hud(snapshot: Dictionary) -> bool:
 	return false
 
 
+## What pops up over your head when you pick up these power-ups. The action ones say how to use them (#246).
+const POWER_UP_WORDS := {
+	"kick": "Kick: walk into a bomb",
+	"shield": "Shield",
+	"remote": "Remote: press E",
+	"pierce": "Pierce: blasts go through crates",
+}
+
+
 ## Feedback for what just happened to you (#145): a word over your head and a sound for each power-up picked up, and
 ## a hit sound and a shake of the camera when you are hit or your shield breaks.
 func _react_to_local_changes(hp: int, power_ups: Dictionary) -> void:
@@ -527,7 +536,7 @@ func _react_to_local_changes(hp: int, power_ups: Dictionary) -> void:
 		words.append("Speed up")
 	for key: String in ["kick", "shield", "remote", "pierce"]:
 		if power_ups.get(key, false) and not before.get(key, false):
-			words.append({"kick": "Kick", "shield": "Shield", "remote": "Remote: press E", "pierce": "Pierce"}[key])
+			words.append(POWER_UP_WORDS[key])
 	if not words.is_empty():
 		_play_sfx(&"play_power_up")
 	if hp > _local_hp:
@@ -568,10 +577,10 @@ func _pop_word(text: String, index: int) -> void:
 	label.add_theme_color_override("font_outline_color", Color("1b1826"))
 	label.add_theme_constant_override("outline_size", 10)
 	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	label.size = Vector2(480, 56)
+	label.size = Vector2(800, 56)  # Wide enough for the longest power-up word.
 	var tile := float(_map.tile_size().y)
 	# A child of MatchView, not of Players, so the order of the players there stays as it is.
-	label.position = _players.position + me.position - Vector2(240, tile * 1.1 + 48 * index)
+	label.position = _players.position + me.position - Vector2(400, tile * 1.1 + 48 * index)
 	add_child(label)
 	var tween := label.create_tween().set_parallel()
 	tween.tween_property(label, "position:y", label.position.y - tile * 0.8, 1.0).set_ease(Tween.EASE_OUT)

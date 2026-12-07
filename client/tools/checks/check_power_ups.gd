@@ -191,12 +191,17 @@ func _check_match_view() -> void:
 	_check(map.power_ups() == {Vector2i(2, 0): "s"}, "map: a broken wall shows its power-up and a picked-up one goes")
 	await process_frame
 	_check(row.visible and row.get_child_count() == 3, "HUD: shows bombs, range and kick")
+	_check(Array(hud.controls_hint_text()).has("Walk into a bomb: kick it"), "HUD: the controls hint says how to kick")
+	var kick_icon: Control = row.get_child(2).get_child(0)
+	_check(kick_icon.tooltip_text.begins_with("Kick:") and kick_icon.mouse_filter != Control.MOUSE_FILTER_IGNORE,
+		"HUD: hovering the kick icon says what it does")
 
 	me.erase("powerUps")
 	_check(view.apply_snapshot(_snapshot(2, [me], [{"x": 2, "y": 0, "tile": "~"}])), "snapshot without power-ups applied")
 	_check(map.power_ups().is_empty(), "map: a collapsed tile loses its power-up")
 	await process_frame
 	_check(not row.visible, "HUD: hides the row when you have the starting power-ups again")
+	_check(hud.controls_hint_text().size() == 3, "HUD: the controls hint loses the kick row with the kick")
 
 	me["powerUps"] = {"bombs": 1, "range": 2, "speed": 0, "kick": false, "shield": true, "remote": false, "pierce": false}
 	_check(view.apply_snapshot(_snapshot(3, [me], [])), "snapshot with a new shield applied")
@@ -207,6 +212,18 @@ func _check_match_view() -> void:
 	_check(_words(view).has("Shield broke"), "feedback: a word pops up when your shield breaks")
 	var shake: Tween = view.get("_shake_tween")
 	_check(shake != null and shake.is_running(), "feedback: the camera shakes when you are hit")
+
+	me["powerUps"] = {"bombs": 1, "range": 1, "speed": 0, "kick": true, "shield": false, "remote": true, "pierce": true}
+	_check(view.apply_snapshot(_snapshot(5, [me], [])), "snapshot with kick, remote and pierce applied")
+	var words := _words(view)
+	_check(words.has("Kick: walk into a bomb") and words.has("Pierce: blasts go through crates")
+		and words.has("Remote: press E"), "feedback: the action power-ups say how they work")
+	_check(Array(hud.controls_hint_text()).slice(3) == ["Walk into a bomb: kick it", "E Set off your bombs",
+		"Blasts go through crates"], "HUD: the controls hint gets kick, remote and pierce rows in order")
+	await process_frame
+	var hint: Control = hud.get_node("ControlsHint")
+	_check(hint.get_global_rect().end.y <= 1080.0 - 31.0 and hint.size.y >= hint.get_combined_minimum_size().y,
+		"HUD: the controls hint grows upwards and stays on screen")
 	view.queue_free()
 	await process_frame
 
