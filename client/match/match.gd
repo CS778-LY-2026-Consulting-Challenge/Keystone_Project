@@ -46,7 +46,6 @@ const EDITOR_PREVIEW_EXPLOSIONS: Array[Dictionary] = [
 	{"tile": Vector2i(3, 2), "range": 2},
 ]
 ## Explosions draw above players (z_index 0 to 2) and bomb bodies and countdowns (4 and 5).
-const EXPLOSIONS_Z_INDEX := 6
 
 var _match_id := ""
 var _local_player_id := 0
@@ -114,7 +113,7 @@ func _ready() -> void:
 
 	_explosions = Node2D.new()
 	_explosions.name = "Explosions"
-	_explosions.z_index = EXPLOSIONS_Z_INDEX
+	_explosions.z_index = ArtStyle.EXPLOSIONS_Z_INDEX
 	add_child(_explosions)
 	move_child(_explosions, _players.get_index() + 1)
 
@@ -222,18 +221,7 @@ func _process(_delta: float) -> void:
 	# Follow the current target as they slide. The drag margins decide when the view moves.
 	var target_id := _local_player_id
 	if _results.is_spectating():
-		var candidates := _spectator_candidates
-		if candidates.is_empty():
-			_spectator_target_id = 0
-			target_id = 0
-			_results.set_spectator_target("")
-		else:
-			var index := candidates.find(_spectator_target_id)
-			if index < 0:
-				index = 0
-				_spectator_target_id = candidates[0]
-			target_id = _spectator_target_id
-			_results.set_spectator_target(_display_names.get(target_id, ""), index, candidates.size())
+		target_id = _update_spectator_camera_target()
 	else:
 		_spectator_target_id = 0
 	var player: PlayerView = _player_views.get(target_id)
@@ -243,6 +231,31 @@ func _process(_delta: float) -> void:
 	if _camera_player_id != target_id:
 		_camera.align()
 		_camera_player_id = target_id
+
+
+## Keeps the current view while its target is alive. Announce a default
+## or fallback once when a new target is selected.
+func _update_spectator_camera_target() -> int:
+	if _spectator_candidates.is_empty():
+		_spectator_target_id = 0
+		_results.set_spectator_target("")
+		return 0
+
+	var index := _spectator_candidates.find(_spectator_target_id)
+	if index >= 0:
+		_update_watched_player(index)
+		return _spectator_target_id
+
+	var previous_id := _spectator_target_id
+	_update_watched_player(0)
+	if previous_id > 0:
+		var previous_name: String = _display_names.get(previous_id, "The previous player")
+		_results.show_transition_notice("%s is out. Switched to another survivor." % previous_name)
+	elif _side_of(_spectator_target_id) == ArtStyle.Side.SQUAD:
+		_results.show_transition_notice("Following a squadmate by default.")
+	else:
+		_results.show_transition_notice("Following an available survivor.")
+	return _spectator_target_id
 
 
 ## All living players are available. Put squadmates first so the default view stays with your squad.
@@ -295,10 +308,16 @@ func _select_spectator_target(player_id: int) -> void:
 	if not _results.is_spectating():
 		return
 	var index := _spectator_candidates.find(player_id)
-	if index < 0:
+	if index < 0 or player_id == _spectator_target_id:
 		return
-	_spectator_target_id = player_id
-	_results.set_spectator_target(_display_names.get(player_id, ""), index, _spectator_candidates.size())
+	_update_watched_player(index)
+	_results.show_transition_notice("View switched to %s." % _display_names.get(player_id, "another survivor"))
+
+
+func _update_watched_player(index: int) -> void:
+	_spectator_target_id = _spectator_candidates[index]
+	var display_name: String = _display_names.get(_spectator_target_id, "")
+	_results.set_spectator_target(display_name, index, _spectator_candidates.size())
 
 
 func _request_knockout_choice(choice: String) -> void:
@@ -343,7 +362,7 @@ func _show_editor_preview() -> void:
 
 	for entry: Dictionary in EDITOR_PREVIEW_EXPLOSIONS:
 		var explosion := EXPLOSION_SCENE.instantiate() as ExplosionView
-		explosion.z_index = EXPLOSIONS_Z_INDEX
+		explosion.z_index = ArtStyle.EXPLOSIONS_Z_INDEX
 		add_child(explosion, false, INTERNAL_MODE_BACK)
 		explosion.position = _map.tile_center(entry.tile)
 		explosion.configure(entry.tile, _map.compute_blast_cells(entry.tile, entry.range), tile_size)
@@ -685,7 +704,7 @@ func _update_match_status(snapshot: Dictionary, local_state: Dictionary) -> void
 	var result: Variant = snapshot.get("result")
 	if result is Dictionary:
 		_local_ghost_mode = str(ghost_state.get("mode", ""))
-		_show_match_result(snapshot, result)
+		_show_match_result(snapshot, result, ghost_state.get("wasGhost") == true)
 		return
 	_apply_local_ghost_state(ghost_state, int(snapshot.get("elapsedMs", -1)))
 
@@ -698,7 +717,12 @@ func _apply_local_ghost_state(ghost_state: Dictionary, elapsed_ms: int) -> void:
 	var before_cutoff := elapsed_ms >= 0 and elapsed_ms < _ghost_final_at_ms
 	var can_return := mode == "spectating" and before_cutoff
 	if mode_changed or can_return != _can_return_as_ghost:
-		_results.set_ghost_mode(mode, can_return)
+		var final_warning_started := _ghost_final_at_ms >= 0 and elapsed_ms >= _ghost_final_at_ms
+		var notice := ""
+		if mode == "spectating" and final_warning_started and ghost_state.get("wasGhost") == true:
+			notice = "The final collapse warning ended ghost play."
+		# The transition is announced after the snapshot confirms the choice.
+		_results.set_ghost_mode(mode, can_return, notice)
 	_can_return_as_ghost = can_return
 
 	if mode_changed:
@@ -717,7 +741,7 @@ func _apply_local_ghost_state(ghost_state: Dictionary, elapsed_ms: int) -> void:
 		_results.set_ghost_cooldown(remaining_ms)
 
 
-func _show_match_result(snapshot: Dictionary, result: Dictionary) -> void:
+func _show_match_result(snapshot: Dictionary, result: Dictionary, was_ghost: bool) -> void:
 	var heading := "Draw"
 	var winner: Variant = result.get("winnerSquadId")
 	if winner != null:
@@ -735,10 +759,13 @@ func _show_match_result(snapshot: Dictionary, result: Dictionary) -> void:
 	var members_by_squad := _squad_members_by_id()
 	var local_members: PackedStringArray = members_by_squad.get(local_squad, PackedStringArray())
 	var standings_rows := _build_standings_rows(snapshot.get("standings", []), members_by_squad, local_squad)
+	var cause := _knockout_cause
+	if was_ghost and not cause.is_empty():
+		cause = "Before becoming a ghost\n" + cause
 	_results.show_result(
 		heading,
 		int(snapshot.get("squadRank", 0)),
-		_knockout_cause,
+		cause,
 		_describe_result_reason(str(result.get("reason", ""))),
 		local_members,
 		standings_rows

@@ -168,7 +168,13 @@ The knockout panel's **Leave match** action opens the match menu's confirmation 
 
 Enable ghosts for the next match through the [server admin API](../server/ADMIN.md#post-adminapiconfig). After a knockout, the panel offers **Become a ghost**, **Spectate** and **Leave match** while ghost play is available. Ghosts appear blue and translucent, move with the usual keys at 80% speed, and use Space to place bombs. The panel shows the next bomb's cooldown from the server. Ghosts can still spectate or leave without waiting for the final stage. If ghost play is unavailable, the client follows a surviving player and keeps the knockout reason visible.
 
-Before the final collapse warning, choose a survivor to possess from **Show players** or cycle with the arrow keys. The camera starts on a living squadmate when available. **Return as a ghost** lands beside the watched player if an adjacent floor tile is open. If the target is knocked out or the adjacent tiles are blocked, you return at or near your previous position. Both cases preserve your bomb cooldown. Squadmates are green, other players are neutral, and the rival whose bomb knocked you out is marked in red while still alive. After a drop, the reconnect uses the server's ghost state and preserves the bomb cooldown. At the final collapse warning, ghost sprites fade out and returning as a ghost is disabled. See the [ghost rules](../shared/ghost-rules.md) for landing order, reconnect behavior and the exact cutoff.
+The spectator dock sits at the lower left so the centre of the map stays in view. The title names the player you follow. The camera starts on a living squadmate when available. Use **Show players** or the arrow keys to switch to any living player. Squadmates are green, other players are neutral, and the rival whose bomb knocked you out is marked in red while still alive.
+
+A brief notice confirms a manual switch and names the player who was eliminated when the camera switches automatically. The notice clears after four seconds. The watched player's name and survivor count stay visible. If everyone else is out, the dock says there are no living players to watch.
+
+The dock shows the **Return as a ghost** deadline while you spectate. Returning lands you beside the watched player if an adjacent floor tile is open. If the target is out or the adjacent tiles are blocked, you return at or near your previous position. The dock confirms when the server restores ghost controls. The bomb cooldown carries across spectating, returning and reconnecting.
+
+Your own ghost stays visible through an explosion. At the final warning, the dock explains why ghost play ended and removes the return action. The final results label your original knockout separately if you played as a ghost. See the [ghost rules](../shared/ghost-rules.md) for landing order, reconnect behavior and the exact cutoff.
 
 ## Keyboard controls (#98)
 

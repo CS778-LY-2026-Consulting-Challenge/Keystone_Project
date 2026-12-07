@@ -28,12 +28,16 @@ including bots. Squadmate names are green. The rival whose bomb knocked you out
 has a red name and an **eliminated you** label while they are still alive.
 The camera starts on a living squadmate when available. You can select anyone
 in the list or cycle with the arrow keys. If the player you follow is knocked
-out, the camera picks the first available survivor in the list.
+out, the camera picks the first available survivor in the list. The dock
+names the current target and briefly explains manual and automatic switches.
+It shows when there are no living targets.
 
 While a return is available, **Possessing** means the camera follows the selected
 player. That player's movement, health, inventory and controls are unaffected.
 A ghost cannot move or place bombs while possessing someone. **Return as a ghost**
-ends possession and restores control of your own ghost.
+ends possession and restores control of your own ghost. The spectator dock
+shows the return deadline. When the server confirms the return, the dock
+confirms that ghost controls are active and shows the remaining bomb cooldown.
 
 1. The client sends the watched player's ID with the return request. The server
    waits for the next simulation tick to settle movement, collapse, explosions
@@ -87,7 +91,8 @@ disconnects and combat.
   movement speed, including any speed upgrades. Walls, holes and active bombs
   still block entry. If the current floor collapses, the server uses the same
   nearest-floor search as for a fallback landing.
-- Ghosts have zero hearts and take no damage. They keep power-ups collected
+- Ghosts have zero hearts and take no damage from their own or other players’
+  bombs. They keep power-ups collected
   while alive and can use abilities such as kick or remote detonation. Only
   living players can collect a power-up or use a healing tile. A ghost can
   walk or land on a healing tile without putting it on cooldown.
@@ -115,9 +120,11 @@ At `finalStageAtMs`, the start of the final collapse warning, active ghosts
 and players still choosing switch to spectating before the server processes
 movement, bomb placement or remote detonation for that tick. With the default
 schedule on a 100 × 100 map, the warning starts at 175 seconds and the final
-wave removes tiles at 180 seconds. A result reached earlier also ends ghost play. Bombs left by ghosts
-continue to follow the normal fuse, chain reaction and collapse rules while
-the match is still running.
+wave removes tiles at 180 seconds. A result reached earlier also ends ghost
+play. A bomb that knocks out a living player can finish the whole match by
+leaving only one squad standing, even when the blast also covers a ghost.
+Bombs left by ghosts follow the normal fuse, chain reaction and collapse rules
+while the match is still running.
 
 The [startup config](../server/src/ghost-config.json) disables ghosts by
 default and sets a 10-second cooldown. [POST /admin/api/config](../server/ADMIN.md#post-adminapiconfig)
