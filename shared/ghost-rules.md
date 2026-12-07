@@ -1,0 +1,130 @@
+# Ghost rules after knockout (#111)
+
+## Knockout and state changes
+
+A knockout leaves the player at zero hearts and stops their movement and bomb
+input. A ghost stays in their squad for bomb ownership and friendly fire.
+Only players with hearts count as alive for squad standings or the match result.
+
+| Starting state or event | What the player can do next |
+|---|---|
+| Knocked out while ghost play is available | Choose **Become a ghost**, **Spectate**, or **Leave match**. Movement and bomb input are disabled until a choice takes effect. |
+| Knocked out with ghost play unavailable | Spectate or leave. |
+| Playing as a ghost | Move, use bombs, choose **Spectate**, or leave. The ghost fades out when it switches to spectating. |
+| Spectating before the final warning, with ghosts enabled | Follow a living player, choose **Return as a ghost**, or leave. A player can switch between ghost and spectator more than once. |
+| Spectating from the final warning onward | Follow a living player or leave. When the match ends, the results are available. |
+| Leaving intentionally | Return to Home. The connection closes with code `4001` and the player's resume token is invalidated. |
+
+Ghost choices require a playing match with ghosts enabled, a client that supports
+ghost controls, and a simulation time below `finalStageAtMs`. The server clears
+held movement and queued inputs on a mode change. Godot waits for the server's
+mode update and requires fresh key presses when it restores ghost controls.
+Knocked-out bots stop participating.
+
+## Spectating and possession
+
+**Show players** lists living squadmates first, followed by other living players,
+including bots. Squadmate names are green. The rival whose bomb knocked you out
+has a red name and an **eliminated you** label while they are still alive.
+The camera starts on a living squadmate when available. You can select anyone
+in the list or cycle with the arrow keys. If the player you follow is knocked
+out, the camera picks the first available survivor in the list.
+
+While a return is available, **Possessing** means the camera follows the selected
+player. That player's movement, health, inventory and controls are unaffected.
+A ghost cannot move or place bombs while possessing someone. **Return as a ghost**
+ends possession and restores control of your own ghost.
+
+1. The client sends the watched player's ID with the return request. The server
+   waits for the next simulation tick to settle movement, collapse, explosions
+   and the match result.
+2. If the target is alive in the same match, the server checks the tile above,
+   to the left, to the right and below them, in that order. The ghost lands on
+   the first in-bounds floor tile with no bomb. Exposed power-ups and other
+   players on that tile do not block landing. The ghost appears immediately
+   at the server's tile.
+3. If there is no target, it was knocked out, or all four tiles are blocked,
+   the ghost returns at its previous tile if it still has floor. This is also
+   how **Become a ghost** places a player after the initial knockout. If that
+   floor has collapsed, the server uses the nearest open floor by Manhattan
+   distance. Ties go to the topmost tile, then to the leftmost. If no floor is
+   available, the player spectates.
+4. If the final warning begins or the match ends on that tick, the server
+   rejects the return. The spectator's tile and ghost history stay as they were.
+
+For example, if a survivor moves right to `(75, 60)` on the return tick and
+their upper and left tiles are blocked, a ghost can land at `(76, 60)` if it
+is open. The landing uses the survivor's updated location and the ghost keeps
+its previous bomb cooldown.
+
+## Disconnects and intentional exits
+
+A dropped connection immediately knocks out a living player. Before the
+final warning, a living player or one still choosing automatically becomes
+a ghost if the match enables ghosts and the player has a binary resume seat.
+An existing ghost keeps its mode, bomb cooldown and remaining movement delay.
+A player who already chose to spectate resumes in spectating mode and can
+return as a ghost if still eligible.
+
+The server clears movement, queued input and any pending possession return
+on disconnect. The disconnected player can only control the ghost after
+resuming with a client that supports ghost controls. The seat can be resumed
+for 30 seconds. Ghost play is unavailable on resume if the final warning has
+started, the match has ended, or the client does not support ghost controls.
+An expired seat cannot be resumed. Replacing a connection the server still
+considers open also knocks out a living player. The replacement socket owns
+the seat before the old socket is closed, so a late close from the old socket
+cannot release it. The new socket starts its input sequence from the beginning.
+
+During play, **Leave match** opens a confirmation. Confirming releases the
+seat immediately and ends that player’s participation. If multiple squads lose their last living player
+on the same tick, the rank tie-break uses hearts from before that tick's
+disconnects and combat.
+
+## Movement, power-ups and bombs
+
+- A ghost appears translucent and moves at 80% of that player's living
+  movement speed, including any speed upgrades. Walls, holes and active bombs
+  still block entry. If the current floor collapses, the server uses the same
+  nearest-floor search as for a fallback landing.
+- Ghosts have zero hearts and take no damage. They keep power-ups collected
+  while alive and can use abilities such as kick or remote detonation. Only
+  living players can collect a power-up or use a healing tile. A ghost can
+  walk or land on a healing tile without putting it on cooldown.
+- Use **WASD** or the arrow keys to move and **Space** to place a bomb. The
+  same bomb capacity, fuse, damage, friendly fire, wall destruction and chain
+  reaction rules apply. A bomb placed before knockout still occupies a slot
+  until it is removed. The first ghost placement is eligible immediately if
+  the normal placement checks pass.
+- The server records the simulation time of each successful ghost placement.
+  The HUD rounds the remaining cooldown up to whole seconds. A placement
+  blocked by capacity, an occupied tile, or the cooldown leaves the timer
+  unchanged. Switching to spectator, returning beside a target and
+  reconnecting preserve the last placement time. For example, with a
+  10-second cooldown, a placement at 35.0 seconds allows the next placement
+  at 45.0 seconds if the normal placement checks pass.
+- **Esc** opens the match menu and suspends ghost controls. Closing it
+  restores controls if the player is still an active ghost. The cooldown
+  continues in match time while the menu is open or the player spectates.
+
+See [Bomb rules](bomb-rules.md) and [Power-ups](power-ups.md) for combat details.
+
+## Final collapse and match configuration
+
+At `finalStageAtMs`, the start of the final collapse warning, active ghosts
+and players still choosing switch to spectating before the server processes
+movement, bomb placement or remote detonation for that tick. With the default
+schedule on a 100 × 100 map, the warning starts at 175 seconds and the final
+wave removes tiles at 180 seconds. A result reached earlier also ends ghost play. Bombs left by ghosts
+continue to follow the normal fuse, chain reaction and collapse rules while
+the match is still running.
+
+The [startup config](../server/src/ghost-config.json) disables ghosts by
+default and sets a 10-second cooldown. [POST /admin/api/config](../server/ADMIN.md#post-adminapiconfig)
+accepts `ghostsEnabled` and `ghostBombCooldownMs`. The server rejects a cooldown
+below 10,000 milliseconds. Rooms take the current settings at the transition
+from lobby to playing, then keep them through the result and any reconnect.
+The `match_start` message sends both settings to clients.
+
+See [Protocol v0](protocol-v0.md#ghost-play-111) for the messages and
+[the client guide](../client/README.md#ghosts-112) for the Godot controls.

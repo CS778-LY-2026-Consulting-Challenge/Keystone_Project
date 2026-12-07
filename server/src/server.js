@@ -2,7 +2,7 @@ import { createServer } from 'node:http';
 import { WebSocket, WebSocketServer } from 'ws';
 import { Game, TICK_RATE } from './game.js';
 import { createHttpApp } from './http-app.js';
-import { decode } from './protocol.js';
+import { decode, MATCH_LEFT_CLOSE_CODE } from './protocol.js';
 
 export function createGameServer({ movementSpeed = 5, countdownMs, inviteBaseUrl, roomCapacity,
   collapseStartMs, collapseIntervalMs, matchDurationMs, map, powerUpShare, adminToken, admissionMs = 30000, pingMs = 30000,
@@ -68,6 +68,7 @@ export function createGameServer({ movementSpeed = 5, countdownMs, inviteBaseUrl
     // Binary version 6 adds healing tile cooldowns (#144) after the power-ups of version 5.
     const healSnapshots = powerUpSnapshots && standingsSnapshots && query.get('heal') === '1';
     const coastlineCollapse = query.get('collapseShape') === '1';
+    const ghostControls = query.get('ghosts') === '1' && snapshotFormat !== 'binary';
     const binarySnapshots = collapseSnapshots || snapshotFormat === 'binary';
     let stopping = false;
     const close = (code) => {
@@ -84,7 +85,8 @@ export function createGameServer({ movementSpeed = 5, countdownMs, inviteBaseUrl
       if (socket.bufferedAmount > maxBuffered) { close(1008); return; }
       const payload = Buffer.isBuffer(fields) ? fields : JSON.stringify({ v: 0, type, ...fields });
       socket.send(payload);
-    }, { binarySnapshots, collapseSnapshots, rankedSnapshots, standingsSnapshots, powerUpSnapshots, healSnapshots, coastlineCollapse, close });
+    }, { binarySnapshots, collapseSnapshots, rankedSnapshots, standingsSnapshots, powerUpSnapshots, healSnapshots,
+      coastlineCollapse, ghostControls, close });
     let tokens = burst, last = performance.now(), alive = true;
     const admission = setTimeout(() => { if (!client.room) close(1008); }, admissionMs);
     const heartbeat = setInterval(() => {
@@ -108,7 +110,12 @@ export function createGameServer({ movementSpeed = 5, countdownMs, inviteBaseUrl
     });
     // ws closes invalid UTF-8 with 1007 and oversized messages with 1009.
     socket.on('error', () => { game.disconnect(client); });
-    socket.on('close', () => { stopping = true; clearTimeout(admission); clearInterval(heartbeat); game.disconnect(client); });
+    socket.on('close', code => {
+      stopping = true;
+      clearTimeout(admission);
+      clearInterval(heartbeat);
+      game.disconnect(client, { voluntary: code === MATCH_LEFT_CLOSE_CODE });
+    });
   });
   const tick = setInterval(() => {
     const start = performance.now();

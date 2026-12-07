@@ -989,7 +989,7 @@ test('bombs already placed remain in play after owner is knocked out', () => {
   });
 });
 
-test('disconnected players remain vulnerable and their already-placed bombs still detonate', () => {
+test('a disconnect immediately knocks out the player and their placed bomb still detonates', () => {
   const s = setupMatch({ playerCount: 2, movementSpeed: 20 });
   const [leaver, stayer] = s.clients;
   // Put stayer in an opposing squad so leaver's bomb can hit stayer and vice versa.
@@ -1005,8 +1005,10 @@ test('disconnected players remain vulnerable and their already-placed bombs stil
 
   s.game.disconnect(leaver.client);
   assert.equal(leaver.client.connected, false);
+  assert.equal(leaver.client.player.hp, 0);
+  assert.deepEqual(leaver.client.player.knockout, { cause: 'disconnect', tick: 1 });
 
-  // Advance to tick 61: leaver's bomb detonates, damaging stayer AND knocking out disconnected leaver.
+  // Advance to tick 61: the already-placed bomb detonates and damages the stayer.
   s.tick(60); // tick 61
   const snap = s.latest(stayer);
   assert.equal(snap.tick, 61);
@@ -1017,14 +1019,8 @@ test('disconnected players remain vulnerable and their already-placed bombs stil
   const leaverState = s.playerInSnapshot(leaver.client.player.playerId, snap);
   const stayerState = s.playerInSnapshot(stayer.client.player.playerId, snap);
   assert.equal(stayerState.hp, 2, 'bomb placed before disconnect must still damage opponents');
-  assert.equal(leaverState.hp, 0, 'disconnected player staying on map must still take damage and be knocked out');
-  assert.deepEqual(leaverState.knockout, {
-    cause: 'bomb',
-    tick: 61,
-    bombId: leaverBombId,
-    ownerPlayerId: leaver.client.player.playerId,
-    ownerSquadId: leaver.client.player.squadId
-  });
+  assert.equal(leaverState.hp, 0);
+  assert.equal(leaverState.knockout.tick, 1, 'the detonation does not overwrite the disconnect knockout');
 });
 
 // ---------------------------------------------------------------------------

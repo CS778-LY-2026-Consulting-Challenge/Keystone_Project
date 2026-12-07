@@ -18,11 +18,10 @@ enum Side { SELF, SQUAD, OTHER_SQUAD }
 const SELF_COLOR := Color("ffd84a")
 const SQUAD_COLOR := Color("2e9bff")
 const OTHER_SQUAD_COLOR := Color("f0426b")
-## Ghosts never share a squad colour: they have no ring, a pale tint and lower opacity (ghosts arrive with #112).
-const GHOST_TINT := Color("e9e4ff")
-const GHOST_OPACITY := 0.65
-## A knocked-out player stays where they fell, in grey at this opacity with no ring, arrow or name, until
-## ghosts (#112) replace this look.
+## A ghost has no squad ring and uses this light blue tint at reduced opacity.
+const GHOST_TINT := Color(0.66, 0.86, 1.0)
+const GHOST_OPACITY := 0.68
+## A knocked-out player is grey at this opacity until they enter ghost mode.
 const KNOCKED_OUT_OPACITY := 0.5
 ## After losing a heart a player is invulnerable for a moment (1 s on the server) and blinks: one dim and one
 ## bright phase every BLINK_PERIOD seconds, dimmed to BLINK_OPACITY.

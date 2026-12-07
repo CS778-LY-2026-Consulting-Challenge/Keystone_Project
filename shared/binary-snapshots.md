@@ -10,7 +10,7 @@ Integers are unsigned, little-endian and packed without padding.
 
 | Section | Fields |
 |---|---|
-| Header (14 bytes) | `version: u8` (1 to 5), `tick: u32`, `ackSeq: u64`, `playerCount: u8` |
+| Header (14 bytes) | `version: u8` (1 to 6), `tick: u32`, `ackSeq: u64`, `playerCount: u8` |
 | Players (6 bytes each) | `rosterIndex: u8`, `x: u16`, `y: u16`, `facing: u8` (`0` up, `1` down, `2` left, `3` right) |
 | Map header (9 bytes) | `mode: u8` (`0` delta, `1` full), `baseTick: u32`, `tileCount: u32` |
 | Map data | A full map stores one row-major ASCII byte (`.`, `#`, `+`, plus `~` since version 2, plus the power-up tiles `b`, `r`, `s`, `k`, `p`, `h`, `d` and `x` since version 5) per cell. A delta stores `index: u32, tile: u8` per changed cell and assigns the cell's current value. |
@@ -35,7 +35,11 @@ The player section replaces the previous state. `ackSeq` confirms processed play
 ## Pause and recovery
 
 - After 1 second without ACK progress, the server pauses snapshots to that connection. Other clients and the simulation continue. A foreground client sends `{"v":0,"type":"snapshot_sync","tick":n}` with its last applied tick. Use `-1` when there is no usable map. The server replies immediately with current entities and the required tiles, with a 250 ms cooldown between sync responses. If the reported tick does not advance the ACK, the client must apply and acknowledge the reply to restart the regular stream. The server keeps up to 100 ticks of map history and sends a full map when the baseline is older.
-- After a dropped connection, the client opens a new binary connection and sends `{"v":0,"type":"resume_match","token":"<resumeToken>"}`. The server reattaches that player and replies with `match_start` and a full snapshot on the new connection. Input sequence numbers restart on this socket. If the old socket was still open, it closes with code `4000` and stops reconnecting. After 30 seconds disconnected, the seat expires. The token is private and must stay out of UI and logs.
+- After a dropped connection, the client opens a new binary connection and sends `{"v":0,"type":"resume_match","token":"<resumeToken>"}`. The server reattaches the player as a ghost or a spectator under the [ghost rules](ghost-rules.md#disconnects-and-intentional-exits), then replies with `match_start` and a full snapshot. Input sequence numbers restart on this socket. If the old socket was still open, it closes with code `4000` and stops reconnecting. After 30 seconds disconnected, the seat expires. The token is private and must stay out of UI and logs.
+
+Clients using `ghosts=1` with `snapshot=binary-v2` (including version 6 with healing) receive [ghost state](protocol-v0.md#ghost-play-111) as separate JSON messages before their snapshots. Ghost mode is carried by the JSON message. Like a collapse knockout, a disconnect knockout uses `bombId = 0` and `ownerRosterIndex = 255` in versions 2 and later and is omitted from version 1 frames. The JSON ghost state identifies the disconnect cause for clients with ghost controls.
+
+An intentional exit uses the WebSocket close code `4001` (Leave match). The server releases the seat and invalidates its token. A later resume with that token receives `MATCH_RESUME_EXPIRED`.
 
 ## Size check
 

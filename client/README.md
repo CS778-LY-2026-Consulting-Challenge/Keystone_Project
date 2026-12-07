@@ -23,7 +23,6 @@ Each part of the game has its own folder. The folder holds the part's scenes (`.
 | `match/player/` | One player, used for you and for everyone else (#97, #104) |
 | `match/bomb/` | Bombs, fuses and blasts (#105) |
 | `match/hud/` | Hearts, the match timer and the final stage notice (#106) |
-| `match/ghost/` | Ghosts and the ghost bomb cooldown (#112) |
 | `assets/` | Art, fonts and sounds (#83). Log every file in the [asset register](assets/README.md) (#120). |
 | `sandbox/` | Practice scenes (#95) and experiments. Put yours in `sandbox/<your-github-name>/`, in lowercase, for example `sandbox/huiyugao26/`. This folder is not part of the game, so the web build leaves it out. |
 | `tools/` | Scripts that build files for the game, run by hand. `tools/sprites/` builds and checks the map tiles, player, bomb, explosion and power-up sprites (#118, #119, #121, #145). `tools/web/` writes the web build's licence notices (#222). `tools/checks/` checks the lobby's squad board, how the match view shows players (#104), the HUD (#106), the in-match Esc menu (#241), collapse warnings (#108), the reconnecting notice (#114), the island map (#121) and power-ups (#145). Each tool folder has a `.gdignore`, so Godot doesn't import it and the web build leaves it out. |
@@ -50,8 +49,6 @@ Git cannot merge Godot scene files (`.tscn`) well. So each scene has one owner, 
 | `match/bomb/bomb.tscn` | #105 | wwan509 |
 | `match/bomb/explosion.tscn` | #105 | wwan509 |
 | `match/hud/hud.tscn` | #106 | HuiyuGao26 |
-| `match/ghost/ghost.tscn` | #112 | — |
-| `match/ghost/ghost_cooldown.tscn` | #112 | — |
 
 - **Taking a scene.** When you assign yourself an issue, you own the scenes it makes. Put your GitHub name in the Owner column in your PR for that issue. Until that PR is merged, the column still shows "—", so before you start on a scene, also check who is assigned to its issue. If two people share an issue, each puts their name on the scenes they make.
 - **Adding a scene.** Add its row in the same PR that adds the scene. The scenes above are a plan, so rename or split them if your issue needs something different.
@@ -94,7 +91,7 @@ Open [`match_preview.tscn`](sandbox/chenjunxi424/match_preview.tscn) and press F
 
 To integrate the view, add an instance of [`match.tscn`](match/match.tscn) to the tree. Pass the validated `match_start` dictionary and `joined.playerId` to `start_match(match_start, local_player_id)`, then call `apply_snapshot(snapshot)` with each validated full snapshot. The map reads `map.tiles` in row-major order using the [Protocol v0](../shared/protocol-v0.md) characters `.` for floor, `#` for solid walls and `+` for breakable walls. Each snapshot updates player positions, facing, hearts and knockouts.
 
-- **Knocked out and hit.** A player whose `hp` reaches 0 stands on their tile at once, even mid-step, and stays there, as the server keeps them there, in grey at `KNOCKED_OUT_OPACITY` with no ring, arrow or name. They draw under the living, never hide anyone on their tile and never count on an overlap badge. Ghosts (#112) will replace this look. After losing a heart, a player blinks until the snapshot's `invulnerableUntilMs` (`BLINK_PERIOD`, `BLINK_OPACITY`). A player hidden on a shared tile blinks on their overlap marker instead. The values are in [`art_style.gd`](match/art_style.gd). To check all this without a server, run [`check_match_players.gd`](tools/checks/check_match_players.gd) as its first lines explain.
+- **Knocked out and hit.** A player whose `hp` reaches 0 stands on their tile at once, even mid-step, and stays there, as the server keeps them there, in grey at `KNOCKED_OUT_OPACITY` with no ring, arrow or name. They draw under the living, never hide anyone on their tile and never count on an overlap badge. On entering ghost mode (#112), the player can move again and their sprite turns blue and translucent. After losing a heart, a player blinks until the snapshot's `invulnerableUntilMs` (`BLINK_PERIOD`, `BLINK_OPACITY`). A player hidden on a shared tile blinks on their overlap marker instead. The values are in [`art_style.gd`](match/art_style.gd). To check all this without a server, run [`check_match_players.gd`](tools/checks/check_match_players.gd) as its first lines explain.
 - **Moving.** When a player moves to a new tile, [`player.gd`](match/player/player.gd) slides them there over `STEP_TIME` seconds (0.2, the time the server takes per tile at its default `MOVEMENT_SPEED` of 5) while playing `walk_<direction>`. They face the way they slide, and the facing in the snapshot shows once they stand still. The walk keeps going for `WALK_HOLD` seconds after the slide, so a player who keeps walking does not stop between tiles, then `idle_<facing>` plays (#119). If a snapshot comes before the slide ends, the player speeds up to reach the newest tile `STEP_TIME` after it, going through each tile so turns stay on the grid. A spawn, or a jump of more than two tiles or not in a straight line, moves the player at once.
 - **Camera.** It follows your player only once they walk out of the middle of the screen (`CAMERA_DRAG_MARGIN`, 20% of half the screen each way), and stops half a tile past the edges of the map. On an axis where the map is smaller than the screen, it stays on the middle of the map.
 
@@ -140,7 +137,7 @@ Our art base is the [Ninja Adventure](https://pixel-boy.itch.io/ninja-adventure-
 
 There are 33 squads, too many to tell apart by colour, so every other squad shares one colour. The ring and arrow have a 1 px `#1B1826` outline, so they stay readable on light and dark floors. The squads come from `roster[].squadId` in `match_start`.
 
-- **Ghosts (#112)** get no ring. They use a `#E9E4FF` tint at 65% opacity, so they never look like a squad. The values are in `art_style.gd`, ready for #112.
+- **Ghosts (#112)** use a light blue tint at 68% opacity and have no squad ring. The tint is defined in [`art_style.gd`](match/art_style.gd).
 
 **Swapping in new 16 px art (#121).** Add it to [`make_sprites.gd`](tools/sprites/make_sprites.gd), which scales it up 6 times with no smoothing, moves it onto the shared palette and replaces the files in the table above. Keep the sizes in the table. No scene or TileSet needs to change. Changing the TileSet tile size in `map_tiles.tres` to 16×16 and using unscaled files also works, but it is optional, and the owner of `map_tiles.tres` has to make that change. Either way, the camera zoom, rings and names adjust on their own. The ring and arrow sizes in [`player.gd`](match/player/player.gd) are in pixels of 16 px art and scale with the tile size. Ninja Adventure character sheets put the facings in the order down, up, left, right; `make_sprites.gd` reorders them to down, left, right, up, the order the player SpriteFrames read them in.
 
@@ -164,6 +161,14 @@ If the connection drops:
 | The server closes with code 1007, 1008 or 1009, or sends a fatal error | Stops and waits for the player to try again, as protocol v0 requires. |
 
 **Using a local server.** The client connects to `wss://cs778.gaoharry.com/ws`. To use a server on your own machine, start it as described in [server/README.md](../server/README.md) and pass `--server-url=ws://127.0.0.1:3000/ws`. In the editor, open **Debug > Customize Run Instances...**, turn on **Enable Multiple Instances**, and put the argument under **Launch Arguments** for each instance. With two instances you can play both sides of a room. Do not use **Main Run Args**, because it is saved in `project.godot`. The full steps are in [TESTING.md](../TESTING.md).
+
+The knockout panel's **Leave match** action opens the match menu's confirmation during play. Confirming takes the player back to Home and sends WebSocket close code `4001` so the server can release the seat.
+
+### Ghosts (#112)
+
+Enable ghosts for the next match through the [server admin API](../server/ADMIN.md#post-adminapiconfig). After a knockout, the panel offers **Become a ghost**, **Spectate** and **Leave match** while ghost play is available. Ghosts appear blue and translucent, move with the usual keys at 80% speed, and use Space to place bombs. The panel shows the next bomb's cooldown from the server. Ghosts can still spectate or leave without waiting for the final stage. If ghost play is unavailable, the client follows a surviving player and keeps the knockout reason visible.
+
+Before the final collapse warning, choose a survivor to possess from **Show players** or cycle with the arrow keys. The camera starts on a living squadmate when available. **Return as a ghost** lands beside the watched player if an adjacent floor tile is open. If the target is knocked out or the adjacent tiles are blocked, you return at or near your previous position. Both cases preserve your bomb cooldown. Squadmates are green, other players are neutral, and the rival whose bomb knocked you out is marked in red while still alive. After a drop, the reconnect uses the server's ghost state and preserves the bomb cooldown. At the final collapse warning, ghost sprites fade out and returning as a ghost is disabled. See the [ghost rules](../shared/ghost-rules.md) for landing order, reconnect behavior and the exact cutoff.
 
 ## Keyboard controls (#98)
 
@@ -221,7 +226,7 @@ Open [`sound_effects_preview.tscn`](sandbox/wwan509/sound_effects_preview.tscn) 
 [`match/hud/hud.tscn`](match/hud/hud.tscn) shows your hearts at the top left, the match timer at the top centre and a **FINAL STAGE** notice. `MatchView` adds it from `match.gd`. It is a `CanvasLayer` (layer 10), so it stays put while the camera moves.
 
 - **Hearts.** Your `hp` from each snapshot, out of 3. A snapshot without `hp` counts as 3. A heart you lose, or get back from a healing tile, flashes for `LOSS_FLASH_TIME`. [`hearts.gd`](match/hud/hearts.gd) draws them in code at the map's pixel size (one art pixel is 4 screen pixels), so they need no image file.
-- **Controls.** A bottom-left panel shows **W A S D — Move**, **Space — Place bomb** and **Esc — Menu** while you are playing. It hides after knockout or match completion and does not capture mouse clicks or keyboard focus.
+- **Controls.** A bottom-left panel shows **W A S D — Move**, **Space — Place bomb** and **Esc — Menu** while you are alive or playing as a ghost. It hides while choosing, spectating or viewing the final results and does not capture mouse clicks or keyboard focus.
 - **In-match menu (#241).** Pressing **Esc** during an active match opens [`match/match_menu.gd`](match/match_menu.gd) over the match view and suspends movement/bomb input until closed. Use the mouse or movement keys (**W A S D** / arrow keys) and **Enter** to navigate; **Space** is ignored while the menu is open so an in-flight bomb press cannot trigger a button. Choosing **Leave match** asks for confirmation and warns that you will not be able to rejoin the match; confirming leaves the connection and returns to the home screen. Pressing **Esc** closes the menu (or backs out of the confirmation step), and the menu closes automatically when the match ends. To check it without a server, run [`check_match_menu.gd`](tools/checks/check_match_menu.gd) as its first lines explain.
 - **Players.** The top-right **Alive N / Total** counter counts living players from each snapshot against the starting roster size. Humans and bots are counted together; knocked-out players are excluded even while they remain in the roster.
 - **Timer.** It reads the snapshot's `elapsedMs`, the server's match time. If `match_start` has `matchDurationMs`, it counts down to 0:00, rounded up to whole seconds. Otherwise it counts up from 0:00.

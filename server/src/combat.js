@@ -221,13 +221,14 @@ export class Combat {
 
   placeBomb(player, tick) {
     const { x, y } = player;
-    if (!this.hasBombLeft(player) || !this.isOpenFloor(x, y)) return;
+    if (!this.hasBombLeft(player) || !this.isOpenFloor(x, y)) return false;
     const tile = y * this.width + x;
     this.bombs.set(tile, {
       bombId: this.nextBombId++, x, y, ownerPlayerId: player.playerId, ownerSquadId: player.squadId,
       range: player.blastRange ?? this.defaultRange, pierce: Boolean(player.pierce), detonateAtMs: tick * this.tickMs + this.fuseMs
     });
     this.activeBombs.set(player.playerId, (this.activeBombs.get(player.playerId) ?? 0) + 1);
+    return true;
   }
 
   // The remote power-up: sets all of a player's bombs to go off on this tick. Returns how many there were.

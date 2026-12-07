@@ -14,6 +14,10 @@ See [Protocol v0](protocol-v0.md) for the JSON v0 messages, field types, sequenc
 
 See [Bomb rules (#101)](bomb-rules.md) for bomb placement, collision, detonation, damage and server tick order.
 
+## Ghost rules (#111)
+
+See [Ghost rules](ghost-rules.md) for choices after knockout, ghost movement and bombs, and what happens when a player disconnects.
+
 ## Power-ups (#145)
 
 See [Power-ups (#145)](power-ups.md) for the power-ups hidden in breakable walls, what each one does and when players pick them up.

@@ -13,8 +13,11 @@ async function fixture(t, options = {}) {
   t.after(() => server.close());
   const base = `http://127.0.0.1:${port}`;
   // token: null sends no Authorization header; authorization sends that header as it is.
-  const admin = (path, { token = TOKEN, authorization = token === null ? undefined : `Bearer ${token}`, ...init } = {}) =>
-    fetch(`${base}${path}`, { ...init, headers: authorization === undefined ? {} : { Authorization: authorization } });
+  const admin = (path, { token = TOKEN, authorization = token === null ? undefined : `Bearer ${token}`, headers, ...init } = {}) =>
+    fetch(`${base}${path}`, {
+      ...init,
+      headers: { ...headers, ...(authorization !== undefined && { Authorization: authorization }) }
+    });
   // A binary client keeps its seat for 30 seconds after a disconnect. Its binary snapshots are skipped here.
   const connect = async ({ binary = false } = {}) => {
     const socket = new WebSocket(`ws://127.0.0.1:${port}/ws${binary ? '?snapshot=binary' : ''}`);
@@ -152,7 +155,8 @@ test('admin state reports settings, metrics, lobbies and matches', async t => {
   assert.ok(Number.isInteger(empty.uptimeSeconds));
   assert.deepEqual(empty.nextMatchSettings, {
     map: { name: null, width: 100, height: 100 }, movementSpeed: 5, countdownMs: 150, matchDurationMs: 210_000,
-    collapseStartMs: 60_000, collapseIntervalMs: 15_000, finalStageAtMs: server.game.finalStageMs
+    collapseStartMs: 60_000, collapseIntervalMs: 15_000, finalStageAtMs: server.game.finalStageMs,
+    ghostsEnabled: false, ghostBombCooldownMs: 10_000
   });
 
   // One room stays in the lobby, the other starts a match.
@@ -187,6 +191,63 @@ test('admin state reports settings, metrics, lobbies and matches', async t => {
   room.players.filter(player => player.squadId !== hostSquad).slice(0, 3).forEach(player => { player.hp = 0; });
   const after = await assertNoStore(await admin('/admin/api/state'), 200);
   assert.equal(after.rooms.find(r => r.matchId === matchId).alive, 96);
+});
+
+test('admin ghost settings validate updates and stay fixed once a match starts', async t => {
+  const { admin, connect, state } = await fixture(t);
+  const configure = (config, options) => admin('/admin/api/config', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(config), ...options
+  });
+  await assertNoStore(await configure({ ghostsEnabled: true }, { token: null }), 401);
+  await assertNoStore(await configure({}, { body: '{' }), 400);
+  await assertNoStore(await configure({ ghostsEnabled: 'a'.repeat(1024) }), 413);
+  const getConfig = await admin('/admin/api/config');
+  await assertNoStore(getConfig, 405);
+  assert.equal(getConfig.headers.get('allow'), 'POST');
+  for (const config of [{}, [], { ghostsEnabled: 'true' }, { ghostBombCooldownMs: 9999 },
+    { ghostBombCooldownMs: 10000.5 }, { ghostsEnabled: true, movementSpeed: 20 },
+    { collapseStartMs: 5000 }, { collapseIntervalMs: 5000 }]) {
+    await assertNoStore(await configure(config), 400);
+  }
+  const defaults = (await state()).nextMatchSettings;
+  assert.equal(defaults.ghostsEnabled, false);
+  assert.equal(defaults.ghostBombCooldownMs, 10_000);
+
+  const makeLobby = async displayName => {
+    const host = await connect({ binary: true });
+    host.send({ type: 'create_room', displayName, requestId: 1 });
+    await host.wait(m => m.type === 'joined');
+    host.send({ type: 'client_ready', ready: true });
+    await host.wait(m => m.type === 'lobby_state' && m.squadMembers[0].ready);
+    return host;
+  };
+  const startMatch = async host => {
+    host.send({ type: 'start_match' });
+    return host.wait(m => m.type === 'match_start');
+  };
+  const firstHost = await makeLobby('First');
+  const secondHost = await makeLobby('Second');
+  const first = await startMatch(firstHost);
+  const toggle = await assertNoStore(await configure({ ghostsEnabled: true }), 200);
+  assert.equal(toggle.nextMatchSettings.ghostBombCooldownMs, 10_000);
+  const { nextMatchSettings } = await assertNoStore(await configure({ ghostBombCooldownMs: 15_000 }), 200);
+  assert.equal(nextMatchSettings.ghostsEnabled, true);
+  assert.equal(nextMatchSettings.ghostBombCooldownMs, 15_000);
+  const second = await startMatch(secondHost);
+  assert.equal(first.ghostsEnabled, false);
+  assert.equal(first.ghostBombCooldownMs, 10_000);
+  assert.equal(second.ghostsEnabled, true);
+  assert.equal(second.ghostBombCooldownMs, 15_000);
+
+  const resumed = await connect({ binary: true });
+  resumed.send({ type: 'resume_match', token: first.resumeToken });
+  const resumedStart = await resumed.wait(m => m.type === 'match_start');
+  assert.equal(resumedStart.matchId, first.matchId);
+  assert.equal(resumedStart.ghostsEnabled, false);
+  assert.equal(resumedStart.ghostBombCooldownMs, 10_000);
+  const { rooms } = await state();
+  assert.deepEqual(rooms.find(room => room.matchId === first.matchId).settings, defaults);
+  assert.deepEqual(rooms.find(room => room.matchId === second.matchId).settings, nextMatchSettings);
 });
 
 test('admin state shows the lobby countdown', async t => {
@@ -230,6 +291,7 @@ test('admin state follows a match through a disconnect, an expired seat and the 
   guest.socket.terminate();
   const dropped = await stateUntil(s => roomIn(s).connected === 1 && roomIn(s));
   assert.equal(dropped.humans, 2);
+  assert.equal(dropped.alive, 98);
   for (const member of room.members) if (!member.connected) member.resumeUntil = 0;
   await stateUntil(() => room.members.size === 1);
   assert.deepEqual((({ humans, connected }) => ({ humans, connected }))(roomIn(await state())), { humans: 2, connected: 1 });
@@ -237,7 +299,7 @@ test('admin state follows a match through a disconnect, an expired seat and the 
   // Every other squad is knocked out, so the host's squad wins.
   for (const player of room.players) if (player.squadId !== squadId) player.hp = 0;
   const done = await stateUntil(s => s.totals.finished === 1 && s);
-  assert.deepEqual({ playing: done.totals.playing, finished: done.totals.finished, alive: done.totals.alive }, { playing: 0, finished: 1, alive: 3 });
+  assert.deepEqual({ playing: done.totals.playing, finished: done.totals.finished, alive: done.totals.alive }, { playing: 0, finished: 1, alive: 2 });
   const finished = roomIn(done);
   assert.equal(finished.phase, 'finished');
   assert.deepEqual(finished.result, { winnerSquadId: squadId, reason: 'last_squad' });

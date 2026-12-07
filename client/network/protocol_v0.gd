@@ -34,6 +34,8 @@ static func decode_fields(message: Dictionary, map_size: Vector2i) -> bool:
 			valid = _read_match_start(message)
 		"snapshot":
 			valid = _read_snapshot(message, map_size)
+		"ghost_state":
+			valid = _read_ghost_state(message)
 		"error":
 			valid = (
 				_non_empty_string(message.get("code"))
@@ -116,6 +118,11 @@ static func _read_match_start(message: Dictionary) -> bool:
 		return false
 	if message.has("finalStageAtMs") and not _read_ints(message, ["finalStageAtMs"]):
 		return false
+	for key: String in ["ghostControls", "ghostsEnabled"]:
+		if message.has(key) and not message[key] is bool:
+			return false
+	if message.has("ghostBombCooldownMs") and not _read_ints(message, ["ghostBombCooldownMs"], 10000):
+		return false
 	if message.has("healCooldownMs") and not _read_ints(message, ["healCooldownMs"], 1):
 		return false
 	if message.has("collapseShape") and (
@@ -147,6 +154,26 @@ static func _read_match_start(message: Dictionary) -> bool:
 			or not _non_empty_string(player.get("displayName"))
 		):
 			return false
+	return true
+
+
+static func _read_ghost_state(message: Dictionary) -> bool:
+	if not _non_empty_string(message.get("matchId")) or not _read_ints(message, ["tick"]) or not message.get("players") is Array:
+		return false
+	var seen: Dictionary[int, bool] = {}
+	for state: Variant in message.players:
+		if (
+			not state is Dictionary
+			or not _read_ints(state, ["playerId"], 1)
+			or seen.has(state.playerId)
+			or not state.get("mode") is String
+			or state.mode not in ["choosing", "ghost", "spectating"]
+			or (state.has("lastBombAtMs") and not _read_ints(state, ["lastBombAtMs"]))
+			or (state.has("disconnected") and (not state.disconnected is bool or not state.disconnected))
+			or (state.has("wasGhost") and (not state.wasGhost is bool or not state.wasGhost))
+		):
+			return false
+		seen[state.playerId] = true
 	return true
 
 

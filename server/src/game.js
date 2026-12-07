@@ -1,6 +1,7 @@
 import { randomInt, randomUUID } from 'node:crypto';
 import { BotController, forecastDanger } from './bots.js';
 import { Combat, FUSE_MS, MAX_HEARTS } from './combat.js';
+import ghostDefaults from './ghost-config.json' with { type: 'json' };
 import { POWER_UP_SHARE, POWER_UP_TILES, START, hasDefaultPowerUps, powerUpState } from './power-ups.js';
 import { directions } from './protocol.js';
 import { fillBots, randomCharacter, shuffle, unusedId } from './roster.js';
@@ -31,6 +32,20 @@ const COLLAPSE_WAVE_COUNT = 9;
 const COLLAPSE_STEP = ARENA_BLOCK_SIZE / 2;
 // A healing tile ('h' in map.terrain) gives one heart, then rests this long.
 export const HEAL_COOLDOWN_MS = 20_000;
+const MIN_GHOST_BOMB_COOLDOWN_MS = 10_000;
+const GHOST_MOVEMENT_FACTOR = 0.8;
+// Map coordinates grow to the right and down. Use a fixed order for adjacent landings.
+const GHOST_LANDING_OFFSETS = [directions.up, directions.left, directions.right, directions.down];
+
+function validGhostConfig(config) {
+  if (!config || typeof config !== 'object' || Array.isArray(config)) return false;
+  const entries = Object.entries(config);
+  return entries.length > 0 && entries.every(([key, value]) => {
+    if (key === 'ghostsEnabled') return typeof value === 'boolean';
+    if (key === 'ghostBombCooldownMs') return Number.isSafeInteger(value) && value >= MIN_GHOST_BOMB_COOLDOWN_MS;
+    return false;
+  });
+}
 
 function squadHealth(players) {
   const totals = new Map();
@@ -94,6 +109,68 @@ function lobbyHost(room) {
   return room.members.values().next().value;
 }
 
+// Mode changes consume queued input without carrying held movement into the new mode.
+function setGhostMode(client, mode) {
+  client.player.ghostMode = mode;
+  client.room.ghostRevision++;
+  client.pendingGhostReturnTargetId = undefined;
+  if (client.pending) client.ackSeq = client.pending.lastSeq;
+  client.pending = null;
+  client.move = 'none';
+}
+
+function endGhostPlay(room) {
+  for (const client of room.members) {
+    if (client.player.ghostMode === 'ghost' || client.player.ghostMode === 'choosing') {
+      setGhostMode(client, 'spectating');
+    }
+  }
+}
+
+function ghostPlayOpen(room) {
+  return room.phase === 'playing' && room.settings.ghostsEnabled &&
+    room.tick * TICK_MS < room.settings.finalStageAtMs;
+}
+
+// A collapse can take the floor away before a player chooses, or under an active ghost.
+function ensureGhostFloor(player, combat) {
+  const { width, tiles } = combat;
+  // A bomb can share a ghost's current floor tile, but blocks a new landing.
+  if (combat.isFloor(player.y * width + player.x)) return true;
+  let nearest = -1;
+  let distance = Infinity;
+  for (let index = 0; index < tiles.length; index++) {
+    if (!combat.isFloor(index) || combat.bombs.has(index)) continue;
+    const steps = Math.abs(index % width - player.x) + Math.abs(Math.floor(index / width) - player.y);
+    if (steps < distance) { // Keep the first tile in map order when distances tie.
+      nearest = index;
+      distance = steps;
+    }
+  }
+  if (nearest === -1) return false;
+  Object.assign(player, combat.coordinates(nearest));
+  return true;
+}
+
+function findGhostLandingBeside(room, targetId) {
+  const target = room.players.find(player => player.playerId === targetId && player.hp > 0);
+  if (!target) return null;
+  for (const [dx, dy] of GHOST_LANDING_OFFSETS) {
+    const x = target.x + dx, y = target.y + dy;
+    if (room.combat.isOpenFloor(x, y)) return { x, y };
+  }
+  return null;
+}
+
+function becomeGhost(client, landing = null) {
+  const { room, player } = client;
+  if (landing) Object.assign(player, landing);
+  if (!ensureGhostFloor(player, room.combat)) return setGhostMode(client, 'spectating');
+  player.wasGhost = true;
+  setGhostMode(client, 'ghost');
+  client.nextMoveTick = Math.max(client.nextMoveTick, room.tick + 1);
+}
+
 export class Game {
   constructor({ movementSpeed = 5, countdownMs = COUNTDOWN_MS, inviteBaseUrl = INVITE_BASE_URL, roomCapacity = ROOM_CAPACITY,
     collapseStartMs = COLLAPSE_START_MS, collapseIntervalMs = COLLAPSE_INTERVAL_MS,
@@ -147,10 +224,14 @@ export class Game {
       inset: Math.floor((index + 1) * COLLAPSE_STEP * Math.min(map.width, map.height) / MAP_WIDTH)
     })).filter((wave, index, waves) => wave.inset > (waves[index - 1]?.inset ?? 0));
     this.finalStageMs = (this.collapseWaves.at(-1)?.atMs ?? matchDurationMs) - COLLAPSE_WARNING_MS;
-    // The settings the next match starts with. Each match keeps a copy in room.settings.
+    if (!validGhostConfig(ghostDefaults) || Object.keys(ghostDefaults).length !== 2) {
+      throw new Error('Invalid ghost defaults');
+    }
+    // Freeze each version so matches keep the settings they started with.
     this.settings = Object.freeze({
       map: Object.freeze({ name: this.map.name ?? null, width: map.width, height: map.height }),
-      movementSpeed, countdownMs, matchDurationMs, collapseStartMs, collapseIntervalMs, finalStageAtMs: this.finalStageMs
+      movementSpeed, countdownMs, matchDurationMs, collapseStartMs, collapseIntervalMs, finalStageAtMs: this.finalStageMs,
+      ...ghostDefaults
     });
     this.spawnTiles = Array.from(map.tiles).flatMap((tile, index) => {
       if (tile !== '.') return [];
@@ -164,10 +245,17 @@ export class Game {
     this.rooms = new Map();
     this.resumeSeats = new Map();
   }
+  configureGhosts(config) {
+    if (!validGhostConfig(config)) return false;
+    this.settings = Object.freeze({ ...this.settings, ...config });
+    return true;
+  }
   connect(send, { binarySnapshots = false, collapseSnapshots = false, rankedSnapshots = false, standingsSnapshots = false,
-    powerUpSnapshots = false, healSnapshots = false, coastlineCollapse = false, close } = {}) {
-    return { send, close, binarySnapshots, collapseSnapshots, rankedSnapshots, standingsSnapshots, powerUpSnapshots, healSnapshots, coastlineCollapse, room: null, player: null, ready: false, startPending: false, highestSeq: 0, ackSeq: 0,
-      pending: null, move: 'none', lastInput: 0, nextMoveTick: 1, connected: true, resumeToken: null, resumeUntil: 0,
+    powerUpSnapshots = false, healSnapshots = false, coastlineCollapse = false, ghostControls = false, close } = {}) {
+    return { send, close, binarySnapshots, collapseSnapshots, rankedSnapshots, standingsSnapshots, powerUpSnapshots, healSnapshots, coastlineCollapse,
+      ghostControls, lastGhostRevision: -1, room: null, player: null, ready: false, startPending: false, highestSeq: 0, ackSeq: 0,
+      pending: null, pendingGhostReturnTargetId: undefined, move: 'none', lastInput: 0, nextMoveTick: 1,
+      connected: true, resumeToken: null, resumeUntil: 0,
       lastAckTick: -1, lastSentTick: -1, fullMapTick: -1, lastAckAt: 0, lastSyncAt: -SYNC_COOLDOWN_MS };
   }
   error(client, code, requestId) {
@@ -178,6 +266,7 @@ export class Game {
     if (!client.connected) return;
     const { type, requestId } = message;
     if (type === 'resume_match') return this.resumeMatch(client, message.token);
+    if (type === 'knockout_choice') return this.chooseAfterKnockout(client, message.choice, message.targetPlayerId);
     if (type === 'snapshot_ack' || type === 'snapshot_sync') {
       if (!client.binarySnapshots || !['playing', 'finished'].includes(client.room?.phase)) return;
       const { tick } = message;
@@ -311,7 +400,9 @@ export class Game {
   start(room) {
     room.phase = 'playing';
     room.matchId = randomUUID();
-    room.settings = this.settings;
+    room.settings = this.settings; // Admin updates replace the frozen defaults for future matches.
+    room.ghostRevision = 0;
+    room.disconnectHealth = new Map();
     const useCoastline = this.map.name === 'island'
       && room.members.size > 0
       && [...room.members].every(member => member.coastlineCollapse);
@@ -361,27 +452,87 @@ export class Game {
     const { room } = client;
     const { tiles, ...withoutTiles } = this.map;
     const map = client.binarySnapshots ? withoutTiles : this.map;
+    const { matchDurationMs, finalStageAtMs, ghostsEnabled, ghostBombCooldownMs } = room.settings;
     client.send('match_start', { matchId: room.matchId, tick: room.tick, map, roster: room.roster,
-      matchDurationMs: this.matchDurationMs, finalStageAtMs: this.finalStageMs, healCooldownMs: HEAL_COOLDOWN_MS,
+      matchDurationMs, finalStageAtMs, ghostsEnabled, ghostBombCooldownMs, healCooldownMs: HEAL_COOLDOWN_MS,
+      ...(client.ghostControls && { ghostControls: true }),
       ...(room.collapseShape === 'coastline' && { collapseShape: 'coastline' }),
       ...(client.resumeToken && { resumeToken: client.resumeToken }) });
   }
   resumeMatch(client, token) {
     if (client.room || !client.binarySnapshots) return this.error(client, 'INVALID_ACTION');
     const previous = this.resumeSeats.get(token);
-    if (!previous || (!previous.connected && previous.resumeUntil <= this.now())) {
+    const now = this.now();
+    if (!previous || (!previous.connected && previous.resumeUntil <= now)) {
       return this.error(client, 'MATCH_RESUME_EXPIRED');
     }
-    const { room } = previous;
+
+    // Replacing a live socket has the same knockout rules as a dropped connection.
+    // A previously disconnected seat already has its post-knockout mode.
+    const { room, player } = previous;
     this.disconnect(previous);
-    previous.close?.(MATCH_REPLACED_CLOSE_CODE);
     room.members.delete(previous);
-    Object.assign(client, { room, player: previous.player, resumeToken: token, lastAckAt: this.now(),
-      nextMoveTick: Math.max(previous.nextMoveTick, room.tick + 1) });
+
+    // The player holds their ghost mode and bomb timing. Input sequence numbers,
+    // pending input and the snapshot baseline belong to the new connection.
+    Object.assign(client, {
+      room, player, resumeToken: token, lastAckAt: now,
+      nextMoveTick: Math.max(previous.nextMoveTick, room.tick + 1)
+    });
+    if (player.ghostMode === 'ghost' && !client.ghostControls) {
+      setGhostMode(client, 'spectating');
+    }
+
+    // Publish the new owner before closing the old socket so a late leave can
+    // only release the seat if it still belongs to the connection that left.
     room.members.add(client);
     this.resumeSeats.set(token, client);
+    previous.close?.(MATCH_REPLACED_CLOSE_CODE);
     this.sendMatchStart(client);
     this.snapshot(room, [client], { forceFull: true });
+  }
+  chooseAfterKnockout(client, choice, targetPlayerId) {
+    const { room, player } = client;
+    if (!client.ghostControls || room?.phase !== 'playing') {
+      return this.error(client, 'INVALID_ACTION');
+    }
+    const mode = player.ghostMode;
+    if (choice === 'spectate' && (mode === 'choosing' || mode === 'ghost')) {
+      return setGhostMode(client, 'spectating');
+    }
+
+    const canChooseGhost = mode === 'choosing' || mode === 'spectating';
+    if (choice !== 'ghost' || !canChooseGhost || !ghostPlayOpen(room)) {
+      return this.error(client, 'INVALID_ACTION');
+    }
+    if (targetPlayerId === undefined) {
+      return becomeGhost(client);
+    }
+    if (mode !== 'spectating') return this.error(client, 'INVALID_ACTION');
+
+    // Possession only supplies the target ID. The target and map may change
+    // before the next tick settles movement, combat and the match result.
+    client.pendingGhostReturnTargetId = targetPlayerId;
+  }
+  updateGhostAfterCombat(client) {
+    const { room, player } = client;
+    const returnTargetId = client.pendingGhostReturnTargetId;
+    if (returnTargetId !== undefined) {
+      client.pendingGhostReturnTargetId = undefined;
+      if (client.connected && player.ghostMode === 'spectating') {
+        // Both the final warning and a result end ghost play. Recheck after
+        // combat so a return can't briefly teleport a spectator on the result tick.
+        if (!ghostPlayOpen(room)) return this.error(client, 'INVALID_ACTION');
+        return becomeGhost(client, findGhostLandingBeside(room, returnTargetId));
+      }
+    }
+
+    if (player.hp === 0 && !player.ghostMode) {
+      const canChoose = client.connected && client.ghostControls && ghostPlayOpen(room);
+      setGhostMode(client, canChoose ? 'choosing' : 'spectating');
+    } else if (player.ghostMode === 'ghost' && !ensureGhostFloor(player, room.combat)) {
+      setGhostMode(client, 'spectating');
+    }
   }
   setTile(room, x, y, tile) {
     if (room.phase !== 'playing' || !Number.isInteger(x) || !Number.isInteger(y) ||
@@ -397,19 +548,39 @@ export class Game {
       : null;
     const players = room.players.map(player => {
       const { playerId, squadId, x, y, facing, hp, invulnerableUntilMs, knockout } = player;
-      return { playerId, squadId, x, y, facing, hp, invulnerableUntilMs, ...(knockout ? { knockout } : {}),
+      return { playerId, squadId, x, y, facing, hp, invulnerableUntilMs,
+        // Legacy snapshots use the non-bomb knockout form. ghost_state adds the disconnect reason.
+        ...(knockout && { knockout: knockout.cause === 'disconnect' ? { ...knockout, cause: 'collapse' } : knockout }),
         ...(!hasDefaultPowerUps(player, { ...START, range: this.startRange }) && { powerUps: powerUpState(player) }) };
     });
     // Clients that did not ask for power-ups see them as floor.
     const plainPlayers = players.map(({ powerUps, ...player }) => player);
     const plainTile = tile => (POWER_UP_PATTERN.test(tile) ? '.' : tile);
     const plainChanges = tileChanges.map(change => ({ ...change, tile: plainTile(change.tile) }));
+    const ghostRevision = room.ghostRevision;
+    const clients = [...recipients];
+    const needsGhostState = client => client.connected && client.ghostControls &&
+      (client.lastGhostRevision !== ghostRevision || forceFull || sync);
+    const ghostState = clients.some(needsGhostState) ? {
+      matchId: room.matchId, tick: room.tick,
+      players: room.players.filter(player => player.ghostMode).map(player => ({
+        playerId: player.playerId, mode: player.ghostMode,
+        ...(player.wasGhost && { wasGhost: true }),
+        ...(player.lastGhostBombAtMs !== undefined && { lastBombAtMs: player.lastGhostBombAtMs }),
+        ...(player.knockout?.cause === 'disconnect' && { disconnected: true })
+      }))
+    } : null;
     const combat = room.combat.snapshot(room.tick);
     const healCooldowns = this.healCooldowns(room, elapsedMs);
     const now = this.now();
     let playerBytes, combatBytes, legacyPlayers, legacyPlayerBytes, legacyCombatBytes;
-    for (const client of recipients) {
+    for (const client of clients) {
       if (!client.connected || (!sync && !room.result && client.binarySnapshots && now - client.lastAckAt >= ACK_TIMEOUT_MS)) continue;
+      if (needsGhostState(client)) {
+        client.lastGhostRevision = ghostRevision;
+        client.send('ghost_state', ghostState);
+        if (!client.connected) continue;
+      }
       const shown = client.powerUpSnapshots ? players : plainPlayers;
       const snapshot = {
         matchId: room.matchId,
@@ -417,7 +588,7 @@ export class Game {
         ackSeq: client.ackSeq,
         elapsedMs,
         remainingMs: Math.max(0, this.matchDurationMs - elapsedMs),
-        finalStage: elapsedMs >= this.finalStageMs,
+        finalStage: elapsedMs >= room.settings.finalStageAtMs,
         collapseWarning: warning,
         result: room.result,
         ...(room.result && {
@@ -488,7 +659,14 @@ export class Game {
     }
     player.facing = move;
     if (room.tick < movement.nextMoveTick) return false;
-    movement.nextMoveTick = room.tick + this.ticksPerStep(player.x, player.y, player.speed);
+    const interval = this.ticksPerStep(player.x, player.y, player.speed);
+    if (player.ghostMode === 'ghost') {
+      // Keep the fractional part when a held direction reaches its next step.
+      const stepAt = room.tick - movement.nextMoveTick < 1 ? movement.nextMoveTick : room.tick;
+      movement.nextMoveTick = stepAt + interval / GHOST_MOVEMENT_FACTOR;
+    } else {
+      movement.nextMoveTick = room.tick + interval;
+    }
     const [dx, dy] = directions[move];
     const x = player.x + dx, y = player.y + dy;
     // Check the destination so players already on a bomb tile can leave it.
@@ -532,6 +710,7 @@ export class Game {
       }
       for (const member of room.members) {
         if (!member.connected && member.resumeToken && member.resumeUntil <= now) {
+          if (member.player.ghostMode === 'ghost') setGhostMode(member, 'spectating');
           this.resumeSeats.delete(member.resumeToken);
           room.members.delete(member);
         }
@@ -542,6 +721,12 @@ export class Game {
       }
       if (room.phase === 'finished') continue;
       room.tick++;
+      const elapsedMs = room.tick * TICK_MS;
+      const warningAtMs = room.settings.finalStageAtMs;
+      const finalWarningBegins = elapsedMs >= warningAtMs && elapsedMs - TICK_MS < warningAtMs;
+      // Shut down ghost controls before consuming this tick's queued input.
+      // Already placed bombs continue through the normal combat steps below.
+      if (finalWarningBegins) endGhostPlay(room);
       const tileChanges = new Map();
       for (const [index, tile] of room.pendingTiles) {
         if (room.combat.tiles[index] === tile) continue;
@@ -559,14 +744,13 @@ export class Game {
           client.ackSeq = pending.lastSeq;
           client.pending = null;
         }
-        if (!client.connected || client.player.hp === 0) continue;
+        if (!client.connected || (client.player.hp === 0 && client.player.ghostMode !== 'ghost')) continue;
         if (now - client.lastInput >= 2000) client.move = 'none';
         if (this.movePlayer(client.player, client, client.move, room)) arrivals.push(client.player);
         if (pending?.placeBomb) bombPlacements.push(client.player);
         // The remote is checked after pick-ups below, so a player who steps onto it can use it the same tick.
         if (pending?.detonate) detonations.push(client.player);
       }
-      const elapsedMs = room.tick * TICK_MS;
       const nextWave = this.collapseWaves[room.collapseWave];
       const warnedWave = nextWave && elapsedMs >= nextWave.atMs - COLLAPSE_WARNING_MS ? nextWave : null;
       const dangerAt = forecastDanger(room.combat, warnedWave);
@@ -583,9 +767,21 @@ export class Game {
         if (change) tileChanges.set(change.y * this.map.width + change.x, change);
       }
       bombPlacements.sort((a, b) => a.playerId - b.playerId);
-      for (const player of bombPlacements) room.combat.placeBomb(player, room.tick);
+      // Only a successful placement starts a cooldown, using the match clock shared with the HUD.
+      for (const player of bombPlacements) {
+        const isGhost = player.ghostMode === 'ghost';
+        if (isGhost && player.lastGhostBombAtMs !== undefined &&
+            elapsedMs - player.lastGhostBombAtMs < room.settings.ghostBombCooldownMs) continue;
+        if (room.combat.placeBomb(player, room.tick) && isGhost) {
+          player.lastGhostBombAtMs = elapsedMs;
+          room.ghostRevision++;
+        }
+      }
       for (const player of detonations) if (player.remote) room.combat.detonateOwn(player, room.tick);
       const healthBefore = squadHealth(room.players);
+      // A socket can close between ticks. Preserve the hearts lost before combat for simultaneous ranks.
+      for (const [squadId, hp] of room.disconnectHealth) healthBefore.set(squadId, healthBefore.get(squadId) + hp);
+      room.disconnectHealth.clear();
       while (this.collapseWaves[room.collapseWave]?.atMs <= elapsedMs) {
         const wave = this.collapseWaves[room.collapseWave++];
         for (const change of room.combat.collapse(wave.inset, room.tick, room.players)) {
@@ -615,17 +811,28 @@ export class Game {
         }
       }
       if (survivingSquads <= 1 || elapsedMs >= this.matchDurationMs) {
+        endGhostPlay(room);
         finishMatch(room, health, survivingSquads === 1 ? 'last_squad'
           : survivingSquads === 0 ? 'all_eliminated' : 'time_limit');
       }
+      // Landing uses settled combat tiles and only runs while the match is still playing.
+      for (const client of room.members) this.updateGhostAfterCombat(client);
       this.snapshot(room, room.members, { tileChanges: [...tileChanges.values()] });
     }
   }
-  disconnect(client) {
-    if (!client.connected) return;
-    client.connected = false; client.pending = null; client.move = 'none';
+  disconnect(client, { voluntary = false } = {}) {
+    // A clean leave can arrive after a socket error. Only its current owner can release a resume seat.
+    if (!client.connected && (!voluntary || !client.resumeToken || this.resumeSeats.get(client.resumeToken) !== client)) return;
+    client.connected = false;
+    client.pending = null;
+    client.pendingGhostReturnTargetId = undefined;
+    client.move = 'none';
     const room = client.room;
     if (!room) return;
+    if (voluntary && client.resumeToken) {
+      this.resumeSeats.delete(client.resumeToken);
+      client.resumeToken = null;
+    }
     if (room.phase === 'lobby') {
       room.members.delete(client);
       client.room = null;
@@ -636,7 +843,27 @@ export class Game {
       // Readiness and broadcasts are reconsidered on the next tick. Removal
       // itself is synchronous, even when disconnect happens during a send.
     }
+    if (room.phase === 'playing') {
+      const { player } = client;
+      if (player.hp > 0) {
+        const { squadId, hp } = player;
+        room.disconnectHealth.set(squadId, (room.disconnectHealth.get(squadId) ?? 0) + hp);
+        player.hp = 0;
+        player.knockout = { cause: 'disconnect', tick: room.tick };
+      }
+      // An explicit spectator choice survives a drop. The other modes only
+      // keep or gain a ghost if the seat is resumable and the deadline allows it.
+      if (player.ghostMode !== 'spectating') {
+        const canResumeAsGhost = client.resumeToken && ghostPlayOpen(room);
+        if (!canResumeAsGhost) {
+          setGhostMode(client, 'spectating');
+        } else if (player.ghostMode !== 'ghost') {
+          becomeGhost(client);
+        }
+      }
+    }
     if (client.resumeToken) client.resumeUntil = this.now() + RESUME_WINDOW_MS;
+    if (voluntary) room.members.delete(client);
     if (![...room.members].some(c => c.connected || c.resumeToken)) this.rooms.delete(room.inviteCode);
   }
 }
