@@ -1,5 +1,6 @@
 import { getMap } from './maps.js';
 import { createGameServer } from './server.js';
+import { fileURLToPath } from 'node:url';
 const port = Number(process.env.PORT ?? 3000);
 if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('Invalid PORT');
 const optMs = (name) => process.env[name] ? Number(process.env[name]) : undefined;
@@ -12,6 +13,7 @@ const server = createGameServer({
   map: getMap(process.env.MAP_NAME || 'island'),
   powerUpShare: process.env.POWER_UP_SHARE ? Number(process.env.POWER_UP_SHARE) : undefined,
   adminToken: process.env.ADMIN_TOKEN,
+  eventLogPath: process.env.EVENT_LOG_PATH || fileURLToPath(new URL('../data/events.jsonl', import.meta.url)),
 });
 const address = await server.listen(port, process.env.HOST || '127.0.0.1');
 console.log(`Keystone listening on ${address.address}:${address.port} (/ws, /health)`);

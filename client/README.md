@@ -25,7 +25,7 @@ Each part of the game has its own folder. The folder holds the part's scenes (`.
 | `match/hud/` | Hearts, the match timer and the final stage notice (#106) |
 | `assets/` | Art, fonts and sounds (#83). Log every file in the [asset register](assets/README.md) (#120). |
 | `sandbox/` | Practice scenes (#95) and experiments. Put yours in `sandbox/<your-github-name>/`, in lowercase, for example `sandbox/huiyugao26/`. This folder is not part of the game, so the web build leaves it out. |
-| `tools/` | Scripts that build files for the game, run by hand. `tools/sprites/` builds and checks the map tiles, player, bomb, explosion and power-up sprites (#118, #119, #121, #145). `tools/web/` writes the web build's licence notices (#222). `tools/checks/` checks the lobby's squad board, how the match view shows players (#104), the HUD (#106), the in-match Esc menu (#241), collapse warnings (#108), the reconnecting notice (#114), the island map (#121) and power-ups (#145). Each tool folder has a `.gdignore`, so Godot doesn't import it and the web build leaves it out. |
+| `tools/` | Scripts that build files for the game, run by hand. `tools/sprites/` builds and checks the map tiles, player, bomb, explosion and power-up sprites (#118, #119, #121, #145). `tools/web/` writes the web build's licence notices (#222). `tools/checks/` checks the lobby's squad board, how the match view shows players (#104), the HUD (#106), the in-match Esc menu (#241), collapse warnings (#108), the reconnecting notice (#114), the island map (#121), power-ups (#145) and ghosts (#112). Each tool folder has a `.gdignore`, so Godot doesn't import it and the web build leaves it out. |
 | `web/` | The page around the web build, with the loading screen (#92). See [Web build](#web-build-92). |
 
 If your work needs a folder that is not listed here, add the folder and a row in this table in the same PR.
@@ -166,7 +166,7 @@ The knockout panel's **Leave match** action opens the match menu's confirmation 
 
 ### Ghosts (#112)
 
-Enable ghosts for the next match through the [server admin API](../server/ADMIN.md#post-adminapiconfig). After a knockout, the panel offers **Become a ghost**, **Spectate** and **Leave match** while ghost play is available. Ghosts appear blue and translucent, move with the usual keys at 80% speed, and use Space to place bombs. The panel shows the next bomb's cooldown from the server. Ghosts can still spectate or leave without waiting for the final stage. If ghost play is unavailable, the client follows a surviving player and keeps the knockout reason visible.
+Enable ghosts for the next match through the [server admin API](../server/ADMIN.md#post-adminapiconfig). After a knockout, the panel explains what ghosts can do and offers **Become a ghost**, **Spectate** and **Leave match** while ghost play is available (hiding **Play again** until the match ends). Ghosts appear blue and translucent with a gentle hover, move and animate at 80% speed, show in light blue on the minimap, and use Space to place bombs. The dock shows both the countdown text and a progress bar driven by `match_start.ghostBombCooldownMs` from the server. Ghosts can still spectate or leave without waiting for the final stage. If ghost play is unavailable, the client follows a surviving player and keeps the knockout reason visible.
 
 The spectator dock sits at the lower left so the centre of the map stays in view. The title names the player you follow. The camera starts on a living squadmate when available. Use **Show players** or the arrow keys to switch to any living player. Squadmates are green, other players are neutral, and the rival whose bomb knocked you out is marked in red while still alive.
 
@@ -174,7 +174,9 @@ A brief notice confirms a manual switch and names the player who was eliminated 
 
 The dock shows the **Return as a ghost** deadline while you spectate. Returning lands you beside the watched player if an adjacent floor tile is open. If the target is out or the adjacent tiles are blocked, you return at or near your previous position. The dock confirms when the server restores ghost controls. The bomb cooldown carries across spectating, returning and reconnecting.
 
-Your own ghost stays visible through an explosion. At the final warning, the dock explains why ghost play ended and removes the return action. The final results label your original knockout separately if you played as a ghost. See the [ghost rules](../shared/ghost-rules.md) for landing order, reconnect behavior and the exact cutoff.
+Your own ghost stays visible through an explosion. At the final warning, the dock explains why ghost play ended and removes the become or return action, including for players who chose to spectate directly or were still choosing. The final results label your original knockout separately if you played as a ghost. See the [ghost rules](../shared/ghost-rules.md) for landing order, reconnect behavior and the exact cutoff.
+
+To check this without a server, run [`check_ghosts.gd`](tools/checks/check_ghosts.gd) and [`check_results.gd`](tools/checks/check_results.gd) as their first lines explain. For a local smoke check by eye, open [`ghost_preview.tscn`](sandbox/wwan509/ghost_preview.tscn) and press **F6**. Press **K** to knock yourself out, choose **Become a ghost** to move at 80% speed and drop bombs with **Space**, **C** to cycle the server-configured cooldown (10 s / 12 s / 15 s), **F** to jump to the final stage and watch the fade-out into spectating, and **R** to restart.
 
 ## Keyboard controls (#98)
 

@@ -21,6 +21,7 @@ func _initialize() -> void:
 	await _check_ghost_actions()
 	await _check_disabled_ghosts_keep_knockout_reason()
 	await _check_final_warning_with_ghost_menu_open()
+	await _check_final_warning_without_becoming_a_ghost()
 	_check_protocol_v0_results()
 	_check_ghost_protocol()
 	_check_binary_codec()
@@ -720,6 +721,61 @@ func _check_final_warning_with_ghost_menu_open() -> void:
 	_check(results.get_node("%ResultCause").text.begins_with("Before becoming a ghost\n"),
 		"ghost cutoff: results label the original knockout as part of the living phase")
 	view.queue_free()
+	await process_frame
+
+
+func _check_final_warning_without_becoming_a_ghost() -> void:
+	var roster: Array[Dictionary] = [
+		{"playerId": 1, "squadId": 1, "displayName": "Me"},
+		{"playerId": 2, "squadId": 2, "displayName": "Rival"},
+	]
+	var settings := {"ghostControls": true, "ghostsEnabled": true, "finalStageAtMs": 1000}
+	var alive := _player(1, 1, 1, 1, 3)
+	var eliminated := _player(1, 1, 1, 1, 0, {"cause": "collapse", "tick": 19})
+	var rival := _player(2, 2, 2, 1, 3)
+
+	for start_mode: String in ["choosing", "spectating"]:
+		var view := await _start_match(1, roster, settings)
+		var results: CanvasLayer = view._results
+		var ghost_button: Button = results.get_node("%Spectate").get_parent().get_node("BecomeGhost")
+		var cause: Label = results.get_node("%Cause")
+		var snapshot := {
+			"matchId": "check", "tick": 19, "elapsedMs": 950, "tileChanges": [],
+			"players": [eliminated, rival],
+			"ghostStates": {1: {"mode": start_mode}},
+		}
+		_check(view.apply_snapshot(snapshot) and ghost_button.visible,
+			"final warning: %s can choose ghost play before the cutoff" % start_mode)
+
+		snapshot.merge({
+			"tick": 20, "elapsedMs": 1000, "finalStage": true,
+			"ghostStates": {1: {"mode": "spectating"}},
+		}, true)
+		_check(view.apply_snapshot(snapshot) and results.is_spectating() and not ghost_button.visible,
+			"final warning: %s loses the option and can still watch" % start_mode)
+		_check(cause.text.begins_with("The final collapse warning ended ghost play."),
+			"final warning: %s gets the reason without wasGhost" % start_mode)
+
+		snapshot.merge({"tick": 21, "elapsedMs": 1050}, true)
+		_check(view.apply_snapshot(snapshot) and cause.text.begins_with("The final collapse warning ended ghost play."),
+			"final warning: %s keeps the reason on later snapshots" % start_mode)
+		view.queue_free()
+		await process_frame
+
+	var late_view := await _start_match(1, roster, settings)
+	_check(late_view.apply_snapshot({
+		"matchId": "check", "tick": 20, "elapsedMs": 1000, "finalStage": true, "tileChanges": [],
+		"players": [alive, rival],
+	}), "late knockout: the player is still alive at the final warning")
+	_check(late_view.apply_snapshot({
+		"matchId": "check", "tick": 21, "elapsedMs": 1050, "finalStage": true, "tileChanges": [],
+		"players": [_player(1, 1, 1, 1, 0, {"cause": "collapse", "tick": 21}), rival],
+		"ghostStates": {1: {"mode": "spectating"}},
+	}), "late knockout: goes straight to spectating")
+	var late_cause: Label = late_view._results.get_node("%Cause")
+	_check(late_cause.text.begins_with("The ground collapsed beneath you."),
+		"late knockout: explains the knockout because ghost play was never offered")
+	late_view.queue_free()
 	await process_frame
 
 

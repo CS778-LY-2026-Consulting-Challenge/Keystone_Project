@@ -7,6 +7,8 @@ signal spectate_prev_requested
 signal spectate_next_requested
 signal spectate_player_requested(player_id: int)
 
+const ArtStyle = preload("res://match/art_style.gd")
+
 const LOCAL_SQUAD_COLOR := Color(0.50, 0.88, 0.72, 1)
 const OTHER_PLAYER_COLOR := Color("e5eff5")
 const KNOCKOUT_ATTACKER_COLOR := Color("ff7480")
@@ -15,6 +17,10 @@ const SPECTATOR_DOCK_WIDTH := 416.0
 const SPECTATOR_LIST_HEIGHT := 172.0
 const SPECTATOR_TEXT_SIZE := 20
 const TRANSITION_NOTICE_SECONDS := 4.0
+const GHOST_COOLDOWN_BG := Color(0.055, 0.10, 0.12, 1)
+const GHOST_HINT_CHOOSING := "Move at 80% speed and place bombs with Space to help your squad."
+const GHOST_HINT_ACTIVE := "80% speed · Bombs hurt rivals & break walls · Fades in final stage"
+const GHOST_PLAY_ENDED_NOTICE := "The final collapse warning ended ghost play."
 
 var _heading := ""
 var _rank := 0
@@ -28,15 +34,21 @@ var _watching_total := 0
 var _finished := false
 var _ghost_mode := ""
 var _can_return_as_ghost := false
+var _ghost_play_ended := false
 var _ghost_cooldown := ""
-var _spectate_notice := ""
 var _transition_notice := ""
 var _transition_timer: Timer
 var _compact_dock := false
+var _ghost_cooldown_remaining_ms := 0
+var _ghost_cooldown_total_ms := 0
 var _become_ghost: Button
 var _leave_match: Button
 var _players_toggle: Button
 var _spectator_list: ItemList
+var _ghost_hint: Label
+var _ghost_cooldown_bar: ProgressBar
+var _ghost_bar_fill_charging: StyleBoxFlat
+var _ghost_bar_fill_ready: StyleBoxFlat
 
 @onready var _screen: Control = %Screen
 @onready var _result_title: Label = %ResultTitle
@@ -84,6 +96,7 @@ func _ready() -> void:
 	_leave_match.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	actions.add_child(_leave_match)
 	_leave_match.pressed.connect(func() -> void: leave_requested.emit())
+	_create_ghost_controls()
 	_create_spectator_list()
 	_transition_timer = Timer.new()
 	_transition_timer.one_shot = true
@@ -93,6 +106,48 @@ func _ready() -> void:
 		_refresh()
 	)
 	add_child(_transition_timer)
+
+
+func _create_ghost_controls() -> void:
+	var content := _cause_label.get_parent()
+	_ghost_hint = Label.new()
+	_ghost_hint.name = "GhostHint"
+	_ghost_hint.theme_type_variation = &"Muted"
+	_ghost_hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_ghost_hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_ghost_hint.add_theme_font_size_override("font_size", 20)
+	_ghost_hint.add_theme_color_override("font_color", ArtStyle.GHOST_TINT)
+	_ghost_hint.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_ghost_hint.hide()
+	content.add_child(_ghost_hint)
+	content.move_child(_ghost_hint, _cause_label.get_index() + 1)
+
+	var bar_bg := StyleBoxFlat.new()
+	bar_bg.bg_color = GHOST_COOLDOWN_BG
+	bar_bg.set_corner_radius_all(6)
+
+	_ghost_bar_fill_charging = StyleBoxFlat.new()
+	_ghost_bar_fill_charging.bg_color = ArtStyle.GHOST_TINT
+	_ghost_bar_fill_charging.set_corner_radius_all(6)
+
+	_ghost_bar_fill_ready = StyleBoxFlat.new()
+	_ghost_bar_fill_ready.bg_color = LOCAL_SQUAD_COLOR
+	_ghost_bar_fill_ready.set_corner_radius_all(6)
+
+	_ghost_cooldown_bar = ProgressBar.new()
+	_ghost_cooldown_bar.name = "GhostCooldownBar"
+	_ghost_cooldown_bar.custom_minimum_size = Vector2(0.0, 14.0)
+	_ghost_cooldown_bar.show_percentage = false
+	_ghost_cooldown_bar.focus_mode = Control.FOCUS_NONE
+	_ghost_cooldown_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_ghost_cooldown_bar.min_value = 0.0
+	_ghost_cooldown_bar.max_value = 1.0
+	_ghost_cooldown_bar.value = 1.0
+	_ghost_cooldown_bar.add_theme_stylebox_override("background", bar_bg)
+	_ghost_cooldown_bar.add_theme_stylebox_override("fill", _ghost_bar_fill_ready)
+	_ghost_cooldown_bar.hide()
+	content.add_child(_ghost_cooldown_bar)
+	content.move_child(_ghost_cooldown_bar, _ghost_hint.get_index() + 1)
 
 
 func _create_spectator_list() -> void:
@@ -128,10 +183,14 @@ func reset() -> void:
 	_finished = false
 	_ghost_mode = ""
 	_can_return_as_ghost = false
+	_ghost_play_ended = false
 	_ghost_cooldown = ""
-	_spectate_notice = ""
 	_clear_transition_notice()
 	_set_spectator_layout(false)
+	_ghost_cooldown_remaining_ms = 0
+	_ghost_cooldown_total_ms = 0
+	_ghost_hint.hide()
+	_ghost_cooldown_bar.hide()
 	_heading = ""
 	_rank = 0
 	_cause = ""
@@ -163,13 +222,13 @@ func show_knockout(cause: String) -> void:
 	_release_own_focus()
 
 
-func set_ghost_mode(mode: String, can_return: bool, spectate_notice: String = "") -> void:
+func set_ghost_mode(mode: String, can_return: bool, ghost_play_ended: bool = false) -> void:
 	var returned_as_ghost := mode == "ghost" and _ghost_mode == "spectating"
 	if mode != _ghost_mode:
 		_clear_transition_notice()
-	_spectate_notice = spectate_notice
 	_ghost_mode = mode
 	_can_return_as_ghost = can_return
+	_ghost_play_ended = ghost_play_ended
 	_spectate.set_pressed_no_signal(mode == "spectating")
 	_release_own_focus()
 	_update_dock_focus()
@@ -191,12 +250,27 @@ func _clear_transition_notice() -> void:
 	_transition_notice = ""
 
 
-func set_ghost_cooldown(remaining_ms: int) -> void:
-	var seconds := ceili(remaining_ms / 1000.0)
+func set_ghost_cooldown(remaining_ms: int, cooldown_ms: int = 0) -> void:
+	_ghost_cooldown_remaining_ms = maxi(0, remaining_ms)
+	if cooldown_ms > 0:
+		_ghost_cooldown_total_ms = cooldown_ms
+	var seconds := ceili(_ghost_cooldown_remaining_ms / 1000.0)
 	var text := "Bomb ready — Space" if seconds <= 0 else "Bomb ready in %d s" % seconds
+	_update_ghost_cooldown_bar()
 	if _ghost_cooldown != text:
 		_ghost_cooldown = text
 		_refresh()
+
+
+func _update_ghost_cooldown_bar() -> void:
+	if _ghost_cooldown_bar == null:
+		return
+	var total := float(_ghost_cooldown_total_ms) if _ghost_cooldown_total_ms > 0 else float(maxi(_ghost_cooldown_remaining_ms, 1))
+	var remaining := clampf(float(_ghost_cooldown_remaining_ms), 0.0, total)
+	_ghost_cooldown_bar.max_value = total
+	_ghost_cooldown_bar.value = total - remaining
+	var ready := _ghost_cooldown_remaining_ms <= 0
+	_ghost_cooldown_bar.add_theme_stylebox_override("fill", _ghost_bar_fill_ready if ready else _ghost_bar_fill_charging)
 
 
 func show_result(
@@ -210,8 +284,8 @@ func show_result(
 	_finished = true
 	_ghost_mode = ""
 	_can_return_as_ghost = false
-	_spectate_notice = ""
 	_clear_transition_notice()
+	_ghost_play_ended = false
 	_heading = heading
 	_rank = rank
 	_cause = cause
@@ -375,8 +449,7 @@ func _refresh() -> void:
 	_become_ghost.tooltip_text = ""
 	if _can_return_as_ghost and not _watching.is_empty():
 		_become_ghost.tooltip_text = "Land beside the player you follow if a tile is open. Otherwise, return near your last position."
-	# Keep Return and Leave together while a spectator can still rejoin as a ghost.
-	_play_again.visible = _ghost_mode not in ["choosing", "ghost"] and not _can_return_as_ghost
+	_play_again.visible = _ghost_mode.is_empty()
 	_spectate.visible = _ghost_mode != "spectating"
 
 	_result_title.text = _heading
@@ -396,14 +469,25 @@ func _refresh() -> void:
 	_title.text = _heading
 	_prev_target.visible = spectating and _watching_total > 1
 	_next_target.visible = spectating and _watching_total > 1
+	_ghost_cooldown_bar.visible = not spectating and _ghost_mode == "ghost"
+	if _ghost_cooldown_bar.visible:
+		_update_ghost_cooldown_bar()
+	if not spectating and _ghost_mode == "ghost":
+		_ghost_hint.text = GHOST_HINT_ACTIVE
+		_ghost_hint.show()
+	elif not spectating and _ghost_mode == "choosing":
+		_ghost_hint.text = GHOST_HINT_CHOOSING
+		_ghost_hint.show()
+	else:
+		_ghost_hint.hide()
 	_refresh_spectator_list()
 	if spectating:
 		_title.text = "Spectating"
 		if not _watching.is_empty():
 			_title.text = ("Possessing %s" if _can_return_as_ghost else "Watching %s") % _watching
 		var details: PackedStringArray = []
-		if not _spectate_notice.is_empty():
-			details.append(_spectate_notice)
+		if _ghost_play_ended:
+			details.append(GHOST_PLAY_ENDED_NOTICE)
 		elif _can_return_as_ghost:
 			details.append("You can return as a ghost before the final warning.")
 		elif _ghost_mode == "spectating" and not _cause.is_empty():

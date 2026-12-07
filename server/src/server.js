@@ -1,14 +1,17 @@
 import { createServer } from 'node:http';
 import { WebSocket, WebSocketServer } from 'ws';
 import { Game, TICK_RATE } from './game.js';
+import { EventLog } from './event-log.js';
 import { createHttpApp } from './http-app.js';
 import { decode, MATCH_LEFT_CLOSE_CODE } from './protocol.js';
 
 export function createGameServer({ movementSpeed = 5, countdownMs, inviteBaseUrl, roomCapacity,
-  collapseStartMs, collapseIntervalMs, matchDurationMs, map, powerUpShare, adminToken, admissionMs = 30000, pingMs = 30000,
+  collapseStartMs, collapseIntervalMs, matchDurationMs, map, powerUpShare, adminToken, eventLogPath, admissionMs = 30000, pingMs = 30000,
   burst = 240, rate = 60, maxPayload = 4096, maxBuffered = 262144, onError = (error) => console.error('Server error:', error) } = {}) {
   const game = new Game({ movementSpeed, countdownMs, inviteBaseUrl, roomCapacity, collapseStartMs, collapseIntervalMs, matchDurationMs, map,
     powerUpShare });
+  const eventLog = new EventLog(eventLogPath, onError);
+  game.onEvent = event => eventLog.record(event);
   const http = createServer();
   const wss = new WebSocketServer({ server: http, path: '/ws', maxPayload, perMessageDeflate: false });
   const metrics = {
@@ -17,7 +20,7 @@ export function createGameServer({ movementSpeed = 5, countdownMs, inviteBaseUrl
     outgoingBytesPerSecond: 0,
     get connections() { return wss.clients.size; }
   };
-  http.on('request', createHttpApp({ game, metrics, adminToken, onError }));
+  http.on('request', createHttpApp({ game, metrics, adminToken, eventLog, onError }));
 
   const sockets = new Set();
   let closedSocketBytes = 0;
@@ -133,6 +136,8 @@ export function createGameServer({ movementSpeed = 5, countdownMs, inviteBaseUrl
       for (const socket of wss.clients) socket.terminate();
       await new Promise((resolve) => wss.close(resolve));
       if (http.listening) await new Promise((resolve, reject) => http.close((error) => error ? reject(error) : resolve()));
+      game.recordShutdown();
+      await eventLog.close();
     }
   };
 }

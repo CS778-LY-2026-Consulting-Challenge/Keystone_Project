@@ -67,9 +67,11 @@ function openSocket(request){
   if(m.type==='joined'){ownId=m.playerId;$('code').value=m.inviteCode;send({type:'client_ready',ready:true});}
   if(m.type==='lobby_state')$('start').disabled=m.hostPlayerId!==ownId ||
    !(m.squads?.flatMap(squad=>squad.members) ?? m.squadMembers).every(member=>member.ready) || m.countdownMs===0;
-  if(m.type==='match_start'){$('start').disabled=true;match=m;map=m.map;playing=true;awaitingResume=false;input();}
+  if(m.type==='match_start'){
+   $('start').disabled=true;match=m;map=m.map;appliedTick=-1;ackAt=0;playing=true;awaitingResume=false;input();
+  }
   if(m.type==='snapshot'){
-   if(!map||m.tick<appliedTick)return;
+   if(!map||(!binary&&m.matchId!==match.matchId)||m.tick<appliedTick)return;
    if(binary&&!KeystoneSnapshots.applySnapshotMap(map,m,appliedTick)){send({type:'snapshot_sync',tick:-1});return;}
    const size=Math.min(640/map.width,480/map.height);ctx.clearRect(0,0,640,480);
    [...map.tiles].forEach((tile,i)=>{ctx.fillStyle=tile==='#'?'#708090':tile==='+'?'#ad773e':'#273746';ctx.fillRect(i%map.width*size,Math.floor(i/map.width)*size,size-1,size-1);});

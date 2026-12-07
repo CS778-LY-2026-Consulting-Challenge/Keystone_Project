@@ -45,8 +45,6 @@ const EDITOR_PREVIEW_BOMBS: Array[Dictionary] = [
 const EDITOR_PREVIEW_EXPLOSIONS: Array[Dictionary] = [
 	{"tile": Vector2i(3, 2), "range": 2},
 ]
-## Explosions draw above players (z_index 0 to 2) and bomb bodies and countdowns (4 and 5).
-
 var _match_id := ""
 var _local_player_id := 0
 ## Your power-ups in the latest snapshot (#145), so the HUD is only rebuilt when they change.
@@ -86,6 +84,7 @@ var _local_ghost_mode := ""
 var _ghost_bomb_cooldown_ms := 0
 var _ghost_final_at_ms := -1
 var _can_return_as_ghost := false
+var _ghost_play_ended_at_warning := false
 
 @onready var _map: MapView = $Map
 @onready var _players: Node2D = $Players
@@ -453,6 +452,7 @@ func start_match(match_start: Dictionary, local_player_id: int) -> void:
 	_ghost_bomb_cooldown_ms = maxi(0, _optional_ms(match_start, "ghostBombCooldownMs", 10000))
 	_ghost_final_at_ms = final_at_ms if match_start.get("ghostControls") == true and match_start.get("ghostsEnabled") == true else -1
 	_can_return_as_ghost = false
+	_ghost_play_ended_at_warning = false
 	_results.reset()
 	_match_menu.close()
 	_map_overlay.start(_map)
@@ -608,20 +608,30 @@ func _shake_camera(strength: float) -> void:
 	_shake_tween.tween_property(_camera, "offset", Vector2.ZERO, 0.05)
 
 
-## Shows you and your squadmates who are still in on the minimap (#121).
+## Shows you and your squadmates who are still in (including active ghosts) on the minimap (#121, #112).
 func _update_map_overlay(snapshot: Dictionary) -> void:
 	var squadmates: Array[Vector2i] = []
+	var ghost_squadmates: Array[Vector2i] = []
 	var me := Vector2i(-1, -1)
+	var self_is_ghost := false
 	for state: Dictionary in snapshot.players:
+		var player_id := int(state.playerId)
 		var tile := Vector2i(int(state.x), int(state.y))
-		match _side_of(int(state.playerId)):
+		var ghost_state: Dictionary = _ghost_states.get(player_id, {})
+		var is_ghost: bool = ghost_state.get("mode") == "ghost"
+		match _side_of(player_id):
 			ArtStyle.Side.SELF:
-				me = tile
+				var is_gone: bool = not is_ghost and ghost_state.get("wasGhost") == true
+				if not is_gone:
+					me = tile
+					self_is_ghost = is_ghost
 			ArtStyle.Side.SQUAD:
 				if int(state.get("hp", HudView.ProtocolV0.MAX_HEARTS)) > 0:
 					squadmates.append(tile)
-	if me.x >= 0:
-		_map_overlay.show_players(me, squadmates)
+				elif is_ghost:
+					ghost_squadmates.append(tile)
+	var self_color := ArtStyle.GHOST_TINT if self_is_ghost else ArtStyle.SELF_COLOR
+	_map_overlay.show_players(me, squadmates, self_color, ghost_squadmates)
 	_map_overlay.show_collapse_warning(snapshot.get("collapseWarning"))
 
 
@@ -706,24 +716,26 @@ func _update_match_status(snapshot: Dictionary, local_state: Dictionary) -> void
 		_local_ghost_mode = str(ghost_state.get("mode", ""))
 		_show_match_result(snapshot, result, ghost_state.get("wasGhost") == true)
 		return
-	_apply_local_ghost_state(ghost_state, int(snapshot.get("elapsedMs", -1)))
+	_apply_local_ghost_state(ghost_state, int(snapshot.get("elapsedMs", -1)), snapshot.get("finalStage") == true)
 
 
-func _apply_local_ghost_state(ghost_state: Dictionary, elapsed_ms: int) -> void:
+func _apply_local_ghost_state(ghost_state: Dictionary, elapsed_ms: int, final_stage: bool = false) -> void:
 	var mode := str(ghost_state.get("mode", ""))
+	var was_ghost: bool = ghost_state.get("wasGhost") == true
 	var mode_changed := mode != _local_ghost_mode
-	# Once the warning starts, an existing spectator stays on their target
-	# and loses the Return action even if the server's mode hasn't changed.
-	var before_cutoff := elapsed_ms >= 0 and elapsed_ms < _ghost_final_at_ms
-	var can_return := mode == "spectating" and before_cutoff
-	if mode_changed or can_return != _can_return_as_ghost:
-		var final_warning_started := _ghost_final_at_ms >= 0 and elapsed_ms >= _ghost_final_at_ms
-		var notice := ""
-		if mode == "spectating" and final_warning_started and ghost_state.get("wasGhost") == true:
-			notice = "The final collapse warning ended ghost play."
-		# The transition is announced after the snapshot confirms the choice.
-		_results.set_ghost_mode(mode, can_return, notice)
+	var final_warning_started := final_stage or (_ghost_final_at_ms >= 0 and elapsed_ms >= _ghost_final_at_ms)
+	# At the warning, the spectator keeps their target and loses Return.
+	var can_return := mode == "spectating" and elapsed_ms >= 0 and _ghost_final_at_ms >= 0 and not final_warning_started
+	# A player can lose the ghost option without ever becoming a ghost. Keep
+	# the reason on later spectator snapshots after the buttons are gone.
+	var had_ghost_option := was_ghost or _local_ghost_mode == "choosing" or _can_return_as_ghost
+	var ghost_play_ended := mode == "spectating" and final_warning_started and (
+		had_ghost_option or _ghost_play_ended_at_warning
+	)
+	if mode_changed or can_return != _can_return_as_ghost or ghost_play_ended != _ghost_play_ended_at_warning:
+		_results.set_ghost_mode(mode, can_return, ghost_play_ended)
 	_can_return_as_ghost = can_return
+	_ghost_play_ended_at_warning = ghost_play_ended
 
 	if mode_changed:
 		_local_ghost_mode = mode
@@ -736,9 +748,9 @@ func _apply_local_ghost_state(ghost_state: Dictionary, elapsed_ms: int) -> void:
 	if mode == "ghost":
 		var last_bomb_ms := int(ghost_state.get("lastBombAtMs", -1))
 		var remaining_ms := 0
-		if last_bomb_ms >= 0:
-			remaining_ms = maxi(0, _ghost_bomb_cooldown_ms - (elapsed_ms - last_bomb_ms))
-		_results.set_ghost_cooldown(remaining_ms)
+		if last_bomb_ms >= 0 and elapsed_ms >= 0:
+			remaining_ms = maxi(0, _ghost_bomb_cooldown_ms - maxi(0, elapsed_ms - last_bomb_ms))
+		_results.set_ghost_cooldown(remaining_ms, _ghost_bomb_cooldown_ms)
 
 
 func _show_match_result(snapshot: Dictionary, result: Dictionary, was_ghost: bool) -> void:
@@ -751,6 +763,7 @@ func _show_match_result(snapshot: Dictionary, result: Dictionary, was_ghost: boo
 	# cannot restart movement or ghost controls.
 	_match_finished = true
 	_can_return_as_ghost = false
+	_ghost_play_ended_at_warning = false
 	_input_handler.stop()
 	_match_menu.close()
 	_play_sfx(&"stop_music")
@@ -1121,10 +1134,12 @@ func _update_overlaps() -> void:
 
 	_overlap_badges.set_badges(badges)
 
-	# Knocked-out players too, so a grey body behind an object stays visible for the rest of the match.
+	# Knocked-out players and active ghosts too, so bodies/ghosts behind objects stay visible.
+	# Skip ghosts that have faded out completely.
 	var spots: Array[Vector2] = []
 	for player: PlayerView in _player_views.values():
-		spots.append(player.position)
+		if not player.is_ghost_gone():
+			spots.append(player.position)
 	_map.fade_overhangs(spots)
 
 

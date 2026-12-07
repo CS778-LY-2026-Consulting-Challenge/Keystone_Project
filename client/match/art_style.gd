@@ -21,7 +21,7 @@ const OTHER_SQUAD_COLOR := Color("f0426b")
 ## A ghost has no squad ring and uses this light blue tint at reduced opacity.
 const GHOST_TINT := Color(0.66, 0.86, 1.0)
 const GHOST_OPACITY := 0.68
-## Your own ghost remains visible through a blast. Other ghosts draw under living players.
+## Explosions cover bombs and living players. Your own ghost draws above the blast.
 const EXPLOSIONS_Z_INDEX := 6
 ## A knocked-out player is grey at this opacity until they enter ghost mode.
 const KNOCKED_OUT_OPACITY := 0.5

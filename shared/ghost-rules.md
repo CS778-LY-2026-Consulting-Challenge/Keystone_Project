@@ -118,7 +118,9 @@ See [Bomb rules](bomb-rules.md) and [Power-ups](power-ups.md) for combat details
 
 At `finalStageAtMs`, the start of the final collapse warning, active ghosts
 and players still choosing switch to spectating before the server processes
-movement, bomb placement or remote detonation for that tick. With the default
+movement, bomb placement or remote detonation for that tick. The dock explains
+that ghost play has ended for players who were still choosing, playing as a
+ghost, or able to return while spectating. With the default
 schedule on a 100 × 100 map, the warning starts at 175 seconds and the final
 wave removes tiles at 180 seconds. A result reached earlier also ends ghost
 play. A bomb that knocks out a living player can finish the whole match by
