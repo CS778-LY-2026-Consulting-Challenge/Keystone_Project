@@ -15,6 +15,7 @@ export const SQUAD_SIZE = 3;
 // in order, players can switch to a squad with a free seat, and bots fill the rest of the 99 seats.
 export const ROOM_CAPACITY = 27;
 const COUNTDOWN_MS = 10_000;
+const PLAY_AGAIN_COUNTDOWN_MS = 5_000;
 const ACK_TIMEOUT_MS = 1000;
 const SYNC_COOLDOWN_MS = 250;
 const MAP_HISTORY_TICKS = 100;
@@ -179,12 +180,16 @@ function becomeGhost(client, landing = null) {
 }
 
 export class Game {
-  constructor({ movementSpeed = 5, countdownMs = COUNTDOWN_MS, inviteBaseUrl = INVITE_BASE_URL, roomCapacity = ROOM_CAPACITY,
+  constructor({ movementSpeed = 5, countdownMs = COUNTDOWN_MS,
+    playAgainCountdownMs = Math.min(countdownMs, PLAY_AGAIN_COUNTDOWN_MS), inviteBaseUrl = INVITE_BASE_URL, roomCapacity = ROOM_CAPACITY,
     collapseStartMs = COLLAPSE_START_MS, collapseIntervalMs = COLLAPSE_INTERVAL_MS,
     matchDurationMs = MATCH_DURATION_MS, map = MAP, now = () => performance.now(), botRandom = Math.random,
     powerUpShare = POWER_UP_SHARE, powerUpRandom = Math.random, fuseMs = FUSE_MS, startRange = START.range, onEvent } = {}) {
     if (![1, 2, 4, 5, 10, 20].includes(movementSpeed)) throw new Error('Movement speed must be one of 1, 2, 4, 5, 10, 20');
     if (!Number.isSafeInteger(countdownMs) || countdownMs <= 0) throw new Error('Countdown must be a positive number of milliseconds');
+    if (!Number.isSafeInteger(playAgainCountdownMs) || playAgainCountdownMs <= 0) {
+      throw new Error('Play-again countdown must be a positive number of milliseconds');
+    }
     if (!Number.isSafeInteger(roomCapacity) || roomCapacity < 1 || roomCapacity > MAX_SEATS) {
       throw new Error(`Room capacity must be from 1 to ${MAX_SEATS}`);
     }
@@ -211,6 +216,7 @@ export class Game {
     }
     this.invitePage = invitePage.href;
     this.countdownMs = countdownMs;
+    this.playAgainCountdownMs = playAgainCountdownMs;
     this.roomCapacity = roomCapacity;
     this.moveInterval = TICK_RATE / movementSpeed;
     this.now = now;
@@ -301,6 +307,7 @@ export class Game {
     if (!client.connected) return;
     const { type, requestId } = message;
     if (type === 'resume_match') return this.resumeMatch(client, message.token);
+    if (type === 'play_again') return this.playAgain(client, requestId);
     if (type === 'knockout_choice') return this.chooseAfterKnockout(client, message.choice, message.targetPlayerId);
     if (type === 'snapshot_ack' || type === 'snapshot_sync') {
       if (!client.binarySnapshots || !['playing', 'finished'].includes(client.room?.phase)) return;
@@ -364,20 +371,7 @@ export class Game {
     if (client.room) return this.error(client, 'INVALID_ACTION', requestId);
     let room;
     if (type === 'create_room') {
-      let inviteCode;
-      do { inviteCode = Array.from({ length: 6 }, () => alphabet[randomInt(alphabet.length)]).join(''); } while (this.rooms.has(inviteCode));
-      const inviteUrl = new URL(this.invitePage);
-      inviteUrl.searchParams.set('invite', inviteCode);
-      room = {
-        roomId: randomUUID(), inviteCode, inviteUrl: inviteUrl.href,
-        phase: 'lobby', members: new Set(), squads: new Map(), playerIds: new Set(), tick: 0,
-        startRequested: false, countdownEndsAt: null, lastCountdownSeconds: null, lobbyDirty: true
-      };
-      const squadIds = new Set();
-      for (let squad = 0; squad < Math.ceil(this.roomCapacity / SQUAD_SIZE); squad++) {
-        room.squads.set(unusedId(squadIds), new Set());
-      }
-      this.rooms.set(inviteCode, room);
+      room = this.createLobbyRoom();
     } else {
       room = this.rooms.get(message.inviteCode);
       if (!room) return this.error(client, 'ROOM_NOT_FOUND', requestId);
@@ -400,6 +394,93 @@ export class Game {
     client.send('joined', { requestId, roomId: room.roomId, inviteCode: room.inviteCode, inviteUrl: room.inviteUrl,
       playerId: client.player.playerId, squadId, tickRateHz: TICK_RATE });
   }
+  createLobbyRoom({ playAgain = false } = {}) {
+    let inviteCode;
+    do { inviteCode = Array.from({ length: 6 }, () => alphabet[randomInt(alphabet.length)]).join(''); } while (this.rooms.has(inviteCode));
+    const inviteUrl = new URL(this.invitePage);
+    inviteUrl.searchParams.set('invite', inviteCode);
+    const room = {
+      roomId: randomUUID(), inviteCode, inviteUrl: inviteUrl.href,
+      phase: 'lobby', playAgain, members: new Set(), squads: new Map(), playerIds: new Set(), tick: 0,
+      startRequested: false, countdownEndsAt: null, lastCountdownSeconds: null, lobbyDirty: true,
+      ...(playAgain && { originSquads: new Map() })
+    };
+    const squadIds = new Set();
+    for (let squad = 0; squad < Math.ceil(this.roomCapacity / SQUAD_SIZE); squad++) {
+      room.squads.set(unusedId(squadIds), new Set());
+    }
+    this.rooms.set(inviteCode, room);
+    return room;
+  }
+  playAgain(client, requestId) {
+    const oldRoom = client.room;
+    if (!oldRoom || (oldRoom.phase !== 'finished' && (oldRoom.phase !== 'playing' || client.player.hp > 0))) {
+      return this.error(client, 'INVALID_ACTION', requestId);
+    }
+    const oldPlayer = client.player;
+    const now = this.now();
+    let nextRoom = [...this.rooms.values()].find(room =>
+      room.playAgain && room.phase === 'lobby' && !room.startRequested &&
+      room.members.size < this.roomCapacity &&
+      (room.countdownEndsAt === null || room.countdownEndsAt > now)
+    );
+    nextRoom ??= this.createLobbyRoom({ playAgain: true });
+
+    const originKey = `${oldRoom.roomId}:${oldPlayer.squadId}`;
+    const mappedSquadId = nextRoom.originSquads.get(originKey);
+    const mappedSquad = mappedSquadId !== undefined ? nextRoom.squads.get(mappedSquadId) : undefined;
+    const [squadId] = mappedSquad?.size < SQUAD_SIZE ? [mappedSquadId]
+      : [...nextRoom.squads].find(([, members]) => members.size === 0)
+        ?? [...nextRoom.squads].find(([, members]) => members.size < SQUAD_SIZE);
+    if (!mappedSquad || mappedSquad.size >= SQUAD_SIZE) nextRoom.originSquads.set(originKey, squadId);
+
+    this.recordPlayerEvent(oldRoom, 'play_again', oldPlayer, { nextRoomId: nextRoom.roomId });
+
+    if (client.resumeToken) {
+      this.resumeSeats.delete(client.resumeToken);
+      client.resumeToken = null;
+    }
+    if (oldRoom.phase === 'playing' && (oldPlayer.ghostMode === 'ghost' || oldPlayer.ghostMode === 'choosing')) {
+      setGhostMode(client, 'spectating');
+    }
+    oldRoom.members.delete(client);
+    if (![...oldRoom.members].some(member => member.connected || member.resumeToken)) {
+      this.discardRoom(oldRoom);
+    }
+
+    // Reusing the connection resets input sequence tracking and match state for the new lobby.
+    Object.assign(client, {
+      room: nextRoom,
+      player: { playerId: unusedId(nextRoom.playerIds), squadId, displayName: oldPlayer.displayName },
+      ready: false,
+      startPending: false,
+      highestSeq: 0,
+      ackSeq: 0,
+      pending: null,
+      pendingGhostReturnTargetId: undefined,
+      move: 'none',
+      lastInput: 0,
+      nextMoveTick: 1,
+      lastGhostRevision: -1,
+      resumeToken: null,
+      resumeUntil: 0,
+      lastAckTick: -1,
+      lastSentTick: -1,
+      fullMapTick: -1,
+      lastAckAt: 0,
+      lastSyncAt: -SYNC_COOLDOWN_MS
+    });
+    nextRoom.members.add(client);
+    nextRoom.squads.get(squadId).add(client);
+    nextRoom.startRequested = false;
+    nextRoom.countdownEndsAt = null;
+    nextRoom.lobbyDirty = true;
+    this.recordPlayerEvent(nextRoom, 'join', client.player, { playAgain: true });
+    client.send('joined', {
+      requestId, roomId: nextRoom.roomId, inviteCode: nextRoom.inviteCode, inviteUrl: nextRoom.inviteUrl,
+      playerId: client.player.playerId, squadId, tickRateHz: TICK_RATE
+    });
+  }
   lobby(room, countdownMs) {
     const squads = Array.from(room.squads, ([squadId, members]) => ({ squadId,
       members: Array.from(members, ({ player: { playerId, displayName }, ready }) => ({ playerId, displayName, ready })) }));
@@ -418,8 +499,11 @@ export class Game {
   }
   tickLobby(room) {
     const now = this.now();
-    if (room.members.size === this.roomCapacity && [...room.members].every(client => client.ready)) {
-      room.countdownEndsAt ??= now + this.countdownMs;
+    const readyToCountdown = room.members.size > 0 &&
+      (room.playAgain || room.members.size === this.roomCapacity) &&
+      [...room.members].every(client => client.ready);
+    if (readyToCountdown) {
+      room.countdownEndsAt ??= now + (room.playAgain ? this.playAgainCountdownMs : this.countdownMs);
     }
     let countdownMs = null;
     if (room.startRequested) countdownMs = 0;
@@ -431,7 +515,7 @@ export class Game {
       this.lobby(room, countdownMs);
     }
     // A lobby send can disconnect a member synchronously. Publish that change before starting.
-    if (countdownMs === 0 && !room.lobbyDirty) this.start(room);
+    if (countdownMs === 0 && !room.lobbyDirty) this.start(room, room.playAgain ? 'play_again' : 'lobby');
   }
   controlMatch(room, command) {
     if (command === 'start' && room.phase === 'lobby' && room.members.size > 0) {
@@ -468,6 +552,7 @@ export class Game {
   }
   start(room, reason = 'lobby') {
     room.phase = 'playing';
+    delete room.originSquads;
     room.tick = 0;
     room.startRequested = false;
     room.countdownEndsAt = null;

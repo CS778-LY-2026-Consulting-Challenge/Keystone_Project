@@ -102,11 +102,12 @@ Each event includes `type`, UTC timestamp `at`, `roomId`, `matchId`, and simulat
 
 | Event | Additional data |
 |---|---|
-| `join`, `leave` | Player ID, squad ID, nickname and player kind. A resumed join has `resumed: true`. A leave includes `voluntary`. |
+| `join`, `leave` | Player ID, squad ID, nickname and player kind. A resumed join has `resumed: true`; a join from Play again has `playAgain: true`. A leave includes `voluntary`. |
+| `play_again` | Player ID, squad ID, nickname, player kind and `nextRoomId` when a knocked-out or finished player leaves a match via **Play again** (#147). Recorded on the old match instead of `leave`. |
 | `hit` | Player and bomb owner IDs, bomb ID, damage and remaining hearts. A shielded hit has `damage: 0`. |
 | `knockout` | Player and cause (`bomb`, `collapse` or `disconnect`). Bomb knockouts identify the bomb and its owner. |
 | `ghost_bomb` | Player and position of a successful ghost bomb placement. |
-| `match_start` | Start reason, effective settings, and human and bot counts. |
+| `match_start` | Start reason (`lobby`, `play_again`, `admin_start` or `admin_reset`), effective settings, and human and bot counts. |
 | `match_end` | Finish reason, `winnerSquadId` (null for no winner), elapsed simulation time in `elapsedMs`, and human, bot, connected, alive and active ghost counts at the end. A room removed after its last seat leaves or expires ends with `abandoned`. A running match still retained at server shutdown ends with `server_shutdown`. |
 
 ## `GET /admin/api/state`
