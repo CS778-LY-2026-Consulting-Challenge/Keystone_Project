@@ -48,9 +48,25 @@ The server's HTTP routes use [Express](https://expressjs.com/) 5: [`src/http-app
 
 `INVITE_BASE_URL` sets the absolute HTTP(S) fallback page for `joined.inviteUrl`. It defaults to `https://cs778.gaoharry.com/dev/`. The server appends the room code as `?invite=CODE`. The Godot Web client builds its invite from the current page so a link shared from `/play/` opens `/play/`.
 
-A room accepts up to 27 people via its invite link (`ROOM_CAPACITY` in `src/game.js`). The room has nine squads of three. Each joiner takes the first squad with a free seat, and in the lobby a player can move to any squad with a free seat with `switch_squad`. All squads with players play in the same match. The host can start once everyone in the room is ready, however many people there are. A 10-second countdown starts by itself only when the room is full and everyone is ready. If the host leaves, the earliest remaining member becomes host. A departure or readiness withdrawal cancels the automatic countdown. At match start, the server completes each squad in the room with bots and fills the rest of the 99 seats with bot squads of three. Bots roam, dodge predicted blasts and warned collapses, and place bombs near opponents or breakable walls when they have an escape route (#110). The server tracks bot identity internally. The roster and snapshots use the same fields for all players. A running room is released after its last connection leaves and any seats with binary resume tokens expire.
+A room accepts up to 27 people via its invite link (`ROOM_CAPACITY` in `src/game.js`). The room has nine squads of three. Each joiner takes the first squad with a free seat, and in the lobby a player can move to any squad with a free seat with `switch_squad`. All squads with players play in the same match. The host can start once everyone in the room is ready, however many people there are. A 10-second countdown starts by itself only when the room is full and everyone is ready. If the host leaves, the earliest remaining member becomes host. A departure or readiness withdrawal cancels the automatic countdown. At match start, the server completes each squad in the room with bots and fills the rest of the 99 seats with bot squads of three. A running room is released after its last connection leaves and any disconnect grace periods and binary resume seats expire.
+
+## Bot difficulty
+
+Each match assigns its `99 - human players` bots randomly to three difficulty tiers that differ in size by at most one. Extra seats go to beginners first, then regular bots. For one human, that is 33 beginners, 33 regular bots and 32 advanced bots. Difficulty is stored on the server for the match. The roster and snapshots use the same fields for all players.
+
+- **Advanced bots** predict chain reactions and warned collapses. They bomb opponents or breakable walls when they can find an escape route, and seek useful power-ups within five safe steps.
+- **Regular bots** react to nearby blasts and collapses in the last five ticks (0.25 seconds) and look for escape routes up to two steps long. They bomb opponents or breakable walls and pick up power-ups they happen to walk over.
+- **Beginner bots** roam randomly and place bombs at random intervals, including on empty tiles. Power-ups they happen to walk over still apply.
 
 ## Bomb rules (#101)
+
+### Personal combat stats (#260)
+
+[`Combat.advance()`](src/combat.js) resolves bomb damage and reports the credited bomb, the victim's remaining health and the hearts actually removed. [`Game.tick()`](src/game.js) credits those hearts to the bomb owner's damage total when the victim belongs to another squad. Reaching zero health on that hit adds one kill. A blast can score multiple kills if it knocks out several enemies on the same tick.
+
+The match stores totals by human `playerId`, so ownership survives reconnecting, spectating and becoming a ghost. Bot targets count toward human totals. Shield and invulnerability blocks, self-hits, collapse and disconnect knockouts do not add to the totals. The same resolved bomb owner gets credit for chain reactions and overlapping blasts.
+
+For a client that requests stats, the server sends one cumulative update before the snapshot on a scoring tick. It also sends the current totals at match start, resume and snapshot sync. Stats from the last tick go out before the final snapshot. See the [wire format](../shared/protocol-v0.md#personal-combat-stats) and [regression tests](test/combat-stats.test.js).
 
 Both maps are 100×100 tiles with solid and breakable walls. Every spawn has at least two adjacent floor tiles. Bombs have a 2.5-second fuse (3 seconds before #145) and reach 1 tile in each cardinal direction. Each player can have one active bomb and gains 1 second of invulnerability after surviving a hit.
 
@@ -58,7 +74,7 @@ Both maps are 100×100 tiles with solid and breakable walls. Every spawn has at 
 - Any players already on a tile when a bomb is placed can leave. An active bomb blocks entry to that tile, including re-entry. Bumping into a bomb follows the same facing and movement cooldown rules as bumping into a wall. Players can enter the tile starting on the tick after detonation.
 - A blast reaches its own tile and extends in four cardinal directions. A solid wall stops it before the wall. A breakable wall stops it at the wall and becomes floor for the next tick. Bombs in the blast detonate in the same tick, and all blasts in that tick see the same walls.
 - A bomb can damage its owner and opponents. Other squadmates are immune. A player loses at most one heart per tick and is invulnerable for one second after a surviving hit. Damage happens on the detonation tick and the explosion is visible for 650 ms.
-- All players reduced to zero hearts on the same tick are knocked out together. If multiple eligible bombs hit a player that tick, the bomb with the lowest ID supplies that player's knockout cause. The cause records the bomb owner and squad even if the bomb was triggered by another player. A player who disconnects is knocked out immediately. Already placed bombs can still detonate.
+- All players reduced to zero hearts on the same tick are knocked out together. If multiple eligible bombs hit a player that tick, the bomb with the lowest ID supplies that player's knockout cause. The cause records the bomb owner and squad even if the bomb was triggered by another player. Players remain vulnerable during the 10-second disconnect grace period (#146). Already placed bombs can still detonate.
 
 The [v0 protocol](../shared/protocol-v0.md#combat-fields-101) defines the snapshot fields, including the wall changes. Knockout presentation is tracked in #109.
 
@@ -77,7 +93,7 @@ For a local Godot Web check, export the Web preset and serve `build/web` at `htt
 2. Click **Start Match** in the first window. All five players should enter the same match with 99 players, in the three squads from the lobby. A new join then returns `MATCH_ALREADY_STARTED`.
 3. To test movement against the local server without a Godot export, open `server/test/smoke.html` from disk in two browser windows. Create a room and join with its six-character code. Both become ready automatically. Click **Start game** as the host, then use arrows or WASD. Confirm both windows show the same positions, walls block movement and ticks increase about 20 times per second.
 4. Hold a direction and switch focus. The player stops. If input ceases without a release, the server clears the held direction after two seconds.
-5. Start a match by yourself and leave the controls idle. Check that other players move, place bombs, and move away from blast areas. Check that names and player markers use the usual display.
+5. Start a match by yourself and leave the controls idle. Check that other players move and place bombs. Some should move away from blast areas early, some should react late, and some may walk into a blast. Look for players heading toward exposed power-ups. Check that names and player markers use the usual display.
 
 ## Validation and resource settings
 
@@ -86,9 +102,9 @@ For a local Godot Web check, export the Web preset and serve `build/web` at `htt
 - Maximum inbound message: 4 KiB. Token bucket: 60 messages/second with a 240-message burst allowance, including invalid requests. Oversize closes with 1009, sustained rate violations with 1008; UTF-8 failures are handled by `ws` with 1007.
 - Admission deadline: 30 seconds; ping interval/pong deadline: 30 seconds. Admission expiry closes with 1008. Fatal version errors are sent before closing with 1008. Clients must not automatically reconnect on 1007/1008/1009.
 - Slow receivers exceeding 256 KiB of queued outgoing data close with 1008. These local-test limits need measurement before 99-player deployment; they are not load-test results.
-- Disconnected match participants remain in the roster until the room is discarded. Binary clients can resume their seat within 30 seconds, as a ghost when eligible and as a spectator otherwise.
+- Disconnected match participants remain in the roster until the room is discarded. Binary clients can resume their seat within 30 seconds. A player who resumes within the first 10 seconds and is still alive keeps playing. An intentional exit knocks out a living player immediately and releases the seat.
 
-Ghost play is disabled by default. Enable it for new matches through the [admin API](ADMIN.md#post-adminapiconfig). Clients that support ghost controls can choose to play as a ghost after a normal knockout or resume as an automatically activated ghost after a disconnect. The [shared ghost rules](../shared/ghost-rules.md) describe eligibility, movement and bomb cooldowns.
+Ghost play is disabled by default. Enable it for new matches through the [admin API](ADMIN.md#post-adminapiconfig). Clients that support ghost controls can choose to play as a ghost after a normal knockout or resume as an automatically activated ghost if knocked out while disconnected. The [shared ghost rules](../shared/ghost-rules.md) describe eligibility, movement and bomb cooldowns.
 
 The automated tests use Node's test runner, deterministic simulation steps and actual loopback WebSockets. They cover invite capacity, countdown cancellation and restart, 99-seat filling, distinct floor spawns, authoritative movement, 20 Hz delivery, burst folding, stale sequences, timeout, walls, lobby cleanup, version/type errors, retrying on the same connection, admission/rate/size limits, invalid UTF-8, missing pongs in both lobby and match phases, readiness withdrawal, empty/control-character names, version-error precedence, idempotent disconnect cleanup and mixed-case keyboard releases. They do not establish Godot Web compatibility, live deployment or 99-player performance; those require integration and load tests.
 

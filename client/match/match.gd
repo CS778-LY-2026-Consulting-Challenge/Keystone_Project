@@ -94,6 +94,7 @@ var _results: ResultsView
 var _match_menu: MatchMenu
 var _knockout_cause := ""
 var _match_finished := false
+var _combat_stats: Dictionary = {}
 var _ghost_states: Dictionary = {}
 var _local_ghost_mode := ""
 var _ghost_bomb_cooldown_ms := 0
@@ -161,7 +162,7 @@ func _ready() -> void:
 	top_center.add_child(_match_status)
 	_results = RESULTS_SCENE.instantiate() as ResultsView
 	add_child(_results)
-	_results.play_again_requested.connect(Connection.play_again)
+	_results.play_again_requested.connect(_on_play_again_requested)
 	_results.leave_requested.connect(_on_results_leave_requested)
 	_results.knockout_choice_requested.connect(_request_knockout_choice)
 	_results.spectate_prev_requested.connect(_cycle_spectator.bind(-1))
@@ -215,6 +216,11 @@ func _on_results_leave_requested() -> void:
 		_on_leave_match_requested()
 	else:
 		_match_menu.open_leave_confirmation()
+
+
+func _on_play_again_requested() -> void:
+	_input_handler.stop()
+	Connection.play_again()
 
 
 func _on_leave_match_requested() -> void:
@@ -469,6 +475,7 @@ func start_match(match_start: Dictionary, local_player_id: int) -> void:
 	_local_predictor.reset(tick_rate_hz, movement_speed, _clock)
 	_remote_interpolator.reset(tick_rate_hz, movement_speed, _clock)
 	_followers.clear()
+	_combat_stats = {}
 	var final_at_ms := _optional_ms(match_start, "finalStageAtMs", 0)
 	_hud.start(_optional_ms(match_start, "matchDurationMs", 1), final_at_ms)
 	_hud.set_player_count(_display_names.size(), _display_names.size())
@@ -511,6 +518,12 @@ func apply_snapshot(snapshot: Dictionary, full_map_loaded: bool = false) -> bool
 			return false
 	elif tick > _last_snapshot_tick and snapshot.has("tileChanges"):
 		_map.apply_tile_changes(snapshot.tileChanges)
+	# Apply totals before _apply_entities can open results for the final tick.
+	# These belong to the local seat regardless of which player the camera follows.
+	var stats: Dictionary = snapshot.get("combatStats", {})
+	if stats != _combat_stats:
+		_combat_stats = stats
+		_hud.set_combat_stats(_combat_stats)
 	var elapsed_ms := int(snapshot.elapsedMs) if snapshot.has("elapsedMs") else -1
 	var ghost_states: Dictionary = snapshot.get("ghostStates", {})
 	if tick == _last_snapshot_tick and ghost_states == _ghost_states:
@@ -955,7 +968,8 @@ func _show_match_result(snapshot: Dictionary, result: Dictionary, was_ghost: boo
 		cause,
 		_describe_result_reason(str(result.get("reason", ""))),
 		local_members,
-		standings_rows
+		standings_rows,
+		_combat_stats
 	)
 
 

@@ -113,14 +113,14 @@ func _check_cooldown_from_match_start_and_space_bomb() -> void:
 	var bar: ProgressBar = content.get_node("GhostCooldownBar")
 	var play_again: Button = results.get_node("%PlayAgain")
 
-	# Choosing state shows ghost explanation and hides cooldown bar and Play again.
+	# Choosing state shows ghost explanation, hides cooldown bar and keeps Play again available.
 	_check(view.apply_snapshot({
 		"matchId": "ghost-cd-12", "tick": 1, "elapsedMs": 1000, "tileChanges": [],
 		"players": [_player(1, 1, 2, 2, 0, {"cause": "collapse", "tick": 1}), _player(2, 2, 8, 8, 3)],
 		"ghostStates": {1: {"mode": "choosing"}},
 	}), "cooldown: choosing snapshot applies")
 	_check(hint.is_visible_in_tree() and hint.text == ResultsView.GHOST_HINT_CHOOSING, "choosing: explains ghost abilities")
-	_check(not bar.visible and not play_again.visible, "choosing: hides cooldown bar and Play again")
+	_check(not bar.visible and play_again.visible, "choosing: hides cooldown bar and keeps Play again available")
 
 	# Becoming a ghost starts ready immediately (no prior bomb).
 	_check(view.apply_snapshot({
@@ -214,7 +214,7 @@ func _check_final_stage_fadeout_and_spectate() -> void:
 	var hint: Label = content.get_node("GhostHint")
 	var bar: ProgressBar = content.get_node("GhostCooldownBar")
 	var play_again: Button = results.get_node("%PlayAgain")
-	var become_ghost: Button = results.get_node("%Spectate").get_parent().get_node("BecomeGhost")
+	var become_ghost: Button = content.get_node("BecomeGhost")
 
 	# Ghost is actively walking before final stage.
 	view.clock_override_ms = 4900.0
@@ -235,15 +235,15 @@ func _check_final_stage_fadeout_and_spectate() -> void:
 	var me: PlayerView = view._player_views[1]
 	_check(me.is_sliding(), "final stage: ghost is sliding before cutoff")
 
-	# Switch to spectating before final stage: Play again must stay hidden on the active possession dock.
+	# Switch to spectating before final stage: Return and Play again are both available on the compact dock.
 	view.clock_override_ms = 4980.0
 	_check(view.apply_snapshot({
 		"matchId": "ghost-final", "tick": 12, "elapsedMs": 4980, "tileChanges": [],
 		"players": [_player(1, 1, 3, 2, 0, {"cause": "collapse", "tick": 1}), _player(2, 1, 5, 5, 3), _player(3, 2, 8, 8, 3)],
 		"ghostStates": {1: {"mode": "spectating", "wasGhost": true}},
 	}), "pre-final spectate: snapshot applies")
-	_check(results.is_spectating() and become_ghost.visible and not play_again.visible,
-		"pre-final spectate: Return shown and Play again hidden on active dock")
+	_check(results.is_spectating() and become_ghost.visible and play_again.visible,
+		"pre-final spectate: Return and Play again both shown on active dock")
 
 	# Return to ghost briefly, then trigger final stage.
 	view.clock_override_ms = 4990.0
@@ -266,8 +266,8 @@ func _check_final_stage_fadeout_and_spectate() -> void:
 		"final stage: ghost stops walking and resets animation speed")
 	_check(results.is_spectating() and view._camera_player_id == 2,
 		"final stage: view switches to spectating a living squadmate")
-	_check(not become_ghost.visible and not play_again.visible and not bar.visible and not hint.visible,
-		"final stage: hides Return, Play again, cooldown bar and ghost hint")
+	_check(not become_ghost.visible and play_again.visible and not bar.visible and not hint.visible,
+		"final stage: hides Return, cooldown bar and ghost hint while keeping Play again")
 	_check(cause.text.begins_with(ResultsView.GHOST_PLAY_ENDED_NOTICE),
 		"final stage: tells player ghosts faded out")
 	await create_timer(PlayerView.GHOST_FADE_SEC + 0.1).timeout

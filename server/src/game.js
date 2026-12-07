@@ -1,5 +1,5 @@
 import { randomInt, randomUUID } from 'node:crypto';
-import { BotController, forecastDanger } from './bots.js';
+import { BOT_DIFFICULTIES, BotController, forecastDanger } from './bots.js';
 import { Combat, FUSE_MS, MAX_HEARTS } from './combat.js';
 import ghostDefaults from './ghost-config.json' with { type: 'json' };
 import { POWER_UP_SHARE, POWER_UP_TILES, START, hasDefaultPowerUps, powerUpState } from './power-ups.js';
@@ -15,9 +15,11 @@ export const SQUAD_SIZE = 3;
 // in order, players can switch to a squad with a free seat, and bots fill the rest of the 99 seats.
 export const ROOM_CAPACITY = 27;
 const COUNTDOWN_MS = 10_000;
+const PLAY_AGAIN_COUNTDOWN_MS = 5_000;
 const ACK_TIMEOUT_MS = 1000;
 const SYNC_COOLDOWN_MS = 250;
 const MAP_HISTORY_TICKS = 100;
+const DISCONNECT_GRACE_MS = 10_000;
 const RESUME_WINDOW_MS = 30_000;
 const MATCH_REPLACED_CLOSE_CODE = 4000;
 const INVITE_BASE_URL = 'https://cs778.gaoharry.com/dev/';
@@ -178,13 +180,21 @@ function becomeGhost(client, landing = null) {
   client.nextMoveTick = Math.max(client.nextMoveTick, room.tick + 1);
 }
 
+function holdsSeat(client) {
+  return client.connected || client.resumeToken || client.disconnectKnockoutAt !== null;
+}
+
 export class Game {
-  constructor({ movementSpeed = 5, countdownMs = COUNTDOWN_MS, inviteBaseUrl = INVITE_BASE_URL, roomCapacity = ROOM_CAPACITY,
+  constructor({ movementSpeed = 5, countdownMs = COUNTDOWN_MS,
+    playAgainCountdownMs = Math.min(countdownMs, PLAY_AGAIN_COUNTDOWN_MS), inviteBaseUrl = INVITE_BASE_URL, roomCapacity = ROOM_CAPACITY,
     collapseStartMs = COLLAPSE_START_MS, collapseIntervalMs = COLLAPSE_INTERVAL_MS,
     matchDurationMs = MATCH_DURATION_MS, map = MAP, now = () => performance.now(), botRandom = Math.random,
     powerUpShare = POWER_UP_SHARE, powerUpRandom = Math.random, fuseMs = FUSE_MS, startRange = START.range, onEvent } = {}) {
     if (![1, 2, 4, 5, 10, 20].includes(movementSpeed)) throw new Error('Movement speed must be one of 1, 2, 4, 5, 10, 20');
     if (!Number.isSafeInteger(countdownMs) || countdownMs <= 0) throw new Error('Countdown must be a positive number of milliseconds');
+    if (!Number.isSafeInteger(playAgainCountdownMs) || playAgainCountdownMs <= 0) {
+      throw new Error('Play-again countdown must be a positive number of milliseconds');
+    }
     if (!Number.isSafeInteger(roomCapacity) || roomCapacity < 1 || roomCapacity > MAX_SEATS) {
       throw new Error(`Room capacity must be from 1 to ${MAX_SEATS}`);
     }
@@ -211,6 +221,7 @@ export class Game {
     }
     this.invitePage = invitePage.href;
     this.countdownMs = countdownMs;
+    this.playAgainCountdownMs = playAgainCountdownMs;
     this.roomCapacity = roomCapacity;
     this.moveInterval = TICK_RATE / movementSpeed;
     this.now = now;
@@ -286,11 +297,13 @@ export class Game {
     return true;
   }
   connect(send, { binarySnapshots = false, collapseSnapshots = false, rankedSnapshots = false, standingsSnapshots = false,
-    powerUpSnapshots = false, healSnapshots = false, coastlineCollapse = false, ghostControls = false, close } = {}) {
+    powerUpSnapshots = false, healSnapshots = false, coastlineCollapse = false, ghostControls = false,
+    combatStats = false, close } = {}) {
     return { send, close, binarySnapshots, collapseSnapshots, rankedSnapshots, standingsSnapshots, powerUpSnapshots, healSnapshots, coastlineCollapse,
-      ghostControls, lastGhostRevision: -1, room: null, player: null, ready: false, startPending: false, highestSeq: 0, ackSeq: 0,
+      ghostControls, lastGhostRevision: -1, combatStats, lastCombatDamage: -1,
+      room: null, player: null, ready: false, startPending: false, highestSeq: 0, ackSeq: 0,
       pending: null, pendingGhostReturnTargetId: undefined, move: 'none', lastInput: 0, nextMoveTick: 1,
-      connected: true, resumeToken: null, resumeUntil: 0,
+      connected: true, disconnectKnockoutAt: null, resumeToken: null, resumeUntil: 0,
       lastAckTick: -1, lastSentTick: -1, fullMapTick: -1, lastAckAt: 0, lastSyncAt: -SYNC_COOLDOWN_MS };
   }
   error(client, code, requestId) {
@@ -301,6 +314,7 @@ export class Game {
     if (!client.connected) return;
     const { type, requestId } = message;
     if (type === 'resume_match') return this.resumeMatch(client, message.token);
+    if (type === 'play_again') return this.playAgain(client, requestId);
     if (type === 'knockout_choice') return this.chooseAfterKnockout(client, message.choice, message.targetPlayerId);
     if (type === 'snapshot_ack' || type === 'snapshot_sync') {
       if (!client.binarySnapshots || !['playing', 'finished'].includes(client.room?.phase)) return;
@@ -364,20 +378,7 @@ export class Game {
     if (client.room) return this.error(client, 'INVALID_ACTION', requestId);
     let room;
     if (type === 'create_room') {
-      let inviteCode;
-      do { inviteCode = Array.from({ length: 6 }, () => alphabet[randomInt(alphabet.length)]).join(''); } while (this.rooms.has(inviteCode));
-      const inviteUrl = new URL(this.invitePage);
-      inviteUrl.searchParams.set('invite', inviteCode);
-      room = {
-        roomId: randomUUID(), inviteCode, inviteUrl: inviteUrl.href,
-        phase: 'lobby', members: new Set(), squads: new Map(), playerIds: new Set(), tick: 0,
-        startRequested: false, countdownEndsAt: null, lastCountdownSeconds: null, lobbyDirty: true
-      };
-      const squadIds = new Set();
-      for (let squad = 0; squad < Math.ceil(this.roomCapacity / SQUAD_SIZE); squad++) {
-        room.squads.set(unusedId(squadIds), new Set());
-      }
-      this.rooms.set(inviteCode, room);
+      room = this.createLobbyRoom();
     } else {
       room = this.rooms.get(message.inviteCode);
       if (!room) return this.error(client, 'ROOM_NOT_FOUND', requestId);
@@ -400,6 +401,93 @@ export class Game {
     client.send('joined', { requestId, roomId: room.roomId, inviteCode: room.inviteCode, inviteUrl: room.inviteUrl,
       playerId: client.player.playerId, squadId, tickRateHz: TICK_RATE });
   }
+  createLobbyRoom({ playAgain = false } = {}) {
+    let inviteCode;
+    do { inviteCode = Array.from({ length: 6 }, () => alphabet[randomInt(alphabet.length)]).join(''); } while (this.rooms.has(inviteCode));
+    const inviteUrl = new URL(this.invitePage);
+    inviteUrl.searchParams.set('invite', inviteCode);
+    const room = {
+      roomId: randomUUID(), inviteCode, inviteUrl: inviteUrl.href,
+      phase: 'lobby', playAgain, members: new Set(), squads: new Map(), playerIds: new Set(), tick: 0,
+      startRequested: false, countdownEndsAt: null, lastCountdownSeconds: null, lobbyDirty: true,
+      ...(playAgain && { originSquads: new Map() })
+    };
+    const squadIds = new Set();
+    for (let squad = 0; squad < Math.ceil(this.roomCapacity / SQUAD_SIZE); squad++) {
+      room.squads.set(unusedId(squadIds), new Set());
+    }
+    this.rooms.set(inviteCode, room);
+    return room;
+  }
+  playAgain(client, requestId) {
+    const oldRoom = client.room;
+    if (!oldRoom || (oldRoom.phase !== 'finished' && (oldRoom.phase !== 'playing' || client.player.hp > 0))) {
+      return this.error(client, 'INVALID_ACTION', requestId);
+    }
+    const oldPlayer = client.player;
+    const now = this.now();
+    let nextRoom = [...this.rooms.values()].find(room =>
+      room.playAgain && room.phase === 'lobby' && !room.startRequested &&
+      room.members.size < this.roomCapacity &&
+      (room.countdownEndsAt === null || room.countdownEndsAt > now)
+    );
+    nextRoom ??= this.createLobbyRoom({ playAgain: true });
+
+    const originKey = `${oldRoom.roomId}:${oldPlayer.squadId}`;
+    const mappedSquadId = nextRoom.originSquads.get(originKey);
+    const mappedSquad = mappedSquadId !== undefined ? nextRoom.squads.get(mappedSquadId) : undefined;
+    const [squadId] = mappedSquad?.size < SQUAD_SIZE ? [mappedSquadId]
+      : [...nextRoom.squads].find(([, members]) => members.size === 0)
+        ?? [...nextRoom.squads].find(([, members]) => members.size < SQUAD_SIZE);
+    if (!mappedSquad || mappedSquad.size >= SQUAD_SIZE) nextRoom.originSquads.set(originKey, squadId);
+
+    this.recordPlayerEvent(oldRoom, 'play_again', oldPlayer, { nextRoomId: nextRoom.roomId });
+
+    if (client.resumeToken) {
+      this.resumeSeats.delete(client.resumeToken);
+      client.resumeToken = null;
+    }
+    if (oldRoom.phase === 'playing' && (oldPlayer.ghostMode === 'ghost' || oldPlayer.ghostMode === 'choosing')) {
+      setGhostMode(client, 'spectating');
+    }
+    oldRoom.members.delete(client);
+    if (![...oldRoom.members].some(member => member.connected || member.resumeToken)) {
+      this.discardRoom(oldRoom);
+    }
+
+    // Reusing the connection resets input sequence tracking and match state for the new lobby.
+    Object.assign(client, {
+      room: nextRoom,
+      player: { playerId: unusedId(nextRoom.playerIds), squadId, displayName: oldPlayer.displayName },
+      ready: false,
+      startPending: false,
+      highestSeq: 0,
+      ackSeq: 0,
+      pending: null,
+      pendingGhostReturnTargetId: undefined,
+      move: 'none',
+      lastInput: 0,
+      nextMoveTick: 1,
+      lastGhostRevision: -1,
+      resumeToken: null,
+      resumeUntil: 0,
+      lastAckTick: -1,
+      lastSentTick: -1,
+      fullMapTick: -1,
+      lastAckAt: 0,
+      lastSyncAt: -SYNC_COOLDOWN_MS
+    });
+    nextRoom.members.add(client);
+    nextRoom.squads.get(squadId).add(client);
+    nextRoom.startRequested = false;
+    nextRoom.countdownEndsAt = null;
+    nextRoom.lobbyDirty = true;
+    this.recordPlayerEvent(nextRoom, 'join', client.player, { playAgain: true });
+    client.send('joined', {
+      requestId, roomId: nextRoom.roomId, inviteCode: nextRoom.inviteCode, inviteUrl: nextRoom.inviteUrl,
+      playerId: client.player.playerId, squadId, tickRateHz: TICK_RATE
+    });
+  }
   lobby(room, countdownMs) {
     const squads = Array.from(room.squads, ([squadId, members]) => ({ squadId,
       members: Array.from(members, ({ player: { playerId, displayName }, ready }) => ({ playerId, displayName, ready })) }));
@@ -418,8 +506,11 @@ export class Game {
   }
   tickLobby(room) {
     const now = this.now();
-    if (room.members.size === this.roomCapacity && [...room.members].every(client => client.ready)) {
-      room.countdownEndsAt ??= now + this.countdownMs;
+    const readyToCountdown = room.members.size > 0 &&
+      (room.playAgain || room.members.size === this.roomCapacity) &&
+      [...room.members].every(client => client.ready);
+    if (readyToCountdown) {
+      room.countdownEndsAt ??= now + (room.playAgain ? this.playAgainCountdownMs : this.countdownMs);
     }
     let countdownMs = null;
     if (room.startRequested) countdownMs = 0;
@@ -431,7 +522,7 @@ export class Game {
       this.lobby(room, countdownMs);
     }
     // A lobby send can disconnect a member synchronously. Publish that change before starting.
-    if (countdownMs === 0 && !room.lobbyDirty) this.start(room);
+    if (countdownMs === 0 && !room.lobbyDirty) this.start(room, room.playAgain ? 'play_again' : 'lobby');
   }
   controlMatch(room, command) {
     if (command === 'start' && room.phase === 'lobby' && room.members.size > 0) {
@@ -468,6 +559,7 @@ export class Game {
   }
   start(room, reason = 'lobby') {
     room.phase = 'playing';
+    delete room.originSquads;
     room.tick = 0;
     room.startRequested = false;
     room.countdownEndsAt = null;
@@ -497,8 +589,12 @@ export class Game {
       client.player = { playerId, squadId, displayName };
       return client.player;
     });
+    // The match seat keeps its totals across sockets. Count every human seat
+    // so a client can opt in on resume and receive the full match totals.
+    room.combatStats = new Map(humans.map(({ playerId }) => [playerId, { kills: 0, damage: 0 }]));
     room.bots = fillBots(humans, room.playerIds, MAX_SEATS, SQUAD_SIZE);
-    room.botControllers = new Map(room.bots.map(bot => [bot, new BotController(this.botRandom)]));
+    const difficulties = shuffle(room.bots.map((_, index) => BOT_DIFFICULTIES[index % BOT_DIFFICULTIES.length]));
+    room.botControllers = new Map(room.bots.map((bot, index) => [bot, new BotController(this.botRandom, difficulties[index])]));
     const players = [...humans, ...room.bots];
     const tiles = shuffle([...this.spawnTiles]);
     players.forEach((player, index) => {
@@ -519,7 +615,7 @@ export class Game {
     for (const client of room.members) {
       // Input sequence numbers belong to the socket. Discard any queued input from the old match.
       Object.assign(client, { startPending: false, pending: null, pendingGhostReturnTargetId: undefined,
-        move: 'none', nextMoveTick: 1, ackSeq: client.highestSeq, lastGhostRevision: -1,
+        move: 'none', nextMoveTick: 1, ackSeq: client.highestSeq, lastGhostRevision: -1, lastCombatDamage: -1,
         resumeUntil: 0, lastAckTick: -1, lastSentTick: -1, fullMapTick: -1, lastSyncAt: -SYNC_COOLDOWN_MS });
       if (client.binarySnapshots) {
         client.resumeToken = randomUUID();
@@ -549,10 +645,13 @@ export class Game {
       return this.error(client, 'MATCH_RESUME_EXPIRED');
     }
 
-    // Replacing a live socket has the same knockout rules as a dropped connection.
-    // A previously disconnected seat already has its post-knockout mode.
     const { room, player } = previous;
+    // Honor the deadline even if a resume arrives before the next server tick.
+    if (previous.disconnectKnockoutAt !== null && previous.disconnectKnockoutAt <= now) {
+      this.settleDisconnectedPlayer(previous);
+    }
     this.disconnect(previous);
+    previous.disconnectKnockoutAt = null;
     room.members.delete(previous);
 
     // The player holds their ghost mode and bomb timing. Input sequence numbers,
@@ -611,6 +710,7 @@ export class Game {
     }
 
     if (player.hp === 0 && !player.ghostMode) {
+      if (!client.connected && room.phase === 'playing') return this.settleDisconnectedPlayer(client);
       const canChoose = client.connected && client.ghostControls && ghostPlayOpen(room);
       setGhostMode(client, canChoose ? 'choosing' : 'spectating');
     } else if (player.ghostMode === 'ghost' && !ensureGhostFloor(player, room.combat)) {
@@ -663,6 +763,17 @@ export class Game {
         client.lastGhostRevision = ghostRevision;
         client.send('ghost_state', ghostState);
         if (!client.connected) continue;
+      }
+      if (client.combatStats) {
+        const stats = room.combatStats.get(client.player.playerId);
+        // A kill always adds damage, so one counter detects every change.
+        // Send before the matching snapshot, even on the last tick of the match.
+        // On resume or sync, send the baseline again even if the totals match.
+        if (client.lastCombatDamage !== stats.damage || forceFull || sync) {
+          client.lastCombatDamage = stats.damage;
+          client.send('combat_stats', { matchId: room.matchId, tick: room.tick, ...stats });
+          if (!client.connected) continue;
+        }
       }
       const shown = client.powerUpSnapshots ? players : plainPlayers;
       const snapshot = {
@@ -791,19 +902,23 @@ export class Game {
         this.tickLobby(room);
         continue;
       }
+      const playing = room.phase === 'playing';
+      if (playing) room.tick++;
       for (const member of room.members) {
+        if (member.disconnectKnockoutAt !== null && (!playing || member.disconnectKnockoutAt <= now)) {
+          this.settleDisconnectedPlayer(member);
+        }
         if (!member.connected && member.resumeToken && member.resumeUntil <= now) {
           if (member.player.ghostMode === 'ghost') setGhostMode(member, 'spectating');
           this.resumeSeats.delete(member.resumeToken);
           room.members.delete(member);
         }
       }
-      if (![...room.members].some(member => member.connected || member.resumeToken)) {
+      if (![...room.members].some(holdsSeat)) {
         this.discardRoom(room);
         continue;
       }
-      if (room.phase === 'finished') continue;
-      room.tick++;
+      if (!playing) continue;
       const elapsedMs = room.tick * TICK_MS;
       const warningAtMs = room.settings.finalStageAtMs;
       const finalWarningBegins = elapsedMs >= warningAtMs && elapsedMs - TICK_MS < warningAtMs;
@@ -837,17 +952,23 @@ export class Game {
       const nextWave = this.collapseWaves[room.collapseWave];
       const warnedWave = nextWave && elapsedMs >= nextWave.atMs - COLLAPSE_WARNING_MS ? nextWave : null;
       const dangerAt = forecastDanger(room.combat, warnedWave);
+      const activeBots = [];
       for (const [bot, controller] of room.botControllers) {
         if (bot.hp === 0 || room.tick < controller.nextMoveTick) continue;
-        const move = controller.chooseMove(bot, room, dangerAt, this.moveInterval);
+        const moveInterval = this.ticksPerStep(bot.x, bot.y, bot.speed);
+        const move = controller.chooseMove(bot, room, dangerAt, moveInterval);
         if (this.movePlayer(bot, controller, move, room)) arrivals.push(bot);
-        if (controller.wantsBomb(bot, room, dangerAt, this.moveInterval)) bombPlacements.push(bot);
+        activeBots.push([bot, controller]);
       }
       room.combat.slideBombs(room.tick, room.players);
       for (const player of room.players) {
         if (player.hp === 0) continue;
         const change = room.combat.collect(player, MAX_HEARTS);
         if (change) tileChanges.set(change.y * this.map.width + change.x, change);
+      }
+      for (const [bot, controller] of activeBots) {
+        const moveInterval = this.ticksPerStep(bot.x, bot.y, bot.speed);
+        if (controller.wantsBomb(bot, room, dangerAt, moveInterval)) bombPlacements.push(bot);
       }
       bombPlacements.sort((a, b) => a.playerId - b.playerId);
       // Only a successful placement starts a cooldown, using the match clock shared with the HUD.
@@ -863,7 +984,7 @@ export class Game {
       }
       for (const player of detonations) if (player.remote) room.combat.detonateOwn(player, room.tick);
       const healthBefore = squadHealth(room.players);
-      // A socket can close between ticks. Preserve the hearts lost before combat for simultaneous ranks.
+      // Count hearts lost to disconnect knockouts before combat for simultaneous ranks.
       for (const [squadId, hp] of room.disconnectHealth) healthBefore.set(squadId, healthBefore.get(squadId) + hp);
       room.disconnectHealth.clear();
       while (this.collapseWaves[room.collapseWave]?.atMs <= elapsedMs) {
@@ -878,6 +999,14 @@ export class Game {
       this.heal(room, arrivals, elapsedMs);
       for (const change of room.combat.advance(room.tick, room.players, (player, bomb, damage) => {
         const { bombId, ownerPlayerId, ownerSquadId } = bomb;
+        // Combat supplies the credited bomb after resolving overlaps, chains,
+        // and defenses. Use its owner even if the owner is now a ghost or gone.
+        const stats = room.combatStats.get(ownerPlayerId);
+        const lostEnemyHearts = damage > 0 && player.squadId !== ownerSquadId;
+        if (stats && lostEnemyHearts) {
+          stats.damage += damage;
+          if (player.hp === 0) stats.kills++;
+        }
         const source = { cause: 'bomb', bombId, ownerPlayerId, ownerSquadId };
         this.recordPlayerEvent(room, 'hit', player, { ...source, damage, hp: player.hp });
         if (player.hp === 0) this.recordPlayerEvent(room, 'knockout', player, source);
@@ -910,9 +1039,26 @@ export class Game {
       this.snapshot(room, room.members, { tileChanges: [...tileChanges.values()] });
     }
   }
+  settleDisconnectedPlayer(client) {
+    client.disconnectKnockoutAt = null;
+    const { room, player } = client;
+    if (room.phase !== 'playing') return;
+    if (player.hp > 0) {
+      const { squadId, hp } = player;
+      room.disconnectHealth.set(squadId, (room.disconnectHealth.get(squadId) ?? 0) + hp);
+      player.hp = 0;
+      player.knockout = { cause: 'disconnect', tick: room.tick };
+      this.recordPlayerEvent(room, 'knockout', player, { cause: 'disconnect' });
+    }
+    // An explicit spectator choice survives a drop.
+    if (player.ghostMode === 'spectating') return;
+    if (!client.resumeToken || !ghostPlayOpen(room)) setGhostMode(client, 'spectating');
+    else if (player.ghostMode !== 'ghost') becomeGhost(client);
+  }
   disconnect(client, { voluntary = false } = {}) {
-    // A clean leave can arrive after a socket error. Only its current owner can release a resume seat.
-    if (!client.connected && (!voluntary || !client.resumeToken || this.resumeSeats.get(client.resumeToken) !== client)) return;
+    // A clean leave can arrive after a socket error. Only the departing connection can release its seat.
+    const ownsResumeSeat = client.resumeToken && this.resumeSeats.get(client.resumeToken) === client;
+    if (!client.connected && (!voluntary || (!ownsResumeSeat && client.disconnectKnockoutAt === null))) return;
     const wasConnected = client.connected;
     client.connected = false;
     client.pending = null;
@@ -934,29 +1080,14 @@ export class Game {
       room.lobbyDirty = true;
       // Readiness and broadcasts are reconsidered on the next tick. Removal
       // itself is synchronous, even when disconnect happens during a send.
+    } else {
+      const now = this.now();
+      if (room.phase === 'playing' && client.player.hp > 0 && !voluntary) {
+        client.disconnectKnockoutAt = now + DISCONNECT_GRACE_MS;
+      } else this.settleDisconnectedPlayer(client);
+      if (client.resumeToken) client.resumeUntil = now + RESUME_WINDOW_MS;
     }
-    if (room.phase === 'playing') {
-      const { player } = client;
-      if (player.hp > 0) {
-        const { squadId, hp } = player;
-        room.disconnectHealth.set(squadId, (room.disconnectHealth.get(squadId) ?? 0) + hp);
-        player.hp = 0;
-        player.knockout = { cause: 'disconnect', tick: room.tick };
-        this.recordPlayerEvent(room, 'knockout', player, { cause: 'disconnect' });
-      }
-      // An explicit spectator choice survives a drop. The other modes only
-      // keep or gain a ghost if the seat is resumable and the deadline allows it.
-      if (player.ghostMode !== 'spectating') {
-        const canResumeAsGhost = client.resumeToken && ghostPlayOpen(room);
-        if (!canResumeAsGhost) {
-          setGhostMode(client, 'spectating');
-        } else if (player.ghostMode !== 'ghost') {
-          becomeGhost(client);
-        }
-      }
-    }
-    if (client.resumeToken) client.resumeUntil = this.now() + RESUME_WINDOW_MS;
     if (voluntary) room.members.delete(client);
-    if (![...room.members].some(c => c.connected || c.resumeToken)) this.discardRoom(room);
+    if (![...room.members].some(holdsSeat)) this.discardRoom(room);
   }
 }

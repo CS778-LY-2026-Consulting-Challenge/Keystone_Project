@@ -8,11 +8,12 @@ Only players with hearts count as alive for squad standings or the match result.
 
 | Starting state or event | What the player can do next |
 |---|---|
-| Knocked out while ghost play is available | Choose **Become a ghost**, **Spectate**, or **Leave match**. Movement and bomb input are disabled until a choice takes effect. |
-| Knocked out with ghost play unavailable | Spectate or leave. |
-| Playing as a ghost | Move, use bombs, choose **Spectate**, or leave. The ghost fades out when it switches to spectating. |
-| Spectating before the final warning, with ghosts enabled | Follow a living player, choose **Return as a ghost**, or leave. A player can switch between ghost and spectator more than once. |
-| Spectating from the final warning onward | Follow a living player or leave. When the match ends, the results are available. |
+| Knocked out while ghost play is available | Choose **Become a ghost**, **Spectate**, **Play again**, or **Leave match**. Movement and bomb input are disabled until a choice takes effect. |
+| Knocked out with ghost play unavailable | Spectate, **Play again**, or leave. |
+| Playing as a ghost | Move, use bombs, choose **Spectate**, **Play again**, or leave. The ghost fades out when it switches to spectating or plays again. |
+| Spectating before the final warning, with ghosts enabled | Follow a living player, choose **Return as a ghost**, **Play again**, or leave. A player can switch between ghost and spectator more than once. |
+| Spectating from the final warning onward | Follow a living player, **Play again**, or leave. When the match ends, the results are available. |
+| Playing again (#147) | Leave the current match without waiting for it to end and enter an auto-starting play-again lobby on the same connection. |
 | Leaving intentionally | Return to Home. The connection closes with code `4001` and the player's resume token is invalidated. |
 
 Ghost choices require a playing match with ghosts enabled, a client that supports
@@ -63,25 +64,27 @@ its previous bomb cooldown.
 
 ## Disconnects and intentional exits
 
-A dropped connection immediately knocks out a living player. Before the
-final warning, a living player or one still choosing automatically becomes
-a ghost if the match enables ghosts and the player has a binary resume seat.
-An existing ghost keeps its mode, bomb cooldown and remaining movement delay.
-A player who already chose to spectate resumes in spectating mode and can
-return as a ghost if still eligible.
+When the server detects a dropped connection, it clears held and queued input
+and any pending possession return. A living player stays on the same tile for
+up to 10 seconds of real time and can still be hit by bombs or knocked out by
+the collapse. If they are still alive at the deadline, the server knocks them
+out for disconnecting. A knockout during the grace period keeps its combat cause.
 
-The server clears movement, queued input and any pending possession return
-on disconnect. The disconnected player can only control the ghost after
-resuming with a client that supports ghost controls. The seat can be resumed
-for 30 seconds. Ghost play is unavailable on resume if the final warning has
-started, the match has ended, or the client does not support ghost controls.
-An expired seat cannot be resumed. Replacing a connection the server still
-considers open also knocks out a living player. The replacement socket owns
-the seat before the old socket is closed, so a late close from the old socket
-cannot release it. The new socket starts its input sequence from the beginning.
+A binary resume token reattaches to the same player for up to 30 seconds after
+the drop. A player who resumes while still alive and before the 10-second deadline
+continues with their current hearts and position. Replacing a socket the server
+still considers open also preserves a living player. The replacement owns the
+seat before the server closes the old socket and starts a fresh input sequence.
+
+Before the final warning, a disconnected player who is knocked out or still
+choosing automatically becomes a ghost if the match enables ghosts and the
+player has a binary resume seat. Ghost controls require a resumed connection
+that supports them. An existing ghost keeps its mode, bomb cooldown and remaining
+movement delay. Players who chose to spectate keep that choice and can return as
+a ghost while eligible. The final warning and match results end ghost play.
 
 During play, **Leave match** opens a confirmation. Confirming releases the
-seat immediately and ends that player’s participation. If multiple squads lose their last living player
+seat immediately and knocks out a living player. If multiple squads lose their last living player
 on the same tick, the rank tie-break uses hearts from before that tick's
 disconnects and combat.
 

@@ -10,6 +10,8 @@ extends Node
 
 ## Emitted when status changes. When it becomes OFFLINE, stop_reason says why.
 signal status_changed(new_status: Status)
+## Emitted whenever the server accepts create_room, join_room or play_again and enters a lobby.
+signal room_joined
 ## Emitted after decoding a recognized JSON message or a binary snapshot.
 signal message_received(message: Dictionary)
 signal match_input_suspended
@@ -84,6 +86,8 @@ var _in_match := false
 var _match_finished := false
 var _next_request_id := 1
 var _pending_request_id := 0
+var _play_again_pending := false
+var _play_again_sent_msec := 0
 var _input_seq := 0
 var _retry_count := 0
 var _retry_at_msec := -1
@@ -95,6 +99,10 @@ var _match_roster: Array[Dictionary] = []
 var _ghost_controls := false
 var _ghost_state_tick := -1
 var _ghost_states: Dictionary = {}
+## Latest personal totals from a validated combat_stats message for this match.
+## Start and resume both reset this cache so the next snapshot uses the server's baseline.
+var _combat_stats_tick := -1
+var _combat_stats: Dictionary = {}
 var _tick_rate_hz := 20
 var _resume_token := ""
 var _resume_deadline_msec := 0
@@ -168,11 +176,24 @@ func leave() -> void:
 	if status != Status.OFFLINE:
 		_stop(StopReason.LEFT)
 
-## Leave the match and open a fresh squad lobby with the same display name.
+## Leave the match and move into a new play-again lobby on the same connection (#147).
+## Falls back to opening a new room if the socket is already closed (e.g. on a finished results screen).
 func play_again() -> void:
-	if _in_match:
-		leave()
-		create_room(_display_name)
+	if not _in_match or _play_again_pending:
+		return
+	match_input_suspended.emit()
+	if _socket != null and _socket.get_ready_state() == WebSocketPeer.STATE_OPEN and _joined_on_socket:
+		_pending_request_id = _next_request_id
+		_next_request_id += 1
+		_play_again_pending = true
+		_play_again_sent_msec = Time.get_ticks_msec()
+		if send({"type": "play_again", "requestId": _pending_request_id}):
+			return
+		_play_again_pending = false
+		_pending_request_id = 0
+		_play_again_sent_msec = 0
+	leave()
+	create_room(_display_name)
 
 
 ## Sends one message and adds `v`. Returns false if the connection is not open.
@@ -239,6 +260,12 @@ func _process(_delta: float) -> void:
 	elif state == WebSocketPeer.STATE_OPEN:
 		if not _request_sent:
 			_send_room_request()
+		elif _play_again_pending and now - _play_again_sent_msec > ATTEMPT_TIMEOUT_MSEC:
+			_play_again_pending = false
+			_pending_request_id = 0
+			_play_again_sent_msec = 0
+			leave()
+			create_room(_display_name)
 		elif _in_match and not _match_finished and _joined_on_socket and _page_visible:
 			if now - _last_message_msec > MATCH_SILENCE_LIMIT_MSEC:
 				_close_socket()
@@ -262,7 +289,7 @@ func _handle_binary(packet: PackedByteArray) -> void:
 	_last_message_msec = Time.get_ticks_msec()
 	snapshot["matchId"] = _match_id
 	snapshot["elapsedMs"] = floori(int(snapshot.tick) * 1000.0 / _tick_rate_hz)
-	_attach_ghost_states(snapshot)
+	_attach_match_state(snapshot)
 	if snapshot.has("result"):
 		_match_finished = true
 	message_received.emit(snapshot)
@@ -309,6 +336,8 @@ func _start(display_name: String, code: String, create_new_room: bool) -> void:
 	_in_room = false
 	_in_match = false
 	_match_finished = false
+	_play_again_pending = false
+	_play_again_sent_msec = 0
 	_match_map_size = Vector2i.ZERO
 	_last_json_snapshot_tick = -1
 	_resume_token = ""
@@ -335,6 +364,8 @@ func _open_socket() -> void:
 		url += ("&" if url.contains("?") else "?") + "snapshot=binary-v2&squadRank=1&standings=1&collapseShape=1&powerUps=1&heal=1"
 	if not url.contains("ghosts="):
 		url += ("&" if url.contains("?") else "?") + "ghosts=1"
+	if not url.contains("combatStats="):
+		url += ("&" if url.contains("?") else "?") + "combatStats=1"
 	var err := _socket.connect_to_url(url)
 	if err != OK:
 		push_warning("Connection: could not open %s (error %d)." % [server_url, err])
@@ -389,11 +420,16 @@ func _handle_text(text: String) -> void:
 			_ghost_states = states
 			_ghost_state_tick = message.tick
 		return
+	if type == "combat_stats":
+		if _in_match and message.matchId == _match_id and message.tick >= _combat_stats_tick:
+			_combat_stats_tick = message.tick
+			_combat_stats = {"kills": message.kills, "damage": message.damage}
+		return
 	if type == "snapshot":
 		if not _in_match or message.matchId != _match_id or message.tick <= _last_json_snapshot_tick:
 			return
 		_last_json_snapshot_tick = message.tick
-		_attach_ghost_states(message)
+		_attach_match_state(message)
 	_last_message_msec = Time.get_ticks_msec()
 	if type == "joined":
 		_on_joined(message)
@@ -412,6 +448,8 @@ func _on_joined(message: Dictionary) -> void:
 	if not _is_reply_to_request(message):
 		return
 	_pending_request_id = 0
+	_play_again_pending = false
+	_play_again_sent_msec = 0
 	player_id = int(message.get("playerId", 0))
 	squad_id = int(message.get("squadId", 0))
 	_tick_rate_hz = maxi(1, int(message.get("tickRateHz", 20)))
@@ -420,11 +458,33 @@ func _on_joined(message: Dictionary) -> void:
 	_joined_on_socket = true
 	_create_new_room = false
 	_in_room = true
+	_in_match = false
+	_match_finished = false
+	_match_id = ""
+	_match_map_size = Vector2i.ZERO
+	_last_json_snapshot_tick = -1
+	_match_roster.clear()
+	_ghost_controls = false
+	_ghost_state_tick = -1
+	_ghost_states = {}
+	_combat_stats_tick = -1
+	_combat_stats = {}
+	_resume_token = ""
+	_resume_deadline_msec = 0
+	_last_applied_tick = -1
+	_last_ack_tick = -1
+	_last_ack_msec = 0
+	_last_sync_msec = -SYNC_INTERVAL_MSEC
+	_input_seq = 0
 	_retry_count = 0
+	_update_match_stalled()
 	_set_status(Status.ONLINE)
+	room_joined.emit()
 
 
 func _on_match_start(message: Dictionary) -> void:
+	_play_again_pending = false
+	_play_again_sent_msec = 0
 	var match_id := str(message.get("matchId", ""))
 	if not _in_match or match_id != _match_id:
 		_match_finished = false
@@ -442,6 +502,8 @@ func _on_match_start(message: Dictionary) -> void:
 	_ghost_controls = message.get("ghostControls") == true
 	_ghost_state_tick = -1
 	_ghost_states = {}
+	_combat_stats_tick = -1
+	_combat_stats = {}
 	_match_roster.clear()
 	_match_map_size = Vector2i(message.map.width, message.map.height)
 	if _resume_token.is_empty():
@@ -450,10 +512,15 @@ func _on_match_start(message: Dictionary) -> void:
 		_match_roster.append({"playerId": member.playerId, "squadId": member.squadId})
 
 
-func _attach_ghost_states(snapshot: Dictionary) -> void:
+func _attach_match_state(snapshot: Dictionary) -> void:
 	snapshot.erase("ghostStates") # This is a client-side field, filled only from validated ghost_state messages.
 	if _ghost_controls and _ghost_state_tick >= 0 and _ghost_state_tick <= snapshot.tick:
 		snapshot["ghostStates"] = _ghost_states
+	snapshot.erase("combatStats")
+	# The server sends totals before the snapshot they belong to. Keep that
+	# baseline for later snapshots that arrive without a new stats message.
+	if _combat_stats_tick >= 0 and _combat_stats_tick <= snapshot.tick:
+		snapshot["combatStats"] = _combat_stats
 
 
 func _invite_link(fallback: String) -> String:
@@ -474,6 +541,17 @@ func _on_error(message: Dictionary) -> void:
 	if message.get("fatal") == true:
 		error_code = str(message.get("code", ""))
 		_stop(StopReason.FATAL_ERROR)
+	elif _play_again_pending and message.get("code") == "INVALID_MESSAGE":
+		# Older server without play_again support: fall back to a fresh room.
+		_play_again_pending = false
+		_pending_request_id = 0
+		_play_again_sent_msec = 0
+		leave()
+		create_room(_display_name)
+	elif _play_again_pending and _is_reply_to_request(message):
+		_play_again_pending = false
+		_pending_request_id = 0
+		_play_again_sent_msec = 0
 	elif _in_match and message.get("code") == "MATCH_RESUME_EXPIRED":
 		_stop(StopReason.LOST_IN_MATCH)
 	elif _is_reply_to_request(message):
@@ -487,6 +565,16 @@ func _is_reply_to_request(message: Dictionary) -> bool:
 
 
 func _on_closed(code: int) -> void:
+	if _play_again_pending:
+		_play_again_pending = false
+		_pending_request_id = 0
+		_play_again_sent_msec = 0
+		if code in NO_RETRY_CLOSE_CODES:
+			_stop(StopReason.REFUSED)
+		else:
+			_stop(StopReason.LEFT)
+			create_room(_display_name)
+		return
 	if _match_finished:
 		_retry_at_msec = -1
 		_resume_deadline_msec = 0
@@ -526,9 +614,12 @@ func _stop(reason: StopReason) -> void:
 	else:
 		_close_socket()
 	_retry_at_msec = -1
+	_pending_request_id = 0
 	_in_room = false
 	_in_match = false
 	_match_finished = false
+	_play_again_pending = false
+	_play_again_sent_msec = 0
 	_match_map_size = Vector2i.ZERO
 	_last_json_snapshot_tick = -1
 	_resume_token = ""

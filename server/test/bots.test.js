@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { Game } from '../src/game.js';
+import { Game, MAX_SEATS, ROOM_CAPACITY } from '../src/game.js';
 import { MAPS } from '../src/maps.js';
 
-function setup(width = 16) {
+function setup(width = 16, difficulty = 'advanced') {
   const map = { width, height: width, tiles: '.'.repeat(width * width) };
   const game = new Game({ map, now: () => 0, botRandom: () => 0.5, fuseMs: 3000, startRange: 1 });
   const messages = [];
@@ -14,8 +14,8 @@ function setup(width = 16) {
   game.tick();
 
   const room = client.room;
-  const bot = room.bots.find(player => player.squadId !== client.player.squadId);
-  const controller = room.botControllers.get(bot);
+  const [bot, controller] = [...room.botControllers].find(([player, controller]) =>
+    player.squadId !== client.player.squadId && controller.difficulty === difficulty);
   room.botControllers.clear();
   room.botControllers.set(bot, controller);
   for (const player of room.players) Object.assign(player, { x: 15, y: 15 });
@@ -24,6 +24,96 @@ function setup(width = 16) {
   controller.nextBombTick = 1;
   return { bot, client, controller, game, room, messages, tile: (x, y) => y * width + x };
 }
+
+for (const [humanCount, expected] of [
+  [1, { beginner: 33, regular: 33, advanced: 32 }],
+  [2, { beginner: 33, regular: 32, advanced: 32 }],
+  [ROOM_CAPACITY, { beginner: 24, regular: 24, advanced: 24 }],
+]) {
+  test(`a match with ${humanCount} human seats occupied fills 99 seats with balanced bot difficulties`, () => {
+    const game = new Game({ now: () => 0 });
+    const host = game.connect(() => {});
+    game.handle(host, { type: 'create_room', requestId: 1, displayName: 'Host' });
+    game.handle(host, { type: 'client_ready', ready: true });
+    const room = host.room;
+    for (let i = 1; i < humanCount; i++) {
+      const client = game.connect(() => {});
+      game.handle(client, { type: 'join_room', requestId: 1, inviteCode: room.inviteCode, displayName: `Player ${i}` });
+      game.handle(client, { type: 'client_ready', ready: true });
+    }
+    game.handle(host, { type: 'start_match' });
+    game.tick();
+
+    assert.equal(room.players.length, MAX_SEATS);
+    assert.equal(room.bots.length, MAX_SEATS - humanCount);
+    const groups = Object.groupBy(room.botControllers.values(), controller => controller.difficulty);
+    assert.deepEqual(Object.fromEntries(Object.entries(groups).map(([difficulty, bots]) => [difficulty, bots.length])), expected);
+  });
+}
+
+test('an advanced bot takes an open route around a wall to collect a useful power-up', () => {
+  const { bot, controller, game, room, tile } = setup();
+  controller.nextBombTick = Infinity;
+  room.combat.tiles[tile(4, 3)] = 'h';
+  room.combat.tiles[tile(5, 4)] = '#';
+  room.combat.tiles[tile(6, 4)] = 'r';
+  room.combat.tiles[tile(5, 3)] = '#';
+
+  game.tick();
+  assert.deepEqual([bot.x, bot.y], [4, 5]);
+  while (room.tick < 13) game.tick();
+  assert.deepEqual([bot.x, bot.y, bot.blastRange], [6, 4, 2]);
+  assert.equal(room.combat.tiles[tile(6, 4)], '.');
+  assert.equal(room.combat.tiles[tile(4, 3)], 'h');
+});
+
+test('an advanced bot skips remote detonators when searching for power-ups', () => {
+  const { bot, controller, game, room, tile } = setup();
+  controller.nextBombTick = Infinity;
+  room.combat.tiles[tile(4, 3)] = 'd';
+  room.combat.tiles[tile(5, 4)] = 'r';
+
+  game.tick();
+  assert.deepEqual([bot.x, bot.y, bot.blastRange, bot.remote], [5, 4, 2, false]);
+  assert.equal(room.combat.tiles[tile(4, 3)], 'd');
+});
+
+test('an advanced bot checks escape routes using a range power-up picked up on the same tick', () => {
+  const { bot, game, room, tile } = setup();
+  for (let x = 2; x <= 6; x++) {
+    room.combat.tiles[tile(x, 3)] = '#';
+    room.combat.tiles[tile(x, 5)] = '#';
+  }
+  room.combat.tiles[tile(2, 4)] = '#';
+  room.combat.tiles[tile(5, 4)] = 'r';
+  room.combat.tiles[tile(6, 4)] = '+';
+
+  game.tick();
+  assert.deepEqual([bot.x, bot.y, bot.blastRange], [5, 4, 2]);
+  assert.equal(room.combat.bombs.size, 0);
+});
+
+test('a regular bot ignores nearby power-ups while idle and dodges only when a blast is close', () => {
+  const { bot, client, controller, game, room, tile } = setup(16, 'regular');
+  controller.nextBombTick = Infinity;
+  room.combat.tiles[tile(4, 5)] = 'r';
+  Object.assign(client.player, { x: 3, y: 4 });
+  room.combat.placeBomb(client.player, 0);
+
+  while (room.tick < 54) game.tick();
+  assert.deepEqual([bot.x, bot.y], [4, 4]);
+  assert.equal(room.combat.tiles[tile(4, 5)], 'r');
+  game.tick();
+  assert.deepEqual([bot.x, bot.y], [4, 3]);
+});
+
+test('a beginner bot bombs an empty tile and can stay in its own blast', () => {
+  const { bot, game, room, tile } = setup(16, 'beginner');
+  game.tick();
+  assert.equal(room.combat.bombs.get(tile(4, 4))?.ownerPlayerId, bot.playerId);
+  while (room.tick < 61) game.tick();
+  assert.deepEqual([bot.x, bot.y, bot.hp], [4, 4, 2]);
+});
 
 test('a bot places a bomb by a breakable wall and escapes at the normal movement speed', () => {
   const { bot, game, room, messages, tile } = setup();
@@ -140,8 +230,7 @@ test('a bot escapes a coastline collapse wave on the island map', () => {
 
   const room = client.room;
   assert.equal(room.collapseShape, 'coastline');
-  const bot = room.bots[0];
-  const controller = room.botControllers.get(bot);
+  const [bot, controller] = [...room.botControllers].find(([, controller]) => controller.difficulty === 'advanced');
   room.botControllers.clear();
   room.botControllers.set(bot, controller);
   for (const player of room.players) Object.assign(player, { x: 50, y: 50 });

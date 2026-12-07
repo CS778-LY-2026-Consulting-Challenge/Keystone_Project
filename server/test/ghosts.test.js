@@ -204,7 +204,7 @@ test('returning falls back to the original ghost position if the target dies or 
   }
 });
 
-test('a dropped possession target and a collapsing fallback tile use the nearest open floor', () => {
+test('a possession target who leaves and a collapsing fallback tile use the nearest open floor', () => {
   const { game, room, first, second, knockOut } = match();
   knockOut(first);
   choose(first, 'spectate');
@@ -218,7 +218,7 @@ test('a dropped possession target and a collapsing fallback tile use the nearest
   Object.assign(bombOwner, { x: 5, y: 6 });
   assert.ok(room.combat.placeBomb(bombOwner, room.tick));
   first.send({ type: 'knockout_choice', choice: 'ghost', targetPlayerId: second.client.player.playerId });
-  game.disconnect(second.client);
+  game.disconnect(second.client, { voluntary: true });
   game.tick();
 
   assert.equal(room.combat.tiles[6 * 100 + 4], '~', 'the old tile collapsed on the return tick');
@@ -257,8 +257,8 @@ test('a disabled match or a client without ghost controls goes straight to spect
   }
 });
 
-test('a disconnect and a bomb knockout on the same tick rank by hearts before both knockouts', () => {
-  const { game, room, first, second } = match({ opponents: true });
+test('a grace timeout and a bomb knockout on the same tick rank by hearts before both knockouts', () => {
+  const { game, room, first, second, elapse } = match({ opponents: true });
   const firstSquad = first.client.player.squadId;
   const secondSquad = second.client.player.squadId;
   const enemy = room.bots.find(bot => bot.squadId !== firstSquad && bot.squadId !== secondSquad);
@@ -268,9 +268,12 @@ test('a disconnect and a bomb knockout on the same tick rank by hearts before bo
   room.tick = 100;
   Object.assign(second.client.player, { x: 10, y: 10, hp: 1 });
   Object.assign(enemy, { x: 10, y: 11 });
-  assert.equal(room.combat.placeBomb(enemy, room.tick - 59), true);
+  assert.equal(room.combat.placeBomb(enemy, room.tick + 1 - room.combat.fuseMs / room.combat.tickMs), true);
   game.disconnect(first.client);
+  elapse(10_000);
   game.tick();
+  assert.deepEqual(first.client.player.knockout, { cause: 'disconnect', tick: room.tick });
+  assert.equal(second.client.player.knockout.tick, room.tick);
 
   for (const bot of room.bots) {
     if (bot.squadId !== enemy.squadId) bot.hp = 0;
@@ -356,10 +359,8 @@ test('replacing the only live socket keeps the seat and starts with fresh input'
   assert.deepEqual([...room.members], [resumed.client]);
 
   const { player } = resumed.client;
-  assert.equal(player.hp, 0);
-  const state = resumed.last('ghost_state').players.find(entry => entry.playerId === player.playerId);
-  assert.equal(state.mode, 'ghost');
-  assert.equal(state.disconnected, true);
+  assert.equal(player.hp, 3);
+  assert.equal(resumed.last('ghost_state').players.some(entry => entry.playerId === player.playerId), false);
   input(first, 10, 'right', true);
   input(resumed, 1, 'up');
   game.tick();
@@ -371,13 +372,16 @@ test('replacing the only live socket keeps the seat and starts with fresh input'
 
 test('disconnected seats spectate when ghosts are unavailable or when the player already chose to spectate', () => {
   for (const reason of ['disabled', 'final warning', 'spectated', 'legacy resume']) {
-    const { game, room, first, knockOut, connect } = match({ binary: true, enabled: reason !== 'disabled' });
+    const { game, room, first, knockOut, connect, elapse } = match({ binary: true, enabled: reason !== 'disabled' });
     if (reason === 'final warning') room.tick = room.settings.finalStageAtMs / 50;
     if (reason === 'spectated') {
       knockOut(first);
       choose(first, 'spectate');
     }
     game.disconnect(first.client);
+    elapse(9_999);
+    game.disconnect(first.client); // A second transport notification cannot extend the deadline.
+    elapse(1); // Resume at the deadline, before the next tick can expire the grace period.
     const resumed = resume(connect, first, reason !== 'legacy resume');
     assert.equal(resumed.client.player.hp, 0, reason);
     assert.equal(resumed.client.player.ghostMode, 'spectating', reason);
@@ -411,9 +415,11 @@ test('a disconnected ghost expires at the final warning or when the seat expires
   for (const reason of ['final warning', 'seat expired']) {
     const { game, room, first, second, connect, elapse } = match({ binary: true });
     game.disconnect(first.client);
+    elapse(10_000);
+    game.tick();
     assert.equal(first.client.player.ghostMode, 'ghost');
     if (reason === 'final warning') room.tick = room.settings.finalStageAtMs / 50 - 1;
-    else elapse(30_000);
+    else elapse(20_000);
     game.tick();
     assert.equal(second.last('ghost_state').players[0].mode, 'spectating');
     assert.equal(adminState(game, {}).totals.ghosts, 0);

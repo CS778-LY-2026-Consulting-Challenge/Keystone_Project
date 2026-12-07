@@ -35,6 +35,7 @@ func _ready() -> void:
 
 	Connection.message_received.connect(_on_message_received)
 	Connection.status_changed.connect(_on_status_changed)
+	Connection.room_joined.connect(_on_room_joined)
 	Connection.match_stalled_changed.connect(_reconnecting.set_visible)
 	SoundEffects.play_lobby_music()
 
@@ -63,12 +64,6 @@ func _on_status_changed(status: Connection.Status) -> void:
 	match status:
 		Connection.Status.CONNECTING:
 			_home.set_connection_status(true, "Connecting…")
-		Connection.Status.ONLINE:
-			_home.hide()
-			_lobby.open(Connection.invite_code, Connection.invite_url)
-			Connection.send({"type": "client_ready", "ready": true})
-			if _match_view == null:
-				SoundEffects.play_lobby_music()
 		Connection.Status.RECONNECTING:
 			_lobby.show_reconnecting()
 		Connection.Status.OFFLINE:
@@ -76,6 +71,14 @@ func _on_status_changed(status: Connection.Status) -> void:
 			_lobby.close()
 			_home.show_with_status(_connection_message())
 			SoundEffects.play_lobby_music()
+
+
+func _on_room_joined() -> void:
+	_close_match()
+	_home.hide()
+	_lobby.open(Connection.invite_code, Connection.invite_url)
+	Connection.send({"type": "client_ready", "ready": true})
+	SoundEffects.play_lobby_music()
 
 
 func _on_start_requested() -> void:
@@ -111,8 +114,11 @@ func _close_match() -> void:
 	_active_match_id = ""
 	_pending_match_start = {}
 	if _match_view != null:
-		_match_view.queue_free()
+		var old := _match_view
 		_match_view = null
+		if old.get_parent() == self:
+			remove_child(old)
+		old.queue_free()
 
 
 func _connection_message() -> String:

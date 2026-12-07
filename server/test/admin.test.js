@@ -417,7 +417,7 @@ test('admin state follows a match through a disconnect, an expired seat and the 
   const { inviteCode, squadId } = await host.wait(m => m.type === 'joined');
   const guest = await connect({ binary: true });
   guest.send({ type: 'join_room', inviteCode, displayName: 'Guest', requestId: 1 });
-  await guest.wait(m => m.type === 'joined');
+  const guestSeat = await guest.wait(m => m.type === 'joined');
   for (const client of [host, guest]) client.send({ type: 'client_ready', ready: true });
   await host.wait(m => m.type === 'lobby_state' && m.squadMembers.length === 2 && m.squadMembers.every(member => member.ready));
   host.send({ type: 'start_match' });
@@ -432,12 +432,28 @@ test('admin state follows a match through a disconnect, an expired seat and the 
   const later = await stateUntil(s => roomIn(s).elapsedMs > started.elapsedMs && roomIn(s));
   assert.equal(later.elapsedMs + later.remainingMs, later.settings.matchDurationMs);
 
-  // The guest drops out but keeps the seat, then the seat expires: still two human seats.
+  // The guest stays alive during grace, then both their grace period and resume seat expire.
+  room.botControllers.clear();
+  let now = server.game.now();
+  server.game.now = () => now;
   guest.socket.terminate();
   const dropped = await stateUntil(s => roomIn(s).connected === 1 && roomIn(s));
   assert.equal(dropped.humans, 2);
-  assert.equal(dropped.alive, 98);
-  for (const member of room.members) if (!member.connected) member.resumeUntil = 0;
+  assert.equal(dropped.alive, 99);
+  const guestEvents = async () => {
+    const { events } = await assertNoStore(await admin('/admin/api/events'), 200);
+    return events.filter(event => event.matchId === matchId && event.playerId === guestSeat.playerId);
+  };
+  assert.deepEqual((await guestEvents()).map(event => event.type), ['leave']);
+
+  now += 10_000;
+  await stateUntil(s => roomIn(s).alive === 98);
+  assert.equal(room.members.size, 2, 'the knocked-out guest can still resume their seat');
+  assert.deepEqual((await guestEvents()).map(event => [event.type, event.cause]), [
+    ['leave', undefined], ['knockout', 'disconnect']
+  ]);
+
+  now += 20_000;
   await stateUntil(() => room.members.size === 1);
   assert.deepEqual((({ humans, connected }) => ({ humans, connected }))(roomIn(await state())), { humans: 2, connected: 1 });
 

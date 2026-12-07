@@ -8,6 +8,7 @@ signal spectate_next_requested
 signal spectate_player_requested(player_id: int)
 
 const ArtStyle = preload("res://match/art_style.gd")
+const CombatStatsView = preload("res://match/hud/combat_stats.gd")
 
 const LOCAL_SQUAD_COLOR := Color(0.50, 0.88, 0.72, 1)
 const OTHER_PLAYER_COLOR := Color("e5eff5")
@@ -49,6 +50,7 @@ var _ghost_hint: Label
 var _ghost_cooldown_bar: ProgressBar
 var _ghost_bar_fill_charging: StyleBoxFlat
 var _ghost_bar_fill_ready: StyleBoxFlat
+var _combat_stats: CombatStatsView
 
 @onready var _screen: Control = %Screen
 @onready var _result_title: Label = %ResultTitle
@@ -74,6 +76,11 @@ var _ghost_bar_fill_ready: StyleBoxFlat
 
 
 func _ready() -> void:
+	_combat_stats = CombatStatsView.new(false)
+	var result_content := _rank_label.get_parent()
+	result_content.add_child(_combat_stats)
+	result_content.move_child(_combat_stats, _rank_label.get_index() + 1)
+
 	_play_again.pressed.connect(func() -> void: play_again_requested.emit())
 	_result_play_again.pressed.connect(func() -> void: play_again_requested.emit())
 	_result_spectate.pressed.connect(_toggle_spectate_from_results)
@@ -87,8 +94,9 @@ func _ready() -> void:
 	_become_ghost.theme_type_variation = &"PrimaryButton"
 	_become_ghost.hide()
 	var actions := _spectate.get_parent()
-	actions.add_child(_become_ghost)
-	actions.move_child(_become_ghost, 0)
+	var content := actions.get_parent()
+	content.add_child(_become_ghost)
+	content.move_child(_become_ghost, actions.get_index())
 	_become_ghost.pressed.connect(_request_choice.bind("ghost"))
 	_leave_match = Button.new()
 	_leave_match.name = "LeaveMatch"
@@ -180,6 +188,7 @@ func _create_spectator_list() -> void:
 
 func reset() -> void:
 	hide()
+	_combat_stats.hide()
 	_finished = false
 	_ghost_mode = ""
 	_can_return_as_ghost = false
@@ -279,7 +288,8 @@ func show_result(
 		cause: String,
 		summary: String = "",
 		local_members: PackedStringArray = PackedStringArray(),
-		standings: Array[Dictionary] = []
+		standings: Array[Dictionary] = [],
+		combat_stats: Dictionary = {}
 ) -> void:
 	_finished = true
 	_ghost_mode = ""
@@ -292,6 +302,7 @@ func show_result(
 	_summary = summary
 	_local_members = local_members
 	_standings = standings
+	_combat_stats.show_totals(combat_stats)
 	_watching = ""
 	_watching_index = 0
 	_watching_total = 0
@@ -449,7 +460,8 @@ func _refresh() -> void:
 	_become_ghost.tooltip_text = ""
 	if _can_return_as_ghost and not _watching.is_empty():
 		_become_ghost.tooltip_text = "Land beside the player you follow if a tile is open. Otherwise, return near your last position."
-	_play_again.visible = _ghost_mode.is_empty()
+	_play_again.visible = true
+	_play_again.theme_type_variation = &"PrimaryButton" if not _become_ghost.visible and _ghost_mode != "ghost" else &""
 	_spectate.visible = _ghost_mode != "spectating"
 
 	_result_title.text = _heading
