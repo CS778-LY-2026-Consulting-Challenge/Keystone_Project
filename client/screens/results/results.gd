@@ -12,10 +12,15 @@ const ArtStyle = preload("res://match/art_style.gd")
 const LOCAL_SQUAD_COLOR := Color(0.50, 0.88, 0.72, 1)
 const OTHER_PLAYER_COLOR := Color("e5eff5")
 const KNOCKOUT_ATTACKER_COLOR := Color("ff7480")
+const SPECTATOR_DOCK_MARGIN := 32.0
+const SPECTATOR_DOCK_WIDTH := 416.0
+const SPECTATOR_LIST_HEIGHT := 172.0
+const SPECTATOR_TEXT_SIZE := 20
+const TRANSITION_NOTICE_SECONDS := 4.0
 const GHOST_COOLDOWN_BG := Color(0.055, 0.10, 0.12, 1)
 const GHOST_HINT_CHOOSING := "Move at 80% speed and place bombs with Space to help your squad."
 const GHOST_HINT_ACTIVE := "80% speed · Bombs hurt rivals & break walls · Fades in final stage"
-const GHOST_FADED_NOTICE := "Final stage — ghosts faded out."
+const GHOST_PLAY_ENDED_NOTICE := "The final collapse warning ended ghost play."
 
 var _heading := ""
 var _rank := 0
@@ -29,8 +34,11 @@ var _watching_total := 0
 var _finished := false
 var _ghost_mode := ""
 var _can_return_as_ghost := false
-var _ghost_faded := false
+var _ghost_play_ended := false
 var _ghost_cooldown := ""
+var _transition_notice := ""
+var _transition_timer: Timer
+var _compact_dock := false
 var _ghost_cooldown_remaining_ms := 0
 var _ghost_cooldown_total_ms := 0
 var _become_ghost: Button
@@ -55,7 +63,8 @@ var _ghost_bar_fill_ready: StyleBoxFlat
 @onready var _standings_list: VBoxContainer = %Standings
 @onready var _result_play_again: Button = %ResultPlayAgain
 @onready var _result_spectate: Button = %ResultSpectate
-@onready var _dock: Control = %Dock
+@onready var _dock: CenterContainer = %Dock
+@onready var _dock_card: PanelContainer = _dock.get_node("Card")
 @onready var _prev_target: Button = %PrevTarget
 @onready var _title: Label = %Title
 @onready var _next_target: Button = %NextTarget
@@ -89,6 +98,14 @@ func _ready() -> void:
 	_leave_match.pressed.connect(func() -> void: leave_requested.emit())
 	_create_ghost_controls()
 	_create_spectator_list()
+	_transition_timer = Timer.new()
+	_transition_timer.one_shot = true
+	_transition_timer.wait_time = TRANSITION_NOTICE_SECONDS
+	_transition_timer.timeout.connect(func() -> void:
+		_transition_notice = ""
+		_refresh()
+	)
+	add_child(_transition_timer)
 
 
 func _create_ghost_controls() -> void:
@@ -150,8 +167,8 @@ func _create_spectator_list() -> void:
 
 	_spectator_list = ItemList.new()
 	_spectator_list.name = "SpectatorPlayers"
-	_spectator_list.custom_minimum_size.y = 220.0
-	_spectator_list.add_theme_font_size_override("font_size", 24)
+	_spectator_list.custom_minimum_size.y = SPECTATOR_LIST_HEIGHT
+	_spectator_list.add_theme_font_size_override("font_size", SPECTATOR_TEXT_SIZE)
 	_spectator_list.add_theme_constant_override("v_separation", 8)
 	_spectator_list.hide()
 	content.add_child(_spectator_list)
@@ -166,8 +183,10 @@ func reset() -> void:
 	_finished = false
 	_ghost_mode = ""
 	_can_return_as_ghost = false
-	_ghost_faded = false
+	_ghost_play_ended = false
 	_ghost_cooldown = ""
+	_clear_transition_notice()
+	_set_spectator_layout(false)
 	_ghost_cooldown_remaining_ms = 0
 	_ghost_cooldown_total_ms = 0
 	_ghost_hint.hide()
@@ -203,14 +222,32 @@ func show_knockout(cause: String) -> void:
 	_release_own_focus()
 
 
-func set_ghost_mode(mode: String, can_return: bool, faded: bool = false) -> void:
+func set_ghost_mode(mode: String, can_return: bool, ghost_play_ended: bool = false) -> void:
+	var returned_as_ghost := mode == "ghost" and _ghost_mode == "spectating"
+	if mode != _ghost_mode:
+		_clear_transition_notice()
 	_ghost_mode = mode
 	_can_return_as_ghost = can_return
-	_ghost_faded = faded
+	_ghost_play_ended = ghost_play_ended
 	_spectate.set_pressed_no_signal(mode == "spectating")
 	_release_own_focus()
 	_update_dock_focus()
+	if returned_as_ghost:
+		show_transition_notice("You are back in control of your ghost.")
+	else:
+		_refresh()
+
+
+## A new camera or control transition replaces the previous brief notice.
+func show_transition_notice(notice: String) -> void:
+	_transition_notice = notice
+	_transition_timer.start()
 	_refresh()
+
+
+func _clear_transition_notice() -> void:
+	_transition_timer.stop()
+	_transition_notice = ""
 
 
 func set_ghost_cooldown(remaining_ms: int, cooldown_ms: int = 0) -> void:
@@ -247,7 +284,8 @@ func show_result(
 	_finished = true
 	_ghost_mode = ""
 	_can_return_as_ghost = false
-	_ghost_faded = false
+	_clear_transition_notice()
+	_ghost_play_ended = false
 	_heading = heading
 	_rank = rank
 	_cause = cause
@@ -343,6 +381,8 @@ func _on_spectate_toggled(pressed: bool) -> void:
 		_spectate.set_pressed_no_signal(false)
 		_request_choice("spectate")
 	else:
+		if not pressed:
+			_clear_transition_notice()
 		_refresh()
 
 
@@ -377,8 +417,30 @@ func _populate_standings() -> void:
 		_standings_list.add_child(row)
 
 
+## Spectators have their own corner so the centre of the map stays in view.
+## Restore the scene's original layout when returning to ghost play or results.
+func _set_spectator_layout(compact: bool) -> void:
+	if _compact_dock == compact:
+		return
+	_compact_dock = compact
+	_dock.grow_horizontal = Control.GROW_DIRECTION_END if compact else Control.GROW_DIRECTION_BOTH
+	_dock.anchor_right = 0.0 if compact else 1.0
+	_dock.offset_left = SPECTATOR_DOCK_MARGIN if compact else 0.0
+	_dock.offset_right = SPECTATOR_DOCK_MARGIN + SPECTATOR_DOCK_WIDTH if compact else 0.0
+	_dock_card.custom_minimum_size.x = SPECTATOR_DOCK_WIDTH if compact else 560.0
+	_cause_label.custom_minimum_size.x = 0.0 if compact else 510.0
+	_title.add_theme_font_size_override("font_size", 26 if compact else 38)
+	_title.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS if compact else TextServer.OVERRUN_NO_TRIMMING
+	for control: Control in [_cause_label, _prev_target, _next_target, _players_toggle, _become_ghost, _leave_match, _spectate, _play_again]:
+		if compact:
+			control.add_theme_font_size_override("font_size", SPECTATOR_TEXT_SIZE)
+		else:
+			control.remove_theme_font_size_override("font_size")
+
+
 func _refresh() -> void:
 	var spectating := _spectate.button_pressed
+	_set_spectator_layout(spectating)
 	var show_results_screen := _finished and not spectating
 	_screen.visible = show_results_screen
 	_dock.visible = not show_results_screen
@@ -424,18 +486,26 @@ func _refresh() -> void:
 		if not _watching.is_empty():
 			_title.text = ("Possessing %s" if _can_return_as_ghost else "Watching %s") % _watching
 		var details: PackedStringArray = []
-		if _ghost_mode == "spectating" and not _can_return_as_ghost:
-			if _ghost_faded:
-				details.append(GHOST_FADED_NOTICE)
-			elif not _cause.is_empty():
-				details.append(_cause)
+		if _ghost_play_ended:
+			details.append(GHOST_PLAY_ENDED_NOTICE)
+		elif _can_return_as_ghost:
+			details.append("You can return as a ghost before the final warning.")
+		elif _ghost_mode == "spectating" and not _cause.is_empty():
+			details.append(_cause)
+
 		if _watching_total > 0:
+			if not _transition_notice.is_empty():
+				details.append(_transition_notice)
 			details.append("Survivor %d / %d" % [_watching_index + 1, _watching_total])
+		else:
+			details.append("No living players to watch.")
 		_cause_label.text = "\n".join(details)
-		_cause_label.visible = not details.is_empty()
+		_cause_label.visible = true
 	elif _ghost_mode == "ghost":
 		_title.text = "Ghost"
 		_cause_label.text = _ghost_cooldown
+		if not _transition_notice.is_empty():
+			_cause_label.text += "\n" + _transition_notice
 		_cause_label.visible = true
 	else:
 		_cause_label.text = _cause

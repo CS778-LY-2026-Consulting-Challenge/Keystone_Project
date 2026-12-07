@@ -466,6 +466,38 @@ test('a ghost moves at 80% speed and its bomb cooldown survives a switch to spec
   assert.equal(second.last('snapshot').bombs.length, 1, 'accept a bomb at the cooldown deadline');
 });
 
+test('an active ghost can stand in its own and a rival blast without losing control', () => {
+  const { game, room, first, second, knockOut } = match({ opponents: true });
+  knockOut(first);
+  choose(first, 'ghost');
+  const ghost = first.client.player;
+  const originalKnockout = { ...ghost.knockout };
+  for (const bot of room.bots) Object.assign(bot, { x: 80, y: 80 });
+  const rival = second.client.player;
+  Object.assign(rival, { x: 49, y: 50 });
+
+  input(first, 1, 'none', true);
+  game.tick();
+  assert.equal(room.combat.bombs.size, 1, 'the ghost places a bomb on its own tile');
+  assert.ok(room.combat.placeBomb(rival, room.tick));
+  const fuseTicks = Math.ceil(room.combat.fuseMs * TICK_RATE / 1000);
+  room.tick += fuseTicks - 1;
+  game.tick();
+
+  const snapshot = first.last('snapshot');
+  assert.equal(snapshot.explosions.length, 2);
+  assert.ok(snapshot.explosions.every(blast => blast.cells.some(cell => cell.x === ghost.x && cell.y === ghost.y)));
+  assert.equal(rival.hp, 2, 'the blasts still damage living players');
+  assert.equal(snapshot.result, null);
+  assert.equal(ghost.ghostMode, 'ghost');
+  assert.equal(ghost.hp, 0);
+  assert.deepEqual(ghost.knockout, originalKnockout, 'the blast does not overwrite the original knockout');
+
+  input(first, 2, 'right');
+  game.tick();
+  assert.deepEqual([ghost.x, ghost.y], [50, 49], 'the ghost keeps moving through the blast');
+});
+
 test('a ghost knocked out by a collapse gets a playable tile, then stops at the final warning', () => {
   const { game, room, first, second, knockOut } = match();
   Object.assign(first.client.player, { x: 1, y: 1 });

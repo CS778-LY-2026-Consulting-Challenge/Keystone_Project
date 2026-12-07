@@ -248,7 +248,7 @@ func _check_final_stage_fadeout_and_spectate() -> void:
 		"final stage: view switches to spectating a living squadmate")
 	_check(not become_ghost.visible and not play_again.visible and not bar.visible and not hint.visible,
 		"final stage: hides Return, Play again, cooldown bar and ghost hint")
-	_check(cause.text.begins_with(ResultsView.GHOST_FADED_NOTICE),
+	_check(cause.text.begins_with(ResultsView.GHOST_PLAY_ENDED_NOTICE),
 		"final stage: tells player ghosts faded out")
 	await create_timer(PlayerView.GHOST_FADE_SEC + 0.1).timeout
 	_check(is_zero_approx(me.modulate.a), "final stage: ghost sprite fades out completely")

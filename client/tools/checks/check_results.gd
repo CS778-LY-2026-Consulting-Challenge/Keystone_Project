@@ -21,6 +21,7 @@ func _initialize() -> void:
 	await _check_ghost_actions()
 	await _check_disabled_ghosts_keep_knockout_reason()
 	await _check_final_warning_with_ghost_menu_open()
+	await _check_final_warning_without_becoming_a_ghost()
 	_check_protocol_v0_results()
 	_check_ghost_protocol()
 	_check_binary_codec()
@@ -92,12 +93,27 @@ func _check_knockout_causes_and_spectate() -> void:
 	view._process(0.016)
 	_check(view._camera_player_id == 2, "spectate: starts on first living squadmate")
 	_check(title.text == "Watching Mate1", "spectate: shows first squadmate name")
-	_check(cause.visible and cause.text == "Survivor 1 / 4", "spectate: counter includes every survivor")
+	_check(cause.visible and cause.text.ends_with("Survivor 1 / 4"), "spectate: counter includes every survivor")
+	_check(cause.text.begins_with("Following a squadmate by default."), "spectate: explains the initial squadmate view")
 	_check(prev_target.visible and next_target.visible, "spectate: shows switch buttons when multiple players live")
+	await process_frame
+	await process_frame
+	var viewport := dock.get_viewport_rect()
+	var card: Control = dock.get_node("Card")
+	var closed_rect := card.get_global_rect()
+	_check(closed_rect.position.x >= viewport.position.x and closed_rect.end.x < viewport.get_center().x,
+		"spectate: the collapsed dock stays left of the centre of the map")
+	_check(closed_rect.end.y <= viewport.end.y and closed_rect.position.y >= viewport.get_center().y,
+		"spectate: the collapsed dock stays in the lower half")
 	_check(play_again.visible and spectate.visible, "spectate: Play again and Spectate stay visible")
 	_check(players_toggle.is_visible_in_tree() and not player_list.visible, "spectate: player list starts collapsed")
 	players_toggle.button_pressed = true
 	_check(player_list.is_visible_in_tree() and player_list.item_count == 4, "spectate: expandable list includes all survivors")
+	await process_frame
+	await process_frame
+	var expanded_rect := card.get_global_rect()
+	_check(expanded_rect.end.x < viewport.get_center().x and expanded_rect.end.y <= viewport.end.y,
+		"spectate: opening the player list keeps the whole dock away from the centre")
 	_check(player_list.get_item_text(0) == "Mate1" and player_list.get_item_text(2) == "Rival1 — eliminated you",
 		"spectate: list uses player names and labels the bomb attacker")
 	_check(player_list.get_item_custom_fg_color(0) == results.LOCAL_SQUAD_COLOR
@@ -107,17 +123,18 @@ func _check_knockout_causes_and_spectate() -> void:
 	player_list.item_selected.emit(2)
 	view._process(0.016)
 	_check(view._camera_player_id == 4 and player_list.is_selected(2), "spectate: picking the attacker jumps directly to them")
+	_check(cause.text.begins_with("View switched to Rival1."), "spectate: selecting from the list confirms the new target")
 	player_list.item_selected.emit(0)
 	view._process(0.016)
 	_check(view._camera_player_id == 2, "spectate: picking a squadmate jumps back")
 
 	next_target.pressed.emit()
 	view._process(0.016)
-	_check(view._camera_player_id == 3 and title.text == "Watching Mate2" and cause.text == "Survivor 2 / 4",
+	_check(view._camera_player_id == 3 and title.text == "Watching Mate2" and cause.text.ends_with("Survivor 2 / 4"),
 		"spectate: cycles to second squadmate")
 	next_target.pressed.emit()
 	view._process(0.016)
-	_check(view._camera_player_id == 4 and title.text == "Watching Rival1" and cause.text == "Survivor 3 / 4",
+	_check(view._camera_player_id == 4 and title.text == "Watching Rival1" and cause.text.ends_with("Survivor 3 / 4"),
 		"spectate: cycles to a rival with squadmates alive")
 	next_target.pressed.emit()
 	next_target.pressed.emit()
@@ -134,7 +151,9 @@ func _check_knockout_causes_and_spectate() -> void:
 	])
 	view._process(0.016)
 	_check(view._camera_player_id == 3 and title.text == "Watching Mate2", "spectate: switches to last living squadmate")
-	_check(cause.text == "Survivor 1 / 3" and prev_target.visible and next_target.visible,
+	_check(cause.text.begins_with("Mate1 is out. Switched to another survivor."),
+		"spectate: an automatic switch explains why the old target was replaced")
+	_check(cause.text.ends_with("Survivor 1 / 3") and prev_target.visible and next_target.visible,
 		"spectate: switch buttons stay available with one squadmate and two rivals")
 	_check(player_list.item_count == 3 and player_list.get_item_metadata(0) == 3 and player_list.is_selected(0),
 		"spectate: eliminated targets disappear and the fallback is selected")
@@ -149,11 +168,11 @@ func _check_knockout_causes_and_spectate() -> void:
 	])
 	view._process(0.016)
 	_check(view._camera_player_id == 4 and title.text == "Watching Rival1", "spectate: falls back to living rivals after squad wipe")
-	_check(cause.text == "Survivor 1 / 2" and prev_target.visible and next_target.visible,
+	_check(cause.text.ends_with("Survivor 1 / 2") and prev_target.visible and next_target.visible,
 		"spectate: enables switching across remaining survivors")
 	next_target.pressed.emit()
 	view._process(0.016)
-	_check(view._camera_player_id == 5 and title.text == "Watching Rival2" and cause.text == "Survivor 2 / 2",
+	_check(view._camera_player_id == 5 and title.text == "Watching Rival2" and cause.text.ends_with("Survivor 2 / 2"),
 		"spectate: cycles to next remaining survivor")
 	prev_target.pressed.emit()
 	view._process(0.016)
@@ -163,6 +182,7 @@ func _check_knockout_causes_and_spectate() -> void:
 	view._input(_key_event(KEY_D))
 	view._process(0.016)
 	_check(view._camera_player_id == 5 and title.text == "Watching Rival2", "spectate: D cycles next")
+	_check(cause.text.begins_with("View switched to Rival2."), "spectate: cycling by keyboard confirms the change")
 	view._input(_key_event(KEY_A))
 	view._process(0.016)
 	_check(view._camera_player_id == 4 and title.text == "Watching Rival1", "spectate: A cycles prev")
@@ -172,6 +192,11 @@ func _check_knockout_causes_and_spectate() -> void:
 	view._input(_key_event(KEY_LEFT))
 	view._process(0.016)
 	_check(view._camera_player_id == 4 and title.text == "Watching Rival1", "spectate: Left arrow cycles prev")
+	results._transition_timer.start(0.04)
+	await results._transition_timer.timeout
+	await process_frame
+	_check(title.text == "Watching Rival1" and cause.text == "Survivor 1 / 2",
+		"spectate: the notice expires while the target and survivor count stay visible")
 
 	# Match finishes: switches to dedicated full-screen results screen with rank, squads, member names and cause.
 	_apply(view, 5, [
@@ -239,6 +264,8 @@ func _check_survivor_spectate_and_optional_rank() -> void:
 	spectate.button_pressed = true
 	view._process(0.016)
 	_check(title.text == "Spectating", "sole survivor spectate: generic title instead of Watching self")
+	_check(results.get_node("%Cause").text == "No living players to watch.",
+		"sole survivor spectate: tells the player why there is no target")
 	view.free()
 
 
@@ -535,6 +562,8 @@ func _check_ghost_actions() -> void:
 	_check(view.apply_snapshot(snapshot), "ghost: spectate snapshot applies")
 	_check(results.is_spectating() and not view._input_handler._in_match, "ghost: spectating stops controls")
 	_check(become_ghost.is_visible_in_tree() and become_ghost.text == "Return as a ghost", "ghost: Return is offered while spectating")
+	_check(results.get_node("%Cause").text.begins_with("You can return as a ghost before the final warning."),
+		"ghost: entering spectator mode explains the return deadline")
 	view._process(0.016)
 	_check(view._camera_player_id == 2, "ghost: returnable spectator starts on a living squadmate")
 	players_toggle.button_pressed = true
@@ -544,13 +573,19 @@ func _check_ghost_actions() -> void:
 		"ghost: picking a rival from the list leaves Return available")
 	_check(results.get_node("%Title").text == "Possessing Rival" and not become_ghost.tooltip_text.is_empty(),
 		"ghost: the panel identifies the possession target and explains the landing")
+	await process_frame
+	await process_frame
+	var compact_card: Control = results.get_node("%Dock").get_node("Card")
+	var play_again: Button = results.get_node("%PlayAgain")
+	_check(compact_card.get_global_rect().size.x < 500.0 and leave_match.visible and not play_again.visible,
+		"ghost: the expanded dock stays compact with Return and Leave available")
 
 	snapshot["tick"] = 3
 	snapshot["elapsedMs"] = 150
 	snapshot["players"][1] = _player(2, 1, 2, 2, 0)
 	_check(view.apply_snapshot(snapshot), "ghost: last squadmate knockout applies")
 	view._process(0.016)
-	_check(view._camera_player_id == 3 and results.get_node("%Cause").text == "Survivor 1 / 1",
+	_check(view._camera_player_id == 3 and results.get_node("%Cause").text.ends_with("Survivor 1 / 1"),
 		"ghost: spectator keeps watching a living rival after the squad is eliminated")
 	var possession: Dictionary = view._knockout_choice_message("ghost")
 	_check(possession == {"type": "knockout_choice", "choice": "ghost", "targetPlayerId": 3},
@@ -571,12 +606,24 @@ func _check_ghost_actions() -> void:
 	_check(view._input_handler._in_match and view._player_views[1].modulate.a > 0.0,
 		"ghost: returning before a fade ends restores input and the visible sprite")
 	_check(not player_list.visible and not players_toggle.button_pressed, "ghost: returning collapses the spectator list")
-	_check(results.get_node("%Cause").text == "Bomb ready in 15 s", "ghost: returning preserves the cooldown")
+	var return_details: String = results.get_node("%Cause").text
+	_check(return_details.begins_with("Bomb ready in 15 s"), "ghost: returning preserves the cooldown")
+	_check(return_details.ends_with("You are back in control of your ghost."),
+		"ghost: returning confirms that ghost controls are ready")
 	view._input(_key_event(KEY_ESCAPE))
 	_check(view._match_menu.is_open() and not view._input_handler._in_match, "ghost: Esc opens the menu and suspends controls")
 	view._input(_key_event(KEY_ESCAPE))
 	await process_frame
 	_check(not view._match_menu.is_open() and view._input_handler._in_match, "ghost: closing the menu restores controls")
+
+	snapshot["tick"] = 5
+	snapshot["elapsedMs"] = 250
+	snapshot["explosions"] = [{"explosionId": 1, "x": 2, "y": 1, "cells": [{"x": 2, "y": 1}]}]
+	_check(view.apply_snapshot(snapshot) and view._explosion_views.has(1), "ghost: an explosion covers the local tile")
+	var ghost: Node2D = view._player_views[1]
+	_check(ghost.z_index > view._explosions.z_index and ghost.modulate.a > 0.0 and view._input_handler._in_match,
+		"ghost: local sprite stays visible above the blast and controls remain active")
+	snapshot.erase("explosions")
 
 	snapshot["tick"] = 19
 	snapshot["elapsedMs"] = 950
@@ -654,6 +701,9 @@ func _check_final_warning_with_ghost_menu_open() -> void:
 		"ghost cutoff: closing the menu cannot restore ghost controls")
 	_check(results.is_spectating() and not return_button.visible,
 		"ghost cutoff: spectator view remains available without Return")
+	var cause: Label = results.get_node("%Cause")
+	_check(cause.text.begins_with("The final collapse warning ended ghost play."),
+		"ghost cutoff: the spectator dock explains why ghost play ended")
 	await create_timer(0.45).timeout
 	_check(is_zero_approx(view._player_views[1].modulate.a), "ghost cutoff: the active ghost fades out")
 
@@ -668,7 +718,64 @@ func _check_final_warning_with_ghost_menu_open() -> void:
 		"ghost cutoff: the result closes the open menu")
 	_check(not view._input_handler._in_match and not return_button.visible,
 		"ghost cutoff: the result leaves controls and Return disabled")
+	_check(results.get_node("%ResultCause").text.begins_with("Before becoming a ghost\n"),
+		"ghost cutoff: results label the original knockout as part of the living phase")
 	view.queue_free()
+	await process_frame
+
+
+func _check_final_warning_without_becoming_a_ghost() -> void:
+	var roster: Array[Dictionary] = [
+		{"playerId": 1, "squadId": 1, "displayName": "Me"},
+		{"playerId": 2, "squadId": 2, "displayName": "Rival"},
+	]
+	var settings := {"ghostControls": true, "ghostsEnabled": true, "finalStageAtMs": 1000}
+	var alive := _player(1, 1, 1, 1, 3)
+	var eliminated := _player(1, 1, 1, 1, 0, {"cause": "collapse", "tick": 19})
+	var rival := _player(2, 2, 2, 1, 3)
+
+	for start_mode: String in ["choosing", "spectating"]:
+		var view := await _start_match(1, roster, settings)
+		var results: CanvasLayer = view._results
+		var ghost_button: Button = results.get_node("%Spectate").get_parent().get_node("BecomeGhost")
+		var cause: Label = results.get_node("%Cause")
+		var snapshot := {
+			"matchId": "check", "tick": 19, "elapsedMs": 950, "tileChanges": [],
+			"players": [eliminated, rival],
+			"ghostStates": {1: {"mode": start_mode}},
+		}
+		_check(view.apply_snapshot(snapshot) and ghost_button.visible,
+			"final warning: %s can choose ghost play before the cutoff" % start_mode)
+
+		snapshot.merge({
+			"tick": 20, "elapsedMs": 1000, "finalStage": true,
+			"ghostStates": {1: {"mode": "spectating"}},
+		}, true)
+		_check(view.apply_snapshot(snapshot) and results.is_spectating() and not ghost_button.visible,
+			"final warning: %s loses the option and can still watch" % start_mode)
+		_check(cause.text.begins_with("The final collapse warning ended ghost play."),
+			"final warning: %s gets the reason without wasGhost" % start_mode)
+
+		snapshot.merge({"tick": 21, "elapsedMs": 1050}, true)
+		_check(view.apply_snapshot(snapshot) and cause.text.begins_with("The final collapse warning ended ghost play."),
+			"final warning: %s keeps the reason on later snapshots" % start_mode)
+		view.queue_free()
+		await process_frame
+
+	var late_view := await _start_match(1, roster, settings)
+	_check(late_view.apply_snapshot({
+		"matchId": "check", "tick": 20, "elapsedMs": 1000, "finalStage": true, "tileChanges": [],
+		"players": [alive, rival],
+	}), "late knockout: the player is still alive at the final warning")
+	_check(late_view.apply_snapshot({
+		"matchId": "check", "tick": 21, "elapsedMs": 1050, "finalStage": true, "tileChanges": [],
+		"players": [_player(1, 1, 1, 1, 0, {"cause": "collapse", "tick": 21}), rival],
+		"ghostStates": {1: {"mode": "spectating"}},
+	}), "late knockout: goes straight to spectating")
+	var late_cause: Label = late_view._results.get_node("%Cause")
+	_check(late_cause.text.begins_with("The ground collapsed beneath you."),
+		"late knockout: explains the knockout because ghost play was never offered")
+	late_view.queue_free()
 	await process_frame
 
 

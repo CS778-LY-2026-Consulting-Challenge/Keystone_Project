@@ -218,6 +218,7 @@ func set_ghost_state(active: bool, gone: bool) -> void:
 		_update_body_position()
 		_body.material = _grey() if _knocked_out else null
 		modulate = Color(1.0, 1.0, 1.0, ArtStyle.KNOCKED_OUT_OPACITY if _knocked_out else 1.0)
+	_update_z_index()
 
 
 ## Blinks for the given seconds, the invulnerability left after losing a heart. 0 or less stops the blink.
@@ -357,6 +358,9 @@ func _show_blink() -> void:
 
 ## Living players draw over the knocked-out, and your squad and you over everyone else.
 func _update_z_index() -> void:
+	if _ghost and is_me:
+		z_index = ArtStyle.EXPLOSIONS_Z_INDEX + 1
+		return
 	if _knocked_out:
 		z_index = 0
 		return
