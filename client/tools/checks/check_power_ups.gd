@@ -21,6 +21,7 @@ func _initialize() -> void:
 	_check_codec()
 	_check_json()
 	await _check_match_view()
+	await _check_pop_up_at_edge()
 	await _check_detonate_key()
 	await _check_music()
 	if _failures == 0:
@@ -163,6 +164,47 @@ func _check_music() -> void:
 
 	sfx.stop_music(false)
 	sfx.music_in_headless = false
+	await process_frame
+
+
+## A long word picked up by the right edge of a map wider than the screen stays on screen (#246).
+func _check_pop_up_at_edge() -> void:
+	var MatchViewScript: Script = load("res://match/match.gd")
+	_check(MatchViewScript.fit_in_span(1526.0, 404.0, 0.0, 1904.0) == 1500.0, "pop-up: moves left off the right edge")
+	_check(MatchViewScript.fit_in_span(-30.0, 200.0, 16.0, 1904.0) == 16.0, "pop-up: moves right off the left edge")
+	_check(MatchViewScript.fit_in_span(500.0, 200.0, 16.0, 1904.0) == 500.0, "pop-up: stays put in the middle")
+
+	var view: Node2D = (load(MATCH_SCENE_PATH) as PackedScene).instantiate()
+	root.add_child(view)
+	await process_frame
+	var size := Vector2i(100, 10)
+	view.start_match({
+		"matchId": "edge", "tick": 0,
+		"map": {"width": size.x, "height": size.y, "tiles": ".".repeat(size.x * size.y)},
+		"roster": [{"playerId": 1, "squadId": 1, "displayName": "Me"}],
+	}, 1)
+	var me := {"playerId": 1, "squadId": 1, "x": size.x - 1, "y": 5, "facing": "right", "hp": 3, "invulnerableUntilMs": 0}
+	var snapshot := _snapshot(1, [me], [])
+	snapshot.matchId = "edge"
+	view.apply_snapshot(snapshot)
+	for i in 30:
+		await process_frame
+	me["powerUps"] = {"bombs": 1, "range": 1, "speed": 0, "kick": true, "shield": false, "remote": false, "pierce": true}
+	snapshot = _snapshot(2, [me], [])
+	snapshot.matchId = "edge"
+	view.apply_snapshot(snapshot)
+	var visible: Rect2 = view.visible_world_rect()
+	var player: Node2D = view.get("_player_views")[1]
+	_check(player.global_position.x > visible.end.x - 200.0, "pop-up: the player stands by the right edge of the screen")
+	var words := 0
+	for child in view.get_children():
+		if child is Label:
+			words += 1
+			var rect := Rect2(child.position, child.size)
+			_check(child.size.x >= child.get_minimum_size().x, "pop-up: \"%s\" is as wide as its text" % child.text)
+			_check(visible.encloses(rect), "pop-up: \"%s\" stays on screen" % child.text)
+	_check(words == 2, "pop-up: kick and pierce both pop up")
+	view.queue_free()
 	await process_frame
 
 

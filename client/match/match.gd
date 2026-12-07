@@ -514,6 +514,9 @@ func _update_hud(snapshot: Dictionary) -> bool:
 	return false
 
 
+## Pop-up words keep this far from the screen edge, in screen pixels, and have an outline this thick.
+const POP_WORD_MARGIN := 16.0
+const POP_WORD_OUTLINE := 10.0
 ## What pops up over your head when you pick up these power-ups. The action ones say how to use them (#246).
 const POWER_UP_WORDS := {
 	"kick": "Kick: walk into a bomb",
@@ -577,17 +580,37 @@ func _pop_word(text: String, index: int) -> void:
 	label.add_theme_font_size_override("font_size", 40)
 	label.add_theme_color_override("font_color", Color("ffe18d"))
 	label.add_theme_color_override("font_outline_color", Color("1b1826"))
-	label.add_theme_constant_override("outline_size", 10)
+	label.add_theme_constant_override("outline_size", int(POP_WORD_OUTLINE))
 	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	label.size = Vector2(800, 56)  # Wide enough for the longest power-up word.
-	var tile := float(_map.tile_size().y)
-	# A child of MatchView, not of Players, so the order of the players there stays as it is.
-	label.position = _players.position + me.position - Vector2(400, tile * 1.1 + 48 * index)
+	# A child of MatchView, not of Players, so the order of the players there stays as it is. Added before it is
+	# measured: outside the tree the label does not know its font yet.
 	add_child(label)
+	# As wide as the text and its outline, centred over your player but kept inside the screen, so a long word
+	# such as the pierce one is not cut off when you stand by the edge of the map (#246).
+	var width := label.get_minimum_size().x + POP_WORD_OUTLINE * 2.0
+	label.size = Vector2(width, 56)
+	var tile := float(_map.tile_size().y)
+	var above := _players.position + me.position
+	var view := visible_world_rect()
+	var x := fit_in_span(above.x - width / 2.0, width, view.position.x + POP_WORD_MARGIN / _camera.zoom.x,
+			view.end.x - POP_WORD_MARGIN / _camera.zoom.x)
+	label.position = Vector2(x, above.y - tile * 1.1 - 48 * index)
 	var tween := label.create_tween().set_parallel()
 	tween.tween_property(label, "position:y", label.position.y - tile * 0.8, 1.0).set_ease(Tween.EASE_OUT)
 	tween.tween_property(label, "modulate:a", 0.0, 0.4).set_delay(0.6)
 	tween.chain().tween_callback(label.queue_free)
+
+
+## The part of the map on screen, in MatchView's coordinates.
+func visible_world_rect() -> Rect2:
+	var size := get_viewport().get_visible_rect().size / _camera.zoom
+	return Rect2(to_local(_camera.get_screen_center_position()) - size / 2.0, size)
+
+
+## Where a thing width wide that wants to start at x starts, so it fits between left and right. Starts at left when
+## it is wider than that.
+static func fit_in_span(x: float, width: float, left: float, right: float) -> float:
+	return maxf(left, minf(x, right - width))
 
 
 func _shake_camera(strength: float) -> void:
