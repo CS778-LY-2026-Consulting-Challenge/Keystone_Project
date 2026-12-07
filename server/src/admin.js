@@ -1,11 +1,12 @@
 import { createHash, timingSafeEqual } from 'node:crypto';
 import express from 'express';
-import { TICK_RATE } from './game.js';
+import { EVENT_LIMIT } from './event-log.js';
+import { playerCounts, TICK_RATE } from './game.js';
 
 // The admin API, mounted at /admin/api. server/ADMIN.md describes it.
 const digest = (value) => createHash('sha256').update(value).digest();
 
-export function adminRouter({ game, metrics, token }) {
+export function adminRouter({ game, metrics, eventLog, token }) {
   // Without a token the API stays closed, so a server started without ADMIN_TOKEN is never open.
   const expected = token?.trim() ? digest(token.trim()) : null;
   const router = express.Router();
@@ -25,8 +26,9 @@ export function adminRouter({ game, metrics, token }) {
   router.route('/state')
     .get((req, res) => { res.json(adminState(game, metrics)); })
     .all(methodNotAllowed('GET, HEAD'));
+  const json = express.json({ limit: '1kb' });
   router.route('/config')
-    .post(express.json({ limit: '1kb' }), (req, res) => {
+    .post(json, (req, res) => {
       if (!game.configureGhosts(req.body)) {
         return res.status(400).json({
           error: 'send ghostsEnabled (boolean), ghostBombCooldownMs (integer >= 10000), or both'
@@ -35,6 +37,39 @@ export function adminRouter({ game, metrics, token }) {
       res.json({ nextMatchSettings: game.settings });
     })
     .all(methodNotAllowed('POST'));
+  for (const command of ['start', 'reset', 'end']) {
+    router.route(`/match/${command}`)
+      .post(json, (req, res) => {
+        const { roomId } = req.body ?? {};
+        if (typeof roomId !== 'string' || !roomId.trim()) {
+          return res.status(400).json({ error: 'send roomId from GET /admin/api/state' });
+        }
+        const room = [...game.rooms.values()].find(room => room.roomId === roomId);
+        if (!room) return res.status(404).json({ error: 'room not found' });
+        if (!game.controlMatch(room, command)) {
+          return res.status(409).json({ error: `cannot ${command} this room`, phase: room.phase });
+        }
+        res.json(matchState(room));
+      })
+      .all(methodNotAllowed('POST'));
+  }
+  router.route('/events')
+    .get((req, res) => {
+      const { limit = '50' } = req.query;
+      if (typeof limit !== 'string' || !/^\d+$/.test(limit) || Number(limit) < 1 || Number(limit) > EVENT_LIMIT) {
+        return res.status(400).json({ error: `limit must be an integer from 1 to ${EVENT_LIMIT}` });
+      }
+      res.json({ events: eventLog.recent(Number(limit)) });
+    })
+    .all(methodNotAllowed('GET, HEAD'));
+  router.route('/log')
+    .get(async (req, res, next) => {
+      await eventLog.flush();
+      res.download(eventLog.path, 'events.jsonl', { dotfiles: 'allow', headers: {
+        'Content-Type': 'application/x-ndjson', 'Cache-Control': 'no-store'
+      } }, error => { if (error) next(error); });
+    })
+    .all(methodNotAllowed('GET, HEAD'));
   router.use((req, res) => { res.status(404).json({ error: 'not found' }); });
   return router;
 }
@@ -74,11 +109,7 @@ function lobbyState(room, now) {
 function matchState(room) {
   const elapsedMs = room.tick * 1000 / TICK_RATE;
   return { roomId: room.roomId, inviteCode: room.inviteCode, phase: room.phase, matchId: room.matchId,
-    humans: room.players.length - room.bots.length,
-    connected: [...room.members].filter(client => client.connected).length,
-    bots: room.bots.length,
-    alive: room.players.filter(player => player.hp > 0).length,
-    ghosts: room.players.filter(player => player.ghostMode === 'ghost').length,
+    ...playerCounts(room),
     elapsedMs, remainingMs: Math.max(0, room.settings.matchDurationMs - elapsedMs),
     result: room.result, settings: room.settings };
 }

@@ -1,10 +1,15 @@
 # Admin API
 
-The admin API lets the team check and control the server during playtests and load tests. It lives under `/admin/api/` on the game server. The admin page at `/admin` (#75) and the admin commands (#116) build on it.
+The admin API lets the team check and control the server during playtests and load tests. It lives under `/admin/api/` on the game server. The admin page at `/admin` (#75) uses the same API.
 
 | Endpoint | Issue | What it does |
 |---|---|---|
 | `GET /admin/api/state` | #74 | Rooms, matches, player counts, timers, match settings and server metrics |
+| `POST /admin/api/match/start` | #116 | Force a lobby to start |
+| `POST /admin/api/match/reset` | #116 | Start a fresh match with the connected players in the room |
+| `POST /admin/api/match/end` | #116 | End a running match and publish its result |
+| `GET /admin/api/events` | #116 | Read recent events from memory |
+| `GET /admin/api/log` | #116 | Download the JSONL event log |
 | `POST /admin/api/config` | #111 | Update ghost settings for matches that start after the request |
 
 ## The admin token
@@ -52,17 +57,57 @@ The file belongs to the `deploy` user and the `keystone` group with mode `640`, 
 
 ## Responses
 
-Every response is JSON with `Cache-Control: no-store`, errors included.
+Every response has `Cache-Control: no-store`. The log download is JSONL. Other responses and errors are JSON.
 
 | Status | When |
 |---|---|
 | `200` | The request worked. |
-| `400` | The JSON body or configuration values are invalid. |
+| `400` | The JSON body, configuration values or event limit are invalid. |
 | `401` | The `Authorization` header is missing, is not `Bearer <token>`, or has the wrong token. |
-| `404` | The token is right, but there is no such endpoint. |
+| `404` | The route or requested room was not found. |
 | `405` | The endpoint exists but takes another method. The `Allow` header lists it. |
-| `413` | The configuration request body exceeds 1 KiB. |
+| `409` | The room's phase or connections do not allow the requested match command. |
+| `413` | The configuration or match request body exceeds 1 KiB. |
 | `503` | The server has no `ADMIN_TOKEN`. |
+
+## Match commands (#116)
+
+Set `ROOM_ID` to the `roomId` from `GET /admin/api/state`. Each successful command returns the updated room in the same shape as an entry in `state.rooms`.
+
+```sh
+ADMIN_API=http://127.0.0.1:3000/admin/api
+curl -fsS -H "Authorization: Bearer $ADMIN_TOKEN" -H 'Content-Type: application/json' \
+  -d "{\"roomId\":\"$ROOM_ID\"}" "$ADMIN_API/match/start"
+curl -fsS -H "Authorization: Bearer $ADMIN_TOKEN" -H 'Content-Type: application/json' \
+  -d "{\"roomId\":\"$ROOM_ID\"}" "$ADMIN_API/match/reset"
+curl -fsS -H "Authorization: Bearer $ADMIN_TOKEN" -H 'Content-Type: application/json' \
+  -d "{\"roomId\":\"$ROOM_ID\"}" "$ADMIN_API/match/end"
+```
+
+- `start` starts a lobby immediately, regardless of readiness or countdown.
+- `reset` starts a fresh match in a playing or finished room with at least one connected player. It keeps connected players in their squads, fills vacant seats with bots and issues fresh resume tokens. If the previous match was running, the log closes it with `admin_reset` and a null winner.
+- `end` finishes a playing match and ranks squads under the existing time-limit rules. It advances one tick to deliver the final result snapshot to clients. The event log uses `admin_end` to identify the manual finish.
+- Both `start` and `reset` apply `nextMatchSettings` through the same initialization as a normal lobby start.
+
+## Playtest events (#116)
+
+```sh
+curl -fsS -H "Authorization: Bearer $ADMIN_TOKEN" "$ADMIN_API/events?limit=50"
+curl -fsS -H "Authorization: Bearer $ADMIN_TOKEN" "$ADMIN_API/log" -o events.jsonl
+```
+
+`GET /events` returns `{ "events": [...] }` in oldest-to-newest order within the requested window. `limit` defaults to 50 and accepts integers from 1 to 200. The latest 200 records are kept in memory for the current process. `GET /log` serves the full JSONL file as an attachment, one event per line in recording order. The local default is `server/data/events.jsonl`. Use `EVENT_LOG_PATH` to set a different path. Docker stores it on the `event-log` volume, so the file survives container replacement.
+
+Each event includes `type`, UTC timestamp `at`, `roomId`, `matchId`, and simulation `tick`. Lobby events have a null `matchId` and `tick`. For player identity the log records anonymous IDs and in-game nicknames only. It never records IP addresses, request headers, admin tokens or resume tokens.
+
+| Event | Additional data |
+|---|---|
+| `join`, `leave` | Player ID, squad ID, nickname and player kind. A resumed join has `resumed: true`. A leave includes `voluntary`. |
+| `hit` | Player and bomb owner IDs, bomb ID, damage and remaining hearts. A shielded hit has `damage: 0`. |
+| `knockout` | Player and cause (`bomb`, `collapse` or `disconnect`). Bomb knockouts identify the bomb and its owner. |
+| `ghost_bomb` | Player and position of a successful ghost bomb placement. |
+| `match_start` | Start reason, effective settings, and human and bot counts. |
+| `match_end` | Finish reason, `winnerSquadId` (null for no winner), elapsed simulation time in `elapsedMs`, and human, bot, connected, alive and active ghost counts at the end. A room removed after its last seat leaves or expires ends with `abandoned`. A running match still retained at server shutdown ends with `server_shutdown`. |
 
 ## `GET /admin/api/state`
 

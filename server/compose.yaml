@@ -35,6 +35,10 @@ services:
       # island or arena. See "Maps" in README.md.
       MAP_NAME: ${MAP_NAME:-island}
       INVITE_BASE_URL: ${INVITE_BASE_URL:-https://cs778.gaoharry.com/dev/}
+      EVENT_LOG_PATH: /app/data/events.jsonl
+
+    volumes:
+      - event-log:/app/data
 
     # ADMIN_TOKEN for the admin API (see ADMIN.md). The file is outside
     # /srv/keystone, so deploys and rollbacks never touch it. Without it the
@@ -71,3 +75,6 @@ services:
 networks:
   edge:
     external: true
+
+volumes:
+  event-log:

@@ -4,10 +4,10 @@ import { adminState } from '../src/admin.js';
 import { Game, HEAL_COOLDOWN_MS, TICK_RATE } from '../src/game.js';
 import { decode } from '../src/protocol.js';
 
-function match({ enabled = true, movementSpeed = 5, ghostControls = true, opponents = false, binary = false, terrain } = {}) {
+function match({ enabled = true, movementSpeed = 5, ghostControls = true, opponents = false, binary = false, terrain, onEvent } = {}) {
   let now = 0;
   const map = { width: 100, height: 100, tiles: '.'.repeat(10_000), terrain };
-  const game = new Game({ map, now: () => now, movementSpeed });
+  const game = new Game({ map, now: () => now, movementSpeed, onEvent });
   game.configureGhosts({ ghostsEnabled: enabled });
   const connect = (options) => {
     const messages = [];
@@ -42,6 +42,54 @@ function match({ enabled = true, movementSpeed = 5, ghostControls = true, oppone
 const choose = (player, choice) => player.send({ type: 'knockout_choice', choice });
 const input = (player, seq, move = 'none', placeBomb = false) =>
   player.send({ type: 'input', seq, move, placeBomb });
+
+test('playtest events come from resolved damage, knockouts, successful ghost bombs and departures', () => {
+  const events = [];
+  const { game, room, first, second } = match({ onEvent: event => events.push(event) });
+  assert.deepEqual(events.map(event => event.type), ['join', 'join', 'match_start']);
+  const start = events.at(-1);
+  assert.equal(start.reason, 'lobby');
+  assert.equal(start.settings.ghostBombCooldownMs, game.settings.ghostBombCooldownMs);
+  assert.deepEqual([start.humans, start.bots], [2, 97]);
+  const player = first.client.player;
+  const detonate = () => {
+    assert.ok(room.combat.placeBomb(player, room.tick));
+    for (const bomb of room.combat.bombs.values()) bomb.detonateAtMs = 0;
+    game.tick();
+  };
+  player.shield = true;
+  player.hp = 1;
+  detonate();
+  assert.equal(events.filter(event => event.type === 'hit' && event.playerId === player.playerId).at(-1).damage, 0);
+  player.invulnerableUntilMs = 0;
+  detonate();
+  const hit = events.find(event => event.type === 'hit' && event.playerId === player.playerId && event.damage === 1);
+  const knockout = events.find(event => event.type === 'knockout' && event.playerId === player.playerId);
+  assert.equal(hit.hp, 0);
+  assert.equal(hit.ownerPlayerId, player.playerId);
+  assert.equal(knockout.bombId, hit.bombId);
+  assert.equal(knockout.tick, hit.tick);
+  choose(first, 'ghost');
+  input(first, 1, 'none', true);
+  game.tick();
+  input(first, 2, 'none', true);
+  game.tick();
+  const ghostBombs = events.filter(event => event.type === 'ghost_bomb');
+  assert.equal(ghostBombs.length, 1);
+  assert.equal(ghostBombs[0].playerId, player.playerId);
+
+  const survivor = second.client.player;
+  Object.assign(survivor, { x: 1, y: 1 });
+  room.tick = game.settings.collapseStartMs * TICK_RATE / 1000 - 1;
+  game.tick();
+  assert.equal(events.find(event => event.type === 'knockout' && event.playerId === survivor.playerId).cause, 'collapse');
+  game.disconnect(first.client);
+  game.disconnect(second.client);
+  assert.deepEqual(events.slice(-3).map(event => event.type), ['leave', 'leave', 'match_end']);
+  assert.equal(events.at(-1).reason, 'abandoned');
+  assert.equal(events.at(-1).matchId, start.matchId);
+  assert.equal(events.at(-1).winnerSquadId, null);
+});
 
 test('the knockout choice is validated and an eligible spectator can become a ghost', () => {
   for (const choice of [undefined, 'leave', {}]) {

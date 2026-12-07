@@ -330,7 +330,7 @@ export class Combat {
     return x >= inset && x < this.width - inset && y >= inset && y < this.height - inset;
   }
 
-  collapse(inset, tick, players) {
+  collapse(inset, tick, players, onKnockout) {
     const changes = [];
     const safeMask = this.collapseSafeMask(inset);
     for (let y = 0; y < this.height; y++) {
@@ -348,11 +348,12 @@ export class Combat {
       if (player.hp === 0 || this.tiles[player.y * this.width + player.x] !== '~') continue;
       player.hp = 0;
       player.knockout = { cause: 'collapse', tick };
+      onKnockout?.(player);
     }
     return changes;
   }
 
-  advance(tick, players) {
+  advance(tick, players, onHit) {
     const elapsedMs = tick * this.tickMs;
     this.explosions = this.explosions.filter(explosion => explosion.endsAtMs > elapsedMs);
     const queue = [];
@@ -404,6 +405,7 @@ export class Combat {
       if (player.shield) {
         player.shield = false;
         player.invulnerableUntilMs = elapsedMs + INVULNERABILITY_MS;
+        onHit?.(player, source, 0);
         continue;
       }
       player.hp--;
@@ -413,6 +415,7 @@ export class Combat {
       } else {
         player.invulnerableUntilMs = elapsedMs + INVULNERABILITY_MS;
       }
+      onHit?.(player, source, 1);
     }
     return changed.map(tile => ({ ...this.coordinates(tile), tile: this.tiles[tile] }));
   }
