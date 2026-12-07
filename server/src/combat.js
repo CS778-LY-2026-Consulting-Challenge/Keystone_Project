@@ -282,10 +282,10 @@ export class Combat {
   }
 
   // Gives a player the power-up under them. Returns the tile change, or null.
-  collect(player, maxHearts) {
+  collect(player, maxHearts, isBot = false) {
     const tile = player.y * this.width + player.x;
     const powerUp = this.tiles[tile];
-    if (!isPowerUp(powerUp) || !applyPowerUp(player, powerUp, maxHearts)) return null;
+    if (!isPowerUp(powerUp) || !applyPowerUp(player, powerUp, maxHearts, isBot)) return null;
     this.tiles[tile] = '.';
     return { x: player.x, y: player.y, tile: '.' };
   }
