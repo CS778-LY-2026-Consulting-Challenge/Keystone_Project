@@ -48,7 +48,15 @@ The server's HTTP routes use [Express](https://expressjs.com/) 5: [`src/http-app
 
 `INVITE_BASE_URL` sets the absolute HTTP(S) fallback page for `joined.inviteUrl`. It defaults to `https://cs778.gaoharry.com/dev/`. The server appends the room code as `?invite=CODE`. The Godot Web client builds its invite from the current page so a link shared from `/play/` opens `/play/`.
 
-A room accepts up to 27 people via its invite link (`ROOM_CAPACITY` in `src/game.js`). The room has nine squads of three. Each joiner takes the first squad with a free seat, and in the lobby a player can move to any squad with a free seat with `switch_squad`. All squads with players play in the same match. The host can start once everyone in the room is ready, however many people there are. A 10-second countdown starts by itself only when the room is full and everyone is ready. If the host leaves, the earliest remaining member becomes host. A departure or readiness withdrawal cancels the automatic countdown. At match start, the server completes each squad in the room with bots and fills the rest of the 99 seats with bot squads of three. Bots roam, dodge predicted blasts and warned collapses, and place bombs near opponents or breakable walls when they have an escape route (#110). The server tracks bot identity internally. The roster and snapshots use the same fields for all players. A running room is released after its last connection leaves and any disconnect grace periods and binary resume seats expire.
+A room accepts up to 27 people via its invite link (`ROOM_CAPACITY` in `src/game.js`). The room has nine squads of three. Each joiner takes the first squad with a free seat, and in the lobby a player can move to any squad with a free seat with `switch_squad`. All squads with players play in the same match. The host can start once everyone in the room is ready, however many people there are. A 10-second countdown starts by itself only when the room is full and everyone is ready. If the host leaves, the earliest remaining member becomes host. A departure or readiness withdrawal cancels the automatic countdown. At match start, the server completes each squad in the room with bots and fills the rest of the 99 seats with bot squads of three. A running room is released after its last connection leaves and any disconnect grace periods and binary resume seats expire.
+
+## Bot difficulty
+
+Each match assigns its `99 - human players` bots randomly to three difficulty tiers that differ in size by at most one. Extra seats go to beginners first, then regular bots. For one human, that is 33 beginners, 33 regular bots and 32 advanced bots. Difficulty is stored on the server for the match. The roster and snapshots use the same fields for all players.
+
+- **Advanced bots** predict chain reactions and warned collapses. They bomb opponents or breakable walls when they can find an escape route, and seek useful power-ups within five safe steps.
+- **Regular bots** react to nearby blasts and collapses in the last five ticks (0.25 seconds) and look for escape routes up to two steps long. They bomb opponents or breakable walls and pick up power-ups they happen to walk over.
+- **Beginner bots** roam randomly and place bombs at random intervals, including on empty tiles. Power-ups they happen to walk over still apply.
 
 ## Bomb rules (#101)
 
@@ -77,7 +85,7 @@ For a local Godot Web check, export the Web preset and serve `build/web` at `htt
 2. Click **Start Match** in the first window. All five players should enter the same match with 99 players, in the three squads from the lobby. A new join then returns `MATCH_ALREADY_STARTED`.
 3. To test movement against the local server without a Godot export, open `server/test/smoke.html` from disk in two browser windows. Create a room and join with its six-character code. Both become ready automatically. Click **Start game** as the host, then use arrows or WASD. Confirm both windows show the same positions, walls block movement and ticks increase about 20 times per second.
 4. Hold a direction and switch focus. The player stops. If input ceases without a release, the server clears the held direction after two seconds.
-5. Start a match by yourself and leave the controls idle. Check that other players move, place bombs, and move away from blast areas. Check that names and player markers use the usual display.
+5. Start a match by yourself and leave the controls idle. Check that other players move and place bombs. Some should move away from blast areas early, some should react late, and some may walk into a blast. Look for players heading toward exposed power-ups. Check that names and player markers use the usual display.
 
 ## Validation and resource settings
 

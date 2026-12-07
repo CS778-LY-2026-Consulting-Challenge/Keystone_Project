@@ -8,11 +8,12 @@ Only players with hearts count as alive for squad standings or the match result.
 
 | Starting state or event | What the player can do next |
 |---|---|
-| Knocked out while ghost play is available | Choose **Become a ghost**, **Spectate**, or **Leave match**. Movement and bomb input are disabled until a choice takes effect. |
-| Knocked out with ghost play unavailable | Spectate or leave. |
-| Playing as a ghost | Move, use bombs, choose **Spectate**, or leave. The ghost fades out when it switches to spectating. |
-| Spectating before the final warning, with ghosts enabled | Follow a living player, choose **Return as a ghost**, or leave. A player can switch between ghost and spectator more than once. |
-| Spectating from the final warning onward | Follow a living player or leave. When the match ends, the results are available. |
+| Knocked out while ghost play is available | Choose **Become a ghost**, **Spectate**, **Play again**, or **Leave match**. Movement and bomb input are disabled until a choice takes effect. |
+| Knocked out with ghost play unavailable | Spectate, **Play again**, or leave. |
+| Playing as a ghost | Move, use bombs, choose **Spectate**, **Play again**, or leave. The ghost fades out when it switches to spectating or plays again. |
+| Spectating before the final warning, with ghosts enabled | Follow a living player, choose **Return as a ghost**, **Play again**, or leave. A player can switch between ghost and spectator more than once. |
+| Spectating from the final warning onward | Follow a living player, **Play again**, or leave. When the match ends, the results are available. |
+| Playing again (#147) | Leave the current match without waiting for it to end and enter an auto-starting play-again lobby on the same connection. |
 | Leaving intentionally | Return to Home. The connection closes with code `4001` and the player's resume token is invalidated. |
 
 Ghost choices require a playing match with ghosts enabled, a client that supports

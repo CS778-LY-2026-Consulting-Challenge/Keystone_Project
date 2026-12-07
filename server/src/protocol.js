@@ -7,7 +7,7 @@ export function decode(data, binary = false) {
   let message;
   try { message = binary ? null : JSON.parse(data.toString()); } catch { /* invalid JSON */ }
   const fail = (code = 'INVALID_MESSAGE', fatal = false) => ({ error: { code, fatal,
-    ...(['create_room', 'join_room'].includes(message?.type) && positive(message?.requestId)
+    ...(['create_room', 'join_room', 'play_again'].includes(message?.type) && positive(message?.requestId)
       ? { requestId: message.requestId } : {}) } });
   if (!message || typeof message !== 'object' || Array.isArray(message)) return fail();
   if (!Number.isSafeInteger(message.v) || message.v < 0) return fail();
@@ -21,6 +21,7 @@ export function decode(data, binary = false) {
     return { message };
   }
   if (type === 'start_match') return { message };
+  if (type === 'play_again') return positive(message.requestId) ? { message } : fail();
   if (type === 'knockout_choice') {
     if (!['ghost', 'spectate'].includes(message.choice)) return fail();
     if (message.targetPlayerId !== undefined && (message.choice !== 'ghost' || !positive(message.targetPlayerId))) return fail();

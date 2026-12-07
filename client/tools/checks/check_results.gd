@@ -22,6 +22,7 @@ func _initialize() -> void:
 	await _check_disabled_ghosts_keep_knockout_reason()
 	await _check_final_warning_with_ghost_menu_open()
 	await _check_final_warning_without_becoming_a_ghost()
+	await _check_play_again_connection_reuse()
 	_check_protocol_v0_results()
 	_check_ghost_protocol()
 	_check_binary_codec()
@@ -500,7 +501,8 @@ func _check_ghost_actions() -> void:
 	], {"ghostControls": true, "ghostsEnabled": true, "ghostBombCooldownMs": 15000, "finalStageAtMs": 1000})
 	var results: CanvasLayer = view._results
 	var spectate: Button = results.get_node("%Spectate")
-	var become_ghost: Button = spectate.get_parent().get_node("BecomeGhost")
+	var play_again: Button = results.get_node("%PlayAgain")
+	var become_ghost: Button = results.find_child("BecomeGhost", true, false)
 	var leave_match: Button = spectate.get_parent().get_node("LeaveMatch")
 	var player_list: ItemList = results.get_node("%Cause").get_parent().get_node("SpectatorPlayers")
 	var players_toggle: Button = player_list.get_parent().get_node("PlayersToggle")
@@ -532,18 +534,20 @@ func _check_ghost_actions() -> void:
 	_check(results.get_node("%Cause").text == "Bomb ready in 15 s", "ghost: uses the server's cooldown")
 	var bomb_requests := [0]
 	var leave_requests := [0]
+	var play_again_requests := [0]
 	view._input_handler.input_sent.connect(func(_move: String, bomb: bool, _detonate: bool) -> void:
 		if bomb:
 			bomb_requests[0] += 1
 	)
 	results.leave_requested.connect(func() -> void: leave_requests[0] += 1)
-	for button: Button in [leave_match, spectate]:
+	results.play_again_requested.connect(func() -> void: play_again_requests[0] += 1)
+	for button: Button in [leave_match, spectate, play_again]:
 		button.grab_focus()
 		root.push_input(_key_event(KEY_SPACE, true))
 		root.push_input(_key_event(KEY_SPACE, false))
-	_check(bomb_requests[0] == 2, "ghost: Space still requests a bomb with the dock visible")
-	_check(leave_requests[0] == 0 and actions == ["ghost"] and not view._match_menu.is_open(),
-		"ghost: Space cannot activate Leave match or Spectate")
+	_check(bomb_requests[0] == 3, "ghost: Space still requests a bomb with the dock visible")
+	_check(leave_requests[0] == 0 and play_again_requests[0] == 0 and actions == ["ghost"] and not view._match_menu.is_open(),
+		"ghost: Space cannot activate Leave match, Spectate or Play again")
 
 	leave_match.pressed.emit()
 	_check(view._match_menu.is_confirming_leave() and view._match_menu._cancel_button.has_focus(),
@@ -577,9 +581,8 @@ func _check_ghost_actions() -> void:
 	await process_frame
 	await process_frame
 	var compact_card: Control = results.get_node("%Dock").get_node("Card")
-	var play_again: Button = results.get_node("%PlayAgain")
-	_check(compact_card.get_global_rect().size.x < 500.0 and leave_match.visible and not play_again.visible,
-		"ghost: the expanded dock stays compact with Return and Leave available")
+	_check(compact_card.get_global_rect().size.x < 500.0 and leave_match.visible and play_again.visible,
+		"ghost: the expanded dock stays compact with Return, Play again and Leave available")
 
 	snapshot["tick"] = 3
 	snapshot["elapsedMs"] = 150
@@ -675,7 +678,7 @@ func _check_final_warning_with_ghost_menu_open() -> void:
 		{"playerId": 2, "squadId": 2, "displayName": "Rival"},
 	], {"ghostControls": true, "ghostsEnabled": true, "finalStageAtMs": 1000})
 	var results: CanvasLayer = view._results
-	var return_button: Button = results.get_node("%Spectate").get_parent().get_node("BecomeGhost")
+	var return_button: Button = results.find_child("BecomeGhost", true, false)
 	var local := _player(1, 1, 1, 1, 0, {"cause": "collapse", "tick": 1})
 	var snapshot := {
 		"matchId": "check", "tick": 19, "elapsedMs": 950, "tileChanges": [],
@@ -738,7 +741,7 @@ func _check_final_warning_without_becoming_a_ghost() -> void:
 	for start_mode: String in ["choosing", "spectating"]:
 		var view := await _start_match(1, roster, settings)
 		var results: CanvasLayer = view._results
-		var ghost_button: Button = results.get_node("%Spectate").get_parent().get_node("BecomeGhost")
+		var ghost_button: Button = results.find_child("BecomeGhost", true, false)
 		var cause: Label = results.get_node("%Cause")
 		var snapshot := {
 			"matchId": "check", "tick": 19, "elapsedMs": 950, "tileChanges": [],
@@ -777,6 +780,66 @@ func _check_final_warning_without_becoming_a_ghost() -> void:
 	_check(late_cause.text.begins_with("The ground collapsed beneath you."),
 		"late knockout: explains the knockout because ghost play was never offered")
 	late_view.queue_free()
+	await process_frame
+
+
+func _check_play_again_connection_reuse() -> void:
+	var conn: Node = root.get_node("Connection")
+	var main: Node = (load("res://main/main.tscn") as PackedScene).instantiate()
+	root.add_child(main)
+	await process_frame
+
+	var joined_signals := [0]
+	var on_joined := func() -> void: joined_signals[0] += 1
+	conn.room_joined.connect(on_joined)
+
+	# Simulate being online in Match 1 with active input seq and resume token.
+	conn.status = conn.Status.ONLINE
+	conn.player_id = 1
+	conn.squad_id = 1
+	conn.invite_code = "OLD111"
+	conn._in_room = true
+	conn._in_match = true
+	conn._joined_on_socket = true
+	conn._match_id = "match-1"
+	conn._input_seq = 9
+	conn._resume_token = "00000000-0000-4000-8000-000000000001"
+	conn._last_applied_tick = 42
+	main._show_match({
+		"matchId": "match-1", "tick": 0,
+		"map": {"width": MAP_SIZE.x, "height": MAP_SIZE.y, "tiles": ".".repeat(MAP_SIZE.x * MAP_SIZE.y)},
+		"roster": [{"playerId": 1, "squadId": 1, "displayName": "Me"}],
+	})
+	_check(main._match_view != null and not main._lobby.visible, "play again: match view starts open")
+
+	# Non-fatal INVALID_ACTION for a pending play_again clears pending state without dropping the match.
+	conn._pending_request_id = 2
+	conn._play_again_pending = true
+	conn._handle_text(JSON.stringify({
+		"v": 0, "type": "error", "code": "INVALID_ACTION", "message": "invalid action", "fatal": false, "requestId": 2,
+	}))
+	_check(not conn._play_again_pending and conn.status == conn.Status.ONLINE and conn._in_match and main._match_view != null,
+		"play again: non-fatal INVALID_ACTION keeps the active match open")
+
+	# Accepted play_again returns joined on the same ONLINE connection, resets match state & seq, and opens the new lobby.
+	conn._pending_request_id = 3
+	conn._play_again_pending = true
+	conn._handle_text(JSON.stringify({
+		"v": 0, "type": "joined", "requestId": 3, "roomId": "room-2", "inviteCode": "NEW222",
+		"inviteUrl": "https://cs778.gaoharry.com/dev/?invite=NEW222", "playerId": 7, "squadId": 2, "tickRateHz": 20,
+	}))
+	_check(joined_signals[0] == 1 and conn.status == conn.Status.ONLINE,
+		"play again: emits room_joined while staying ONLINE")
+	_check(not conn._in_match and conn._input_seq == 0 and conn._resume_token.is_empty() and conn._last_applied_tick == -1,
+		"play again: resets match state, resume token and input seq on joined")
+	_check(conn.invite_code == "NEW222" and conn.player_id == 7 and conn.squad_id == 2,
+		"play again: updates room identity from new joined")
+	_check(main._match_view == null and main._lobby.visible and main._lobby.get_node("%InviteCode").text == "NEW222",
+		"play again: Main closes MatchView and opens the new lobby straight away")
+
+	conn.room_joined.disconnect(on_joined)
+	conn.leave()
+	main.queue_free()
 	await process_frame
 
 

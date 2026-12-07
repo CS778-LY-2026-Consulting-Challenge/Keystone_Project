@@ -144,7 +144,7 @@ func _ready() -> void:
 	top_center.add_child(_match_status)
 	_results = RESULTS_SCENE.instantiate() as ResultsView
 	add_child(_results)
-	_results.play_again_requested.connect(Connection.play_again)
+	_results.play_again_requested.connect(_on_play_again_requested)
 	_results.leave_requested.connect(_on_results_leave_requested)
 	_results.knockout_choice_requested.connect(_request_knockout_choice)
 	_results.spectate_prev_requested.connect(_cycle_spectator.bind(-1))
@@ -198,6 +198,11 @@ func _on_results_leave_requested() -> void:
 		_on_leave_match_requested()
 	else:
 		_match_menu.open_leave_confirmation()
+
+
+func _on_play_again_requested() -> void:
+	_input_handler.stop()
+	Connection.play_again()
 
 
 func _on_leave_match_requested() -> void:
