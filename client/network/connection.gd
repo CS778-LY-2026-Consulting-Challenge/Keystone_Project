@@ -18,6 +18,8 @@ signal match_input_suspended
 ## Emitted with true when no message has arrived for STALL_NOTICE_MSEC during an active match, and with false
 ## when one arrives again or the match ends or is left. The screen shows a reconnecting notice in between (#114).
 signal match_stalled_changed(stalled: bool)
+## Emitted while the visible match waits for a full-map snapshot after focus or reconnect (#148).
+signal match_resyncing_changed(resyncing: bool)
 
 enum Status {
 	OFFLINE, ## Not connected and not trying to connect.
@@ -59,6 +61,8 @@ const ATTEMPT_TIMEOUT_MSEC := 10000
 const MATCH_SILENCE_LIMIT_MSEC := 10000
 ## This much silence during a match shows the reconnecting notice. Snapshots normally arrive every 50 ms.
 const STALL_NOTICE_MSEC := 1000
+## A fast recovery can arrive in the same frame as the notice would first draw.
+const RESYNC_NOTICE_MIN_MSEC := 250
 
 ## Set with the command-line argument `--server-url=ws://localhost:3000/ws`.
 var server_url := LIVE_URL
@@ -74,6 +78,7 @@ var invite_code := ""
 var invite_url := ""
 ## What match_stalled_changed last reported.
 var match_stalled := false
+var match_resyncing := false
 
 var _socket: WebSocketPeer
 var _socket_opened_msec := 0
@@ -110,6 +115,8 @@ var _last_applied_tick := -1
 var _last_ack_tick := -1
 var _last_ack_msec := 0
 var _last_sync_msec := -SYNC_INTERVAL_MSEC
+var _waiting_for_full_map := false
+var _resync_notice_until_msec := 0
 var _page_visible := true
 var _visibility_callback: JavaScriptObject
 
@@ -127,20 +134,36 @@ func _ready() -> void:
 
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_APPLICATION_FOCUS_IN and not OS.has_feature("web"):
-		if _in_match and _joined_on_socket:
-			_last_message_msec = Time.get_ticks_msec()
-		_request_snapshot()
+		_resync_after_focus()
 
 
 func _on_visibility_changed(_args: Array) -> void:
 	var document := JavaScriptBridge.get_interface("document")
-	_page_visible = not bool(document.hidden)
+	_set_page_visible(not bool(document.hidden))
+
+
+func _set_page_visible(visible: bool) -> void:
+	_page_visible = visible
 	if _page_visible:
-		if _in_match and _joined_on_socket:
-			_last_message_msec = Time.get_ticks_msec()
-		_request_snapshot()
+		_resync_after_focus()
 	elif _in_match:
 		match_input_suspended.emit()
+	_update_match_resyncing()
+	_update_match_stalled()
+
+
+func _resync_after_focus() -> void:
+	if not _in_match or not _joined_on_socket:
+		return
+	if not _match_finished and not _resume_token.is_empty():
+		_drain_socket_packets(true)
+	if not _in_match or not _joined_on_socket:
+		return
+	_last_message_msec = Time.get_ticks_msec()
+	_update_match_stalled()
+	if not _match_finished and not _resume_token.is_empty():
+		_set_waiting_for_full_map(true)
+		_request_snapshot(true, true)
 
 
 ## Reads the invite from a web link. Native builds can still use the code field.
@@ -218,6 +241,7 @@ func send_input(move: String, place_bomb: bool, detonate := false) -> bool:
 
 
 func _process(_delta: float) -> void:
+	_update_match_resyncing()
 	_update_match_stalled()
 	if _resume_deadline_msec > 0 and Time.get_ticks_msec() >= _resume_deadline_msec:
 		_stop(StopReason.LOST_IN_MATCH)
@@ -228,16 +252,7 @@ func _process(_delta: float) -> void:
 		return
 
 	var socket := _socket
-	socket.poll()
-	# Read packets in every state: an error and the close after it can arrive in the same poll.
-	# The web build keeps those packets after the close. The desktop build drops them (Godot 4.7).
-	while _socket == socket and socket.get_available_packet_count() > 0:
-		var packet := socket.get_packet()
-		if socket.was_string_packet():
-			_handle_text(packet.get_string_from_utf8())
-		else:
-			_handle_binary(packet)
-	if _socket != socket:
+	if not _drain_socket_packets():
 		return # A message stopped or replaced the connection.
 
 	var state := socket.get_ready_state()
@@ -269,13 +284,29 @@ func _process(_delta: float) -> void:
 					_ack_snapshot()
 
 
+func _drain_socket_packets(drop_binary: bool = false) -> bool:
+	if _socket == null:
+		return false
+	var socket := _socket
+	socket.poll()
+	# Read packets in every state: an error and the close after it can arrive in the same poll.
+	# The web build keeps those packets after the close. The desktop build drops them (Godot 4.7).
+	while _socket == socket and socket.get_available_packet_count() > 0:
+		var packet := socket.get_packet()
+		if socket.was_string_packet():
+			_handle_text(packet.get_string_from_utf8())
+		elif not drop_binary:
+			_handle_binary(packet)
+	return _socket == socket
+
+
 func _handle_binary(packet: PackedByteArray) -> void:
 	if _resume_token.is_empty() or not _page_visible:
 		return
 	var snapshot := SnapshotCodec.decode(packet, _match_roster, _match_map_size)
 	if snapshot.is_empty():
 		return
-	if not snapshot.has("fullTiles") and int(snapshot.mapBaseTick) > _last_applied_tick:
+	if not snapshot.has("fullTiles") and (_waiting_for_full_map or int(snapshot.mapBaseTick) > _last_applied_tick):
 		_request_snapshot(false, true)
 		return
 	_last_message_msec = Time.get_ticks_msec()
@@ -288,10 +319,16 @@ func _handle_binary(packet: PackedByteArray) -> void:
 
 
 ## Called by the match screen after both the map and players have been applied.
-func snapshot_applied(tick: int, full_map: bool) -> void:
+func snapshot_applied(tick: int, full_map: bool, has_tile_changes: bool) -> void:
 	_last_applied_tick = maxi(_last_applied_tick, tick)
-	if full_map:
+	if full_map or has_tile_changes:
 		_ack_snapshot()
+	if _match_finished:
+		_cancel_match_resync()
+	elif _waiting_for_full_map and full_map:
+		_waiting_for_full_map = false
+		_update_match_stalled()
+		_update_match_resyncing()
 
 
 func _ack_snapshot() -> void:
@@ -307,7 +344,8 @@ func _request_snapshot(immediate: bool = true, full_map: bool = false) -> void:
 	var now := Time.get_ticks_msec()
 	if not immediate and now - _last_sync_msec < SYNC_INTERVAL_MSEC:
 		return
-	var applied := -1 if full_map else _last_applied_tick
+	# Ask for a full map while resyncing so buffered deltas from before focus or reconnect cannot pass for a catch-up.
+	var applied := -1 if full_map or _waiting_for_full_map else _last_applied_tick
 	if send({"type": "snapshot_sync", "tick": applied}):
 		_last_sync_msec = now
 
@@ -469,6 +507,7 @@ func _on_joined(message: Dictionary) -> void:
 	_last_sync_msec = -SYNC_INTERVAL_MSEC
 	_input_seq = 0
 	_retry_count = 0
+	_cancel_match_resync()
 	_update_match_stalled()
 	_set_status(Status.ONLINE)
 	room_joined.emit()
@@ -478,8 +517,10 @@ func _on_match_start(message: Dictionary) -> void:
 	_play_again_pending = false
 	_play_again_sent_msec = 0
 	var match_id := str(message.get("matchId", ""))
+	var resuming := _in_match and match_id == _match_id and _resume_deadline_msec > 0
 	if not _in_match or match_id != _match_id:
 		_match_finished = false
+		_cancel_match_resync()
 		_last_applied_tick = -1
 		_last_ack_tick = -1
 		_last_json_snapshot_tick = -1
@@ -498,8 +539,12 @@ func _on_match_start(message: Dictionary) -> void:
 	_combat_stats = {}
 	_match_roster.clear()
 	_match_map_size = Vector2i(message.map.width, message.map.height)
+	_last_message_msec = Time.get_ticks_msec()
+	_update_match_stalled()
 	if _resume_token.is_empty():
 		return
+	if resuming and not _match_finished:
+		_set_waiting_for_full_map(true)
 	for member: Dictionary in message.roster:
 		_match_roster.append({"playerId": member.playerId, "squadId": member.squadId})
 
@@ -574,6 +619,8 @@ func _on_closed(code: int) -> void:
 	if code in NO_RETRY_CLOSE_CODES:
 		_stop(StopReason.REFUSED)
 	elif _in_match:
+		_joined_on_socket = false
+		_cancel_match_resync()
 		match_input_suspended.emit()
 		if _resume_token.is_empty() or code == MATCH_REPLACED_CLOSE_CODE:
 			_stop(StopReason.LOST_IN_MATCH)
@@ -617,8 +664,28 @@ func _stop(reason: StopReason) -> void:
 	_resume_token = ""
 	_resume_deadline_msec = 0
 	stop_reason = reason
+	_cancel_match_resync()
 	_update_match_stalled()
 	_set_status(Status.OFFLINE)
+
+
+func _set_waiting_for_full_map(waiting: bool) -> void:
+	_waiting_for_full_map = waiting
+	_update_match_resyncing()
+
+
+func _cancel_match_resync() -> void:
+	_resync_notice_until_msec = 0
+	_set_waiting_for_full_map(false)
+
+
+func _update_match_resyncing() -> void:
+	var now := Time.get_ticks_msec()
+	var resyncing := _page_visible and (_waiting_for_full_map or now < _resync_notice_until_msec)
+	if resyncing != match_resyncing:
+		match_resyncing = resyncing
+		_resync_notice_until_msec = now + RESYNC_NOTICE_MIN_MSEC if resyncing else 0
+		match_resyncing_changed.emit(resyncing)
 
 
 func _update_match_stalled() -> void:
