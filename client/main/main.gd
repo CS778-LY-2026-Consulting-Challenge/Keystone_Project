@@ -11,7 +11,7 @@ var _lobby: LobbyScreen
 var _match_view: MatchView
 var _active_match_id := ""
 var _pending_match_start: Dictionary = {}
-## Shown over the match while messages have stopped coming (#114).
+## Shown over the match while the connection is stalled or the view is catching up.
 var _reconnecting: ReconnectingNotice
 
 
@@ -39,8 +39,13 @@ func _ready() -> void:
 	Connection.message_received.connect(_on_message_received)
 	Connection.status_changed.connect(_on_status_changed)
 	Connection.room_joined.connect(_on_room_joined)
-	Connection.match_stalled_changed.connect(_reconnecting.set_visible)
+	Connection.match_stalled_changed.connect(_update_connection_notice)
+	Connection.match_resyncing_changed.connect(_update_connection_notice)
 	SoundEffects.play_lobby_music()
+
+
+func _update_connection_notice(_changed: bool) -> void:
+	_reconnecting.show_status(Connection.match_stalled, Connection.match_resyncing)
 
 
 func _on_message_received(message: Dictionary) -> void:
@@ -100,7 +105,7 @@ func _apply_snapshot(snapshot: Dictionary) -> void:
 	if _match_view != null and _match_view.apply_snapshot(snapshot, loaded_map) and snapshot.has("mapBaseTick"):
 		var tile_changes: Variant = snapshot.get("tileChanges")
 		var has_changes: bool = (tile_changes is Dictionary and not tile_changes.is_empty()) or (tile_changes is Array and not tile_changes.is_empty())
-		Connection.snapshot_applied(int(snapshot.tick), full_map or has_changes)
+		Connection.snapshot_applied(int(snapshot.tick), full_map, has_changes)
 
 
 func _show_match(match_start: Dictionary) -> void:
