@@ -25,6 +25,7 @@ func _initialize() -> void:
 	await _check_cooldown_from_match_start_and_space_bomb()
 	await _check_final_stage_fadeout_and_spectate()
 	await _check_faded_ghost_overhangs_and_minimap()
+	await _check_solo_ghost_minimap_clears_on_fade()
 	if _failures == 0:
 		print("All %d ghost checks passed." % _checks)
 	quit(1 if _failures > 0 else 0)
@@ -331,6 +332,38 @@ func _check_faded_ghost_overhangs_and_minimap() -> void:
 		"island ghost: faded-out ghost does not keep overhang transparent")
 	_check(view._map_overlay._dots.size() == 1 and view._map_overlay._dots[0].color == ArtStyle.SQUAD_COLOR,
 		"minimap: removes faded-out ghosts while keeping living squadmates")
+
+	view.queue_free()
+	await process_frame
+
+
+func _check_solo_ghost_minimap_clears_on_fade() -> void:
+	var view := await _start_match("ghost-solo-minimap", 1, [
+		{"playerId": 1, "squadId": 1, "displayName": "Me"},
+		{"playerId": 2, "squadId": 2, "displayName": "Rival"},
+	], {"ghostControls": true, "ghostsEnabled": true, "ghostBombCooldownMs": 10000, "finalStageAtMs": 5000})
+
+	_check(view.apply_snapshot({
+		"matchId": "ghost-solo-minimap", "tick": 1, "elapsedMs": 100, "tileChanges": [],
+		"players": [
+			_player(1, 1, 3, 3, 0, {"cause": "collapse", "tick": 1}),
+			_player(2, 2, 8, 8, 3),
+		],
+		"ghostStates": {1: {"mode": "ghost", "wasGhost": true}},
+	}), "solo minimap: active ghost snapshot applies")
+	_check(view._map_overlay._dots.size() == 1 and view._map_overlay._dots[0].color == ArtStyle.GHOST_TINT,
+		"solo minimap: active local ghost shows GHOST_TINT dot")
+
+	_check(view.apply_snapshot({
+		"matchId": "ghost-solo-minimap", "tick": 100, "elapsedMs": 5000, "finalStage": true, "tileChanges": [],
+		"players": [
+			_player(1, 1, 3, 3, 0, {"cause": "collapse", "tick": 1}),
+			_player(2, 2, 8, 8, 3),
+		],
+		"ghostStates": {1: {"mode": "spectating", "wasGhost": true}},
+	}), "solo minimap: final stage fade snapshot applies")
+	_check(view._map_overlay._dots.is_empty(),
+		"solo minimap: clears faded-out local ghost dot when no squadmates remain")
 
 	view.queue_free()
 	await process_frame

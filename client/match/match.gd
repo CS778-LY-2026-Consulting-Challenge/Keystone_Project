@@ -614,8 +614,7 @@ func _update_map_overlay(snapshot: Dictionary) -> void:
 				elif is_ghost:
 					ghost_squadmates.append(tile)
 	var self_color := ArtStyle.GHOST_TINT if self_is_ghost else ArtStyle.SELF_COLOR
-	if me.x >= 0 or not squadmates.is_empty() or not ghost_squadmates.is_empty():
-		_map_overlay.show_players(me, squadmates, self_color, ghost_squadmates)
+	_map_overlay.show_players(me, squadmates, self_color, ghost_squadmates)
 	_map_overlay.show_collapse_warning(snapshot.get("collapseWarning"))
 
 

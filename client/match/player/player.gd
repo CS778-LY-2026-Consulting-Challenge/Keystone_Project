@@ -202,21 +202,17 @@ func set_ghost_state(active: bool, gone: bool) -> void:
 		_placed = false # Land at the server's tile immediately on the next position update.
 		_update_body_position()
 		set_process(true)
-	elif fade:
+	elif fade or gone:
 		_body.speed_scale = 1.0
 		_path.clear()
 		_walk_left = 0.0
 		_show_state()
 		_update_body_position()
-		_ghost_fade = create_tween()
-		_ghost_fade.tween_property(self, "modulate:a", 0.0, GHOST_FADE_SEC)
-	elif gone:
-		_body.speed_scale = 1.0
-		_path.clear()
-		_walk_left = 0.0
-		_show_state()
-		_update_body_position()
-		modulate.a = 0.0
+		if fade:
+			_ghost_fade = create_tween()
+			_ghost_fade.tween_property(self, "modulate:a", 0.0, GHOST_FADE_SEC)
+		else:
+			modulate.a = 0.0
 	else:
 		_body.speed_scale = 1.0
 		_update_body_position()
