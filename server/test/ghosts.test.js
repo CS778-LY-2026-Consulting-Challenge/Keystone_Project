@@ -1,12 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { adminState } from '../src/admin.js';
-import { Game, TICK_RATE } from '../src/game.js';
+import { Game, HEAL_COOLDOWN_MS, TICK_RATE } from '../src/game.js';
 import { decode } from '../src/protocol.js';
 
-function match({ enabled = true, movementSpeed = 5, ghostControls = true, opponents = false, binary = false } = {}) {
+function match({ enabled = true, movementSpeed = 5, ghostControls = true, opponents = false, binary = false, terrain } = {}) {
   let now = 0;
-  const game = new Game({ map: { width: 100, height: 100, tiles: '.'.repeat(10_000) }, now: () => now, movementSpeed });
+  const map = { width: 100, height: 100, tiles: '.'.repeat(10_000), terrain };
+  const game = new Game({ map, now: () => now, movementSpeed });
   game.configureGhosts({ ghostsEnabled: enabled });
   const connect = (options) => {
     const messages = [];
@@ -100,6 +101,37 @@ test('returning beside a watched player uses their latest position and skips blo
   assert.deepEqual([first.client.player.x, first.client.player.y], [75, 61]);
   assert.equal(room.combat.tiles[61 * 100 + 75], 's', 'the ghost stands on the floor without picking up the power-up');
   assert.equal(first.client.player.speed, 1);
+});
+
+test('ghost movement and possession leave a healing tile ready for a living player', () => {
+  const healingTile = { x: 50, y: 49 };
+  const index = healingTile.y * 100 + healingTile.x;
+  const terrain = '.'.repeat(index) + 'h' + '.'.repeat(9999 - index);
+  const { game, first, second, knockOut } = match({ terrain });
+  assert.equal(first.last('match_start').healCooldownMs, HEAL_COOLDOWN_MS);
+  assert.equal(first.last('match_start').ghostsEnabled, true);
+
+  knockOut(first);
+  choose(first, 'ghost');
+  input(first, 1, 'right');
+  game.tick();
+  const ghost = first.client.player;
+  assert.deepEqual([ghost.x, ghost.y, ghost.hp], [healingTile.x, healingTile.y, 0]);
+  assert.deepEqual(first.last('snapshot').healCooldowns, []);
+
+  choose(first, 'spectate');
+  const survivor = second.client.player;
+  Object.assign(ghost, { x: 49, y: 49 });
+  Object.assign(survivor, { x: 50, y: 50, hp: 2 });
+  first.send({ type: 'knockout_choice', choice: 'ghost', targetPlayerId: survivor.playerId });
+  game.tick();
+  assert.deepEqual([ghost.x, ghost.y, ghost.hp], [healingTile.x, healingTile.y, 0]);
+  assert.deepEqual(first.last('snapshot').healCooldowns, []);
+
+  input(second, 1, 'up');
+  game.tick();
+  assert.equal(survivor.hp, 3, 'a living player can heal while sharing the ghost tile');
+  assert.deepEqual(second.last('snapshot').healCooldowns, [{ ...healingTile, remainingMs: HEAL_COOLDOWN_MS }]);
 });
 
 test('returning falls back to the original ghost position if the target dies or has no open neighbor', () => {
@@ -277,8 +309,9 @@ test('replacing the only live socket keeps the seat and starts with fresh input'
 
   const { player } = resumed.client;
   assert.equal(player.hp, 0);
-  assert.equal(resumed.last('ghost_state').players[0].mode, 'ghost');
-  assert.equal(resumed.last('ghost_state').players[0].disconnected, true);
+  const state = resumed.last('ghost_state').players.find(entry => entry.playerId === player.playerId);
+  assert.equal(state.mode, 'ghost');
+  assert.equal(state.disconnected, true);
   input(first, 10, 'right', true);
   input(resumed, 1, 'up');
   game.tick();

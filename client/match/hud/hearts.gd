@@ -27,7 +27,7 @@ const SHADE_COLOR := Color("a22633")
 const EMPTY_COLOR := Color("3b3450")
 const FLASH_COLOR := Color("fff6f0")
 ## A heart you lose flashes between FLASH_COLOR and empty, one step every LOSS_FLASH_STEP seconds,
-## for LOSS_FLASH_TIME seconds.
+## for LOSS_FLASH_TIME seconds. A heart you get back from a healing tile (#144) flashes between FLASH_COLOR and full.
 const LOSS_FLASH_TIME := 0.6
 const LOSS_FLASH_STEP := 0.1
 
@@ -37,7 +37,7 @@ const _ORTHOGONAL: Array[Vector2i] = [Vector2i.LEFT, Vector2i.RIGHT, Vector2i.UP
 @export_range(0, ProtocolV0.MAX_HEARTS) var hearts := ProtocolV0.MAX_HEARTS:
 	set = set_hearts
 
-## Hearts lost most recently, from index _flash_from up to _flash_to (not included), flash until _flash_left is 0.
+## Hearts lost or gained most recently, from index _flash_from up to _flash_to (not included), flash until _flash_left is 0.
 var _flash_from := 0
 var _flash_to := 0
 var _flash_left := 0.0
@@ -53,17 +53,20 @@ func _ready() -> void:
 
 func set_hearts(value: int) -> void:
 	value = clampi(value, 0, ProtocolV0.MAX_HEARTS)
-	if value < hearts and not Engine.is_editor_hint():
-		_flash_from = value
-		_flash_to = hearts
+	if value != hearts and not Engine.is_editor_hint():
+		_flash_from = mini(value, hearts)
+		_flash_to = maxi(value, hearts)
 		_flash_left = LOSS_FLASH_TIME
 		set_process(true)
-	elif value > hearts:
-		# A new match: no heart is lost, so nothing flashes.
-		_flash_left = 0.0
-		set_process(false)
 	hearts = value
 	queue_redraw()
+
+
+## Full hearts for a new match, with nothing flashing.
+func reset() -> void:
+	hearts = ProtocolV0.MAX_HEARTS  # Goes through set_hearts(), so stop the flash after it.
+	_flash_left = 0.0
+	set_process(false)
 
 
 func _process(delta: float) -> void:
@@ -78,10 +81,10 @@ func _draw() -> void:
 	var step := (_heart_size().x + HEART_GAP) * PIXEL_SIZE
 	for index in range(ProtocolV0.MAX_HEARTS):
 		var origin := Vector2(index * step, 0.0)
-		if index < hearts:
-			_draw_heart(origin, FULL_COLOR, HIGHLIGHT_COLOR, SHADE_COLOR)
-		elif _is_flash_on(index):
+		if _is_flash_on(index):
 			_draw_heart(origin, FLASH_COLOR, FLASH_COLOR, FLASH_COLOR)
+		elif index < hearts:
+			_draw_heart(origin, FULL_COLOR, HIGHLIGHT_COLOR, SHADE_COLOR)
 		else:
 			_draw_heart(origin, EMPTY_COLOR, EMPTY_COLOR, EMPTY_COLOR)
 

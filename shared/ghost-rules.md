@@ -89,7 +89,8 @@ disconnects and combat.
   nearest-floor search as for a fallback landing.
 - Ghosts have zero hearts and take no damage. They keep power-ups collected
   while alive and can use abilities such as kick or remote detonation. Only
-  living players can collect a power-up from a tile.
+  living players can collect a power-up or use a healing tile. A ghost can
+  walk or land on a healing tile without putting it on cooldown.
 - Use **WASD** or the arrow keys to move and **Space** to place a bomb. The
   same bomb capacity, fuse, damage, friendly fire, wall destruction and chain
   reaction rules apply. A bomb placed before knockout still occupies a slot

@@ -18,6 +18,10 @@ const BYTE_HOLE := 126 # '~'
 ## Exact integer scale matching server/src/combat.js ISLAND_INSET_SCALE:
 ## land tile collapses when distSq * 10000 <= (inset * ISLAND_INSET_SCALE)^2.
 const ISLAND_INSET_SCALE := 87
+## Default coastline insets on the 100 × 100 island (shared/protocol-v0.md).
+## Snapshots may still request any valid band.
+const ISLAND_WAVE_STEP := 5
+const ISLAND_LAST_INSET := 45
 
 const WARNING_DURATION_SEC := 5.0
 const DEEP_CRACK_PROGRESS := 0.45
@@ -131,6 +135,10 @@ var _tile_bytes := PackedByteArray()
 var _island_dist_sq := PackedInt32Array()
 ## Static '#' wall mask from the initial island layout used to prune disconnected pockets per wave.
 var _island_solid := PackedByteArray()
+var _safe_masks: Dictionary[int, PackedByteArray] = {}
+var _island_bands: Dictionary[Vector2i, IslandBand] = {}
+var _prepare_inset := 0
+var _web_warning_warmed := false
 ## Pruned safe-land masks for currentInset and nextInset when island coastline collapse is active.
 var _current_safe_mask := PackedByteArray()
 var _next_safe_mask := PackedByteArray()
@@ -147,8 +155,32 @@ var _progress := 0.0
 var _anim_time := 0.0
 var _flash_phase := 0.0
 var _inner_rect := Rect2()
-## Packed pairs of endpoints (start, end) forming the safe-zone contour on the island map.
-var _contour_segments := PackedVector2Array()
+var _island_band: IslandBand
+
+
+class IslandBand:
+	## Packed pairs of endpoints (start, end) forming the safe-zone contour.
+	var contour := PackedVector2Array()
+	var minimap_band: ImageTexture
+	var minimap_border: ImageTexture
+
+
+class WarningShaderWarmup extends Node2D:
+	var band: IslandBand
+	var cracks: Texture2D
+
+	func _draw() -> void:
+		# Exercise the warning's textured, filled and outlined canvas draws offscreen.
+		var area := Rect2(8, 8, 48, 48)
+		draw_texture_rect(band.minimap_band, area, false, Color(1.0, 0.15, 0.08, 0.75))
+		draw_texture_rect(band.minimap_border, area, false, Color(1.0, 0.24, 0.18, 0.9))
+		draw_texture_rect_region(cracks, Rect2(50, 8, 16, 16), Rect2(0, 0, 16, 16), Color(1, 1, 1, 0.75))
+		draw_rect(Rect2(45, 40, 24, 15), Color(1.0, 0.16, 0.08, 0.5))
+		draw_rect(Rect2(46, 41, 22, 13), Color(1.0, 0.87, 0.5, 0.3), false, 2.0)
+		var edges := PackedVector2Array([Vector2(8, 64), Vector2(37, 64), Vector2(37, 64), Vector2(49, 77)])
+		draw_multiline(edges, Color(0.1, 0.09, 0.15, 0.9), 4.0)
+		draw_multiline(edges, Color(1.0, 0.24, 0.18, 0.85), 2.0)
+		RenderingServer.frame_post_draw.connect(get_parent().queue_free, CONNECT_ONE_SHOT | CONNECT_DEFERRED)
 
 
 func _ready() -> void:
@@ -158,10 +190,39 @@ func _ready() -> void:
 
 
 func _process(delta: float) -> void:
-	if not _active:
+	# Prepare one inset per frame during the opening of the match.
+	if _has_pending_island_band():
+		if _prepare_inset == 0:
+			_safe_mask(0)
+		else:
+			var band := _get_island_band(_prepare_inset - ISLAND_WAVE_STEP, _prepare_inset)
+			if _prepare_inset == ISLAND_WAVE_STEP and not _web_warning_warmed and OS.has_feature("web"):
+				_warm_warning_shader.call_deferred(band)
+		_prepare_inset += ISLAND_WAVE_STEP
+	if _active:
+		step_animation(delta)
+	elif not _has_pending_island_band():
 		set_process(false)
+
+
+func _has_pending_island_band() -> bool:
+	return is_island_shaped() and _is_valid_band(0, maxi(_prepare_inset, ISLAND_WAVE_STEP)) and _prepare_inset <= ISLAND_LAST_INSET
+
+
+func _warm_warning_shader(band: IslandBand) -> void:
+	if not is_inside_tree() or _web_warning_warmed or _island_bands.get(Vector2i(0, ISLAND_WAVE_STEP)) != band:
 		return
-	step_animation(delta)
+	_web_warning_warmed = true
+	# Give WebGL one real draw before the first warning can request its shader.
+	var viewport := SubViewport.new()
+	viewport.size = Vector2i(96, 96)
+	viewport.render_target_update_mode = SubViewport.UPDATE_ONCE
+	var canvas := WarningShaderWarmup.new()
+	canvas.band = band
+	canvas.cracks = _ensure_crack_texture()
+	viewport.add_child(canvas)
+	tree_exiting.connect(viewport.queue_free, CONNECT_ONE_SHOT)
+	get_tree().root.add_child(viewport)
 
 
 ## Advances the flash phase and warning progress by delta seconds. Callable directly by tests.
@@ -188,26 +249,35 @@ func set_board(
 		island_dist_sq: PackedInt32Array = PackedInt32Array(),
 		island_solid: PackedByteArray = PackedByteArray()
 ) -> void:
-	_map_size = map_size
-	_tile_size = Vector2(maxf(float(tile_size.x), 1.0), maxf(float(tile_size.y), 1.0))
-	_origin = origin
-	_tile_bytes = tile_bytes
+	var next_tile_size := Vector2(maxf(float(tile_size.x), 1.0), maxf(float(tile_size.y), 1.0))
 	var total := map_size.x * map_size.y
-	if island_dist_sq.size() == total and island_solid.size() == total:
-		_island_dist_sq = island_dist_sq
-		_island_solid = island_solid
-	else:
-		_island_dist_sq = PackedInt32Array()
-		_island_solid = PackedByteArray()
-		_current_safe_mask.clear()
-		_next_safe_mask.clear()
+	if island_dist_sq.size() != total or island_solid.size() != total:
+		island_dist_sq = PackedInt32Array()
+		island_solid = PackedByteArray()
+	var board_changed := (
+		map_size != _map_size or next_tile_size != _tile_size or origin != _origin
+		or island_dist_sq != _island_dist_sq or island_solid != _island_solid
+	)
+	_tile_bytes = tile_bytes
+	if not board_changed:
+		if _active:
+			queue_redraw()
+		return
+	_map_size = map_size
+	_tile_size = next_tile_size
+	_origin = origin
+	_island_dist_sq = island_dist_sq
+	_island_solid = island_solid
+	_safe_masks.clear()
+	_island_bands.clear()
+	_prepare_inset = 0
 	if _active:
 		if not _is_valid_band(_current_inset, _next_inset):
 			clear_warning()
 		else:
-			_update_thresholds()
-			_update_border_geometry()
+			_update_warning_geometry()
 			queue_redraw()
+	set_process(_active or _has_pending_island_band())
 
 
 ## Replaces only the tile byte buffer (e.g. after tile changes or a full-map resync) without resetting the flash.
@@ -242,11 +312,8 @@ func set_warning(warning: Variant, elapsed_ms: int = -1) -> void:
 	_active = true
 	_current_inset = current_inset
 	_next_inset = next_inset
-	if is_new or (_inner_rect.size == Vector2.ZERO and _contour_segments.is_empty()):
-		_update_thresholds()
-		_update_border_geometry()
-
 	if is_new:
+		_update_warning_geometry()
 		_start_elapsed_ms = elapsed_ms
 		_has_server_clock = false
 		_target_progress = 0.0
@@ -286,11 +353,11 @@ func clear_warning() -> void:
 	_anim_time = 0.0
 	_flash_phase = 0.0
 	_inner_rect = Rect2()
-	_contour_segments.clear()
+	_island_band = null
 	_current_safe_mask.clear()
 	_next_safe_mask.clear()
 	hide()
-	set_process(false)
+	set_process(_has_pending_island_band())
 
 
 func is_warning_active() -> bool:
@@ -321,6 +388,10 @@ func get_next_safe_mask() -> PackedByteArray:
 	return _next_safe_mask
 
 
+func get_island_band() -> IslandBand:
+	return _island_band
+
+
 func get_current_inset() -> int:
 	return _current_inset
 
@@ -334,8 +405,10 @@ func get_progress() -> float:
 
 
 func get_contour_segment_count() -> int:
+	if _island_band == null:
+		return 0
 	@warning_ignore("integer_division")
-	return _contour_segments.size() / 2
+	return _island_band.contour.size() / 2
 
 
 ## Returns the shaped flash intensity in [0.0, 1.0] for the current animation frame.
@@ -492,10 +565,10 @@ func _draw_safe_border(progress: float, flash: float, art_scale: float) -> void:
 	var border := SAFE_BORDER_EARLY.lerp(SAFE_BORDER_URGENT, progress)
 	border.a = 0.62 + 0.38 * flash
 	if is_island_shaped():
-		if _contour_segments.is_empty():
+		if _island_band == null or _island_band.contour.is_empty():
 			return
-		draw_multiline(_contour_segments, casing, outer_w)
-		draw_multiline(_contour_segments, border, inner_w)
+		draw_multiline(_island_band.contour, casing, outer_w)
+		draw_multiline(_island_band.contour, border, inner_w)
 		return
 	if _inner_rect.size.x <= 0.0 or _inner_rect.size.y <= 0.0:
 		return
@@ -503,52 +576,81 @@ func _draw_safe_border(progress: float, flash: float, art_scale: float) -> void:
 	draw_rect(_inner_rect, border, false, inner_w)
 
 
-func _update_thresholds() -> void:
+func _update_warning_geometry() -> void:
 	var cur := _current_inset * ISLAND_INSET_SCALE
 	var nxt := _next_inset * ISLAND_INSET_SCALE
 	_current_threshold_sq = cur * cur
 	_next_threshold_sq = nxt * nxt
 	if is_island_shaped():
-		_current_safe_mask = build_island_safe_mask(_map_size, _island_solid, _island_dist_sq, _current_inset)
-		_next_safe_mask = build_island_safe_mask(_map_size, _island_solid, _island_dist_sq, _next_inset)
-	else:
-		_current_safe_mask.clear()
-		_next_safe_mask.clear()
-
-
-func _update_border_geometry() -> void:
-	_contour_segments.clear()
-	if is_island_shaped():
 		_inner_rect = Rect2()
-		var w := _map_size.x
-		var h := _map_size.y
-		if _next_safe_mask.size() != w * h:
-			return
-		var ts := _tile_size
-		for y in range(h):
-			var row_offset := y * w
-			var py := _origin.y + y * ts.y
-			for x in range(w):
-				if _next_safe_mask[row_offset + x] == 0:
-					continue
-				var px := _origin.x + x * ts.x
-				# Emit an edge wherever this safe land tile touches a non-safe tile.
-				if y == 0 or _next_safe_mask[row_offset - w + x] == 0:
-					_contour_segments.append(Vector2(px, py))
-					_contour_segments.append(Vector2(px + ts.x, py))
-				if y + 1 >= h or _next_safe_mask[row_offset + w + x] == 0:
-					_contour_segments.append(Vector2(px, py + ts.y))
-					_contour_segments.append(Vector2(px + ts.x, py + ts.y))
-				if x == 0 or _next_safe_mask[row_offset + x - 1] == 0:
-					_contour_segments.append(Vector2(px, py))
-					_contour_segments.append(Vector2(px, py + ts.y))
-				if x + 1 >= w or _next_safe_mask[row_offset + x + 1] == 0:
-					_contour_segments.append(Vector2(px + ts.x, py))
-					_contour_segments.append(Vector2(px + ts.x, py + ts.y))
+		_island_band = _get_island_band(_current_inset, _next_inset)
+		_current_safe_mask = _safe_mask(_current_inset)
+		_next_safe_mask = _safe_mask(_next_inset)
 		return
+	_island_band = null
+	_current_safe_mask.clear()
+	_next_safe_mask.clear()
 	var board := Rect2(_origin, Vector2(_map_size) * _tile_size)
 	var inset_px := Vector2(_next_inset * _tile_size.x, _next_inset * _tile_size.y)
 	_inner_rect = Rect2(board.position + inset_px, board.size - inset_px * 2.0)
+
+
+func _safe_mask(inset: int) -> PackedByteArray:
+	if not _safe_masks.has(inset):
+		_safe_masks[inset] = build_island_safe_mask(_map_size, _island_solid, _island_dist_sq, inset)
+	return _safe_masks[inset]
+
+
+func _get_island_band(current: int, next: int) -> IslandBand:
+	var key := Vector2i(current, next)
+	if _island_bands.has(key):
+		return _island_bands[key]
+	var current_mask := _safe_mask(current)
+	var next_mask := _safe_mask(next)
+	var band := IslandBand.new()
+	var w := _map_size.x
+	var h := _map_size.y
+	var ts := _tile_size
+	# White luminance plus alpha for the tinted minimap overlays.
+	var band_pixels := PackedByteArray()
+	var border_pixels := PackedByteArray()
+	band_pixels.resize(w * h * 2)
+	border_pixels.resize(w * h * 2)
+	for y in range(h):
+		var row := y * w
+		var py := _origin.y + y * ts.y
+		for x in range(w):
+			var idx := row + x
+			if next_mask[idx] == 0:
+				if current_mask[idx] != 0:
+					band_pixels[idx * 2] = 255
+					band_pixels[idx * 2 + 1] = 255
+				continue
+			var top := y == 0 or next_mask[idx - w] == 0
+			var bottom := y + 1 == h or next_mask[idx + w] == 0
+			var left := x == 0 or next_mask[idx - 1] == 0
+			var right := x + 1 == w or next_mask[idx + 1] == 0
+			if not (top or bottom or left or right):
+				continue
+			border_pixels[idx * 2] = 255
+			border_pixels[idx * 2 + 1] = 255
+			var px := _origin.x + x * ts.x
+			if top:
+				band.contour.append(Vector2(px, py))
+				band.contour.append(Vector2(px + ts.x, py))
+			if bottom:
+				band.contour.append(Vector2(px, py + ts.y))
+				band.contour.append(Vector2(px + ts.x, py + ts.y))
+			if left:
+				band.contour.append(Vector2(px, py))
+				band.contour.append(Vector2(px, py + ts.y))
+			if right:
+				band.contour.append(Vector2(px + ts.x, py))
+				band.contour.append(Vector2(px + ts.x, py + ts.y))
+	band.minimap_band = ImageTexture.create_from_image(Image.create_from_data(w, h, false, Image.FORMAT_LA8, band_pixels))
+	band.minimap_border = ImageTexture.create_from_image(Image.create_from_data(w, h, false, Image.FORMAT_LA8, border_pixels))
+	_island_bands[key] = band
+	return band
 
 
 func _is_valid_band(current_inset: int, next_inset: int) -> bool:

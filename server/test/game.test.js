@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { Game, MAP, MAX_SEATS, ROOM_CAPACITY, SQUAD_SIZE } from '../src/game.js';
+import { Game, HEAL_COOLDOWN_MS, MAP, MAX_SEATS, ROOM_CAPACITY, SQUAD_SIZE } from '../src/game.js';
 import { getMap, TERRAIN } from '../src/maps.js';
 import { decode } from '../src/protocol.js';
 import { CHARACTERS } from '../src/roster.js';
@@ -896,6 +896,71 @@ test('the island map loads, and match_start carries its name and terrain', () =>
   assert.deepEqual(sent[0].map, { ...island });
   const { tiles, ...withoutTiles } = island;
   assert.deepEqual(sent[1].map, withoutTiles);
+});
+
+test('healing tiles give one heart on arrival, then rest for the cooldown', () => {
+  const s = setup({ movementSpeed: 20 });
+  const [a, b] = s.clients.map(({ client }) => client);
+  s.start();
+  const room = a.room;
+  room.botControllers.clear();
+  const latest = () => s.clients[0].messages.at(-1);
+  let seq = 0;
+  const step = (moves) => {
+    seq++;
+    for (const [client, move] of moves) s.game.handle(client, { type: 'input', seq, move, placeBomb: false });
+    s.game.tick();
+  };
+  assert.equal(s.game.terrainAt(15, 15), 'h');
+  assert.equal([...MAP.terrain].filter(kind => kind === 'h').length, 9);
+  assert.equal(s.clients[0].messages.find(m => m.type === 'match_start').healCooldownMs, HEAL_COOLDOWN_MS);
+
+  // Arriving heals once and starts the cooldown.
+  Object.assign(a.player, { x: 14, y: 15, hp: 2 });
+  Object.assign(b.player, { x: 44, y: 15, hp: 3 });
+  step([[a, 'right'], [b, 'right']]);
+  assert.equal(a.player.hp, 3);
+  assert.deepEqual(latest().healCooldowns, [{ x: 15, y: 15, remainingMs: HEAL_COOLDOWN_MS }]);
+  // A full-health player leaves the tile ready.
+  assert.deepEqual([b.player.x, b.player.hp], [45, 3]);
+
+  // Standing on the tile, or stepping off and back on, does nothing while it rests.
+  a.player.hp = 1;
+  step([[a, 'none'], [b, 'none']]);
+  step([[a, 'left']]);
+  step([[a, 'right']]);
+  assert.deepEqual([a.player.x, a.player.hp], [15, 1]);
+  assert.equal(latest().healCooldowns[0].remainingMs, HEAL_COOLDOWN_MS - 3 * 50);
+
+  // Two players arriving together: the lower playerId gets the heart.
+  Object.assign(a.player, { x: 44, y: 15, hp: 1 });
+  Object.assign(b.player, { x: 46, y: 15, hp: 1 });
+  step([[a, 'right'], [b, 'left']]);
+  const [low, high] = [a.player, b.player].sort((p, q) => p.playerId - q.playerId);
+  assert.deepEqual([low.hp, high.hp], [2, 1]);
+  assert.deepEqual(latest().healCooldowns.map(({ x, y }) => [x, y]), [[15, 15], [45, 15]]);
+
+  // The first tile works again once its cooldown is over.
+  Object.assign(a.player, { x: 14, y: 15, hp: 1 });
+  while (latest().healCooldowns.some(({ x }) => x === 15)) step([[a, 'none'], [b, 'none']]);
+  step([[a, 'right']]);
+  assert.equal(a.player.hp, 2);
+
+  // A sunk tile heals no one and drops out of the cooldown list.
+  const index = 15 * MAP.width + 45;
+  room.combat.tiles[index] = '~';
+  room.healReadyAtMs.delete(index);
+  Object.assign(b.player, { x: 45, y: 15, hp: 1 });
+  s.game.heal(room, [b.player], room.tick * 50);
+  assert.equal(b.player.hp, 1);
+  room.healReadyAtMs.set(index, room.tick * 50 + 1000);
+  assert.ok(s.game.healCooldowns(room, room.tick * 50).every(({ x }) => x !== 45));
+  // Knocked-out players are not revived.
+  b.player.hp = 0;
+  room.combat.tiles[index] = '.';
+  room.healReadyAtMs.clear();
+  s.game.heal(room, [b.player], room.tick * 50);
+  assert.equal(b.player.hp, 0);
 });
 
 test('maps are picked by name, and bad terrain is refused', () => {

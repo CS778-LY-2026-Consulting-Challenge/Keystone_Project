@@ -24,7 +24,8 @@ The server listens on `127.0.0.1:3000`: WebSocket at `/ws`, HTTP health check at
 
 - Maps are listed in [`src/maps.js`](src/maps.js). The island's files in `src/maps/` are written by [`make_island.gd`](../client/tools/sprites/make_island.gd), together with the client's picture of it, so change the script and not the files.
 - `match_start.map` carries the map's optional `name` and `terrain`, as [Protocol v0](../shared/protocol-v0.md) describes.
-- **Special ground has no rules yet.** `Game.terrainAt(x, y)` gives the ground under a tile, and `Game.ticksPerStep(x, y, speed)` is the one place that decides how long a step takes. Today it is the same everywhere, apart from speed power-ups.
+- **Healing tiles (#144)** are `h` in `terrain`: nine on each map. `Game.heal()` gives a heart to players who stepped onto a ready one this tick and `HEAL_COOLDOWN_MS` (20 s) rests it; `room.healReadyAtMs` keeps the cooldowns and snapshots send them as `healCooldowns`. Binary clients get them in version 6 with `powerUps=1&heal=1` ([binary snapshots](../shared/binary-snapshots.md)).
+- **The other special ground has no rules yet.** `Game.terrainAt(x, y)` gives the ground under a tile, and `Game.ticksPerStep(x, y, speed)` is the one place that decides how long a step takes. Today it is the same everywhere, apart from speed power-ups.
 
 ## Deployment
 

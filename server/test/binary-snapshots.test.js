@@ -422,7 +422,35 @@ test('real WebSocket resumes as a ghost, receives the full map and can place a b
   await rejoin.stream.return();
 });
 
-test('real WebSocket negotiates binary v4, v3 and v2 by query params', { timeout: 5000 }, async t => {
+test('binary v6 carries healing tile cooldowns after the power-ups', () => {
+  const { first } = setup();
+  const room = first.client.room;
+  const start = { ...first.last('match_start'), map };
+  const powerUps = { bombs: 2, range: 3, speed: 1, kick: true, shield: false, remote: false, pierce: true };
+  const players = room.players.map((player, index) => (index === 0 ? { ...player, powerUps } : player));
+  const snapshot = { tick: 7, ackSeq: 0, players, remainingMs: 1000, finalStage: false,
+    collapseWarning: null, result: null, healCooldowns: [{ x: 15, y: 15, remainingMs: 20_000 }, { x: 99, y: 2, remainingMs: 1 }] };
+  const encode = (fields, version) => encodeSnapshot({ ...snapshot, ...fields }, room.rosterSlots, { baseTick: 7, changes: [] },
+    undefined, undefined, version);
+  const frame = encode({}, 6);
+  assert.equal(frame[0], 6);
+  const read = readSnapshot(frame, start);
+  assert.deepEqual(read.healCooldowns, snapshot.healCooldowns);
+  assert.deepEqual(read.players.find(player => player.playerId === players[0].playerId).powerUps, powerUps);
+  // v5 frames are the v6 frame without its heal section, and carry no cooldowns.
+  const v5 = encode({}, 5);
+  assert.equal(frame.length, v5.length + 2 + 12);
+  assert.equal(readSnapshot(v5, start).healCooldowns, undefined);
+  assert.deepEqual(readSnapshot(v5, start).players.find(player => player.playerId === players[0].playerId).powerUps, powerUps);
+  assert.deepEqual(readSnapshot(encode({ healCooldowns: [] }, 6), start).healCooldowns, []);
+  // A cooldown off the map, or one already over, is refused.
+  for (const healCooldowns of [[{ x: 100, y: 0, remainingMs: 5 }], [{ x: 1, y: 1, remainingMs: 0 }]]) {
+    const bad = encode({ healCooldowns }, 6);
+    assert.equal(snapshotReader.decodeBinarySnapshot(bad.buffer.slice(bad.byteOffset, bad.byteOffset + bad.length), start), null);
+  }
+});
+
+test('real WebSocket negotiates binary v6, v4, v3 and v2 by query params', { timeout: 5000 }, async t => {
   const server = createGameServer({ map });
   t.after(() => server.close());
   const { port } = await server.listen(0);
@@ -442,7 +470,19 @@ test('real WebSocket negotiates binary v4, v3 and v2 by query params', { timeout
       }
     }
   }
-  const standings = await connect('snapshot=binary-v2&squadRank=1&standings=1');
+  const healing = await connect('snapshot=binary-v2&squadRank=1&standings=1&powerUps=1&heal=1');
+  healing.send('create_room', { requestId: 1, displayName: 'Healing' });
+  await next(healing, 'joined');
+  healing.send('client_ready', { ready: true });
+  await next(healing, 'lobby_state');
+  healing.send('start_match');
+  const healingStart = await next(healing, 'match_start');
+  assert.equal(healingStart.healCooldownMs, 20_000);
+  const healingFrame = await next(healing, 'snapshot');
+  assert.equal(healingFrame[0], 6);
+  assert.deepEqual(readSnapshot(healingFrame, healingStart).healCooldowns, []);
+  // heal=1 needs powerUps=1 too, so this client still gets version 4.
+  const standings = await connect('snapshot=binary-v2&squadRank=1&standings=1&heal=1');
   standings.send('create_room', { requestId: 1, displayName: 'Standings' });
   const joined = await next(standings, 'joined');
   const ranked = await connect('snapshot=binary-v2&squadRank=1');
@@ -469,7 +509,7 @@ test('real WebSocket negotiates binary v4, v3 and v2 by query params', { timeout
   assert.equal(readSnapshot(standingsFrame, standingsStart).standings, undefined);
   assert.equal(readSnapshot(rankedFrame, rankedStart).squadRank, undefined);
   assert.equal(readSnapshot(v2Frame, v2Start).squadRank, undefined);
-  await Promise.all([standings.stream.return(), ranked.stream.return(), plainV2.stream.return()]);
+  await Promise.all([healing.stream.return(), standings.stream.return(), ranked.stream.return(), plainV2.stream.return()]);
 });
 
 test('real WebSocket negotiates coastline collapse only when every human in the room opts in', async (t) => {

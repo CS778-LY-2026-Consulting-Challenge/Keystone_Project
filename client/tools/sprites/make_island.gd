@@ -29,8 +29,10 @@ const ROAD_RADIUS := 31.0  # The ring road, in tiles from the centre.
 const ROAD_HALF := 1.2
 const CRATE_SHARE := 0.7  # Of the open tiles away from roads and gates.
 const EMPTY_SHARE := 0.2  # A tile of an object with less art than this is floor.
-## Special ground. Only a proposal: the server has no rules for it, so today it is all plain floor.
-const TERRAIN := {"i": "ice", "m": "mud", "q": "quicksand", "v": "vent", "g": "cover"}
+## Special ground. Only healing ("h", #144) has server rules. The rest is a proposal and plays as plain floor.
+const TERRAIN := {"i": "ice", "m": "mud", "q": "quicksand", "v": "vent", "g": "cover", "h": "healing"}
+## Healing tiles: one in the centre and one in each biome, this many tiles out. The client draws them.
+const HEAL_RADIUS := 24.0
 
 enum { N, NE, E, SE, S, SW, W, NW, MID }
 const SAND := Color("ecc7a4")
@@ -87,6 +89,7 @@ func _init() -> void:
 	_place_pillars()
 	_place_terrain()
 	_place_crates()
+	_place_healing()
 	_props.sort_custom(func(a, b): return a[1].y + a[0].get_height() < b[1].y + b[0].get_height())
 	for prop in _props:
 		_out.blend_rect(prop[0], Rect2i(Vector2i.ZERO, prop[0].get_size()), prop[1])
@@ -590,6 +593,36 @@ func _draw_terrain(cell: Vector2i) -> void:
 			continue
 		var corner := Vector2i(0 if side.x < 1 else T - 1, 0 if side.y < 1 else T - 1)
 		_out.fill_rect(Rect2i(at + corner, Vector2i(T, 1) if side.y else Vector2i(1, T)), colors[2])
+
+
+## Healing tiles go on the open tile nearest each spot: plain ground, open on all four sides and not behind
+## an object, so players can see them. They use no random numbers, so the rest of the map stays the same.
+func _place_healing() -> void:
+	var spots: Array[Vector2] = [CENTER]
+	for sector in 8:
+		spots.append(CENTER + Vector2.UP.rotated(sector * PI / 4) * HEAL_RADIUS)
+	for spot in spots:
+		var best := Vector2i(-1, -1)
+		for i in SIZE * SIZE:
+			var cell := Vector2i(i % SIZE, i / SIZE)
+			if not _can_heal_at(cell):
+				continue
+			if best.x < 0 or Vector2(cell).distance_squared_to(spot) < Vector2(best).distance_squared_to(spot):
+				best = cell
+		if best.x >= 0:
+			_terrain[_index(best)] = "h"
+
+
+func _can_heal_at(cell: Vector2i) -> bool:
+	if _tiles[_index(cell)] != "." or _terrain[_index(cell)] != ".":
+		return false
+	for side in [Vector2i.UP, Vector2i.DOWN, Vector2i.LEFT, Vector2i.RIGHT]:
+		if _tiles[_index(cell + side)] != "." or _terrain[_index(cell + side)] == "h":
+			return false
+	for rect in _overhang_rects:
+		if rect.grow(1).has_point(cell):
+			return false
+	return true
 
 
 ## Crates in clumps, thinner in the arena. Then every open tile gets a way out of a bomb placed on it:
