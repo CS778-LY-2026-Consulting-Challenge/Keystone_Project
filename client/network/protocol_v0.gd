@@ -131,6 +131,10 @@ static func _read_match_start(message: Dictionary) -> bool:
 		return false
 	if message.has("healCooldownMs") and not _read_ints(message, ["healCooldownMs"], 1):
 		return false
+	if message.has("movementSpeed"):
+		var speed: Variant = message.movementSpeed
+		if not ((speed is int or speed is float) and is_finite(float(speed)) and float(speed) > 0.0):
+			return false
 	if message.has("collapseShape") and (
 		not message.collapseShape is String or message.collapseShape not in ["rectangle", "coastline"]
 	):

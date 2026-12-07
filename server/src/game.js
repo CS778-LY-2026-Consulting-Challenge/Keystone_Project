@@ -637,9 +637,9 @@ export class Game {
     const { room } = client;
     const { tiles, ...withoutTiles } = this.map;
     const map = client.binarySnapshots ? withoutTiles : this.map;
-    const { matchDurationMs, finalStageAtMs, ghostsEnabled, ghostBombCooldownMs } = room.settings;
+    const { movementSpeed, matchDurationMs, finalStageAtMs, ghostsEnabled, ghostBombCooldownMs } = room.settings;
     client.send('match_start', { matchId: room.matchId, tick: room.tick, map, roster: room.roster,
-      matchDurationMs, finalStageAtMs, ghostsEnabled, ghostBombCooldownMs, healCooldownMs: HEAL_COOLDOWN_MS,
+      movementSpeed, matchDurationMs, finalStageAtMs, ghostsEnabled, ghostBombCooldownMs, healCooldownMs: HEAL_COOLDOWN_MS,
       ...(client.ghostControls && { ghostControls: true }),
       ...(room.collapseShape === 'coastline' && { collapseShape: 'coastline' }),
       ...(client.resumeToken && { resumeToken: client.resumeToken }) });

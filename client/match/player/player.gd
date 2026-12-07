@@ -6,14 +6,8 @@ const ArtStyle = preload("res://match/art_style.gd")
 ## for each of them. How many frames each one has, and how fast it plays, is up to that SpriteFrames.
 const FACINGS: Array[String] = ["down", "left", "right", "up"]
 
-## Snapshots move a player one whole tile at a time. On screen the player slides to the new tile over this
-## many seconds: the time the server takes per tile at its default MOVEMENT_SPEED of 5 tiles a second.
-const STEP_TIME := 0.2
-## A move longer than this many tiles, or not in a straight line, jumps instead of sliding, so a spawn or a
-## gap in snapshots never slides through walls.
-const MAX_SLIDE_TILES := 2.0
 ## The walk keeps playing this many seconds after a slide ends, so a player who keeps walking does not flash
-## the standing pose while the next snapshot is on its way.
+## the standing pose between steps.
 const WALK_HOLD := 0.1
 
 ## Marker shapes in pixels of 16 px art. They scale with the tile size, so they fit any TileSet.
@@ -49,8 +43,8 @@ const CHARACTER_WALK_FRAMES := 4
 ## Frames per second of a character's walk, as in me_frames.tres and others_frames.tres.
 const CHARACTER_FPS := 8.0
 const GHOST_FADE_SEC := 0.35
+## Ghosts walk at 80% speed (MovementSim.GHOST_MOVEMENT_FACTOR), so their walk animation plays at 80% too.
 const GHOST_SPEED_SCALE := 0.8
-const GHOST_STEP_TIME := STEP_TIME / GHOST_SPEED_SCALE
 ## Gentle upward hover for active ghosts, in pixels of 16 px art.
 const GHOST_BOB_AMPLITUDE := 1.25
 const GHOST_BOB_SPEED := 3.0
@@ -66,8 +60,6 @@ var _side: int = ArtStyle.Side.OTHER_SQUAD
 var _has_side := false
 ## How many TileSet pixels one pixel of 16 px art covers: 1 for 16 px tiles, 6 for the 96 px placeholders.
 var _art_scale := 1.0
-## TileSet tile height in pixels, from set_side().
-var _tile_size := float(ArtStyle.TILE_SIZE)
 
 ## Your animations.
 @export var me: SpriteFrames:
@@ -95,11 +87,8 @@ var _facing := "down"
 ## another, for example when a key is tapped during the server's move cooldown.
 var _walk_facing := "down"
 var _walk_left := 0.0
-var _placed := false
-## Tile centres still to slide to, oldest first. The last one is where the latest snapshot put the player.
-var _path: Array[Vector2] = []
-## Pixels per second, set by move_to() so the whole _path takes STEP_TIME.
-var _slide_speed := 0.0
+## True while show_motion() is moving the player.
+var _moving := false
 var _knocked_out := false
 var _ghost := false
 var _ghost_gone := false
@@ -132,7 +121,6 @@ func set_character(character: String) -> void:
 func set_side(side: int, tile_size: float, camera_zoom: float) -> void:
 	_side = side
 	_has_side = true
-	_tile_size = tile_size
 	_art_scale = tile_size / float(ArtStyle.TILE_SIZE)
 	_update_body_position()
 	var label_scale := 1.0 / camera_zoom
@@ -160,11 +148,8 @@ func set_knocked_out(knocked_out: bool) -> void:
 	_name_label.visible = not knocked_out
 	if knocked_out:
 		set_invulnerable(0.0)
-		# The server moves players before it resolves blasts, so the snapshot that knocks someone out can also
-		# step them onto a new tile. Stand them there at once instead of walking there grey.
-		if not _path.is_empty():
-			position = _path.back()
-			_path.clear()
+		# match.gd stands a knocked-out player on their tile at once (place_at()), instead of walking there grey.
+		_moving = false
 		_walk_left = 0.0
 		_show_state()
 	_update_z_index()
@@ -199,12 +184,11 @@ func set_ghost_state(active: bool, gone: bool) -> void:
 		_ghost_bob_time = 0.0
 		modulate = ArtStyle.GHOST_TINT
 		modulate.a = ArtStyle.GHOST_OPACITY
-		_placed = false # Land at the server's tile immediately on the next position update.
 		_update_body_position()
 		set_process(true)
 	elif fade or gone:
 		_body.speed_scale = 1.0
-		_path.clear()
+		_moving = false
 		_walk_left = 0.0
 		_show_state()
 		_update_body_position()
@@ -249,36 +233,26 @@ func get_facing() -> String:
 
 ## True while the player is on the way to a tile.
 func is_sliding() -> bool:
-	return not _path.is_empty()
+	return _moving
 
 
-## Moves the player to target, the centre of the tile in the latest snapshot. The first call places the player.
-## After that, a step to a nearby tile slides there over STEP_TIME and plays the walk.
-func move_to(target: Vector2) -> void:
-	var last: Vector2 = _path.back() if not _path.is_empty() else position
-	if _placed and target == last:
-		return
-	var offset := target - last
-	var straight := is_zero_approx(offset.x) or is_zero_approx(offset.y)
-	var slide := _placed and straight and offset.length() <= MAX_SLIDE_TILES * _tile_size
-	_placed = true
-	if not slide:
-		_path.clear()
-		position = target
-		_walk_left = 0.0
-		_show_state()
-		return
-	if _path.is_empty():
-		_walk_facing = _facing_toward(target - position)
-	_path.append(target)
-	# One tile normally takes STEP_TIME. If the last slide has not ended, go faster, so the player
-	# always reaches the latest tile STEP_TIME after its snapshot and never falls further behind.
-	var length := position.distance_to(_path[0])
-	for i in range(1, _path.size()):
-		length += _path[i - 1].distance_to(_path[i])
-	_slide_speed = length / (GHOST_STEP_TIME if _ghost else STEP_TIME)
-	_walk_left = WALK_HOLD
-	set_process(true)
+## Draws the player at `at`, for match.gd, which works out every frame where each player should be (#97). While
+## moving, the walk plays towards walk_facing and keeps going for WALK_HOLD seconds after the player stops.
+func show_motion(at: Vector2, walk_facing: String, moving: bool) -> void:
+	position = at
+	_moving = moving
+	if moving:
+		_walk_facing = walk_facing
+		_walk_left = WALK_HOLD
+		set_process(true)
+	_show_state()
+
+
+## Puts the player on `at` at once, standing: a spawn, a knockout or a ghost landing.
+func place_at(at: Vector2) -> void:
+	position = at
+	_moving = false
+	_walk_left = 0.0
 	_show_state()
 
 
@@ -330,10 +304,6 @@ func _process(delta: float) -> void:
 		_invulnerable_left = maxf(_invulnerable_left - delta, 0.0)
 		_blink_time += delta
 		_show_blink()
-	if not _path.is_empty():
-		_slide(delta)
-		_walk_left = WALK_HOLD
-		return
 	if _walk_left > 0.0:
 		_walk_left -= delta
 		if _walk_left <= 0.0:
@@ -373,22 +343,6 @@ func _update_z_index() -> void:
 			z_index = 0
 
 
-## Slides along _path through each tile in turn, so a turn goes round the corner instead of across it.
-func _slide(delta: float) -> void:
-	var step := _slide_speed * delta
-	while not _path.is_empty():
-		var to_next := position.distance_to(_path[0])
-		if step < to_next:
-			position = position.move_toward(_path[0], step)
-			return
-		step -= to_next
-		position = _path.pop_front()
-		if not _path.is_empty():
-			# Round a corner: face the next tile.
-			_walk_facing = _facing_toward(_path[0] - position)
-			_show_state()
-
-
 ## Plays walk_<facing> while the player is walking, and idle_<facing> when they stand still.
 func _show_state() -> void:
 	var walking := _walk_left > 0.0
@@ -406,12 +360,6 @@ func _show_state() -> void:
 	_body.play(animation)
 	if keep_step and frame < frames.get_frame_count(animation):
 		_body.set_frame_and_progress(frame, progress)
-
-
-static func _facing_toward(offset: Vector2) -> String:
-	if absf(offset.x) > absf(offset.y):
-		return "right" if offset.x > 0.0 else "left"
-	return "down" if offset.y > 0.0 else "up"
 
 
 ## SpriteFrames for a character sheet, with idle_<facing> and walk_<facing> laid out as in me_frames.tres.
