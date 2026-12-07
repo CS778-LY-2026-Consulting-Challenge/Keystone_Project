@@ -164,6 +164,16 @@ func _check_warning_lifecycle() -> void:
 		"collapse: warning clears and stops processing once tiles fall")
 	_check(not view._map_overlay._warning_active and not view._map_overlay.is_processing(),
 		"collapse: minimap warning clears")
+	_check(map.tile_at(Vector2i(1, 0)) == "~" and map.tile_at(Vector2i(2, 0)) == "~",
+		"collapse: adjacent tiles become holes before the fall animation finishes")
+	var minimap_image: Image = view._map_overlay._image
+	_check(minimap_image.get_pixel(1, 0).is_equal_approx(map.COLLAPSED_COLOR)
+		and minimap_image.get_pixel(2, 0).is_equal_approx(map.COLLAPSED_COLOR),
+		"collapse: the minimap paints the whole strip of adjacent holes")
+	_check(not map._fall_x.is_empty(), "collapse: visible holes retain their fall effect")
+	map._step_collapse_animations(1.0)
+	_check(map._fall_x.is_empty() and not map._collapse_overlay.visible,
+		"collapse: the shared clock finishes and clears the fall effect")
 
 	# Wave 2: inset 3 -> 6 starts fresh at progress 0, excludes already-collapsed outer ring and inner safe zone.
 	_apply(view, "collapse-1", 1400, 70000, {"currentInset": 3, "nextInset": 6})
@@ -215,6 +225,10 @@ func _check_island_compatibility() -> void:
 	var warning_view: CollapseWarningView = map.get_collapse_warning_view()
 	_check(not warning_view.is_island_shaped(), "island: defaults to rectangular fallback when collapseShape omitted")
 
+	# Active rectangular warning before switching to coastline island must not pollute the prepared band cache.
+	_apply(view, "island-rect", 1100, 55000, {"currentInset": 0, "nextInset": 3})
+	_check(warning_view.is_warning_active(), "island: rectangular fallback activates warning before switching")
+
 	# With collapseShape: "coastline", island switches to connectivity-pruned coastline collapse.
 	var start := _match_start("island-warn", size, tiles)
 	start["collapseShape"] = "coastline"
@@ -222,9 +236,24 @@ func _check_island_compatibility() -> void:
 	start.map["terrain"] = terrain
 	view.start_match(start, YOU)
 	_check(warning_view.is_island_shaped(), "island: warning switches to coastline-shaped collapse when negotiated")
+	_check(not warning_view.is_warning_active() and not warning_view._island_bands.has(Vector2i(0, 3)),
+		"island: starting a new coastline match clears any previous warning before setting the board")
 
+	for i in range(11):
+		await process_frame
+	var prepared: CollapseWarningView.IslandBand = warning_view._island_bands.get(Vector2i(0, 5))
+	_check(prepared != null, "island: prepares Wave 1 before receiving a warning")
+	_check(warning_view._island_bands.has(Vector2i(40, 45)) and not warning_view.is_processing(),
+		"island: finishes preparing standard waves and stops per-frame processing")
 	_apply(view, "island-warn", 1100, 55000, {"currentInset": 0, "nextInset": 5})
 	_check(warning_view.is_warning_active(), "island: warning activates cleanly on 100x100 island map")
+	_check(warning_view.get_island_band() == prepared, "island: first warning reuses the prepared contour and textures")
+	if prepared != null:
+		var minimap_band := prepared.minimap_band.get_image()
+		_check(minimap_band.get_pixel(50, 6) == Color.WHITE and minimap_band.get_pixel(50, 50).a == 0.0,
+			"island: minimap shows the same warning band with transparent safe tiles")
+	_check(map.apply_full_tiles(tiles), "island: accepts a full map during the warning")
+	_check(warning_view.get_island_band() == prepared, "island: full-map resync reuses the active warning geometry")
 	_check(not warning_view.is_tile_warning(Vector2i(0, 0)), "island: ocean corner never flashes")
 	_check(not warning_view.is_tile_warning(Vector2i(50, 50)), "island: centre of island stays safe during wave 1")
 	_check(warning_view.is_tile_warning(Vector2i(50, 6)) and warning_view.is_tile_warning(Vector2i(68, 12)),
