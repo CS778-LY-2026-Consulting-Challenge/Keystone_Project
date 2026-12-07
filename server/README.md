@@ -60,6 +60,8 @@ Each match assigns its `99 - human players` bots randomly to three difficulty ti
 
 ## Bomb rules (#101)
 
+The server tracks each human player's kills and damage from resolved enemy hits, including hits on bots and hits from ghost bombs. The totals belong to the match seat, so reconnecting preserves them. See [personal combat stats](../shared/protocol-v0.md#personal-combat-stats) for counting and delivery rules.
+
 Both maps are 100×100 tiles with solid and breakable walls. Every spawn has at least two adjacent floor tiles. Bombs have a 2.5-second fuse (3 seconds before #145) and reach 1 tile in each cardinal direction. Each player can have one active bomb and gains 1 second of invulnerability after surviving a hit.
 
 - The server applies movement, attempts placements in ascending `playerId` order, then resolves explosions. Successful placements receive increasing `bombId` values. A floor tile can hold one active bomb, so the eligible player with the lowest `playerId` gets the tile when several players request it in the same tick.

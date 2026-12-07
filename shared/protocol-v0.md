@@ -65,6 +65,7 @@ Send movement changes and key releases (`move: "none"`). On browser focus loss o
 | `match_start` | `matchId: string`, `tick: integer >= 0`, `map: {width: integer >= 1, height: integer >= 1, tiles: string, name?: string, terrain?: string}`, `roster: {playerId: integer >= 1, squadId: integer >= 1, displayName: string, character?: string}[]`, `healCooldownMs?: integer >= 1` | Initial map and names/squads. |
 | `snapshot` | `matchId: string`, `tick: integer >= 0`, `ackSeq: integer >= 0`, `elapsedMs: integer >= 0`, `players: Player[]` | Full current player state, sent to each client. Servers with #101 also send the combat fields below. |
 | `ghost_state` | `matchId: string`, `tick: integer >= 0`, `players: GhostState[]` | Full post-knockout state for human players, sent to clients that opt in. |
+| `combat_stats` | `matchId: string`, `tick: integer >= 0`, `kills: integer >= 0`, `damage: integer >= 0` | The recipient's cumulative kills and enemy hearts removed this match, sent to clients that opt in. |
 | `error` | `code: string`, `message: string`, `fatal: boolean`, optional `requestId: integer >= 1` | Validation or action error. `requestId` links a failed create/join. Clients branch on `code`, not text. |
 
 `tickRateHz` is `20` and `maxSeats` is `27` in v0; clients read these values from the messages instead of hardcoding them. `maxSeats` counts the people a room admits, and bots still fill the match to 99 players. `seatCount` is the room-wide occupied seat count during the lobby. The full roster first appears in `match_start`. `lobby_state.squadId` and `squadMembers` describe only the recipient’s squad. `squads` lists every squad of the room in a fixed order, the recipient's and empty ones included, each with its members in the order they joined that squad. Clients number squads by their place in this list. Older servers omit `squads`; a client then shows `squadMembers` only. Send every member of the room an update when anyone in the room joins, leaves, switches squad or changes readiness.
@@ -111,6 +112,23 @@ The `Cell` bounds apply to `x` and `y` on bombs, explosions and tile changes. An
 The server computes `bombs[].blastCells` from that bomb's projected cardinal blast alone. For bombs that are still active after a wall is destroyed, the preview uses the updated grid in the same snapshot that carries the wall change. `explosions[].cells` contains the actual detonation cells for that explosion. Both lists include the origin and the client draws them directly. Each remaining time is in simulation milliseconds and is at most the corresponding duration.
 
 Apply `tileChanges` from every received snapshot to the initial map before discarding intermediate render states. Client acknowledgements, replay and full-map recovery are tracked in #113.
+
+### Personal combat stats
+
+Add `combatStats=1` to the `/ws` query to receive the JSON control message
+with either JSON or binary snapshots. The server sends it immediately before
+the associated snapshot at match start, resume, snapshot sync and whenever
+either total changes, including damage dealt on the final tick. Keep the latest
+message for the current match and use it for snapshots at that tick or later.
+Clients without the opt-in keep receiving their existing messages.
+
+Damage counts actual hearts lost to your bombs by players on other squads,
+including bots. A kill adds one when that damage reduces an opponent to zero
+hearts. Shields, invulnerability, self-hits, collapse and disconnect knockouts
+add nothing. When bombs chain or overlap, use the same bomb owner as the
+resolved damage. Bombs placed as a ghost count toward the same match totals.
+The values persist through spectating and resume and start at zero in a new
+match. If the server sends no stats, the UI omits the counters.
 
 ### Ghost play (#111)
 
