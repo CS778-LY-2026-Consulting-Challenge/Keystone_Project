@@ -1114,3 +1114,13 @@ test('every character the server can pick has a sprite sheet in the client', asy
     assert.ok(existsSync(new URL(`${name}.png`, dir)), `${name}.png is missing`);
   }
 });
+
+test('match_start reports movementSpeed for default and custom speed games', () => {
+  const defaultGame = setup();
+  defaultGame.start();
+  assert.equal(defaultGame.clients[0].messages.find(m => m.type === 'match_start').movementSpeed, 5);
+
+  const fastGame = setup({ movementSpeed: 10 });
+  fastGame.start();
+  assert.equal(fastGame.clients[0].messages.find(m => m.type === 'match_start').movementSpeed, 10);
+});
