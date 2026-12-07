@@ -1,5 +1,5 @@
 import { randomInt, randomUUID } from 'node:crypto';
-import { BotController, forecastDanger } from './bots.js';
+import { BOT_DIFFICULTIES, BotController, forecastDanger } from './bots.js';
 import { Combat, FUSE_MS, MAX_HEARTS } from './combat.js';
 import ghostDefaults from './ghost-config.json' with { type: 'json' };
 import { POWER_UP_SHARE, POWER_UP_TILES, START, hasDefaultPowerUps, powerUpState } from './power-ups.js';
@@ -588,7 +588,8 @@ export class Game {
       return client.player;
     });
     room.bots = fillBots(humans, room.playerIds, MAX_SEATS, SQUAD_SIZE);
-    room.botControllers = new Map(room.bots.map(bot => [bot, new BotController(this.botRandom)]));
+    const difficulties = shuffle(room.bots.map((_, index) => BOT_DIFFICULTIES[index % BOT_DIFFICULTIES.length]));
+    room.botControllers = new Map(room.bots.map((bot, index) => [bot, new BotController(this.botRandom, difficulties[index])]));
     const players = [...humans, ...room.bots];
     const tiles = shuffle([...this.spawnTiles]);
     players.forEach((player, index) => {
@@ -937,9 +938,10 @@ export class Game {
       const dangerAt = forecastDanger(room.combat, warnedWave);
       for (const [bot, controller] of room.botControllers) {
         if (bot.hp === 0 || room.tick < controller.nextMoveTick) continue;
-        const move = controller.chooseMove(bot, room, dangerAt, this.moveInterval);
+        const moveInterval = this.ticksPerStep(bot.x, bot.y, bot.speed);
+        const move = controller.chooseMove(bot, room, dangerAt, moveInterval);
         if (this.movePlayer(bot, controller, move, room)) arrivals.push(bot);
-        if (controller.wantsBomb(bot, room, dangerAt, this.moveInterval)) bombPlacements.push(bot);
+        if (controller.wantsBomb(bot, room, dangerAt, moveInterval)) bombPlacements.push(bot);
       }
       room.combat.slideBombs(room.tick, room.players);
       for (const player of room.players) {

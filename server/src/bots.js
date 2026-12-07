@@ -1,7 +1,13 @@
+import { MAX_HEARTS } from './combat.js';
+import { MAX } from './power-ups.js';
 import { directions } from './protocol.js';
 
 const moves = ['up', 'down', 'left', 'right'];
-const MAX_ESCAPE_STEPS = 16;
+export const BOT_DIFFICULTIES = Object.freeze(['beginner', 'regular', 'advanced']);
+const ADVANCED_ESCAPE_STEPS = 16;
+const REGULAR_ESCAPE_STEPS = 2;
+const REGULAR_REACTION_TICKS = 5;
+const POWER_UP_SEARCH_STEPS = 5;
 
 // Forecast with today's walls. Rebuild on the next tick after a bomb or wall changes.
 function markBlast(combat, bomb, tick, danger, seen) {
@@ -36,14 +42,14 @@ export function forecastDanger(combat, warnedWave) {
   };
 }
 
-function findEscape(combat, player, dangerAt, firstMoveTick, moveInterval) {
+function findEscape(combat, player, dangerAt, firstMoveTick, moveInterval, maxSteps) {
   const start = player.y * combat.width + player.x;
   const queue = [{ x: player.x, y: player.y, steps: 0, firstMove: 'none' }];
   const visited = new Set([start]);
   for (const { x, y, steps, firstMove } of queue) {
     const stepTick = firstMoveTick + steps * moveInterval;
     // Movement happens before detonation or collapse, so leaving on that tick still works.
-    if (steps === MAX_ESCAPE_STEPS || stepTick > dangerAt(x, y)) continue;
+    if (steps === maxSteps || stepTick > dangerAt(x, y)) continue;
     for (const move of moves) {
       const [dx, dy] = directions[move];
       const nextX = x + dx, nextY = y + dy;
@@ -61,9 +67,43 @@ function findEscape(combat, player, dangerAt, firstMoveTick, moveInterval) {
   return 'none';
 }
 
+function wantsPowerUp(player, tile) {
+  switch (tile) {
+    case 'b': return player.maxBombs < MAX.bombs;
+    case 'r': return player.blastRange < MAX.range;
+    case 's': return player.speed < MAX.speed;
+    case 'k': return !player.kick;
+    case 'p': return !player.shield;
+    case 'h': return player.hp < MAX_HEARTS;
+    case 'd': return !player.remote;
+    case 'x': return !player.pierce;
+    default: return false;
+  }
+}
+
+function findPowerUpMove(combat, player, dangerAt) {
+  const queue = [{ x: player.x, y: player.y, steps: 0, firstMove: 'none' }];
+  const visited = new Set([player.y * combat.width + player.x]);
+  for (const { x, y, steps, firstMove } of queue) {
+    if (steps === POWER_UP_SEARCH_STEPS) continue;
+    for (const move of moves) {
+      const [dx, dy] = directions[move];
+      const nextX = x + dx, nextY = y + dy;
+      const tile = nextY * combat.width + nextX;
+      if (visited.has(tile) || !combat.isOpenFloor(nextX, nextY) || dangerAt(nextX, nextY) !== undefined) continue;
+      visited.add(tile);
+      const routeMove = steps === 0 ? move : firstMove;
+      if (wantsPowerUp(player, combat.tiles[tile])) return routeMove;
+      queue.push({ x: nextX, y: nextY, steps: steps + 1, firstMove: routeMove });
+    }
+  }
+  return 'none';
+}
+
 export class BotController {
-  constructor(random) {
+  constructor(random, difficulty) {
     this.random = random;
+    this.difficulty = difficulty;
     this.move = 'none';
     this.nextMoveTick = 1;
     this.nextTurnTick = 1;
@@ -71,16 +111,32 @@ export class BotController {
   }
 
   chooseMove(player, { combat, tick }, dangerAt, moveInterval) {
-    if (dangerAt(player.x, player.y) !== undefined) {
-      this.move = findEscape(combat, player, dangerAt, tick, moveInterval);
-      this.nextTurnTick = tick + 8;
-      return this.move;
+    const advanced = this.difficulty === 'advanced';
+    const regular = this.difficulty === 'regular';
+    const reactsToDanger = (x, y) => advanced ? dangerAt(x, y) !== undefined
+      : regular && dangerAt(x, y) <= tick + REGULAR_REACTION_TICKS;
+    if (reactsToDanger(player.x, player.y)) {
+      const maxSteps = advanced ? ADVANCED_ESCAPE_STEPS : REGULAR_ESCAPE_STEPS;
+      const escapeMove = findEscape(combat, player, dangerAt, tick, moveInterval, maxSteps);
+      if (advanced || escapeMove !== 'none') {
+        this.move = escapeMove;
+        this.nextTurnTick = tick + 8;
+        return this.move;
+      }
+    }
+
+    if (advanced) {
+      const powerUpMove = findPowerUpMove(combat, player, dangerAt);
+      if (powerUpMove !== 'none') {
+        this.move = powerUpMove;
+        return this.move;
+      }
     }
 
     const safe = move => {
       const [dx, dy] = directions[move];
       const x = player.x + dx, y = player.y + dy;
-      return combat.isOpenFloor(x, y) && dangerAt(x, y) === undefined;
+      return combat.isOpenFloor(x, y) && !reactsToDanger(x, y);
     };
     if (tick < this.nextTurnTick && (this.move === 'none' || safe(this.move))) return this.move;
 
@@ -97,13 +153,18 @@ export class BotController {
 
   wantsBomb(player, { combat, players, tick }, dangerAt, moveInterval) {
     if (tick < this.nextBombTick || !combat.hasBombLeft(player)) return false;
-    this.nextBombTick = tick + 8 + Math.floor(this.random() * 28);
-
     const { x, y, squadId } = player;
+    if (this.difficulty === 'beginner') {
+      this.nextBombTick = tick + 40 + Math.floor(this.random() * 61);
+      return combat.isOpenFloor(x, y);
+    }
+
+    this.nextBombTick = tick + 8 + Math.floor(this.random() * 28);
     if (dangerAt(x, y) !== undefined || !combat.isOpenFloor(x, y)) return false;
     const blast = combat.blastTiles(player);
     if (!blast.some(cell => combat.tiles[cell] === '+') && !players.some(opponent =>
       opponent.hp > 0 && opponent.squadId !== squadId && blast.includes(opponent.y * combat.width + opponent.x))) return false;
+    if (this.difficulty === 'regular') return true;
 
     const additionalBlastTicks = new Map();
     markBlast(combat, player, tick + combat.fuseMs / combat.tickMs, additionalBlastTicks, new Set());
@@ -113,6 +174,6 @@ export class BotController {
       return additional === undefined ? existing : Math.min(existing ?? Infinity, additional);
     };
     const firstMoveTick = Math.max(tick + 1, this.nextMoveTick);
-    return findEscape(combat, player, dangerWithBombAt, firstMoveTick, moveInterval) !== 'none';
+    return findEscape(combat, player, dangerWithBombAt, firstMoveTick, moveInterval, ADVANCED_ESCAPE_STEPS) !== 'none';
   }
 }
