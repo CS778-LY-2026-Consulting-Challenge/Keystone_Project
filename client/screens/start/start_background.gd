@@ -103,11 +103,13 @@ func _process(delta: float) -> void:
 		_update_wanderer(wanderer, delta)
 	_update_bombs(delta)
 	_update_blasts(delta)
-	for cloud in _clouds:
-		cloud.x -= cloud.speed * delta / size.x
-		if cloud.x < -0.3:
-			cloud.x = 1.1
-			cloud.y = _rng.randf_range(0.05, 0.9)
+	# Before the first layout, or in a minimised window, the screen has no width to move across.
+	if size.x > 0.0:
+		for cloud in _clouds:
+			cloud.x -= cloud.speed * delta / size.x
+			if cloud.x < -0.3:
+				cloud.x = 1.1
+				cloud.y = _rng.randf_range(0.05, 0.9)
 	_sky.queue_redraw()
 
 

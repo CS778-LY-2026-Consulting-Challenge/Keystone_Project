@@ -64,6 +64,18 @@ func _ready() -> void:
 	join_button.pressed.connect(_submit)
 	code_input.submitted.connect(func(_code: String) -> void: _submit())
 	close_button.pressed.connect(close)
+	# The keys stay inside the card: up and down go between the code and Join, and nothing leads out.
+	# Out of the card, D could reach the name field and select the name for the next W to type over.
+	var code_edit := code_input.edit
+	var stay := NodePath(".")
+	code_edit.focus_neighbor_top = stay
+	code_edit.focus_neighbor_left = stay
+	code_edit.focus_neighbor_right = stay
+	code_edit.focus_neighbor_bottom = code_edit.get_path_to(join_button)
+	join_button.focus_neighbor_top = join_button.get_path_to(code_edit)
+	join_button.focus_neighbor_left = stay
+	join_button.focus_neighbor_right = stay
+	join_button.focus_neighbor_bottom = stay
 
 
 func open(code := "") -> void:

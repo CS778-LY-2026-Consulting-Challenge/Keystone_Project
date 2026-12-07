@@ -227,8 +227,90 @@ func _check_screen() -> void:
 	_check(not screen.join_panel.visible and not screen.status_banner.visible, "%s: leaving a room comes back to a clean screen" % tag)
 
 	await _check_keys(screen, tag)
+	await _check_join_card_keys(screen, tag)
+	await _check_window_fade(screen, tag)
+	await _check_intro(screen, tag)
 	screen.queue_free()
 	await process_frame
+	_check_background_without_width()
+
+
+## The keys stay inside the invite code card, so they never reach the name field.
+func _check_join_card_keys(screen: StartScreen, tag: String) -> void:
+	var name_before := screen.name_field.current_name()
+	screen.open_join("ABC123")
+	_check(screen.join_panel.join_button.has_focus(), "%s: a full code puts the focus on Join" % tag)
+	for key in [KEY_D, KEY_RIGHT, KEY_S, KEY_DOWN, KEY_A, KEY_LEFT]:
+		_press(key)
+	_check(screen.join_panel.join_button.has_focus(), "%s: the keys stay on Join" % tag)
+	_press(KEY_W)
+	_check(screen.join_panel.code_input.edit.has_focus(), "%s: W goes from Join up to the code" % tag)
+	_press(KEY_UP)
+	_check(screen.join_panel.code_input.edit.has_focus(), "%s: up stays in the code" % tag)
+	_check(screen.name_field.current_name() == name_before and not screen.name_field.edit.has_focus(),
+		"%s: the name is never reached from the card" % tag)
+	screen.join_panel.close()
+	await create_timer(0.3).timeout
+
+
+## A window that is fading out takes no second close and no second pick.
+func _check_window_fade(screen: StartScreen, tag: String) -> void:
+	var closes := [0]
+	var count := func() -> void: closes[0] += 1
+	screen.settings_panel.closed.connect(count)
+	screen.settings_button.pressed.emit()
+	screen.settings_panel.close()
+	_check(not screen.settings_panel.is_open() and screen.settings_panel.visible, "%s: Settings is not open while it fades" % tag)
+	screen.settings_panel.close()
+	_press(KEY_ESCAPE)
+	await create_timer(0.3).timeout
+	_check(closes[0] == 1 and not screen.settings_panel.visible, "%s: Settings closes once" % tag)
+	screen.settings_panel.closed.disconnect(count)
+
+	var characters := StartArt.character_names()
+	var picks: Array[String] = []
+	var note := func(character: String) -> void: picks.append(character)
+	screen.character_panel.picked.connect(note)
+	screen.set_character("knight")
+	screen.characters_button.pressed.emit()
+	var first := characters[(characters.find("knight") + 1) % characters.size()]
+	var second := characters[(characters.find("knight") + 2) % characters.size()]
+	screen.character_panel.cell_for(first).pressed.emit()
+	screen.character_panel.cell_for(second).pressed.emit()
+	await create_timer(0.3).timeout
+	_check(picks == [first] and screen.current_character() == first, "%s: a click during the fade picks nothing" % tag)
+	screen.character_panel.picked.disconnect(note)
+	screen.set_character("knight")
+
+
+## Hiding the screen in the middle of its intro leaves nothing half faded or moved.
+func _check_intro(screen: StartScreen, tag: String) -> void:
+	var menu: Control = screen.create_button.get_parent()
+	var rest := menu.position
+	screen.hide()
+	screen.show()
+	await process_frame
+	screen.hide()
+	await create_timer(0.2).timeout
+	_check(screen.create_button.modulate.a == 1.0 and menu.position == rest, "%s: hiding mid-intro leaves the menu in place" % tag)
+	screen.show()
+	await create_timer(1.2).timeout
+	_check(menu.position == rest and screen.create_button.position.x == 0.0 and screen.create_button.modulate.a == 1.0,
+		"%s: after the intro the menu rests where it belongs" % tag)
+
+
+## Before its first layout the background has no width; the clouds must not move to NaN.
+func _check_background_without_width() -> void:
+	var background := StartScreen.StartBackground.new()
+	root.add_child(background)
+	background.size = Vector2.ZERO
+	background._process(0.0)
+	background._process(0.016)
+	var finite := true
+	for cloud: Dictionary in background._clouds:
+		finite = finite and is_finite(cloud.x)
+	_check(finite, "background: clouds stay put while the screen has no width")
+	background.queue_free()
 
 
 ## W A S D move the focus like the arrow keys, and stay letters in a text field.

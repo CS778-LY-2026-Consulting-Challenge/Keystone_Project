@@ -52,9 +52,14 @@ var _logo: Logo
 var _character_title: Label
 var _character := ""
 var _rng := RandomNumberGenerator.new()
-## The parts that slide in when the screen opens, and where each one rests.
-var _intro_items: Array[Control] = []
-var _intro_rest: Dictionary[Control, Vector2] = {}
+## When the screen opens, these fade in one after another...
+var _intro_fades: Array[Control] = []
+## ...and these slide in from the left to where they rest. The menu slides as a whole: its lines sit in
+## a VBoxContainer, which would put any line moved on its own straight back.
+var _intro_slides: Dictionary[Control, Vector2] = {}
+var _intro_tweens: Array[Tween] = []
+## Goes up with each intro, so one that is still waiting for its frame knows it was replaced.
+var _intro_run := 0
 var _busy := false
 ## "create" or "join" while a try started here is under way, so a failed join can reopen the code card.
 var _last_action := ""
@@ -246,9 +251,9 @@ func _move_focus(side: Side) -> void:
 			target.grab_focus()
 		return
 	# Nothing has the focus yet, for example after a click on the island: start where Enter would.
-	if character_panel.visible:
+	if character_panel.is_open():
 		character_panel.focus_default()
-	elif settings_panel.visible:
+	elif settings_panel.is_open():
 		settings_panel.close_button.grab_focus()
 	elif join_panel.visible:
 		join_panel.focus_default()
@@ -264,6 +269,7 @@ func _on_visibility_changed() -> void:
 	# While a lobby or a match is on screen nothing here runs, and nothing from before stays open, so the
 	# screen comes back clean and a later error is not taken for a failed join.
 	process_mode = PROCESS_MODE_DISABLED
+	_stop_intro()
 	_last_action = ""
 	join_panel.dismiss()
 	settings_panel.dismiss()
@@ -272,7 +278,7 @@ func _on_visibility_changed() -> void:
 
 
 func _window_open() -> bool:
-	return settings_panel.visible or character_panel.visible
+	return settings_panel.is_open() or character_panel.is_open()
 
 
 func _open_settings() -> void:
@@ -334,6 +340,7 @@ func _add_menu() -> void:
 	menu.position = Vector2(64, 346)
 	menu.add_theme_constant_override("separation", 0)
 	_page.add_child(menu)
+	_intro_slides[menu] = menu.position
 	create_button = MenuItem.new("Create Room", "Host a room for 27 players in 9 squads")
 	join_button = MenuItem.new("Join Room", "Enter a friend's invite code")
 	find_match_button = MenuItem.new("Find Match", "Jump into a game with players online", "SOON")
@@ -349,7 +356,7 @@ func _add_menu() -> void:
 		item.focus_neighbor_left = NodePath(".")
 		item.focus_neighbor_right = NodePath(".")
 		menu.add_child(item)
-		_intro_items.append(item)
+		_intro_fades.append(item)
 	(find_match_button as MenuItem).set_disabled_with_focus(true)
 	find_match_button.tooltip_text = FIND_MATCH_TOOLTIP
 	find_match_button.mouse_default_cursor_shape = CURSOR_FORBIDDEN
@@ -408,7 +415,8 @@ func _add_player_side() -> void:
 	column.add_child(label)
 	name_field = NameField.new(40, 56.0)
 	column.add_child(name_field)
-	_intro_items.append(card)
+	_intro_fades.append(card)
+	_intro_slides[card] = card.position
 
 
 ## A full-screen gradient over the island.
@@ -432,21 +440,41 @@ func _shade(from: Vector2, to: Vector2, colors: Array[Color], offsets: Array[flo
 	return rect
 
 
-## The name drops in, and the menu slides in one line after another.
+## The name drops in, the menu and the name card slide in, and the menu lines fade in one by one.
 func _play_intro() -> void:
-	if not is_inside_tree():
+	_stop_intro()
+	var run := _intro_run
+	if not is_visible_in_tree():
 		return
 	_logo.play_intro()
 	await get_tree().process_frame
-	for i in _intro_items.size():
-		var item := _intro_items[i]
-		# Kept from the first time, so opening the screen again mid-slide cannot move anything.
-		var target: Vector2 = _intro_rest.get_or_add(item, item.position)
+	if run != _intro_run or not is_visible_in_tree():
+		return
+	for i in _intro_fades.size():
+		var item := _intro_fades[i]
 		item.modulate.a = 0.0
-		item.position = target + Vector2(-48, 0)
-		var tween := item.create_tween().set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+		var tween := item.create_tween()
 		tween.tween_interval(0.25 + i * 0.06)
 		tween.tween_property(item, "modulate:a", 1.0, 0.3)
-		tween.parallel().tween_property(item, "position", target, 0.4)
+		_intro_tweens.append(tween)
+	for item: Control in _intro_slides:
+		item.position = _intro_slides[item] + Vector2(-48, 0)
+		var tween := item.create_tween().set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+		tween.tween_interval(0.2)
+		tween.tween_property(item, "position", _intro_slides[item], 0.5)
+		_intro_tweens.append(tween)
 	if not join_panel.visible and not _busy and not _window_open():
 		create_button.grab_focus()
+
+
+## Ends any intro at once, with everything where it rests, and cancels one still waiting for its frame.
+func _stop_intro() -> void:
+	_intro_run += 1
+	for tween in _intro_tweens:
+		if tween.is_valid():
+			tween.kill()
+	_intro_tweens.clear()
+	for item in _intro_fades:
+		item.modulate.a = 1.0
+	for item: Control in _intro_slides:
+		item.position = _intro_slides[item]

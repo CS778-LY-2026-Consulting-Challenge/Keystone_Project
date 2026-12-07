@@ -1,10 +1,7 @@
-extends Control
+extends "res://screens/start/modal_window.gd"
 ## The settings window over the start screen. It has one tab so far, Controls, which is a placeholder
 ## until key bindings can be changed. More tabs go in TABS.
 
-signal closed
-
-const StartArt = preload("res://screens/start/start_art.gd")
 const ActionButton = preload("res://screens/start/action_button.gd")
 
 const TABS: Array[String] = ["Controls"]
@@ -12,33 +9,14 @@ const CARD_SIZE := Vector2(1040, 620)
 
 var close_button: Button
 
-var _card: PanelContainer
-var _tween: Tween
-
 
 func _init() -> void:
-	set_anchors_and_offsets_preset(PRESET_FULL_RECT)
-	mouse_filter = MOUSE_FILTER_STOP
-	var backdrop := ColorRect.new()
-	backdrop.color = Color(StartArt.INK, 0.72)
-	backdrop.set_anchors_and_offsets_preset(PRESET_FULL_RECT)
-	backdrop.gui_input.connect(func(event: InputEvent) -> void:
-		if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
-			close())
-	add_child(backdrop)
-
-	var center := CenterContainer.new()
-	center.set_anchors_and_offsets_preset(PRESET_FULL_RECT)
-	center.mouse_filter = MOUSE_FILTER_IGNORE
-	add_child(center)
-	_card = PanelContainer.new()
-	_card.custom_minimum_size = CARD_SIZE
-	_card.add_theme_stylebox_override("panel", StartArt.panel_box(36, 1.0))
-	center.add_child(_card)
+	super(36.0, 0.92)
+	card.custom_minimum_size = CARD_SIZE
 
 	var column := VBoxContainer.new()
 	column.add_theme_constant_override("separation", 24)
-	_card.add_child(column)
+	card.add_child(column)
 	var header := HBoxContainer.new()
 	column.add_child(header)
 	var title := Label.new()
@@ -68,7 +46,7 @@ func _init() -> void:
 
 
 func _ready() -> void:
-	hide()
+	super()
 	close_button.pressed.connect(close)
 
 
@@ -107,38 +85,5 @@ func _controls_page() -> Control:
 
 
 func open() -> void:
-	show()
+	_pop_in()
 	close_button.grab_focus()
-	if _tween != null:
-		_tween.kill()
-	modulate.a = 0.0
-	_card.pivot_offset = CARD_SIZE / 2.0
-	_card.scale = Vector2.ONE * 0.92
-	_tween = create_tween().set_parallel().set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
-	_tween.tween_property(self, "modulate:a", 1.0, 0.16)
-	_tween.tween_property(_card, "scale", Vector2.ONE, 0.26)
-
-
-func close() -> void:
-	if not visible:
-		return
-	if _tween != null:
-		_tween.kill()
-	_tween = create_tween()
-	_tween.tween_property(self, "modulate:a", 0.0, 0.12)
-	_tween.tween_callback(hide)
-	closed.emit()
-
-
-## Hides the window at once, without the closing animation or `closed`, as when the screen goes away.
-func dismiss() -> void:
-	if _tween != null:
-		_tween.kill()
-	modulate.a = 1.0
-	hide()
-
-
-func _unhandled_input(event: InputEvent) -> void:
-	if is_visible_in_tree() and event.is_action_pressed("ui_cancel"):
-		close()
-		get_viewport().set_input_as_handled()
