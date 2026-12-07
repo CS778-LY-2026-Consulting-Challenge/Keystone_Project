@@ -1,5 +1,5 @@
 ## Checks power-ups (#145): version 5 snapshots, JSON snapshots with power-ups, power-up tiles on the map, your
-## power-ups in the HUD, the E key for the remote, and the music's mute, stop and final-stage switch.
+## power-ups in the HUD, the E key for the remote, and the music's mute, stop, final-stage and lobby switches.
 ## Run from the repo root:
 ##   godot --headless --path client --script res://tools/checks/check_power_ups.gd
 ## It prints each failed check and exits with code 1 if there are any.
@@ -148,6 +148,18 @@ func _check_music() -> void:
 	_check(sfx.is_music_playing(), "music: still fading right after stop")
 	await create_timer(sfx.MUSIC_FADE_SECONDS + 0.2).timeout
 	_check(not player.call().playing and not sfx.is_music_playing(), "music: off after the fade")
+
+	# The lobby track (#239) follows the same rules, and stop_match_music() leaves it playing.
+	sfx.set_muted(true)
+	sfx.play_lobby_music()
+	await process_frame
+	_check(sfx.current_music() == sfx.Music.LOBBY and player.call().stream_paused and not sfx.is_music_playing(),
+		"music: the lobby track starts paused while muted")
+	sfx.stop_match_music()
+	_check(sfx._is_music_active() and sfx.current_music() == sfx.Music.LOBBY, "music: stop_match_music() leaves the lobby track")
+	sfx.set_muted(false)
+	await process_frame
+	_check(sfx.is_music_playing(), "music: unmuting plays the lobby track")
 
 	sfx.stop_music(false)
 	sfx.music_in_headless = false

@@ -442,7 +442,7 @@ func start_match(match_start: Dictionary, local_player_id: int) -> void:
 
 
 func _exit_tree() -> void:
-	_play_sfx(&"stop_music")
+	_play_sfx(&"stop_match_music")
 
 
 ## Apply a validated full snapshot from the current match.
