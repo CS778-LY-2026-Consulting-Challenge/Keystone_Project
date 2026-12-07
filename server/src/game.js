@@ -302,9 +302,11 @@ export class Game {
     return true;
   }
   connect(send, { binarySnapshots = false, collapseSnapshots = false, rankedSnapshots = false, standingsSnapshots = false,
-    powerUpSnapshots = false, healSnapshots = false, coastlineCollapse = false, ghostControls = false, close } = {}) {
+    powerUpSnapshots = false, healSnapshots = false, coastlineCollapse = false, ghostControls = false,
+    combatStats = false, close } = {}) {
     return { send, close, binarySnapshots, collapseSnapshots, rankedSnapshots, standingsSnapshots, powerUpSnapshots, healSnapshots, coastlineCollapse,
-      ghostControls, lastGhostRevision: -1, room: null, player: null, ready: false, startPending: false, highestSeq: 0, ackSeq: 0,
+      ghostControls, lastGhostRevision: -1, combatStats, lastCombatDamage: -1,
+      room: null, player: null, ready: false, startPending: false, highestSeq: 0, ackSeq: 0,
       pending: null, pendingGhostReturnTargetId: undefined, move: 'none', lastInput: 0, nextMoveTick: 1,
       connected: true, disconnectKnockoutAt: null, resumeToken: null, resumeUntil: 0,
       lastAckTick: -1, lastSentTick: -1, fullMapTick: -1, lastAckAt: 0, lastSyncAt: -SYNC_COOLDOWN_MS };
@@ -594,6 +596,9 @@ export class Game {
       client.player = { playerId, squadId, displayName, ...chosen(chosenCharacter) };
       return client.player;
     });
+    // The match seat keeps its totals across sockets. Count every human seat
+    // so a client can opt in on resume and receive the full match totals.
+    room.combatStats = new Map(humans.map(({ playerId }) => [playerId, { kills: 0, damage: 0 }]));
     room.bots = fillBots(humans, room.playerIds, MAX_SEATS, SQUAD_SIZE);
     const difficulties = shuffle(room.bots.map((_, index) => BOT_DIFFICULTIES[index % BOT_DIFFICULTIES.length]));
     room.botControllers = new Map(room.bots.map((bot, index) => [bot, new BotController(this.botRandom, difficulties[index])]));
@@ -617,7 +622,7 @@ export class Game {
     for (const client of room.members) {
       // Input sequence numbers belong to the socket. Discard any queued input from the old match.
       Object.assign(client, { startPending: false, pending: null, pendingGhostReturnTargetId: undefined,
-        move: 'none', nextMoveTick: 1, ackSeq: client.highestSeq, lastGhostRevision: -1,
+        move: 'none', nextMoveTick: 1, ackSeq: client.highestSeq, lastGhostRevision: -1, lastCombatDamage: -1,
         resumeUntil: 0, lastAckTick: -1, lastSentTick: -1, fullMapTick: -1, lastSyncAt: -SYNC_COOLDOWN_MS });
       if (client.binarySnapshots) {
         client.resumeToken = randomUUID();
@@ -765,6 +770,17 @@ export class Game {
         client.lastGhostRevision = ghostRevision;
         client.send('ghost_state', ghostState);
         if (!client.connected) continue;
+      }
+      if (client.combatStats) {
+        const stats = room.combatStats.get(client.player.playerId);
+        // A kill always adds damage, so one counter detects every change.
+        // Send before the matching snapshot, even on the last tick of the match.
+        // On resume or sync, send the baseline again even if the totals match.
+        if (client.lastCombatDamage !== stats.damage || forceFull || sync) {
+          client.lastCombatDamage = stats.damage;
+          client.send('combat_stats', { matchId: room.matchId, tick: room.tick, ...stats });
+          if (!client.connected) continue;
+        }
       }
       const shown = client.powerUpSnapshots ? players : plainPlayers;
       const snapshot = {
@@ -990,6 +1006,14 @@ export class Game {
       this.heal(room, arrivals, elapsedMs);
       for (const change of room.combat.advance(room.tick, room.players, (player, bomb, damage) => {
         const { bombId, ownerPlayerId, ownerSquadId } = bomb;
+        // Combat supplies the credited bomb after resolving overlaps, chains,
+        // and defenses. Use its owner even if the owner is now a ghost or gone.
+        const stats = room.combatStats.get(ownerPlayerId);
+        const lostEnemyHearts = damage > 0 && player.squadId !== ownerSquadId;
+        if (stats && lostEnemyHearts) {
+          stats.damage += damage;
+          if (player.hp === 0) stats.kills++;
+        }
         const source = { cause: 'bomb', bombId, ownerPlayerId, ownerSquadId };
         this.recordPlayerEvent(room, 'hit', player, { ...source, damage, hp: player.hp });
         if (player.hp === 0) this.recordPlayerEvent(room, 'knockout', player, source);

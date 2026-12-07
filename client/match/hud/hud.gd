@@ -4,6 +4,7 @@ extends CanvasLayer
 ## It is a CanvasLayer, so it stays put on screen while the match camera moves.
 
 const Hearts = preload("res://match/hud/hearts.gd")
+const CombatStatsView = preload("res://match/hud/combat_stats.gd")
 const ProtocolV0 = preload("res://network/protocol_v0.gd")
 
 ## The final stage notice shows for this many seconds after the final stage starts.
@@ -56,6 +57,7 @@ var _hint_rows: VBoxContainer
 var _power_up_hint_rows := {}
 var _player_count: Label
 var _power_ups: HBoxContainer
+var _combat_stats: CombatStatsView
 
 @onready var _hearts: Hearts = $Hearts
 @onready var _timer: Label = $Timer
@@ -63,21 +65,35 @@ var _power_ups: HBoxContainer
 
 
 func _ready() -> void:
+	var counters := HBoxContainer.new()
+	counters.name = "MatchCounters"
+	counters.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	counters.alignment = BoxContainer.ALIGNMENT_END
+	counters.add_theme_constant_override("separation", 24)
+	add_child(counters)
+	counters.set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT)
+	counters.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+	counters.offset_left = -32
+	counters.offset_right = -32
+	counters.offset_top = 32
+	counters.offset_bottom = 76
+
 	_player_count = Label.new()
 	_player_count.name = "PlayerCount"
 	_player_count.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_player_count.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	_player_count.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	_player_count.add_theme_font_size_override("font_size", 30)
 	_player_count.add_theme_color_override("font_color", TIMER_COLOR)
 	_player_count.add_theme_color_override("font_outline_color", Color("1b1826"))
 	_player_count.add_theme_constant_override("outline_size", 8)
-	add_child(_player_count)
-	_player_count.set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT)
-	_player_count.offset_left = -332
-	_player_count.offset_right = -32
-	_player_count.offset_top = 32
-	_player_count.offset_bottom = 76
+	counters.add_child(_player_count)
 	_player_count.hide()
+
+	# Sharing a row with the alive count leaves the space below for audio controls.
+	_combat_stats = CombatStatsView.new(true)
+	counters.add_child(_combat_stats)
+	counters.move_child(_combat_stats, 0)
 
 	# Under the hearts. Empty, and so hidden, until you pick up your first power-up.
 	_power_ups = HBoxContainer.new()
@@ -157,6 +173,10 @@ func set_player_count(alive: int, total: int) -> void:
 	_player_count.visible = total > 0
 
 
+func set_combat_stats(stats: Dictionary) -> void:
+	_combat_stats.show_totals(stats)
+
+
 func set_controls_visible(active: bool) -> void:
 	_controls_hint.visible = active
 
@@ -176,6 +196,7 @@ func start(match_duration_ms: int, final_stage_at_ms: int) -> void:
 	set_power_ups({})
 	_controls_hint.show()
 	_player_count.hide()
+	_combat_stats.hide()
 
 
 ## Your power-ups from the latest snapshot: {bombs, range, speed, kick, shield}, or {} for the ones you start with.
