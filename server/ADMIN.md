@@ -104,7 +104,7 @@ Each event includes `type`, UTC timestamp `at`, `roomId`, `matchId`, and simulat
 |---|---|
 | `join`, `leave` | Player ID, squad ID, nickname and player kind. A resumed join has `resumed: true`. A leave includes `voluntary`. |
 | `hit` | Player and bomb owner IDs, bomb ID, damage and remaining hearts. A shielded hit has `damage: 0`. |
-| `knockout` | Player and cause (`bomb`, `collapse` or `disconnect`). Bomb knockouts identify the bomb and its owner. |
+| `knockout` | Player and cause (`bomb`, `collapse` or `disconnect`). Bomb knockouts identify the bomb and its owner. After a dropped connection, a `disconnect` knockout is recorded only if the player is still alive when the 10-second grace period expires. |
 | `ghost_bomb` | Player and position of a successful ghost bomb placement. |
 | `match_start` | Start reason, effective settings, and human and bot counts. |
 | `match_end` | Finish reason, `winnerSquadId` (null for no winner), elapsed simulation time in `elapsedMs`, and human, bot, connected, alive and active ghost counts at the end. A room removed after its last seat leaves or expires ends with `abandoned`. A running match still retained at server shutdown ends with `server_shutdown`. |
@@ -117,7 +117,7 @@ curl -fsS -H "Authorization: Bearer $ADMIN_TOKEN" https://cs778.gaoharry.com/adm
 
 For a local server, use `http://127.0.0.1:3000/admin/api/state`.
 
-The server runs many rooms at once: each invite link has its own room of up to 27 people in nine squads, which becomes its own 99-player match. `rooms` lists all of them. A room is listed from `create_room` until its last player leaves, so finished matches stay listed while someone is still on the results screen. A player on the binary client who disconnects from a match keeps their seat for 30 seconds in case they reconnect, so a match can stay listed with `connected: 0` for up to 30 seconds after the last player leaves.
+The server runs many rooms at once: each invite link has its own room of up to 27 people in nine squads, which becomes its own 99-player match. `rooms` lists all of them. A room is listed from `create_room` until its last player leaves, so finished matches stay listed while someone is still on the results screen. A match can stay listed with `connected: 0` while a living player is in their 10-second disconnect grace period or a binary client has a seat they can resume within 30 seconds of disconnecting.
 
 ```json
 {
