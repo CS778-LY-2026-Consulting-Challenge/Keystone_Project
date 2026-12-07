@@ -23,6 +23,7 @@ const COLLAPSE_STAGES_TEX := preload("res://assets/map/collapse_stages.png")
 const COLLAPSE_WARNING_SCENE := preload("res://match/map/collapse_warning.tscn")
 const CollapseWarningView = preload("res://match/map/collapse_warning.gd")
 const Island = preload("res://match/map/island.gd")
+const HealingTiles = preload("res://match/map/healing_tiles.gd")
 ## Above players (0 to 2) and below bombs (4), so nobody can hide a bomb behind a tree.
 const OVERHANG_Z_INDEX := 3
 ## How solid an object looks while a player is behind it, and how long it takes to change. Otherwise it is opaque.
@@ -87,6 +88,8 @@ var _last_void_bounds := Rect2i()
 var _void_overlay: Node2D
 var _collapse_overlay: Node2D
 var _collapse_warning: CollapseWarningView
+## The healing tiles (#144), over the ground and under holes and players.
+var _healing: HealingTiles
 ## The optional match_start.map.name and terrain (#121). "" if the server sends none.
 var _name := ""
 var _terrain := ""
@@ -113,6 +116,8 @@ func _ready() -> void:
 		set_process(false)
 		_show_editor_preview()
 		return
+	_healing = HealingTiles.new()
+	add_child(_healing)
 	# Drawn above Tiles so collapsing tiles never need TileMapLayer quadrant rebuilds.
 	_void_overlay = Node2D.new()
 	add_child(_void_overlay)
@@ -217,7 +222,41 @@ func _apply_layout(layout: Dictionary, reset_warning: bool, use_coastline_collap
 	_sync_coastline_shape()
 	_fill(_tiles, Vector2i(width, height), tiles, reset_warning)
 	_hide_collapsed_overhangs()
+	_place_healing_tiles()
 	return true
+
+
+func _place_healing_tiles() -> void:
+	if _healing == null:
+		return
+	var cells: Array[Vector2i] = []
+	for i in _terrain.length():
+		if _terrain[i] == "h":
+			@warning_ignore("integer_division")
+			cells.append(Vector2i(i % _size.x, i / _size.x))
+	_healing.cell_size = Vector2(tile_size())
+	_healing.cell_origin = func(cell: Vector2i) -> Vector2: return tile_center(cell) - Vector2(tile_size()) / 2.0
+	_healing.is_open = func(cell: Vector2i) -> bool: return tile_at(cell) == "."
+	_healing.set_cells(cells)
+
+
+## match_start.healCooldownMs, or -1 when the server sends none.
+func set_heal_cooldown_ms(value: int) -> void:
+	if _healing != null:
+		_healing.set_cooldown_ms(value)
+
+
+## The snapshot's healCooldowns. Tiles not in it are ready.
+func show_heal_cooldowns(cooldowns: Variant) -> void:
+	if _healing != null:
+		_healing.show_cooldowns(cooldowns)
+
+
+## 1 when the healing tile at cell is ready, less while it rests, and 0 if there is none.
+func heal_charge(tile: Vector2i) -> float:
+	if _healing == null or not _healing.cells.has(tile):
+		return 0.0
+	return _healing.charge(tile)
 
 
 ## Puts the island's picture under the tiles, or takes it away. It goes first among the children, so the tiles,
@@ -742,8 +781,8 @@ func tile_at(tile: Vector2i) -> String:
 	return ""
 
 
-## Returns the special ground at tile, as in Protocol v0's map.terrain ("i", "m", "q", "v" or "g"), or "." for plain
-## ground. It has no effect on the rules yet.
+## Returns the special ground at tile, as in Protocol v0's map.terrain ("i", "m", "q", "v", "g" or "h"), or "." for
+## plain ground. Only healing ("h") has rules so far.
 func terrain_at(tile: Vector2i) -> String:
 	if _terrain.is_empty() or not is_in_bounds(tile):
 		return "."

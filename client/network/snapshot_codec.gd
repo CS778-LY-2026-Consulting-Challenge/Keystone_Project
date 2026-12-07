@@ -7,6 +7,9 @@ const STANDINGS_VERSION := 4
 ## Version 5 (#145) adds power-up tiles to the map and each player's power-ups at the end.
 const POWER_UPS_VERSION := 5
 const POWER_UP_BYTES := 5
+## Version 6 (#144) adds the healing tile cooldowns after the power-ups.
+const HEAL_VERSION := 6
+const HEAL_ENTRY_BYTES := 6
 const MATCH_STATE_BYTES := 11
 const HEADER_BYTES := 14
 const PLAYER_BYTES := 6
@@ -25,14 +28,21 @@ static func decode(packet: PackedByteArray, roster: Array[Dictionary], map_size:
 	if packet.size() < HEADER_BYTES + MAP_HEADER_BYTES + ENTITY_COUNT_BYTES:
 		return {}
 	var version := packet[0]
-	if version not in [VERSION, COLLAPSE_VERSION, RANKED_VERSION, STANDINGS_VERSION, POWER_UPS_VERSION]:
+	if version not in [VERSION, COLLAPSE_VERSION, RANKED_VERSION, STANDINGS_VERSION, POWER_UPS_VERSION, HEAL_VERSION]:
 		return {}
 	var collapse := version >= COLLAPSE_VERSION
 	var ranked := version >= RANKED_VERSION
 	var has_standings := version >= STANDINGS_VERSION
+	# Version 6 ends with the healing tile cooldowns: entries, then a trailing u16 count.
+	var has_heal := version >= HEAL_VERSION
+	var heal_count := packet.decode_u16(packet.size() - 2) if has_heal else 0
+	var heal_start := packet.size() - (2 + heal_count * HEAL_ENTRY_BYTES if has_heal else 0)
+	if heal_start < HEADER_BYTES + MAP_HEADER_BYTES + ENTITY_COUNT_BYTES:
+		return {}
+	# Before them, version 5 and later end with the power-ups: entries, then a trailing u8 count.
 	var has_power_ups := version >= POWER_UPS_VERSION
-	var power_up_count := packet[packet.size() - 1] if has_power_ups else 0
-	var power_ups_start := packet.size() - (power_up_count * POWER_UP_BYTES + 1 if has_power_ups else 0)
+	var power_up_count := packet[heal_start - 1] if has_power_ups else 0
+	var power_ups_start := heal_start - (power_up_count * POWER_UP_BYTES + 1 if has_power_ups else 0)
 	if power_ups_start < 1:
 		return {}
 	var standing_count := packet[power_ups_start - 1] if has_standings else 0
@@ -131,6 +141,17 @@ static func decode(packet: PackedByteArray, roster: Array[Dictionary], map_size:
 		return {}
 	if has_power_ups and not _read_power_ups(packet, power_ups_start, power_up_count, players_by_slot):
 		return {}
+	if has_heal:
+		var cooldowns: Array[Dictionary] = []
+		for i in range(heal_count):
+			var offset := heal_start + i * HEAL_ENTRY_BYTES
+			var x := packet.decode_u16(offset)
+			var y := packet.decode_u16(offset + 2)
+			var remaining := packet.decode_u16(offset + 4)
+			if x >= map_size.x or y >= map_size.y or remaining == 0:
+				return {}
+			cooldowns.append({"x": x, "y": y, "remainingMs": remaining})
+		snapshot["healCooldowns"] = cooldowns
 	return snapshot
 
 

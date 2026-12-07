@@ -11,6 +11,7 @@ const ArtStyle = preload("res://match/art_style.gd")
 const OverlapBadges = preload("res://match/overlap_badges.gd")
 const MapOverlay = preload("res://match/map/map_overlay.gd")
 const HudView = preload("res://match/hud/hud.gd")
+const HealEffect = preload("res://match/player/heal_effect.gd")
 const MatchMenu = preload("res://match/match_menu.gd")
 const ResultsView = preload("res://screens/results/results.gd")
 const PLAYER_SCENE := preload("res://match/player/player.tscn")
@@ -338,6 +339,7 @@ func start_match(match_start: Dictionary, local_player_id: int) -> void:
 	var use_coastline := str(match_start.get("collapseShape", "rectangle")) == "coastline"
 	if not _map.set_layout(layout, use_coastline):
 		return
+	_map.set_heal_cooldown_ms(_optional_ms(match_start, "healCooldownMs", 1))
 
 	_match_id = match_id
 	_local_player_id = local_player_id
@@ -408,6 +410,7 @@ func apply_snapshot(snapshot: Dictionary, full_map_loaded: bool = false) -> bool
 	_last_snapshot_tick = tick
 	var warning: Variant = snapshot.get("collapseWarning")
 	_map.show_collapse_warning(warning, elapsed_ms)
+	_map.show_heal_cooldowns(snapshot.get("healCooldowns", []))
 	_apply_entities(snapshot)
 	var final_stage_started := _update_hud(snapshot)
 	# Switch on the snapshot's finalStage, not the 3-second notice, so a player who joins or returns late still
@@ -464,6 +467,7 @@ func _react_to_local_changes(hp: int, power_ups: Dictionary) -> void:
 		_play_sfx(&"play_power_up")
 	if hp > _local_hp:
 		words.append("+1 Heart")
+		_play_heal_effect()
 		_play_sfx(&"play_heal")
 	var shield_broke: bool = before.get("shield", false) and not power_ups.get("shield", false)
 	if shield_broke:
@@ -473,6 +477,17 @@ func _react_to_local_changes(hp: int, power_ups: Dictionary) -> void:
 		_shake_camera(18.0 if hp < _local_hp else 9.0)
 	for i in words.size():
 		_pop_word(words[i], i)
+
+
+## A green burst on your player when you get a heart back, from a healing tile (#144) or a heal power-up (#145):
+## a ring spreading out under your feet and plus signs rising over your body.
+func _play_heal_effect() -> void:
+	var me: PlayerView = _player_views.get(_local_player_id)
+	if me == null:
+		return
+	var tile := float(_map.tile_size().y)
+	HealEffect.play(me, tile, true)  # the ring
+	HealEffect.play(me, tile, false)
 
 
 ## A word that rises from your player and fades out.

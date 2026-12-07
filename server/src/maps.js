@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { MAP } from './game.js';
 
 // Special ground in map.terrain, one character per tile. '.' is plain floor.
-export const TERRAIN = Object.freeze({ i: 'ice', m: 'mud', q: 'quicksand', v: 'vent', g: 'cover' });
+export const TERRAIN = Object.freeze({ i: 'ice', m: 'mud', q: 'quicksand', v: 'vent', g: 'cover', h: 'healing' });
 
 // Each file has one row per line. client/tools/sprites/make_island.gd writes them: do not edit them by hand.
 function readRows(file) {
