@@ -19,6 +19,31 @@ const FINAL_STAGE_COLOR := Color("ff6b57")
 ## remote, pierce.
 const POWER_UPS_TEX := preload("res://assets/power_ups/power_ups.png")
 const POWER_UP_ICON_SIZE := 44
+## The controls hint in the bottom-left corner: its distance from the screen edges, and its size with the three rows
+## it starts with.
+const CONTROLS_HINT_LEFT := 32.0
+const CONTROLS_HINT_BOTTOM := 32.0
+const CONTROLS_HINT_SIZE := Vector2(346, 164)
+## Icon tiles in POWER_UPS_TEX.
+const KICK_ICON := 3
+const REMOTE_ICON := 6
+const PIERCE_ICON := 7
+## What each power-up icon in the HUD does, shown when you hover it (#246).
+const POWER_UP_TOOLTIPS := {
+	"bombs": "Bombs: how many you can have out at once",
+	"range": "Range: how far your blasts reach",
+	"speed": "Speed: you move faster",
+	"kick": "Kick: walk into a bomb to send it sliding",
+	"shield": "Shield: the next hit costs no heart",
+	"remote": "Remote: press E to set off all your bombs",
+	"pierce": "Pierce: your blasts go through crates",
+}
+## Extra rows in the controls hint while you hold these power-ups (#246), in this order.
+const POWER_UP_HINT_ROWS := [
+	{"key": "kick", "icon": KICK_ICON, "action": "Walk into a bomb: kick it"},
+	{"key": "remote", "cap": "E", "action": "Set off your bombs"},
+	{"key": "pierce", "icon": PIERCE_ICON, "action": "Blasts go through crates"},
+]
 
 ## match_start.matchDurationMs and match_start.finalStageAtMs, or -1 when match_start had none.
 var _match_duration_ms := -1
@@ -26,6 +51,9 @@ var _final_stage_at_ms := -1
 var _in_final_stage := false
 var _notice_tween: Tween
 var _controls_hint: PanelContainer
+var _hint_rows: VBoxContainer
+## The controls hint rows for power-ups you hold, by key in POWER_UP_HINT_ROWS.
+var _power_up_hint_rows := {}
 var _player_count: Label
 var _power_ups: HBoxContainer
 
@@ -74,40 +102,44 @@ func _ready() -> void:
 	add_child(_controls_hint)
 	_controls_hint.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_LEFT)
 	_controls_hint.grow_vertical = Control.GROW_DIRECTION_BEGIN
-	_controls_hint.offset_left = 32
-	_controls_hint.offset_top = -196
-	_controls_hint.offset_right = 378
-	_controls_hint.offset_bottom = -32
+	_controls_hint.offset_left = CONTROLS_HINT_LEFT
+	_controls_hint.offset_top = -CONTROLS_HINT_BOTTOM - CONTROLS_HINT_SIZE.y
+	_controls_hint.offset_right = CONTROLS_HINT_LEFT + CONTROLS_HINT_SIZE.x
+	_controls_hint.offset_bottom = -CONTROLS_HINT_BOTTOM
 
-	var rows := VBoxContainer.new()
-	rows.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	rows.add_theme_constant_override("separation", 10)
-	_controls_hint.add_child(rows)
-	for entry: Dictionary in [
-		{"caps": PackedStringArray(["W", "A", "S", "D"]), "key_width": 36, "action": "Move"},
-		{"caps": PackedStringArray(["Space"]), "key_width": 162, "action": "Place bomb"},
-		{"caps": PackedStringArray(["Esc"]), "key_width": 68, "action": "Menu"},
-	]:
-		var row := HBoxContainer.new()
-		row.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		row.add_theme_constant_override("separation", 6)
-		rows.add_child(row)
-		var keys_box := HBoxContainer.new()
-		keys_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		keys_box.custom_minimum_size = Vector2(162, 38)
-		keys_box.add_theme_constant_override("separation", 6)
-		row.add_child(keys_box)
-		for cap: String in entry.caps:
-			var keycap := _hint_label(cap)
-			keycap.custom_minimum_size = Vector2(int(entry.key_width), 38)
-			keycap.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-			var style := StyleBoxFlat.new()
-			style.bg_color = Color("2c4148")
-			style.set_corner_radius_all(4)
-			keycap.add_theme_stylebox_override("normal", style)
-			keys_box.add_child(keycap)
-		var caption := _hint_label("  " + str(entry.action))
-		row.add_child(caption)
+	_hint_rows = VBoxContainer.new()
+	_hint_rows.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_hint_rows.add_theme_constant_override("separation", 10)
+	_controls_hint.add_child(_hint_rows)
+	_add_hint_row(PackedStringArray(["W", "A", "S", "D"]), 36, "Move")
+	_add_hint_row(PackedStringArray(["Space"]), 162, "Place bomb")
+	_add_hint_row(PackedStringArray(["Esc"]), 68, "Menu")
+
+
+## A row of the controls hint: keycaps, or a power-up icon when icon is set, then what they do.
+func _add_hint_row(caps: PackedStringArray, key_width: int, action: String, icon := -1) -> HBoxContainer:
+	var row := HBoxContainer.new()
+	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	row.add_theme_constant_override("separation", 6)
+	_hint_rows.add_child(row)
+	var keys_box := HBoxContainer.new()
+	keys_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	keys_box.custom_minimum_size = Vector2(162, 38)
+	keys_box.add_theme_constant_override("separation", 6)
+	row.add_child(keys_box)
+	if icon >= 0:
+		keys_box.add_child(_power_up_icon(icon, 38))
+	for cap: String in caps:
+		var keycap := _hint_label(cap)
+		keycap.custom_minimum_size = Vector2(key_width, 38)
+		keycap.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		var style := StyleBoxFlat.new()
+		style.bg_color = Color("2c4148")
+		style.set_corner_radius_all(4)
+		keycap.add_theme_stylebox_override("normal", style)
+		keys_box.add_child(keycap)
+	row.add_child(_hint_label("  " + action))
+	return row
 
 
 func _hint_label(text: String) -> Label:
@@ -154,26 +186,61 @@ func set_power_ups(power_ups: Dictionary) -> void:
 		_power_ups.remove_child(child)
 		child.queue_free()
 	_power_ups.visible = not power_ups.is_empty()
+	_set_power_up_hints(power_ups)
 	if power_ups.is_empty():
 		return
-	_add_power_up(0, "x%d" % int(power_ups.get("bombs", 1)))
-	_add_power_up(1, "x%d" % int(power_ups.get("range", 1)))
+	_add_power_up(0, "x%d" % int(power_ups.get("bombs", 1)), "bombs")
+	_add_power_up(1, "x%d" % int(power_ups.get("range", 1)), "range")
 	if int(power_ups.get("speed", 0)) > 0:
-		_add_power_up(2, "+%d" % int(power_ups.speed))
+		_add_power_up(2, "+%d" % int(power_ups.speed), "speed")
 	if power_ups.get("kick", false):
-		_add_power_up(3, "")
+		_add_power_up(KICK_ICON, "", "kick")
 	if power_ups.get("shield", false):
-		_add_power_up(4, "")
+		_add_power_up(4, "", "shield")
 	if power_ups.get("remote", false):
-		_add_power_up(6, "E")
+		_add_power_up(REMOTE_ICON, "E", "remote")
 	if power_ups.get("pierce", false):
-		_add_power_up(7, "")
+		_add_power_up(PIERCE_ICON, "", "pierce")
 
 
-func _add_power_up(kind: int, text: String) -> void:
-	var row := HBoxContainer.new()
-	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	row.add_theme_constant_override("separation", 2)
+## Adds a controls hint row for each action power-up you hold and takes away the rest (#246).
+func _set_power_up_hints(power_ups: Dictionary) -> void:
+	for entry: Dictionary in POWER_UP_HINT_ROWS:
+		var key: String = entry.key
+		var held: bool = power_ups.get(key, false)
+		if held and not _power_up_hint_rows.has(key):
+			var caps := PackedStringArray([entry.cap]) if entry.has("cap") else PackedStringArray()
+			_power_up_hint_rows[key] = _add_hint_row(caps, 36, entry.action, int(entry.get("icon", -1)))
+		elif not held and _power_up_hint_rows.has(key):
+			var row: Node = _power_up_hint_rows[key]
+			_power_up_hint_rows.erase(key)
+			_hint_rows.remove_child(row)
+			row.queue_free()
+	# Keep the rows in the order of POWER_UP_HINT_ROWS, under Move, Place bomb and Menu.
+	var index := 3
+	for entry: Dictionary in POWER_UP_HINT_ROWS:
+		if _power_up_hint_rows.has(entry.key):
+			_hint_rows.move_child(_power_up_hint_rows[entry.key], index)
+			index += 1
+	# Grow upwards and to the right for the new rows, and shrink back when they go. Never smaller than the
+	# three rows the hint starts with.
+	var fit := _controls_hint.get_combined_minimum_size()
+	_controls_hint.offset_right = CONTROLS_HINT_LEFT + maxf(CONTROLS_HINT_SIZE.x, fit.x)
+	_controls_hint.offset_top = -CONTROLS_HINT_BOTTOM - maxf(CONTROLS_HINT_SIZE.y, fit.y)
+
+
+## The text of the controls hint, one line per row, for the checks.
+func controls_hint_text() -> PackedStringArray:
+	var lines := PackedStringArray()
+	for row in _hint_rows.get_children():
+		var parts := PackedStringArray()
+		for label in row.find_children("*", "Label", true, false):
+			parts.append((label as Label).text.strip_edges())
+		lines.append(" ".join(parts))
+	return lines
+
+
+func _power_up_icon(kind: int, icon_size: int) -> TextureRect:
 	var icon := TextureRect.new()
 	var atlas := AtlasTexture.new()
 	var size := POWER_UPS_TEX.get_height()
@@ -182,8 +249,19 @@ func _add_power_up(kind: int, text: String) -> void:
 	icon.texture = atlas
 	icon.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 	icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	icon.custom_minimum_size = Vector2(POWER_UP_ICON_SIZE, POWER_UP_ICON_SIZE)
+	icon.custom_minimum_size = Vector2(icon_size, icon_size)
 	icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	return icon
+
+
+func _add_power_up(kind: int, text: String, key: String) -> void:
+	var row := HBoxContainer.new()
+	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	row.add_theme_constant_override("separation", 2)
+	var icon := _power_up_icon(kind, POWER_UP_ICON_SIZE)
+	# Hovering the icon says what it does (#246).
+	icon.tooltip_text = POWER_UP_TOOLTIPS[key]
+	icon.mouse_filter = Control.MOUSE_FILTER_PASS
 	row.add_child(icon)
 	if not text.is_empty():
 		var label := _hint_label(text)

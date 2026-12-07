@@ -21,6 +21,7 @@ func _initialize() -> void:
 	_check_codec()
 	_check_json()
 	await _check_match_view()
+	await _check_pop_up_at_edge()
 	await _check_detonate_key()
 	await _check_music()
 	if _failures == 0:
@@ -166,6 +167,47 @@ func _check_music() -> void:
 	await process_frame
 
 
+## A long word picked up by the right edge of a map wider than the screen stays on screen (#246).
+func _check_pop_up_at_edge() -> void:
+	var MatchViewScript: Script = load("res://match/match.gd")
+	_check(MatchViewScript.fit_in_span(1526.0, 404.0, 0.0, 1904.0) == 1500.0, "pop-up: moves left off the right edge")
+	_check(MatchViewScript.fit_in_span(-30.0, 200.0, 16.0, 1904.0) == 16.0, "pop-up: moves right off the left edge")
+	_check(MatchViewScript.fit_in_span(500.0, 200.0, 16.0, 1904.0) == 500.0, "pop-up: stays put in the middle")
+
+	var view: Node2D = (load(MATCH_SCENE_PATH) as PackedScene).instantiate()
+	root.add_child(view)
+	await process_frame
+	var size := Vector2i(100, 10)
+	view.start_match({
+		"matchId": "edge", "tick": 0,
+		"map": {"width": size.x, "height": size.y, "tiles": ".".repeat(size.x * size.y)},
+		"roster": [{"playerId": 1, "squadId": 1, "displayName": "Me"}],
+	}, 1)
+	var me := {"playerId": 1, "squadId": 1, "x": size.x - 1, "y": 5, "facing": "right", "hp": 3, "invulnerableUntilMs": 0}
+	var snapshot := _snapshot(1, [me], [])
+	snapshot.matchId = "edge"
+	view.apply_snapshot(snapshot)
+	for i in 30:
+		await process_frame
+	me["powerUps"] = {"bombs": 1, "range": 1, "speed": 0, "kick": true, "shield": false, "remote": false, "pierce": true}
+	snapshot = _snapshot(2, [me], [])
+	snapshot.matchId = "edge"
+	view.apply_snapshot(snapshot)
+	var visible: Rect2 = view.visible_world_rect()
+	var player: Node2D = view.get("_player_views")[1]
+	_check(player.global_position.x > visible.end.x - 200.0, "pop-up: the player stands by the right edge of the screen")
+	var words := 0
+	for child in view.get_children():
+		if child is Label:
+			words += 1
+			var rect := Rect2(child.position, child.size)
+			_check(child.size.x >= child.get_minimum_size().x, "pop-up: \"%s\" is as wide as its text" % child.text)
+			_check(visible.encloses(rect), "pop-up: \"%s\" stays on screen" % child.text)
+	_check(words == 2, "pop-up: kick and pierce both pop up")
+	view.queue_free()
+	await process_frame
+
+
 func _check_match_view() -> void:
 	var view: Node2D = (load(MATCH_SCENE_PATH) as PackedScene).instantiate()
 	root.add_child(view)
@@ -191,12 +233,17 @@ func _check_match_view() -> void:
 	_check(map.power_ups() == {Vector2i(2, 0): "s"}, "map: a broken wall shows its power-up and a picked-up one goes")
 	await process_frame
 	_check(row.visible and row.get_child_count() == 3, "HUD: shows bombs, range and kick")
+	_check(Array(hud.controls_hint_text()).has("Walk into a bomb: kick it"), "HUD: the controls hint says how to kick")
+	var kick_icon: Control = row.get_child(2).get_child(0)
+	_check(kick_icon.tooltip_text.begins_with("Kick:") and kick_icon.mouse_filter != Control.MOUSE_FILTER_IGNORE,
+		"HUD: hovering the kick icon says what it does")
 
 	me.erase("powerUps")
 	_check(view.apply_snapshot(_snapshot(2, [me], [{"x": 2, "y": 0, "tile": "~"}])), "snapshot without power-ups applied")
 	_check(map.power_ups().is_empty(), "map: a collapsed tile loses its power-up")
 	await process_frame
 	_check(not row.visible, "HUD: hides the row when you have the starting power-ups again")
+	_check(hud.controls_hint_text().size() == 3, "HUD: the controls hint loses the kick row with the kick")
 
 	me["powerUps"] = {"bombs": 1, "range": 2, "speed": 0, "kick": false, "shield": true, "remote": false, "pierce": false}
 	_check(view.apply_snapshot(_snapshot(3, [me], [])), "snapshot with a new shield applied")
@@ -207,6 +254,18 @@ func _check_match_view() -> void:
 	_check(_words(view).has("Shield broke"), "feedback: a word pops up when your shield breaks")
 	var shake: Tween = view.get("_shake_tween")
 	_check(shake != null and shake.is_running(), "feedback: the camera shakes when you are hit")
+
+	me["powerUps"] = {"bombs": 1, "range": 1, "speed": 0, "kick": true, "shield": false, "remote": true, "pierce": true}
+	_check(view.apply_snapshot(_snapshot(5, [me], [])), "snapshot with kick, remote and pierce applied")
+	var words := _words(view)
+	_check(words.has("Kick: walk into a bomb") and words.has("Pierce: blasts go through crates")
+		and words.has("Remote: press E"), "feedback: the action power-ups say how they work")
+	_check(Array(hud.controls_hint_text()).slice(3) == ["Walk into a bomb: kick it", "E Set off your bombs",
+		"Blasts go through crates"], "HUD: the controls hint gets kick, remote and pierce rows in order")
+	await process_frame
+	var hint: Control = hud.get_node("ControlsHint")
+	_check(hint.get_global_rect().end.y <= 1080.0 - 31.0 and hint.size.y >= hint.get_combined_minimum_size().y,
+		"HUD: the controls hint grows upwards and stays on screen")
 	view.queue_free()
 	await process_frame
 
