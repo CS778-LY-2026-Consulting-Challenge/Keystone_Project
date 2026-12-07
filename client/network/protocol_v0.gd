@@ -36,6 +36,12 @@ static func decode_fields(message: Dictionary, map_size: Vector2i) -> bool:
 			valid = _read_snapshot(message, map_size)
 		"ghost_state":
 			valid = _read_ghost_state(message)
+		"combat_stats":
+			valid = (
+				_non_empty_string(message.get("matchId"))
+				and _read_ints(message, ["tick", "kills", "damage"])
+				and message.kills <= message.damage
+			)
 		"error":
 			valid = (
 				_non_empty_string(message.get("code"))

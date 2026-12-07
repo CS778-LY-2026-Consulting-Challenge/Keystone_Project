@@ -72,6 +72,7 @@ export function createGameServer({ movementSpeed = 5, countdownMs, playAgainCoun
     const healSnapshots = powerUpSnapshots && standingsSnapshots && query.get('heal') === '1';
     const coastlineCollapse = query.get('collapseShape') === '1';
     const ghostControls = query.get('ghosts') === '1' && snapshotFormat !== 'binary';
+    const combatStats = query.get('combatStats') === '1';
     const binarySnapshots = collapseSnapshots || snapshotFormat === 'binary';
     let stopping = false;
     const close = (code) => {
@@ -89,7 +90,7 @@ export function createGameServer({ movementSpeed = 5, countdownMs, playAgainCoun
       const payload = Buffer.isBuffer(fields) ? fields : JSON.stringify({ v: 0, type, ...fields });
       socket.send(payload);
     }, { binarySnapshots, collapseSnapshots, rankedSnapshots, standingsSnapshots, powerUpSnapshots, healSnapshots,
-      coastlineCollapse, ghostControls, close });
+      coastlineCollapse, ghostControls, combatStats, close });
     let tokens = burst, last = performance.now(), alive = true;
     const admission = setTimeout(() => { if (!client.room) close(1008); }, admissionMs);
     const heartbeat = setInterval(() => {
