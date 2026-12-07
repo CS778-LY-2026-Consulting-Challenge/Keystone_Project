@@ -1,0 +1,935 @@
+## Checks how players move on screen. Your own player is predicted from your keys and corrected by snapshots
+## (local_predictor.gd). Everyone else is drawn a little behind the server from buffered snapshots
+## (remote_interpolator.gd). Both use one estimate of the server's tick (server_clock.gd), and grid_follower.gd keeps
+## every drawn player on the tile grid while they catch up. The last checks play simulated matches against a model of
+## the server's movement rules, over a network with and without Wi-Fi jitter, and count the glitches a player would
+## see: jumps, players drawn off the grid, steps backwards and stops between tiles.
+## Run from the repo root:
+##   godot --headless --path client --script res://tools/checks/check_prediction.gd
+## It prints each failed check and exits with code 1 if there are any. Add -- --verbose to print the simulated
+## matches' numbers.
+extends SceneTree
+
+const MovementSim = preload("res://match/movement_sim.gd")
+const ServerClock = preload("res://match/server_clock.gd")
+const GridFollower = preload("res://match/grid_follower.gd")
+const LocalPredictor = preload("res://match/local_predictor.gd")
+const RemoteInterpolator = preload("res://match/remote_interpolator.gd")
+const ProtocolV0 = preload("res://network/protocol_v0.gd")
+## Loaded when the checks start, not preloaded: match.gd uses the Connection autoload, which does not exist yet
+## while Godot compiles this script.
+const MATCH_SCENE_PATH := "res://match/match.tscn"
+
+const MAP_SIZE := Vector2i(16, 12)
+
+var _checks := 0
+var _failures := 0
+var _verbose := false
+
+
+func _initialize() -> void:
+	_verbose = OS.get_cmdline_user_args().has("--verbose")
+	_check_protocol_movement_speed()
+	_check_movement_sim()
+	_check_server_clock()
+	_check_grid_follower()
+	_check_local_predictor()
+	_check_remote_interpolator()
+	await _check_match_view()
+	_check_simulated_matches()
+	if _failures == 0:
+		print("All %d prediction and interpolation checks passed." % _checks)
+	quit(1 if _failures > 0 else 0)
+
+
+func _check_protocol_movement_speed() -> void:
+	var base := func(extra := {}) -> Dictionary:
+		var msg := {
+			"v": 0, "type": "match_start", "matchId": "m1", "tick": 0,
+			"map": {"width": 4, "height": 4, "tiles": ".".repeat(16)},
+			"roster": [{"playerId": 1, "squadId": 1, "displayName": "A"}],
+		}
+		msg.merge(extra, true)
+		return msg
+
+	_check(ProtocolV0.decode_fields(base.call(), Vector2i(4, 4)), "protocol: match_start without movementSpeed still valid")
+	_check(ProtocolV0.decode_fields(base.call({"movementSpeed": 5}), Vector2i(4, 4)), "protocol: match_start accepts movementSpeed 5")
+	_check(ProtocolV0.decode_fields(base.call({"movementSpeed": 7.5}), Vector2i(4, 4)), "protocol: match_start accepts positive float movementSpeed")
+	_check(not ProtocolV0.decode_fields(base.call({"movementSpeed": 0}), Vector2i(4, 4)), "protocol: match_start rejects movementSpeed 0")
+	_check(not ProtocolV0.decode_fields(base.call({"movementSpeed": -2}), Vector2i(4, 4)), "protocol: match_start rejects negative movementSpeed")
+	_check(not ProtocolV0.decode_fields(base.call({"movementSpeed": "fast"}), Vector2i(4, 4)), "protocol: match_start rejects string movementSpeed")
+
+
+func _check_movement_sim() -> void:
+	# Match server/src/game.js ticksPerStep() for default moveInterval = 4 (20 Hz / 5 tiles/s).
+	_check(MovementSim.ticks_per_step(4.0, 0) == 4, "sim: speed 0 takes 4 ticks per step")
+	_check(MovementSim.ticks_per_step(4.0, 1) == 3, "sim: speed 1 takes 3 ticks per step")
+	_check(MovementSim.ticks_per_step(4.0, 2) == 2, "sim: speed 2 takes 2 ticks per step")
+	_check(MovementSim.ticks_per_step(2.0, 0) == 2, "sim: custom speed (10 tiles/s) takes 2 ticks per step")
+	_check(is_equal_approx(MovementSim.step_interval_ticks(4.0, 0, true), 5.0), "sim: a ghost step takes 5 ticks")
+
+	# Normal movement respects cooldown and facing, and blocked steps still consume cooldown.
+	var blocked_tiles := {Vector2i(4, 2): true}
+	var can_enter := func(tile: Vector2i) -> bool:
+		return tile.x >= 0 and tile.y >= 0 and tile.x < 10 and tile.y < 10 and not blocked_tiles.has(tile)
+	var state := {"tile": Vector2i(2, 2), "facing": "down", "next_move_tick": 1.0, "speed": 0, "is_ghost": false}
+	_check(MovementSim.simulate_tick(state, "right", 1, 4.0, can_enter), "sim: tick 1 steps right")
+	_check(state.tile == Vector2i(3, 2) and state.facing == "right" and is_equal_approx(state.next_move_tick, 5.0),
+		"sim: stepped to (3,2) with cooldown until tick 5")
+	_check(not MovementSim.simulate_tick(state, "right", 2, 4.0, can_enter), "sim: tick 2 blocked by cooldown")
+	_check(state.tile == Vector2i(3, 2), "sim: tile unchanged on cooldown")
+	_check(not MovementSim.simulate_tick(state, "right", 5, 4.0, can_enter), "sim: tick 5 blocked by wall/bomb")
+	_check(state.tile == Vector2i(3, 2) and is_equal_approx(state.next_move_tick, 9.0),
+		"sim: wall bump consumes cooldown until tick 9")
+	_check(not MovementSim.simulate_tick(state, "down", 6, 4.0, can_enter), "sim: tick 6 still cooling down after bump")
+	_check(state.facing == "down", "sim: facing updates even while cooling down")
+	_check(MovementSim.simulate_tick(state, "down", 9, 4.0, can_enter), "sim: tick 9 steps down")
+	_check(state.tile == Vector2i(3, 3), "sim: stepped to (3,3)")
+
+	var idle_state := {"tile": Vector2i(2, 2), "facing": "down", "next_move_tick": 1.0, "speed": 0, "is_ghost": false}
+	MovementSim.simulate_tick(idle_state, "none", 10, 4.0, can_enter)
+	_check(is_equal_approx(idle_state.next_move_tick, 11.0), "sim: idle advances next_move_tick to tick + 1")
+
+	# Ghost movement keeps fractional accumulation (interval / 0.8 = 3 / 0.8 = 3.75 ticks at speed 1).
+	var ghost_state := {"tile": Vector2i(1, 1), "facing": "down", "next_move_tick": 1.0, "speed": 1, "is_ghost": true}
+	var ghost_step_ticks: Array[int] = []
+	for tick in range(1, 16):
+		if MovementSim.simulate_tick(ghost_state, "right", tick, 4.0, can_enter):
+			ghost_step_ticks.append(tick)
+	_check(ghost_step_ticks == [1, 5, 9, 13], "sim: ghost fractional accumulation matches server (ticks 1, 5, 9, 13)")
+
+
+# --- ServerClock -----------------------------------------------------------------------------------------------
+
+func _check_server_clock() -> void:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 7
+
+	# Snapshots every 50 ms, read up to one 60 fps frame late: the clock follows the earliest arrivals.
+	var clock := ServerClock.new()
+	clock.reset(20)
+	var worst := 0.0
+	for tick in range(0, 120):
+		var sent := 1000.0 + tick * 50.0
+		clock.observe(tick, sent + 3.0 + rng.randf_range(0.0, 16.7))
+		if tick > 30:
+			worst = maxf(worst, absf(clock.tick_at(sent + 3.0 + 20.0) - (tick + 0.4)))
+	_check(worst < 0.15, "clock: steady snapshots, error under 0.15 ticks (got %.3f)" % worst)
+
+	# The server's timer runs slow (51.4 ms a tick): the clock measures the pace instead of drifting.
+	clock.reset(20)
+	worst = 0.0
+	for tick in range(0, 300):
+		var sent := tick * 51.4
+		clock.observe(tick, sent + 2.0 + rng.randf_range(0.0, 16.7))
+		if tick > 120:
+			worst = maxf(worst, absf(clock.tick_at(sent + 2.0 + 25.7) - (tick + 0.5)))
+	_check(absf(clock.period_ms() - 51.4) < 0.5, "clock: measures a 51.4 ms tick (got %.2f)" % clock.period_ms())
+	_check(worst < 0.2, "clock: slow server timer, error under 0.2 ticks (got %.3f)" % worst)
+
+	# Wi-Fi jitter: up to 80 ms extra delay, in order. Late snapshots do not pull the clock back.
+	clock.reset(20)
+	worst = 0.0
+	var last_arrival := 0.0
+	for tick in range(0, 200):
+		var sent := tick * 50.0
+		last_arrival = maxf(last_arrival, sent + 10.0 + rng.randf_range(0.0, 80.0))
+		clock.observe(tick, last_arrival)
+		if tick > 40:
+			worst = maxf(worst, absf(clock.tick_at(sent + 10.0) - tick))
+	# In-order delivery holds snapshots up behind late ones, so even the earliest arrive about 20 ms after the
+	# fastest possible: the clock may lag that by up to 0.8 ticks, as long as it is steady.
+	_check(worst < 0.8, "clock: jitter, error under 0.8 ticks (got %.3f)" % worst)
+	_check(clock.jitter_ticks() > 0.8 and clock.jitter_ticks() < 2.0,
+		"clock: jitter of up to 80 ms measures 0.8 to 2 ticks (got %.2f)" % clock.jitter_ticks())
+
+	# The server pauses for 300 ms and then carries on from there: the clock catches up within a second.
+	clock.reset(20)
+	for tick in range(0, 60):
+		clock.observe(tick, tick * 50.0 + 2.0)
+	for tick in range(60, 100):
+		clock.observe(tick, tick * 50.0 + 300.0 + 2.0)
+	_check(absf(clock.tick_at(99 * 50.0 + 302.0) - 99.0) < 0.3, "clock: catches up after a server pause")
+
+	# A preview that sends one snapshot per 200 ms step instead of 20 Hz.
+	clock.reset(20)
+	for tick in range(0, 12):
+		clock.observe(tick, tick * 200.0)
+	_check(absf(clock.period_ms() - 200.0) < 20.0, "clock: follows a slow preview pace (got %.1f ms)" % clock.period_ms())
+	_check(absf(clock.tick_at(11 * 200.0 + 100.0) - 11.5) < 0.1, "clock: extrapolates at the preview pace")
+
+	# The first snapshots arrive in one burst, as after a frame freeze at the start of a match: the pace stays nominal
+	# instead of dropping to 0 ms a tick, which would make every tick estimate infinite.
+	for burst_ms: float in [0.0, 2.0]:
+		clock.reset(20)
+		for tick in range(0, 4):
+			clock.observe(tick, 1000.0 + burst_ms * tick / 3.0)
+		_check(is_equal_approx(clock.period_ms(), 50.0),
+			"clock: a %.0f ms burst of the first snapshots keeps the nominal pace (got %.2f ms)" % [burst_ms, clock.period_ms()])
+		_check(is_finite(clock.tick_at(1030.0)) and is_finite(clock.smooth_tick(1030.0)) and absf(clock.tick_at(1030.0) - 3.6) < 0.1,
+			"clock: after a %.0f ms burst, tick estimates stay finite (got %.2f)" % [burst_ms, clock.tick_at(1030.0)])
+	for tick in range(4, 30):
+		clock.observe(tick, 1000.0 + (tick - 3) * 50.0)
+	_check(absf(clock.tick_at(1000.0 + 26.0 * 50.0) - 29.0) < 0.1, "clock: after a burst, follows the snapshots that come next")
+
+	# Repeats and older ticks are ignored.
+	clock.reset(20)
+	clock.observe(5, 250.0)
+	clock.observe(5, 400.0)
+	clock.observe(4, 410.0)
+	_check(clock.latest_tick() == 5 and absf(clock.tick_at(250.0) - 5.0) < 0.001, "clock: ignores repeated and older ticks")
+
+	# smooth_tick never goes backwards and stays close to the raw estimate.
+	clock.reset(20)
+	last_arrival = 0.0
+	var previous := -INF
+	var backwards := 0
+	var gap := 0.0
+	var next_arrival_tick := 0
+	var now := 0.0
+	while now < 6000.0:
+		while next_arrival_tick * 50.0 + 10.0 <= now:
+			last_arrival = maxf(last_arrival, next_arrival_tick * 50.0 + 10.0 + rng.randf_range(0.0, 60.0))
+			if last_arrival <= now:
+				clock.observe(next_arrival_tick, last_arrival)
+				next_arrival_tick += 1
+			else:
+				break
+		if clock.has_samples():
+			var smooth := clock.smooth_tick(now)
+			if smooth < previous - 0.0001:
+				backwards += 1
+			previous = smooth
+			if now > 2000.0:
+				gap = maxf(gap, absf(smooth - clock.tick_at(now)))
+		now += 16.7
+	_check(backwards == 0, "clock: smooth tick never goes backwards (%d times)" % backwards)
+	_check(gap < 0.5, "clock: smooth tick stays within half a tick of the raw estimate (got %.2f)" % gap)
+
+	# Asked about a much earlier moment, smooth_tick gives the last value instead of jumping back to it.
+	var latest := clock.smooth_tick(now)
+	var earlier := clock.smooth_tick(now - 1000.0)
+	_check(earlier == latest and clock.smooth_tick(now) == latest,
+		"clock: an earlier time returns the last smooth tick (%.2f, then %.2f)" % [latest, earlier])
+
+
+# --- GridFollower ----------------------------------------------------------------------------------------------
+
+func _check_grid_follower() -> void:
+	var follower := GridFollower.new()
+	follower.follow(Vector2(3, 3), 5.0, 0.016)
+	_check(follower.position == Vector2(3, 3), "follower: the first target places it")
+
+	# A target walking at the expected speed is followed exactly.
+	var lag := 0.0
+	var target := Vector2(3, 3)
+	for i in 30:
+		target.x += 5.0 / 60.0
+		follower.follow(target, 5.0, 1.0 / 60.0)
+		lag = maxf(lag, follower.position.distance_to(target))
+	_check(lag < 0.0001, "follower: keeps up with a walking target (lag %.4f)" % lag)
+
+	# A target that jumps 0.4 tiles ahead is caught quickly, without overshooting.
+	follower.place(Vector2(3, 3))
+	target = Vector2(3.4, 3)
+	var frames := 0
+	var overshoot := false
+	while follower.position.distance_to(target) > 0.0001 and frames < 60:
+		follower.follow(target, 5.0, 1.0 / 60.0)
+		overshoot = overshoot or follower.position.x > target.x + 0.0001
+		frames += 1
+	_check(frames <= 3 and not overshoot, "follower: catches a 0.4 tile jump in %d frames without overshooting" % frames)
+
+	# A correction round a corner stays on the grid: through the centre of (6, 5), never across the corner.
+	follower.place(Vector2(5.7, 5))
+	var off_grid := 0
+	var passed_centre := false
+	for i in 20:
+		follower.follow(Vector2(6, 5.3), 5.0, 1.0 / 60.0)
+		if not NetSim.on_grid(follower.position):
+			off_grid += 1
+		passed_centre = passed_centre or follower.position.distance_to(Vector2(6, 5)) < 0.0001 \
+			or (is_equal_approx(follower.position.x, 6.0) and follower.position.y > 5.0)
+	_check(off_grid == 0 and passed_centre and follower.position.is_equal_approx(Vector2(6, 5.3)),
+		"follower: turns a corner through the tile centre")
+
+	# Steps back along the line when the target is behind.
+	follower.place(Vector2(7.3, 2))
+	for i in 10:
+		follower.follow(Vector2(7, 2), 5.0, 1.0 / 60.0)
+	_check(follower.position.is_equal_approx(Vector2(7, 2)), "follower: steps back to a target behind it")
+
+	# Far away: jump there.
+	follower.place(Vector2(2, 2))
+	follower.follow(Vector2(8, 2), 5.0, 1.0 / 60.0)
+	_check(follower.position == Vector2(8, 2), "follower: jumps to a target more than SNAP_TILES away")
+
+
+# --- LocalPredictor --------------------------------------------------------------------------------------------
+
+## A clock that has seen snapshots up to `tick`, each arriving 2 ms after the server sent it 50 ms apart.
+func _fed_clock(up_to_tick: int) -> ServerClock:
+	var clock := ServerClock.new()
+	clock.reset(20)
+	for tick in range(0, up_to_tick + 1):
+		clock.observe(tick, tick * 50.0 + 2.0)
+	return clock
+
+
+func _check_local_predictor() -> void:
+	var open_map := func(tile: Vector2i) -> bool:
+		return tile.x >= 0 and tile.y >= 0 and tile.x < 20 and tile.y < 20
+
+	# A key press moves you at once, before any snapshot confirms it.
+	var clock := _fed_clock(10)
+	var pred := LocalPredictor.new()
+	pred.reset(20, 5.0, clock)
+	_check(pred.on_snapshot(10, 0, Vector2i(5, 5), "down", 0, false, false, 502.0), "predictor: first snapshot places you")
+	var out: Dictionary = pred.update(502.0, open_map)
+	_check(out.tile == Vector2i(5, 5) and out.position == Vector2(5, 5), "predictor: standing on the first snapshot's tile")
+	pred.on_input("right", 1, 510.0)
+	out = pred.update(510.0, open_map)
+	_check(out.tile == Vector2i(6, 5) and out.facing == "right", "predictor: a key press predicts the step at once")
+	var x0: float = out.position.x
+	out = pred.update(527.0, open_map)
+	_check(out.position.x > x0 and out.position.x < 6.0 and is_equal_approx(out.position.y, 5.0),
+		"predictor: the step starts sliding on the next frame (x %.3f)" % out.position.x)
+
+	# A snapshot from before the server saw the key keeps the prediction, and the slide keeps going.
+	clock.observe(11, 552.0)
+	var x1: float = out.position.x
+	pred.on_snapshot(11, 0, Vector2i(5, 5), "down", 0, false, false, 552.0)
+	out = pred.update(552.0, open_map)
+	_check(out.tile == Vector2i(6, 5) and out.position.x >= x1, "predictor: an older snapshot does not pull you back")
+
+	# Holding the key: the server confirms each step. The drawn position only moves forward and stays at most one
+	# step ahead of the server.
+	var server := {"tile": Vector2i(5, 5), "facing": "down", "next_move_tick": 11.0, "speed": 0, "is_ghost": false}
+	var backwards := 0
+	var ahead := 0
+	var last_x: float = out.position.x
+	var now := 552.0
+	for tick in range(12, 60):
+		MovementSim.simulate_tick(server, "right", tick, 4.0, open_map)
+		for frame in 3:
+			now += 50.0 / 3.0
+			if frame == 0:
+				clock.observe(tick, tick * 50.0 + 2.0)
+				pred.on_snapshot(tick, 1, server.tile, server.facing, 0, false, false, now)
+			out = pred.update(now, open_map)
+			if out.position.x < last_x - 0.0001:
+				backwards += 1
+			last_x = out.position.x
+			ahead = maxi(ahead, out.tile.x - server.tile.x)
+	_check(backwards == 0, "predictor: holding a key never draws you backwards (%d times)" % backwards)
+	_check(ahead <= 1, "predictor: at most one step ahead of the server (got %d)" % ahead)
+
+	# A wall: the key turns you but you stay put.
+	var wall_at_6_5 := func(tile: Vector2i) -> bool:
+		return open_map.call(tile) and tile != Vector2i(6, 5)
+	clock = _fed_clock(10)
+	pred = LocalPredictor.new()
+	pred.reset(20, 5.0, clock)
+	pred.on_snapshot(10, 0, Vector2i(5, 5), "down", 0, false, false, 502.0)
+	pred.on_input("right", 1, 510.0)
+	out = pred.update(530.0, wall_at_6_5)
+	_check(out.tile == Vector2i(5, 5) and out.facing == "right" and out.position == Vector2(5, 5),
+		"predictor: walking into a wall turns you without moving")
+
+	# Something the client did not know about blocks the step (a bomb placed by someone else): back to the server's tile.
+	clock = _fed_clock(10)
+	pred = LocalPredictor.new()
+	pred.reset(20, 5.0, clock)
+	pred.on_snapshot(10, 0, Vector2i(5, 5), "down", 0, false, false, 502.0)
+	pred.on_input("right", 1, 510.0)
+	_check(pred.update(510.0, open_map).tile == Vector2i(6, 5), "predictor: predicts the step before the bomb is known")
+	for tick in range(11, 14):
+		clock.observe(tick, tick * 50.0 + 2.0)
+		pred.on_snapshot(tick, 1, Vector2i(5, 5), "right", 0, false, false, tick * 50.0 + 2.0)
+	_check(pred.update(652.0, wall_at_6_5).tile == Vector2i(5, 5), "predictor: corrected back once the server blocked it")
+
+	# Knocked out: placed on the server's tile at once, and keys no longer move you.
+	clock = _fed_clock(10)
+	pred = LocalPredictor.new()
+	pred.reset(20, 5.0, clock)
+	pred.on_snapshot(10, 0, Vector2i(5, 5), "down", 0, false, false, 502.0)
+	pred.on_input("right", 1, 510.0)
+	clock.observe(11, 552.0)
+	_check(pred.on_snapshot(11, 0, Vector2i(4, 5), "left", 0, false, true, 552.0), "predictor: a knockout places you at once")
+	_check(pred.update(560.0, open_map).tile == Vector2i(4, 5), "predictor: knocked out, the server's tile wins")
+	pred.on_input("up", 2, 570.0)
+	_check(pred.update(600.0, open_map).tile == Vector2i(4, 5), "predictor: knocked out, keys do not move you")
+	pred.on_input("none", 3, 600.0)
+
+	# Becoming a ghost lands you on the server's tile at once.
+	clock.observe(12, 602.0)
+	_check(pred.on_snapshot(12, 3, Vector2i(9, 9), "down", 0, true, true, 602.0), "predictor: ghost mode places you at once")
+	pred.on_input("left", 4, 610.0)
+	_check(pred.update(612.0, open_map).tile == Vector2i(8, 9), "predictor: a ghost is predicted like a player")
+
+	# A reconnect starts input numbers again from 1: inputs from the old connection are dropped.
+	clock = _fed_clock(10)
+	pred = LocalPredictor.new()
+	pred.reset(20, 5.0, clock)
+	pred.on_snapshot(10, 40, Vector2i(5, 5), "down", 0, false, false, 502.0)
+	pred.on_input("right", 41, 505.0)
+	pred.on_input("none", 1, 510.0)
+	_check(pred.get_pending_count() == 1, "predictor: a reconnect drops the old connection's inputs")
+
+	# The server forgets the direction held on a closed connection. You held up, the connection dropped, and 400 ms
+	# later the new one sends left before its first snapshot: you are not walked up in between.
+	clock = _fed_clock(10)
+	pred = LocalPredictor.new()
+	pred.reset(20, 5.0, clock)
+	pred.on_snapshot(10, 0, Vector2i(5, 5), "down", 0, false, false, 502.0)
+	pred.on_input("up", 40, 505.0)
+	clock.observe(11, 552.0)
+	pred.on_snapshot(11, 40, Vector2i(5, 4), "up", 0, false, false, 552.0)
+	pred.on_input("left", 1, 952.0)
+	out = pred.update(952.0, open_map)
+	_check(out.tile == Vector2i(4, 4), "predictor: a reconnect forgets the direction the old connection held (at %s)" % out.tile)
+
+	# The lead is measured from when inputs are used: here the server uses each one 1.3 ticks after it is sent.
+	clock = _fed_clock(10)
+	pred = LocalPredictor.new()
+	pred.reset(20, 5.0, clock)
+	pred.on_snapshot(10, 0, Vector2i(5, 5), "down", 0, false, false, 502.0)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 3
+	now = 510.0
+	var tick := 10
+	var queued: Array[Dictionary] = []
+	for seq in range(1, 25):
+		now += rng.randf_range(60.0, 140.0)
+		while (tick + 1) * 50.0 + 2.0 <= now:
+			tick += 1
+			clock.observe(tick, tick * 50.0 + 2.0)
+			var ack := 0
+			for q in queued:
+				if q.at <= tick:
+					ack = q.seq
+			pred.on_snapshot(tick, ack, Vector2i(5, 5), "down", 0, false, false, tick * 50.0 + 2.0)
+		pred.on_input("none", seq, now)
+		queued.append({"seq": seq, "at": ceili(clock.tick_at(now) + 1.3)})
+	_check(absf(pred.get_lead_ticks() - 1.3) < 0.35, "predictor: measures a 1.3 tick lead (got %.2f)" % pred.get_lead_ticks())
+
+
+# --- RemoteInterpolator ----------------------------------------------------------------------------------------
+
+func _remote(x: int, y: int, facing := "right", hp := 3, speed := 0) -> Dictionary:
+	var d := {"playerId": 2, "squadId": 2, "x": x, "y": y, "facing": facing, "hp": hp}
+	if speed > 0:
+		d["powerUps"] = {"speed": speed}
+	return d
+
+
+func _check_remote_interpolator() -> void:
+	var clock := ServerClock.new()
+	clock.reset(20)
+	var interp := RemoteInterpolator.new()
+	interp.reset(20, 5.0, clock)
+
+	clock.observe(0, 2.0)
+	var placed: Dictionary = interp.push_snapshot(0, [{"playerId": 1, "x": 1, "y": 1, "facing": "down", "hp": 3}, _remote(2, 2)], 1, {})
+	_check(placed.has(2) and placed[2].tile == Vector2i(2, 2), "interpolator: the first snapshot places a player at once")
+	_check(not placed.has(1), "interpolator: leaves your own player alone")
+
+	# Walking right one tile every 4 ticks, snapshots arriving with up to 60 ms of jitter: drawn moving evenly.
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 11
+	var x := 2
+	var arrivals: Array[Dictionary] = []
+	var last_arrival := 0.0
+	for tick in range(1, 60):
+		if tick % 4 == 0 and x < 14:
+			x += 1
+		last_arrival = maxf(last_arrival, tick * 50.0 + 2.0 + rng.randf_range(0.0, 60.0))
+		arrivals.append({"tick": tick, "at": last_arrival, "x": x})
+	var now := 2.0
+	var positions: Array[float] = []
+	var i := 0
+	while now < 3200.0:
+		now += 1000.0 / 60.0
+		while i < arrivals.size() and arrivals[i].at <= now:
+			clock.observe(arrivals[i].tick, arrivals[i].at)
+			interp.push_snapshot(arrivals[i].tick, [_remote(arrivals[i].x, 2)], 1, {})
+			i += 1
+		positions.append(interp.sample(2, now).position.x)
+	var backwards := 0
+	var stops := 0
+	var moving_frames := 0
+	var started := false
+	for j in range(1, positions.size()):
+		var step := positions[j] - positions[j - 1]
+		if step < -0.0001:
+			backwards += 1
+		if step > 0.0001:
+			started = true
+			moving_frames += 1
+		elif started and positions[j] < 13.999:
+			stops += 1
+	_check(backwards == 0, "interpolator: never draws a step backwards (%d)" % backwards)
+	_check(stops == 0, "interpolator: no stops between steps despite jitter (%d frames)" % stops)
+	_check(is_equal_approx(positions.back(), 14.0), "interpolator: ends on the last tile")
+	var speed := 12.0 / (moving_frames / 60.0)
+	_check(absf(speed - 5.0) < 0.6, "interpolator: walks at 5 tiles a second (got %.2f)" % speed)
+	_check(interp.get_buffer_ticks() > 0.8 and interp.get_buffer_ticks() < 2.5,
+		"interpolator: buffers about the measured jitter (got %.2f ticks)" % interp.get_buffer_ticks())
+
+	# A speed power-up: steps every 2 ticks slide in 2 ticks.
+	clock.reset(20)
+	interp.reset(20, 5.0, clock)
+	clock.observe(0, 2.0)
+	interp.push_snapshot(0, [_remote(2, 2, "right", 3, 2)], 1, {})
+	for tick in range(1, 30):
+		clock.observe(tick, tick * 50.0 + 2.0)
+		interp.push_snapshot(tick, [_remote(2 + tick / 2, 2, "right", 3, 2)], 1, {})
+	var sample: Dictionary = interp.sample(2, 20 * 50.0 + 2.0)
+	_check(is_equal_approx(sample.speed, 10.0), "interpolator: speed 2 walks 10 tiles a second (got %.1f)" % sample.speed)
+
+	# A knockout and a jump of more than one tile place the player at once.
+	clock.observe(30, 30 * 50.0 + 2.0)
+	placed = interp.push_snapshot(30, [_remote(17, 2, "right", 0)], 1, {})
+	_check(placed.has(2) and placed[2].tile == Vector2i(17, 2), "interpolator: a knockout places the player at once")
+	clock.reset(20)
+	interp.reset(20, 5.0, clock)
+	clock.observe(0, 2.0)
+	interp.push_snapshot(0, [_remote(2, 2)], 1, {})
+	clock.observe(1, 52.0)
+	placed = interp.push_snapshot(1, [_remote(6, 7)], 1, {})
+	_check(placed.has(2) and placed[2].tile == Vector2i(6, 7), "interpolator: a jump places the player at once")
+
+	# Turning on the spot shows once the buffered time reaches it.
+	clock.observe(2, 102.0)
+	interp.push_snapshot(2, [_remote(6, 7, "up")], 1, {})
+	_check(interp.sample(2, 102.0).facing == "right", "interpolator: a turn waits for the buffer")
+	_check(interp.sample(2, 400.0).facing == "up", "interpolator: then shows")
+
+	# Players missing from a snapshot are dropped.
+	clock.observe(3, 152.0)
+	interp.push_snapshot(3, [], 1, {})
+	_check(interp.sample(2, 160.0).is_empty(), "interpolator: drops players that left")
+
+
+# --- MatchView -------------------------------------------------------------------------------------------------
+
+func _check_match_view() -> void:
+	var view: Node2D = (load(MATCH_SCENE_PATH) as PackedScene).instantiate()
+	root.add_child(view)
+	await process_frame
+	view.clock_override_ms = 0.0
+	view.start_match({
+		"matchId": "pred-check", "tick": 0, "movementSpeed": 5,
+		"map": {"width": MAP_SIZE.x, "height": MAP_SIZE.y, "tiles": ".".repeat(MAP_SIZE.x * MAP_SIZE.y)},
+		"roster": [
+			{"playerId": 1, "squadId": 1, "displayName": "Me"},
+			{"playerId": 2, "squadId": 2, "displayName": "Rival"},
+		],
+	}, 1)
+	await process_frame
+	await process_frame
+	var map: Node = view.get_node("Map")
+	var snapshot := func(tick: int, ack: int, me: Vector2i, rival: Vector2i, rival_hp := 3) -> Dictionary:
+		return {
+			"matchId": "pred-check", "tick": tick, "ackSeq": ack, "elapsedMs": tick * 50,
+			"players": [
+				{"playerId": 1, "squadId": 1, "x": me.x, "y": me.y, "facing": "down", "hp": 3},
+				{"playerId": 2, "squadId": 2, "x": rival.x, "y": rival.y, "facing": "left", "hp": rival_hp},
+			],
+			"bombs": [], "explosions": [], "tileChanges": [],
+		}
+	var run := func(ms: float) -> void:
+		var end: float = view.clock_override_ms + ms
+		while view.clock_override_ms < end:
+			view.clock_override_ms += 1000.0 / 60.0
+			view._process(1.0 / 60.0)
+
+	view.clock_override_ms = 2.0
+	_check(view.apply_snapshot(snapshot.call(0, 0, Vector2i(4, 4), Vector2i(10, 4))), "match: first snapshot applied")
+	var me: Node2D = view._player_views[1]
+	var rival: Node2D = view._player_views[2]
+	_check(me.position == map.tile_center(Vector2i(4, 4)) and rival.position == map.tile_center(Vector2i(10, 4)),
+		"match: players start on their tiles")
+
+	# A sent key moves you on the next frame, with no snapshot yet.
+	view.clock_override_ms = 20.0
+	view._on_move_input_changed("right", 1)
+	run.call(17.0)
+	_check(me.position.x > map.tile_center(Vector2i(4, 4)).x and me.is_sliding(), "match: a key moves you at once")
+	var x_before: float = me.position.x
+	view.clock_override_ms = 52.0
+	view.apply_snapshot(snapshot.call(1, 0, Vector2i(4, 4), Vector2i(10, 4)))
+	run.call(17.0)
+	_check(me.position.x >= x_before, "match: an older snapshot does not pull you back")
+	view._on_move_input_changed("none", 2)
+
+	# The server steps you at tick 2 and then uses the release. The rival's step slides after the buffer.
+	for tick in range(2, 8):
+		view.clock_override_ms = tick * 50.0 + 2.0
+		var ack := 1 if tick == 2 else 2
+		view.apply_snapshot(snapshot.call(tick, ack, Vector2i(5, 4), Vector2i(9, 4) if tick >= 4 else Vector2i(10, 4)))
+		run.call(48.0)
+	run.call(400.0)
+	_check(rival.position == map.tile_center(Vector2i(9, 4)) and not rival.is_sliding(), "match: the rival slid to their new tile")
+	_check(me.position == map.tile_center(Vector2i(5, 4)), "match: you end on the server's tile")
+
+	# A knockout puts the rival on their tile at once.
+	view.clock_override_ms += 50.0
+	view.apply_snapshot(snapshot.call(9, 2, Vector2i(5, 4), Vector2i(8, 4), 0))
+	_check(rival.position == map.tile_center(Vector2i(8, 4)) and not rival.is_sliding(), "match: a knockout places the rival at once")
+	view.free()
+
+
+# --- Simulated matches -----------------------------------------------------------------------------------------
+
+func _check_simulated_matches() -> void:
+	var lan := NetSim.new()
+	lan.label = "localhost"
+	lan.run()
+	_report(lan)
+	_check(lan.local.teleports == 0 and lan.local.off_grid == 0, "localhost, you: no jumps, always on the grid")
+	_check(lan.local.stops == 0, "localhost, you: no stops between tiles while walking (%d)" % lan.local.stops)
+	_check(lan.local.reversals <= 1, "localhost, you: at most one step back in %d key changes (%d)" % [lan.key_changes, lan.local.reversals])
+	_check(lan.press_latency_ms <= 17.0, "localhost, you: a key press shows on the next frame (%.0f ms)" % lan.press_latency_ms)
+	_check(lan.local_end_matches, "localhost, you: end on the server's tile")
+	_check(lan.remote.teleports == 0 and lan.remote.off_grid == 0 and lan.remote.reversals == 0,
+		"localhost, others: no jumps, steps back or leaving the grid")
+	_check(lan.remote.stops == 0, "localhost, others: no stops between tiles (%d)" % lan.remote.stops)
+	_check(lan.remote_path_matches, "localhost, others: walk the server's path tile by tile")
+
+	var wifi := NetSim.new()
+	wifi.label = "Wi-Fi"
+	wifi.seed = 5
+	wifi.up_base_ms = 15.0
+	wifi.up_jitter_ms = 50.0
+	wifi.down_base_ms = 15.0
+	wifi.down_jitter_ms = 50.0
+	wifi.run()
+	_report(wifi)
+	_check(wifi.local.teleports == 0 and wifi.local.off_grid == 0, "Wi-Fi, you: no jumps, always on the grid")
+	_check(wifi.local.reversals * 10 <= wifi.key_changes,
+		"Wi-Fi, you: steps back after at most 1 in 10 key changes (%d in %d)" % [wifi.local.reversals, wifi.key_changes])
+	_check(wifi.local.stops * 20 <= wifi.local.moving_frames / 12,
+		"Wi-Fi, you: rarely stop between tiles (%d)" % wifi.local.stops)
+	_check(wifi.press_latency_ms <= 17.0, "Wi-Fi, you: a key press shows on the next frame (%.0f ms)" % wifi.press_latency_ms)
+	_check(wifi.local_end_matches, "Wi-Fi, you: end on the server's tile")
+	_check(wifi.remote.teleports == 0 and wifi.remote.off_grid == 0 and wifi.remote.reversals == 0,
+		"Wi-Fi, others: no jumps, steps back or leaving the grid")
+	_check(wifi.remote.stops <= 2, "Wi-Fi, others: almost no stops between tiles (%d)" % wifi.remote.stops)
+	_check(wifi.remote_path_matches, "Wi-Fi, others: walk the server's path tile by tile")
+
+
+func _report(sim: NetSim) -> void:
+	if _verbose:
+		print("%s: you %s, %d key changes, press latency %.0f ms, lead %.2f ticks; others %s, buffer %.2f ticks" % [
+			sim.label, sim.local, sim.key_changes, sim.press_latency_ms, sim.predictor.get_lead_ticks(), sim.remote,
+			sim.interp.get_buffer_ticks()])
+		for event in sim.local.events:
+			print("  you: ", event)
+		for event in sim.remote.events:
+			print("  others: ", event)
+
+
+## Glitch counts for one drawn player, frame by frame.
+class Glitches:
+	extends RefCounted
+	var teleports := 0
+	var off_grid := 0
+	var reversals := 0
+	var stops := 0
+	var moving_frames := 0
+	## The first few glitches, for --verbose.
+	var events: Array[String] = []
+
+	func note(what: String) -> void:
+		if events.size() < 12:
+			events.append(what)
+
+	func _to_string() -> String:
+		return "{moving %d frames, jumps %d, off grid %d, steps back %d, stops %d}" % [
+			moving_frames, teleports, off_grid, reversals, stops]
+
+
+## A small match against a model of the server: your player follows random keys (long walks, turns, taps and pauses),
+## a bot walks a loop, and messages cross a network with optional delay and jitter, in order. The client side is
+## wired like match.gd: one ServerClock, a LocalPredictor and a RemoteInterpolator, and a GridFollower per player.
+class NetSim:
+	extends RefCounted
+
+	const ME := 1
+	const BOT := 2
+	const SIZE := Vector2i(24, 24)
+	const LEGS: Array[Array] = [["right", 6], ["down", 4], ["left", 6], ["up", 4]]
+	const DIRS: Array[String] = ["up", "down", "left", "right"]
+
+	var label := ""
+	var seed := 1
+	var duration_ms := 30000.0
+	var frame_ms := 1000.0 / 60.0
+	var server_period_ms := 51.4
+	var up_base_ms := 1.0
+	var up_jitter_ms := 0.0
+	var down_base_ms := 1.0
+	var down_jitter_ms := 0.0
+
+	var clock := ServerClock.new()
+	var predictor := LocalPredictor.new()
+	var interp := RemoteInterpolator.new()
+	var local := Glitches.new()
+	var remote := Glitches.new()
+	var key_changes := 0
+	var press_latency_ms := 0.0
+	var local_end_matches := false
+	var remote_path_matches := false
+
+	var _rng := RandomNumberGenerator.new()
+	var _walls: Dictionary[Vector2i, bool] = {}
+	var _can_enter: Callable
+	# Server
+	var _tick := 0
+	var _me := {}
+	var _me_move := "none"
+	var _me_ack := 0
+	var _me_pending: Dictionary = {}
+	var _bot := {}
+	var _bot_leg := 0
+	var _bot_leg_steps := 0
+	var _bot_path: Array[Vector2i] = []
+	var _to_server: Array[Dictionary] = []
+	var _to_client: Array[Dictionary] = []
+	var _last_up := 0.0
+	var _last_down := 0.0
+	# Client
+	var _seq := 0
+	var _held := ""
+	var _wanted := ""
+	var _next_action_at := 0.0
+	var _tap_release_at := -1.0
+	var _heartbeat_at := 0.0
+	var _me_follower := GridFollower.new()
+	var _bot_follower := GridFollower.new()
+	var _local_frames: Array[Dictionary] = []
+	var _remote_frames: Array[Vector2] = []
+	var _drawn_bot_path: Array[Vector2i] = []
+	var _press_waits: Array[float] = []
+	var _pending_press: Dictionary = {}
+	var _last_moved_at := 0.0
+
+	func run() -> void:
+		_rng.seed = seed
+		for i in SIZE.x:
+			for edge: Vector2i in [Vector2i(i, 0), Vector2i(i, SIZE.y - 1), Vector2i(0, i), Vector2i(SIZE.x - 1, i)]:
+				_walls[edge] = true
+		for wall: Vector2i in [Vector2i(6, 6), Vector2i(7, 6), Vector2i(10, 15), Vector2i(4, 18), Vector2i(9, 10),
+				Vector2i(12, 12), Vector2i(3, 9)]:
+			_walls[wall] = true
+		_can_enter = func(tile: Vector2i) -> bool:
+			return tile.x >= 0 and tile.y >= 0 and tile.x < SIZE.x and tile.y < SIZE.y and not _walls.has(tile)
+		clock.reset(20)
+		predictor.reset(20, 5.0, clock)
+		interp.reset(20, 5.0, clock)
+		_me = {"tile": Vector2i(6, 12), "facing": "down", "next_move_tick": 1.0, "speed": 0, "is_ghost": false}
+		_bot = {"tile": Vector2i(14, 3), "facing": "down", "next_move_tick": 1.0, "speed": 0, "is_ghost": false}
+		_bot_path.append(_bot.tile)
+		_send_snapshot(0.0)
+		var frame_at := 0.0
+		var tick_at := server_period_ms
+		var end := duration_ms + 1500.0
+		while frame_at < end:
+			if tick_at <= frame_at:
+				_server_tick(tick_at)
+				tick_at += server_period_ms + _rng.randf_range(0.0, 1.5)
+			else:
+				_client_frame(frame_at, frame_ms, frame_at < duration_ms)
+				frame_at += frame_ms
+		_measure()
+
+	func _send_up(message: Dictionary, now: float) -> void:
+		_last_up = maxf(_last_up, now + up_base_ms + _rng.randf_range(0.0, up_jitter_ms))
+		message["at"] = _last_up
+		_to_server.append(message)
+
+	func _send_snapshot(now: float) -> void:
+		_last_down = maxf(_last_down, now + down_base_ms + _rng.randf_range(0.0, down_jitter_ms))
+		_to_client.append({"at": _last_down, "tick": _tick, "ack": _me_ack,
+			"me": _me.tile, "me_facing": _me.facing, "bot": _bot.tile, "bot_facing": _bot.facing})
+
+	func _server_tick(now: float) -> void:
+		_tick += 1
+		while not _to_server.is_empty() and _to_server[0].at <= now:
+			var input: Dictionary = _to_server.pop_front()
+			_me_pending = {"move": input.move, "seq": input.seq}
+		if not _me_pending.is_empty():
+			_me_move = _me_pending.move
+			_me_ack = _me_pending.seq
+			_me_pending = {}
+		MovementSim.simulate_tick(_me, _me_move, _tick, 4.0, _can_enter)
+		var leg: Array = LEGS[_bot_leg]
+		if MovementSim.simulate_tick(_bot, leg[0], _tick, 4.0, _can_enter):
+			_bot_path.append(_bot.tile)
+			_bot_leg_steps += 1
+			if _bot_leg_steps == leg[1]:
+				_bot_leg = (_bot_leg + 1) % LEGS.size()
+				_bot_leg_steps = 0
+		_send_snapshot(now)
+
+	func _client_frame(now: float, delta: float, playing: bool) -> void:
+		# Keys first, as Godot handles input events before _process.
+		if playing:
+			_choose_keys(now)
+		else:
+			_wanted = ""
+		if _wanted != _held:
+			if _held.is_empty() and not _wanted.is_empty() and now - _last_moved_at >= 250.0 \
+					and _can_enter.call(Vector2i(_me_follower.position.round()) + MovementSim.direction_vector(_wanted)):
+				_pending_press = {"at": now, "dir": _wanted}
+			_held = _wanted
+			key_changes += 1
+			_send_input(now)
+		elif not _held.is_empty() and now >= _heartbeat_at:
+			_send_input(now)
+		# Snapshots read this frame, as Connection does before MatchView._process.
+		while not _to_client.is_empty() and _to_client[0].at <= now:
+			var s: Dictionary = _to_client.pop_front()
+			clock.observe(s.tick, now)
+			var placed := interp.push_snapshot(s.tick, [
+				{"playerId": ME, "x": s.me.x, "y": s.me.y, "facing": s.me_facing, "hp": 3},
+				{"playerId": BOT, "x": s.bot.x, "y": s.bot.y, "facing": s.bot_facing, "hp": 3},
+			], ME, {})
+			if placed.has(BOT):
+				_bot_follower.place(Vector2(placed[BOT].tile))
+			if predictor.on_snapshot(s.tick, s.ack, s.me, s.me_facing, 0, false, false, now):
+				_me_follower.place(Vector2(s.me))
+		if not clock.has_samples():
+			return
+		var mine := predictor.update(now, _can_enter)
+		_me_follower.follow(mine.position, mine.speed, delta / 1000.0)
+		var theirs := interp.sample(BOT, now)
+		if not theirs.is_empty():
+			_bot_follower.follow(theirs.position, theirs.speed, delta / 1000.0)
+		if not _local_frames.is_empty() and _local_frames.back().p != _me_follower.position:
+			_last_moved_at = now
+		_local_frames.append({"t": now, "p": _me_follower.position, "held": _held})
+		_remote_frames.append(_bot_follower.position)
+		if not _pending_press.is_empty():
+			var frames := _local_frames.size()
+			if frames >= 2 and _local_frames[frames - 1].p != _local_frames[frames - 2].p:
+				var moved: Vector2 = _local_frames[frames - 1].p - _local_frames[frames - 2].p
+				if moved.normalized().is_equal_approx(Vector2(MovementSim.direction_vector(_pending_press.dir))):
+					_press_waits.append(now - _pending_press.at)
+				_pending_press = {}
+			elif now - _pending_press.at > 300.0:
+				_pending_press = {}
+
+	func _send_input(now: float) -> void:
+		_seq += 1
+		_send_up({"seq": _seq, "move": _held if not _held.is_empty() else "none"}, now)
+		predictor.on_input(_held if not _held.is_empty() else "none", _seq, now)
+		_heartbeat_at = now + 1000.0
+
+	## Long walks, turns without letting go, taps and pauses, in random order, towards open ground.
+	func _choose_keys(now: float) -> void:
+		if _tap_release_at >= 0.0 and now >= _tap_release_at:
+			_wanted = ""
+			_tap_release_at = -1.0
+		if now < _next_action_at:
+			return
+		var roll := _rng.randf()
+		var dir := _open_direction(_wanted)
+		if roll < 0.45:
+			_wanted = dir
+			_next_action_at = now + _rng.randf_range(400.0, 1600.0)
+		elif roll < 0.75:
+			_wanted = dir
+			_next_action_at = now + _rng.randf_range(150.0, 700.0)
+		elif roll < 0.9:
+			_wanted = dir
+			_tap_release_at = now + _rng.randf_range(30.0, 120.0)
+			_next_action_at = _tap_release_at + _rng.randf_range(50.0, 300.0)
+		else:
+			_wanted = ""
+			_next_action_at = now + _rng.randf_range(200.0, 600.0)
+
+	func _open_direction(avoid: String) -> String:
+		var best := "right"
+		var best_score := -1.0
+		for dir in DIRS:
+			if dir == avoid:
+				continue
+			var run := 0
+			var tile: Vector2i = _me.tile + MovementSim.direction_vector(dir)
+			while run < 8 and _can_enter.call(tile):
+				run += 1
+				tile += MovementSim.direction_vector(dir)
+			var score := run + _rng.randf_range(0.0, 3.0)
+			if score > best_score:
+				best_score = score
+				best = dir
+		return best
+
+	func _measure() -> void:
+		var held_at := func(index: int) -> String:
+			return _local_frames[index].held
+		var points: Array[Vector2] = []
+		for f in _local_frames:
+			points.append(f.p)
+		_count(points, local, held_at)
+		_count(_remote_frames, remote, Callable())
+		local_end_matches = _local_frames.back().p == Vector2(_me.tile)
+		press_latency_ms = 0.0
+		for wait in _press_waits:
+			press_latency_ms = maxf(press_latency_ms, wait)
+		# The tiles the drawn bot was nearest to, in order: a step drawn and taken back would show as A, B, A.
+		var last := Vector2i(-1, -1)
+		for p in _remote_frames:
+			if Vector2i(p.round()) != last:
+				last = Vector2i(p.round())
+				_drawn_bot_path.append(last)
+		var server_path := _bot_path.slice(0, _drawn_bot_path.size())
+		remote_path_matches = _drawn_bot_path.size() > 20 and _drawn_bot_path == server_path
+
+	static func on_grid(p: Vector2) -> bool:
+		return absf(p.x - roundf(p.x)) < 0.0005 or absf(p.y - roundf(p.y)) < 0.0005
+
+	func _count(points: Array[Vector2], out: Glitches, held_at: Callable) -> void:
+		var last_dir := Vector2.ZERO
+		var last_move_frame := -1000
+		var still_run := 0
+		for i in range(1, points.size()):
+			var step := points[i] - points[i - 1]
+			if not on_grid(points[i]):
+				out.off_grid += 1
+			if step.length() < 0.00001:
+				still_run += 1
+				continue
+			out.moving_frames += 1
+			if absf(step.x) + absf(step.y) > 0.45:
+				out.teleports += 1
+				out.note("jump at frame %d: %s -> %s" % [i, points[i - 1], points[i]])
+			var dir := step.normalized()
+			if i - last_move_frame <= 15 and dir.dot(last_dir) < -0.5:
+				var held: String = held_at.call(i) if held_at.is_valid() else ""
+				var reversed_to := _dir_name(dir)
+				if held != reversed_to:
+					out.reversals += 1
+					out.note("step back at frame %d: %s -> %s, held %s" % [i, points[i - 1], points[i], held])
+			if still_run > 0 and still_run <= 6 and dir.is_equal_approx(last_dir):
+				var same_key: bool = not held_at.is_valid() or held_at.call(i) == held_at.call(i - still_run - 1)
+				if same_key:
+					out.stops += 1
+					out.note("stop of %d frames before frame %d at %s" % [still_run, i, points[i - 1]])
+			still_run = 0
+			last_dir = dir
+			last_move_frame = i
+
+	static func _dir_name(dir: Vector2) -> String:
+		if absf(dir.x) > absf(dir.y):
+			return "right" if dir.x > 0.0 else "left"
+		return "down" if dir.y > 0.0 else "up"
+
+
+func _check(condition: bool, label: String) -> void:
+	_checks += 1
+	if not condition:
+		_failures += 1
+		printerr("FAIL: %s" % label)

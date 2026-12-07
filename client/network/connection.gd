@@ -196,6 +196,14 @@ func send_input(move: String, place_bomb: bool, detonate := false) -> bool:
 	return send(message)
 
 
+func get_input_seq() -> int:
+	return _input_seq
+
+
+func get_tick_rate_hz() -> int:
+	return _tick_rate_hz
+
+
 func _process(_delta: float) -> void:
 	_update_match_stalled()
 	if _resume_deadline_msec > 0 and Time.get_ticks_msec() >= _resume_deadline_msec:

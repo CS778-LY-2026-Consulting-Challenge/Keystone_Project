@@ -207,20 +207,26 @@ func _check_final_stage_fadeout_and_spectate() -> void:
 	var become_ghost: Button = results.get_node("%Spectate").get_parent().get_node("BecomeGhost")
 
 	# Ghost is actively walking before final stage.
+	view.clock_override_ms = 4900.0
 	_check(view.apply_snapshot({
 		"matchId": "ghost-final", "tick": 10, "elapsedMs": 4900, "tileChanges": [],
 		"players": [_player(1, 1, 2, 2, 0, {"cause": "collapse", "tick": 1}), _player(2, 1, 5, 5, 3), _player(3, 2, 8, 8, 3)],
 		"ghostStates": {1: {"mode": "ghost", "wasGhost": true}},
 	}), "final stage: active ghost before cutoff applies")
+	view.clock_override_ms = 4950.0
 	_check(view.apply_snapshot({
 		"matchId": "ghost-final", "tick": 11, "elapsedMs": 4950, "tileChanges": [],
 		"players": [_player(1, 1, 3, 2, 0, {"cause": "collapse", "tick": 1}), _player(2, 1, 5, 5, 3), _player(3, 2, 8, 8, 3)],
 		"ghostStates": {1: {"mode": "ghost", "wasGhost": true}},
 	}), "final stage: active ghost mid-step applies")
+	view._process(0.016)
+	view.clock_override_ms = 4966.0
+	view._process(0.016)
 	var me: PlayerView = view._player_views[1]
 	_check(me.is_sliding(), "final stage: ghost is sliding before cutoff")
 
 	# Switch to spectating before final stage: Play again must stay hidden on the active possession dock.
+	view.clock_override_ms = 4980.0
 	_check(view.apply_snapshot({
 		"matchId": "ghost-final", "tick": 12, "elapsedMs": 4980, "tileChanges": [],
 		"players": [_player(1, 1, 3, 2, 0, {"cause": "collapse", "tick": 1}), _player(2, 1, 5, 5, 3), _player(3, 2, 8, 8, 3)],
@@ -230,17 +236,21 @@ func _check_final_stage_fadeout_and_spectate() -> void:
 		"pre-final spectate: Return shown and Play again hidden on active dock")
 
 	# Return to ghost briefly, then trigger final stage.
+	view.clock_override_ms = 4990.0
 	_check(view.apply_snapshot({
 		"matchId": "ghost-final", "tick": 13, "elapsedMs": 4990, "tileChanges": [],
 		"players": [_player(1, 1, 4, 5, 0, {"cause": "collapse", "tick": 1}), _player(2, 1, 5, 5, 3), _player(3, 2, 8, 8, 3)],
 		"ghostStates": {1: {"mode": "ghost", "wasGhost": true}},
 	}), "pre-final return: ghost active again")
+	view.clock_override_ms = 5000.0
 	_check(view.apply_snapshot({
 		"matchId": "ghost-final", "tick": 100, "elapsedMs": 5000, "finalStage": true, "tileChanges": [],
 		"players": [_player(1, 1, 4, 5, 0, {"cause": "collapse", "tick": 1}), _player(2, 1, 5, 5, 3), _player(3, 2, 8, 8, 3)],
 		"ghostStates": {1: {"mode": "spectating", "wasGhost": true}},
 	}), "final stage: cutoff snapshot applies")
+	view.clock_override_ms = 5016.0
 	view._process(0.016)
+	view.clock_override_ms = -1.0
 	_check(not me.is_ghost() and me.is_ghost_gone(), "final stage: ghost marked gone")
 	_check(not me.is_sliding() and is_equal_approx(me.get_node("Body").speed_scale, 1.0),
 		"final stage: ghost stops walking and resets animation speed")

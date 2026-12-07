@@ -100,6 +100,8 @@ var _placed := false
 var _path: Array[Vector2] = []
 ## Pixels per second, set by move_to() so the whole _path takes STEP_TIME.
 var _slide_speed := 0.0
+## True while show_motion() is moving the player.
+var _moving := false
 var _knocked_out := false
 var _ghost := false
 var _ghost_gone := false
@@ -165,6 +167,7 @@ func set_knocked_out(knocked_out: bool) -> void:
 		if not _path.is_empty():
 			position = _path.back()
 			_path.clear()
+		_moving = false
 		_walk_left = 0.0
 		_show_state()
 	_update_z_index()
@@ -205,6 +208,7 @@ func set_ghost_state(active: bool, gone: bool) -> void:
 	elif fade or gone:
 		_body.speed_scale = 1.0
 		_path.clear()
+		_moving = false
 		_walk_left = 0.0
 		_show_state()
 		_update_body_position()
@@ -249,7 +253,7 @@ func get_facing() -> String:
 
 ## True while the player is on the way to a tile.
 func is_sliding() -> bool:
-	return not _path.is_empty()
+	return _moving or not _path.is_empty()
 
 
 ## Moves the player to target, the centre of the tile in the latest snapshot. The first call places the player.
@@ -279,6 +283,30 @@ func move_to(target: Vector2) -> void:
 	_slide_speed = length / (GHOST_STEP_TIME if _ghost else STEP_TIME)
 	_walk_left = WALK_HOLD
 	set_process(true)
+	_show_state()
+
+
+## Draws the player at `at`, for match.gd, which works out every frame where each player should be (#97). While
+## moving, the walk plays towards walk_facing and keeps going for WALK_HOLD seconds after the player stops.
+func show_motion(at: Vector2, walk_facing: String, moving: bool) -> void:
+	_placed = true
+	_path.clear()
+	position = at
+	_moving = moving
+	if moving:
+		_walk_facing = walk_facing
+		_walk_left = WALK_HOLD
+		set_process(true)
+	_show_state()
+
+
+## Puts the player on `at` at once, standing: a spawn, a knockout or a ghost landing.
+func place_at(at: Vector2) -> void:
+	_placed = true
+	_path.clear()
+	position = at
+	_moving = false
+	_walk_left = 0.0
 	_show_state()
 
 

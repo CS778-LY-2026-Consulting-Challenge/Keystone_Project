@@ -694,6 +694,17 @@ func is_in_bounds(tile: Vector2i) -> bool:
 	return tile.x >= 0 and tile.y >= 0 and tile.x < _size.x and tile.y < _size.y
 
 
+## True when tile is walkable floor ('.' or an uncovered power-up), matching server/src/combat.js isFloor().
+func is_floor_tile(tile: Vector2i) -> bool:
+	if not is_in_bounds(tile):
+		return false
+	var idx := tile.y * _size.x + tile.x
+	if idx < 0 or idx >= _tile_bytes.size():
+		return false
+	var b := _tile_bytes[idx]
+	return b == BYTE_FLOOR or is_power_up_byte(b)
+
+
 ## Returns the tile character at tile, or "" if out of bounds.
 func tile_at(tile: Vector2i) -> String:
 	if not is_in_bounds(tile):
