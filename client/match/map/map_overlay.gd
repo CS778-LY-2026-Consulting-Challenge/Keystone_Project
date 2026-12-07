@@ -129,14 +129,25 @@ func _on_tiles_changed(tiles: Array[Vector2i]) -> void:
 		_texture.set_image(_image)
 
 
-## tile is yours. squadmates holds the tiles of your squadmates who are still in.
-func show_players(tile: Vector2i, squadmates: Array[Vector2i]) -> void:
+## tile is yours (or Vector2i(-1, -1) when hidden). squadmates holds your living squadmates;
+## ghost_squadmates holds squadmates currently playing as ghosts (#112).
+func show_players(
+		tile: Vector2i,
+		squadmates: Array[Vector2i],
+		self_color: Color = ArtStyle.SELF_COLOR,
+		ghost_squadmates: Array[Vector2i] = []
+) -> void:
 	_dots.clear()
+	for ghost_mate in ghost_squadmates:
+		_dots.append({"tile": ghost_mate, "color": ArtStyle.GHOST_TINT})
 	for mate in squadmates:
 		_dots.append({"tile": mate, "color": ArtStyle.SQUAD_COLOR})
-	_dots.append({"tile": tile, "color": ArtStyle.SELF_COLOR})
+	if tile.x >= 0 and tile.y >= 0:
+		_dots.append({"tile": tile, "color": self_color})
 	_marks.queue_redraw()
 
+	if tile.x < 0 or tile.y < 0:
+		return
 	var area := _map.area_name(tile)
 	if area != _area:
 		_area = area

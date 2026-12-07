@@ -49,7 +49,11 @@ const CHARACTER_WALK_FRAMES := 4
 ## Frames per second of a character's walk, as in me_frames.tres and others_frames.tres.
 const CHARACTER_FPS := 8.0
 const GHOST_FADE_SEC := 0.35
-const GHOST_STEP_TIME := STEP_TIME / 0.8
+const GHOST_SPEED_SCALE := 0.8
+const GHOST_STEP_TIME := STEP_TIME / GHOST_SPEED_SCALE
+## Gentle upward hover for active ghosts, in pixels of 16 px art.
+const GHOST_BOB_AMPLITUDE := 1.25
+const GHOST_BOB_SPEED := 3.0
 
 ## Warnings already logged, so a bad facing or a missing animation logs once instead of on every snapshot.
 static var _warned: Dictionary[String, bool] = {}
@@ -99,6 +103,7 @@ var _slide_speed := 0.0
 var _knocked_out := false
 var _ghost := false
 var _ghost_gone := false
+var _ghost_bob_time := 0.0
 var _ghost_fade: Tween
 ## Seconds of invulnerability left, so of blinking. Each snapshot sets it again.
 var _invulnerable_left := 0.0
@@ -129,7 +134,7 @@ func set_side(side: int, tile_size: float, camera_zoom: float) -> void:
 	_has_side = true
 	_tile_size = tile_size
 	_art_scale = tile_size / float(ArtStyle.TILE_SIZE)
-	_body.position.y = -BODY_LIFT * _art_scale
+	_update_body_position()
 	var label_scale := 1.0 / camera_zoom
 	_name_label.scale = Vector2.ONE * label_scale
 	_name_label.position = Vector2(-_name_label.size.x * label_scale / 2.0, NAME_LABEL_TOP * _art_scale)
@@ -170,7 +175,15 @@ func is_knocked_out() -> bool:
 	return _knocked_out
 
 
-## Ghosts keep their character with a blue tint, fade while spectating, and reappear if they return.
+func is_ghost() -> bool:
+	return _ghost
+
+
+func is_ghost_gone() -> bool:
+	return _ghost_gone
+
+
+## Ghosts keep their character with a blue tint, hover gently at 80% speed, fade while spectating, and reappear if they return.
 func set_ghost_state(active: bool, gone: bool) -> void:
 	if active == _ghost and gone == _ghost_gone:
 		return
@@ -182,15 +195,31 @@ func set_ghost_state(active: bool, gone: bool) -> void:
 		_ghost_fade = null
 	if active:
 		_body.material = null
+		_body.speed_scale = GHOST_SPEED_SCALE
+		_ghost_bob_time = 0.0
 		modulate = ArtStyle.GHOST_TINT
 		modulate.a = ArtStyle.GHOST_OPACITY
 		_placed = false # Land at the server's tile immediately on the next position update.
+		_update_body_position()
+		set_process(true)
 	elif fade:
+		_body.speed_scale = 1.0
+		_path.clear()
+		_walk_left = 0.0
+		_show_state()
+		_update_body_position()
 		_ghost_fade = create_tween()
 		_ghost_fade.tween_property(self, "modulate:a", 0.0, GHOST_FADE_SEC)
 	elif gone:
+		_body.speed_scale = 1.0
+		_path.clear()
+		_walk_left = 0.0
+		_show_state()
+		_update_body_position()
 		modulate.a = 0.0
 	else:
+		_body.speed_scale = 1.0
+		_update_body_position()
 		_body.material = _grey() if _knocked_out else null
 		modulate = Color(1.0, 1.0, 1.0, ArtStyle.KNOCKED_OUT_OPACITY if _knocked_out else 1.0)
 
@@ -297,6 +326,9 @@ func _notification(what: int) -> void:
 
 
 func _process(delta: float) -> void:
+	if _ghost:
+		_ghost_bob_time += delta
+		_update_body_position()
 	if _invulnerable_left > 0.0:
 		_invulnerable_left = maxf(_invulnerable_left - delta, 0.0)
 		_blink_time += delta
@@ -309,8 +341,17 @@ func _process(delta: float) -> void:
 		_walk_left -= delta
 		if _walk_left <= 0.0:
 			_show_state()
-	if _walk_left <= 0.0 and _invulnerable_left <= 0.0:
+	if _walk_left <= 0.0 and _invulnerable_left <= 0.0 and not _ghost:
 		set_process(false)
+
+
+func _update_body_position() -> void:
+	if _body == null:
+		return
+	var lift := BODY_LIFT
+	if _ghost:
+		lift += (sin(_ghost_bob_time * GHOST_BOB_SPEED) * 0.5 + 0.5) * GHOST_BOB_AMPLITUDE
+	_body.position.y = -lift * _art_scale
 
 
 ## Dims Body in the first half of each BLINK_PERIOD while invulnerable, so a hit shows at once.
