@@ -75,7 +75,6 @@ function wantsPowerUp(player, tile) {
     case 'k': return !player.kick;
     case 'p': return !player.shield;
     case 'h': return player.hp < MAX_HEARTS;
-    case 'd': return !player.remote;
     case 'x': return !player.pierce;
     default: return false;
   }
