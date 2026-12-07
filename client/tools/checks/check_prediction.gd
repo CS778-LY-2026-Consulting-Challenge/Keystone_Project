@@ -1,9 +1,10 @@
 ## Checks how players move on screen. Your own player is predicted from your keys and corrected by snapshots
 ## (local_predictor.gd). Everyone else is drawn a little behind the server from buffered snapshots
 ## (remote_interpolator.gd). Both use one estimate of the server's tick (server_clock.gd), and grid_follower.gd keeps
-## every drawn player on the tile grid while they catch up. The last checks play simulated matches against a model of
-## the server's movement rules, over a network with and without Wi-Fi jitter, and count the glitches a player would
-## see: jumps, players drawn off the grid, steps backwards and stops between tiles.
+## every drawn player on the tile grid while they catch up. Holding one direction must move you the same distance every
+## frame, with no short frame at each tile. The last checks play simulated matches against a model of the server's
+## movement rules, over a network with and without Wi-Fi jitter, and count the glitches a player would see: jumps,
+## players drawn off the grid, steps backwards and stops between tiles.
 ## Run from the repo root:
 ##   godot --headless --path client --script res://tools/checks/check_prediction.gd
 ## It prints each failed check and exits with code 1 if there are any. Add -- --verbose to print the simulated
@@ -36,6 +37,7 @@ func _initialize() -> void:
 	_check_local_predictor()
 	_check_remote_interpolator()
 	await _check_match_view()
+	_check_even_walk()
 	_check_simulated_matches()
 	if _failures == 0:
 		print("All %d prediction and interpolation checks passed." % _checks)
@@ -755,6 +757,60 @@ func _check_match_view() -> void:
 		"match: a correction too far to walk puts you back on the server's tile (x %.0f, not %.0f)"
 			% [me.position.x, map.tile_center(Vector2i(3, 4)).x])
 	view.free()
+
+
+# --- Even walking ----------------------------------------------------------------------------------------------
+
+## Holds right along an open row, drawn at 60 and 144 frames a second, with snapshots from a server ticking every
+## 51.4 ms over localhost. Every frame should move about as far as a steady walk does. A step that starts sliding only
+## on the first frame after its tick leaves you standing on each tile centre for part of a frame, five times a second.
+func _check_even_walk() -> void:
+	var open_row := func(tile: Vector2i) -> bool:
+		return tile.y == 0 and tile.x >= 0 and tile.x < 200
+	for fps: int in [60, 144]:
+		var clock := ServerClock.new()
+		clock.reset(20)
+		var pred := LocalPredictor.new()
+		pred.reset(20, 5.0, clock)
+		var follower := GridFollower.new()
+		var server := {"tile": Vector2i.ZERO, "facing": "right", "next_move_tick": 1.0, "speed": 0, "is_ghost": false}
+		var inbox: Array[Dictionary] = [{"at": 1.0, "tick": 0, "ack": 0, "tile": Vector2i.ZERO}]
+		var period := 51.4
+		var frame_ms := 1000.0 / fps
+		var steady := frame_ms / (4.0 * period)
+		var tick := 0
+		var tick_at := period
+		var frame_at := 7.0
+		var last_x := 0.0
+		var frames := 0
+		var slow := 0
+		# Pressed before the first snapshot. It reaches the server 1 ms later, in time for tick 1.
+		pred.on_input("right", 1, 0.0)
+		while frame_at < 7000.0:
+			if tick_at <= frame_at:
+				tick += 1
+				MovementSim.simulate_tick(server, "right", tick, 4.0, open_row)
+				inbox.append({"at": tick_at + 1.0, "tick": tick, "ack": 1, "tile": server.tile})
+				tick_at += period
+				continue
+			while not inbox.is_empty() and float(inbox[0].at) <= frame_at:
+				var snapshot: Dictionary = inbox.pop_front()
+				clock.observe(snapshot.tick, frame_at)
+				if pred.on_snapshot(snapshot.tick, snapshot.ack, snapshot.tile, "right", 0, false, false, frame_at):
+					follower.place(Vector2(snapshot.tile))
+			if clock.has_samples():
+				var out: Dictionary = pred.update(frame_at, open_row)
+				follower.follow(out.position, out.speed, frame_ms / 1000.0)
+				# From 2 s on, once the clock has measured the server's pace.
+				if frame_at >= 2000.0:
+					frames += 1
+					if follower.position.x - last_x < steady * 0.7:
+						slow += 1
+				last_x = follower.position.x
+			frame_at += frame_ms
+		_check(last_x > 25.0, "even walk at %d fps: keeps walking (%.1f tiles in 7 s)" % [fps, last_x])
+		_check(frames > 0 and slow == 0,
+			"even walk at %d fps: no frame moves less than 70%% of a steady walk (%d of %d did)" % [fps, slow, frames])
 
 
 # --- Simulated matches -----------------------------------------------------------------------------------------

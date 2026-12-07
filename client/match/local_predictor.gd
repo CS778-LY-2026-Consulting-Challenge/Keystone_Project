@@ -319,8 +319,10 @@ func _position_at(present: float) -> Vector2:
 
 
 ## The slide drawn for a step, {tick, start, end}, kept from frame to frame. A step starts sliding when it is first
-## drawn, so a key press slides at once, but no earlier than its tick minus one. A step the server makes up to
-## SAME_STEP_TICKS from where it was predicted keeps its slide.
+## drawn, so a key press slides at once, but no earlier than its tick minus one and no later than its tick. A held
+## direction's next step is first drawn on the frame after its tick, so without the second limit the player would
+## stand on each tile centre for part of a frame. A step the server makes up to SAME_STEP_TICKS from where it was
+## predicted keeps its slide.
 func _slide_of(step: Dictionary, present: float) -> Dictionary:
 	var from: Vector2i = step.from
 	var to: Vector2i = step.to
@@ -328,7 +330,7 @@ func _slide_of(step: Dictionary, present: float) -> Dictionary:
 	var tick := int(step.tick)
 	var slide: Variant = _slides.get(key)
 	if slide == null or absi(int(slide.tick) - tick) > SAME_STEP_TICKS:
-		slide = {"tick": tick, "start": maxf(present, float(tick) - 1.0), "end": -1.0}
+		slide = {"tick": tick, "start": clampf(present, float(tick) - 1.0, float(tick)), "end": -1.0}
 		_slides[key] = slide
 	slide.tick = tick
 	return slide
