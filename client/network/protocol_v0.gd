@@ -36,6 +36,8 @@ static func decode_fields(message: Dictionary, map_size: Vector2i) -> bool:
 			valid = _read_snapshot(message, map_size)
 		"ghost_state":
 			valid = _read_ghost_state(message)
+		"bomb_hits":
+			valid = _read_bomb_hits(message)
 		"combat_stats":
 			valid = (
 				_non_empty_string(message.get("matchId"))
@@ -164,6 +166,19 @@ static func _read_match_start(message: Dictionary) -> bool:
 			or not _non_empty_string(player.get("displayName"))
 		):
 			return false
+	return true
+
+
+## `bomb_hits` (#238): the players your bombs took a heart from on one tick, and the hearts they have left.
+static func _read_bomb_hits(message: Dictionary) -> bool:
+	if not _non_empty_string(message.get("matchId")) or not _read_ints(message, ["tick"]) or not message.get("hits") is Array:
+		return false
+	var seen: Dictionary[int, bool] = {}
+	for hit: Variant in message.hits:
+		if not hit is Dictionary or not _read_ints(hit, ["playerId"], 1) or seen.has(hit.playerId) \
+				or not _read_ints(hit, ["hp"]):
+			return false
+		seen[hit.playerId] = true
 	return true
 
 

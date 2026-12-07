@@ -406,6 +406,9 @@ func _open_socket() -> void:
 		url += ("&" if url.contains("?") else "?") + "snapshot=binary-v2&squadRank=1&standings=1&collapseShape=1&powerUps=1&heal=1"
 	if not url.contains("ghosts="):
 		url += ("&" if url.contains("?") else "?") + "ghosts=1"
+	# bomb_hits messages say whom your bombs hit (#238).
+	if not url.contains("hits="):
+		url += ("&" if url.contains("?") else "?") + "hits=1"
 	if not url.contains("combatStats="):
 		url += ("&" if url.contains("?") else "?") + "combatStats=1"
 	var err := _socket.connect_to_url(url)
@@ -463,6 +466,12 @@ func _handle_text(text: String) -> void:
 				states[state.playerId] = state
 			_ghost_states = states
 			_ghost_state_tick = message.tick
+		return
+	if type == "bomb_hits":
+		# Feedback only (#238): dropped outside this match and while the page is hidden, and it doesn't count as
+		# traffic for the stall check, which waits for snapshots.
+		if _in_match and message.matchId == _match_id and _page_visible:
+			message_received.emit(message)
 		return
 	if type == "combat_stats":
 		if _in_match and message.matchId == _match_id and message.tick >= _combat_stats_tick:

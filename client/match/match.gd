@@ -17,9 +17,13 @@ const OverlapBadges = preload("res://match/overlap_badges.gd")
 const MapOverlay = preload("res://match/map/map_overlay.gd")
 const HudView = preload("res://match/hud/hud.gd")
 const HealEffect = preload("res://match/player/heal_effect.gd")
+const KnockoutEffect = preload("res://match/knockout/knockout_effect.gd")
 const MatchMenu = preload("res://match/match_menu.gd")
 const ResultsView = preload("res://screens/results/results.gd")
 const PLAYER_SCENE := preload("res://match/player/player.tscn")
+## Your knockouts punch the camera in by this much for this long (#238).
+const CAMERA_PUNCH_ZOOM := 1.08
+const CAMERA_PUNCH_TIME := 0.3
 const BOMB_SCENE := preload("res://match/bomb/bomb.tscn")
 const EXPLOSION_SCENE := preload("res://match/bomb/explosion.tscn")
 const HUD_SCENE := preload("res://match/hud/hud.tscn")
@@ -57,6 +61,7 @@ var _local_power_ups: Dictionary = {}
 ## Your hearts in the latest snapshot, to notice a hit or a heal. -1 before the first snapshot.
 var _local_hp := -1
 var _shake_tween: Tween
+var _punch_tween: Tween
 var _last_snapshot_tick := -1
 var _display_names: Dictionary[int, String] = {}
 ## playerId -> squadId from the roster. 0 means the roster gave no squad.
@@ -458,12 +463,21 @@ func start_match(match_start: Dictionary, local_player_id: int) -> void:
 	_squad_ids = _read_squads(match_start.get("roster"))
 	_characters = _read_characters(match_start.get("roster"))
 
+	# A knockout's camera punch and shake, and its burst, from a match before do not carry over.
+	for tween: Tween in [_punch_tween, _shake_tween]:
+		if tween != null:
+			tween.kill()
+	_camera.offset = Vector2.ZERO
+	for child in get_children():
+		if child.get_script() == KnockoutEffect:
+			remove_child(child)
+			child.queue_free()
 	_camera.zoom = Vector2.ONE * _camera_zoom()
 	_camera.make_current()
 	_set_camera_limits()
 	_camera.global_position = _map.to_global(_map.center())
 	_camera.align()
-	_overlap_badges.configure(float(_map.tile_size().y), _camera.zoom.y)
+	_overlap_badges.configure(float(_map.tile_size().y), _camera_zoom())
 	_overlap_badges.set_badges([])
 	_local_power_ups = {}
 	_local_hp = -1
@@ -583,6 +597,36 @@ const POWER_UP_WORDS := {
 	"remote": "Remote: press E",
 	"pierce": "Pierce: blasts go through crates",
 }
+
+
+## Your bomb knocked out player_id (#238): a burst and "KO!" where they fell, a banner in the HUD, and a punch of
+## the camera.
+func _celebrate_knockout(player_id: int, view: PlayerView) -> void:
+	KnockoutEffect.play(self, _players.position + view.position, float(_map.tile_size().y))
+	_hud.celebrate_knockout(_display_names.get(player_id, "a player"))
+	_punch_camera()
+
+
+## The camera zooms in a little and back, and shakes.
+func _punch_camera() -> void:
+	if _punch_tween != null:
+		_punch_tween.kill()
+	var zoom := Vector2.ONE * _camera_zoom()
+	_camera.zoom = zoom * CAMERA_PUNCH_ZOOM
+	_punch_tween = _camera.create_tween()
+	_punch_tween.tween_property(_camera, "zoom", zoom, CAMERA_PUNCH_TIME).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+	_shake_camera(14.0)
+
+
+## `bomb_hits` (#238): a notice for each player your bomb took a heart from without knocking them out. Knockouts
+## come from the snapshot that follows, which celebrates them with _celebrate_knockout().
+func apply_bomb_hits(message: Dictionary) -> void:
+	if message.get("matchId") != _match_id or _match_finished:
+		return
+	for hit: Dictionary in message.hits:
+		var player_id := int(hit.playerId)
+		if int(hit.hp) > 0 and player_id != _local_player_id:
+			_hud.show_feedback("You hit %s" % _display_names.get(player_id, "a player"))
 
 
 ## Feedback for what just happened to you (#145): a word over your head and a sound for each power-up picked up, and
@@ -739,7 +783,7 @@ func _apply_entities(snapshot: Dictionary) -> void:
 			_players.add_child(player)
 			player.configure(_display_names.get(player_id, ""), player_id == _local_player_id)
 			player.set_character(_characters.get(player_id, ""))
-			player.set_side(_side_of(player_id), float(_map.tile_size().y), _camera.zoom.y)
+			player.set_side(_side_of(player_id), float(_map.tile_size().y), _camera_zoom())
 			_player_views[player_id] = player
 
 		var ghost_state: Dictionary = _ghost_states.get(player_id, {})
@@ -762,10 +806,14 @@ func _apply_entities(snapshot: Dictionary) -> void:
 			_place(player_id, player, tile, facing)
 
 		if knocked_out != player.is_knocked_out():
-			if knocked_out and not is_new and player_id != _local_player_id \
-					and int(state.get("knockout", {}).get("ownerPlayerId", 0)) == _local_player_id:
-				_play_sfx(&"play_knockout")
+			var by_you := knocked_out and not is_new and player_id != _local_player_id \
+					and int(state.get("knockout", {}).get("ownerPlayerId", 0)) == _local_player_id
+			# Before the celebration: set_knocked_out snaps the player onto their tile, so the burst is where they
+			# fell, not where they were still sliding from.
 			player.set_knocked_out(knocked_out)
+			if by_you:
+				_play_sfx(&"play_knockout")
+				_celebrate_knockout(player_id, player)
 			# The knocked-out go first among the players, so living players on the same z_index draw over them.
 			_players.move_child(player, 0 if knocked_out else -1)
 		var invulnerable_ms := 0.0
@@ -1061,7 +1109,8 @@ func apply_bombs(bombs: Variant) -> void:
 		return
 
 	var tile_size := float(_map.tile_size().y)
-	var camera_zoom := _camera.zoom.y
+	# Not _camera.zoom, which a knockout's camera punch changes for a moment.
+	var camera_zoom := _camera_zoom()
 	var audible_rect := _audible_rect()
 	var present_bombs: Dictionary[int, bool] = {}
 	var spawned_audible_bomb := false

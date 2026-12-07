@@ -65,6 +65,7 @@ Send movement changes and key releases (`move: "none"`). On browser focus loss o
 | `match_start` | `matchId: string`, `tick: integer >= 0`, `map: {width: integer >= 1, height: integer >= 1, tiles: string, name?: string, terrain?: string}`, `roster: {playerId: integer >= 1, squadId: integer >= 1, displayName: string, character?: string}[]`, `movementSpeed?: number > 0`, `healCooldownMs?: integer >= 1` | Initial map, speed and names/squads. |
 | `snapshot` | `matchId: string`, `tick: integer >= 0`, `ackSeq: integer >= 0`, `elapsedMs: integer >= 0`, `players: Player[]` | Full current player state, sent to each client. Servers with #101 also send the combat fields below. |
 | `ghost_state` | `matchId: string`, `tick: integer >= 0`, `players: GhostState[]` | Full post-knockout state for human players, sent to clients that opt in. |
+| `bomb_hits` | `matchId: string`, `tick: integer >= 0`, `hits: {playerId: integer >= 1, hp: integer >= 0}[]` | The players the recipient's bombs took a heart from on that tick, sent to clients that opt in. See [Bomb hit feedback](#bomb-hit-feedback-238). |
 | `combat_stats` | `matchId: string`, `tick: integer >= 0`, `kills: integer >= 0`, `damage: integer >= 0` | The recipient's cumulative kills and enemy hearts removed this match, sent to clients that opt in. |
 | `error` | `code: string`, `message: string`, `fatal: boolean`, optional `requestId: integer >= 1` | Validation or action error. `requestId` links a failed create/join. Clients branch on `code`, not text. |
 
@@ -112,6 +113,18 @@ The `Cell` bounds apply to `x` and `y` on bombs, explosions and tile changes. An
 The server computes `bombs[].blastCells` from that bomb's projected cardinal blast alone. For bombs that are still active after a wall is destroyed, the preview uses the updated grid in the same snapshot that carries the wall change. `explosions[].cells` contains the actual detonation cells for that explosion. Both lists include the origin and the client draws them directly. Each remaining time is in simulation milliseconds and is at most the corresponding duration.
 
 Apply `tileChanges` from every received snapshot to the initial map before discarding intermediate render states. Client acknowledgements, replay and full-map recovery are tracked in #113.
+
+### Bomb hit feedback (#238)
+
+Clients ask for `bomb_hits` with `hits=1` on `/ws`, with any snapshot format. Older servers ignore the parameter and send none, and older clients ignore the message.
+
+On a tick when your bombs take a heart from other players, the server sends you one `bomb_hits` message immediately before that tick's snapshot. `hits` has one entry per player hit, with the hearts they have left: `hp: 0` is a knockout. A hit that a shield absorbs, and a hit from your own bomb on you, are not in it. Your squadmates can't be hit by your bombs, so they never appear either. Bots get no messages, and a ghost's bombs count as the ghost player's. A client whose binary snapshots are paused (no `snapshot_ack` for a second, see [binary snapshots](binary-snapshots.md)) gets no `bomb_hits` either, like no `ghost_state`: it would come with a snapshot that isn't sent. A client that reconnects with `resume_match` asks again with `hits=1` on its new connection.
+
+```json
+{"v":0,"type":"bomb_hits","matchId":"m1","tick":412,"hits":[{"playerId":42,"hp":2}]}
+```
+
+The message is feedback only: health and knockouts still come from the snapshot.
 
 ### Personal combat stats
 

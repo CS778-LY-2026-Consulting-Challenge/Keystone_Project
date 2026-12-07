@@ -39,6 +39,8 @@ The player section replaces the previous state. `ackSeq` confirms processed play
 
 Clients using `ghosts=1` with `snapshot=binary-v2` (including version 6 with healing) receive [ghost state](protocol-v0.md#ghost-play-111) as separate JSON messages before their snapshots. Ghost mode is carried by the JSON message. Like a collapse knockout, a disconnect knockout uses `bombId = 0` and `ownerRosterIndex = 255` in versions 2 and later and is omitted from version 1 frames. The JSON ghost state identifies the disconnect cause for clients with ghost controls.
 
+Clients using `hits=1` receive [`bomb_hits`](protocol-v0.md#bomb-hit-feedback-238) the same way, as separate JSON messages before the snapshot of the tick they describe (#238).
+
 An intentional exit uses the WebSocket close code `4001` (Leave match). The server releases the seat and invalidates its token. A later resume with that token receives `MATCH_RESUME_EXPIRED`.
 
 ## Size check

@@ -7,10 +7,16 @@ const PANEL_BACKGROUND := Color("13252d")
 const PANEL_BORDER := Color("36535c")
 const KILLS_COLOR := Color("ffd47b")
 const DAMAGE_COLOR := Color("a8dcf2")
+## In the HUD, the kills badge bumps from KILLS_BUMP_SCALE when the count goes up (#238).
+const KILLS_BUMP_SCALE := 1.4
+const KILLS_BUMP_TIME := 0.3
 
 var _compact: bool
 var _kills_value: Label
 var _damage_value: Label
+## The kills shown, or -1 before the first totals, so the first totals and a resume don't bump.
+var _kills := -1
+var _kills_bump: Tween
 
 
 func _init(compact: bool) -> void:
@@ -29,9 +35,29 @@ func _ready() -> void:
 ## An empty dictionary means the server has not supplied stats. Zero totals still get a visible card.
 func show_totals(stats: Dictionary) -> void:
 	visible = not stats.is_empty()
-	if visible:
-		_kills_value.text = str(stats.kills)
-		_damage_value.text = str(stats.damage)
+	if not visible:
+		_kills = -1
+		if _kills_bump != null:
+			_kills_bump.kill()
+		(_kills_value.get_parent().get_parent() as Control).scale = Vector2.ONE
+		return
+	var went_up := _kills >= 0 and int(stats.kills) > _kills
+	_kills = int(stats.kills)
+	_kills_value.text = str(stats.kills)
+	_damage_value.text = str(stats.damage)
+	if went_up and _compact:
+		_bump_kills()
+
+
+func _bump_kills() -> void:
+	var badge := _kills_value.get_parent().get_parent() as Control
+	if _kills_bump != null:
+		_kills_bump.kill()
+	badge.pivot_offset = badge.size / 2.0
+	badge.scale = Vector2.ONE * KILLS_BUMP_SCALE
+	_kills_bump = badge.create_tween()
+	_kills_bump.tween_property(badge, "scale", Vector2.ONE, KILLS_BUMP_TIME).set_trans(Tween.TRANS_BACK) \
+			.set_ease(Tween.EASE_OUT)
 
 
 func _add_counter(caption: String, accent: Color) -> Label:
