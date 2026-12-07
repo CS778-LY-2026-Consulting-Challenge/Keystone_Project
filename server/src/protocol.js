@@ -1,3 +1,5 @@
+import { CHARACTERS } from './roster.js';
+
 const positive = (n) => Number.isSafeInteger(n) && n > 0;
 export const MATCH_LEFT_CLOSE_CODE = 4001;
 export const directions = { up: [0, -1], down: [0, 1], left: [-1, 0], right: [1, 0], none: [0, 0] };
@@ -38,11 +40,14 @@ export function decode(data, binary = false) {
   if (type === 'client_ready') return typeof message.ready === 'boolean' ? { message } : fail();
   if (type === 'switch_squad') return positive(message.squadId) ? { message } : fail();
   if (!['create_room', 'join_room'].includes(type) || !positive(message.requestId) ||
-      typeof message.displayName !== 'string' || (type === 'join_room' && (typeof message.inviteCode !== 'string' ||
+      typeof message.displayName !== 'string' || (message.character !== undefined && typeof message.character !== 'string') ||
+      (type === 'join_room' && (typeof message.inviteCode !== 'string' ||
       (message.squadId !== undefined && !positive(message.squadId))))) return fail();
   const displayName = message.displayName.trim();
   if (!displayName || Array.from(displayName).length > 24 || /[\u0000-\u001f\u007f-\u009f]/u.test(displayName)) return fail('INVALID_NAME');
   const normalized = { ...message, displayName };
+  // A name this server has no sheet for, for example from a newer client, means a random character (#236).
+  if (normalized.character !== undefined && !CHARACTERS.includes(normalized.character)) delete normalized.character;
   if (type === 'join_room') {
     normalized.inviteCode = message.inviteCode.trim().replace(/[a-z]/g, (c) => c.toUpperCase());
     if (!/^[A-Z0-9]{6}$/.test(normalized.inviteCode)) return fail('ROOM_NOT_FOUND');

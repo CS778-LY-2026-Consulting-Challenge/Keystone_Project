@@ -1,0 +1,294 @@
+## Checks the start screen: random and saved names and characters, Create Room and Join Room requests,
+## the invite code card, the character list, the locked state while connecting, error messages,
+## Settings, and that Find Match stays locked. It needs no server, and it keeps its test profile in its
+## own file.
+## Run from the repo root. The first command is only needed once on a fresh clone, to import the art:
+##   godot --headless --path client --import
+##   godot --headless --path client --script res://tools/checks/check_start.gd
+## It prints each failed check and exits with code 1 if there are any.
+extends SceneTree
+
+const START_SCENE := preload("res://screens/start/start.tscn")
+const Profile = preload("res://screens/start/profile.gd")
+const StartArt = preload("res://screens/start/start_art.gd")
+
+const TEST_PROFILE := "user://check_start_profile.cfg"
+
+var _checks := 0
+var _failures := 0
+
+
+func _initialize() -> void:
+	Profile.path = TEST_PROFILE
+	DirAccess.remove_absolute(TEST_PROFILE)
+	_check_names()
+	_check_saved_name()
+	_check_saved_character()
+	await _check_screen()
+	DirAccess.remove_absolute(TEST_PROFILE)
+	if _failures == 0:
+		print("All %d start screen checks passed." % _checks)
+	quit(1 if _failures > 0 else 0)
+
+
+func _check_names() -> void:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 778
+	var shape := RegEx.create_from_string("^[A-Z][a-z]+[A-Z][a-z]+[0-9]{2}$")
+	var all_good := true
+	for i in 500:
+		var display_name := Profile.random_name(rng)
+		if not Profile.is_valid(display_name) or shape.search(display_name) == null:
+			all_good = false
+			print("  bad random name: %s" % display_name)
+	_check(all_good, "names: random names are valid, like BraveOtter42")
+	_check(not Profile.is_valid(""), "names: empty is not valid")
+	_check(not Profile.is_valid("   "), "names: spaces only is not valid")
+	_check(Profile.is_valid(" Harry "), "names: spaces around a name are fine")
+	_check(Profile.is_valid("x".repeat(24)) and not Profile.is_valid("x".repeat(25)), "names: at most 24 characters")
+	_check(not Profile.is_valid("a\tb"), "names: no control characters")
+	_check(Profile.clean("a\tb\nc") == "abc", "names: pasted control characters are dropped")
+
+
+func _check_saved_name() -> void:
+	var rng := RandomNumberGenerator.new()
+	var first := Profile.load_name(rng)
+	_check(Profile.is_valid(first), "profile: the first visit gets a random name")
+	_check(Profile.load_name(rng) == first, "profile: the random name is kept for the next visit")
+	Profile.save_name("Harry")
+	_check(Profile.load_name(rng) == "Harry", "profile: a chosen name is kept")
+
+
+func _check_saved_character() -> void:
+	var rng := RandomNumberGenerator.new()
+	var characters := StartArt.character_names()
+	_check(characters.size() >= 4 and characters.has("knight"), "profile: the build lists its characters")
+	var first := Profile.load_character(rng, characters)
+	_check(characters.has(first), "profile: the first visit gets a random character")
+	_check(Profile.load_character(rng, characters) == first, "profile: the random character is kept for the next visit")
+	Profile.save_character("no_such_character")
+	_check(characters.has(Profile.load_character(rng, characters)), "profile: an unknown saved character is replaced")
+	Profile.save_character("knight")
+	_check(Profile.load_character(rng, characters) == "knight", "profile: a chosen character is kept")
+	_check(StartArt.character_title("ninja_blue_2") == "Ninja Blue 2", "characters: names read like titles")
+
+
+func _check_screen() -> void:
+	var tag := "screen"
+	Profile.save_name("Harry")
+	Profile.save_character("knight")
+	var screen: StartScreen = START_SCENE.instantiate()
+	root.add_child(screen)
+	await process_frame
+	await process_frame
+
+	var created: Array = []
+	var joined: Array = []
+	var cancelled := [0]
+	screen.create_requested.connect(func(display_name: String, character: String) -> void:
+		created.append([display_name, character]))
+	screen.join_requested.connect(func(code: String, display_name: String, character: String) -> void:
+		joined.append([code, display_name, character]))
+	screen.cancel_requested.connect(func() -> void: cancelled[0] += 1)
+
+	var field := screen.name_field
+	_check(field.current_name() == "Harry" and field.edit.text == "Harry", "%s: shows the saved name" % tag)
+	field.edit.text = "  Boni  "
+	field.commit()
+	_check(field.current_name() == "Boni" and Profile.load_name(RandomNumberGenerator.new()) == "Boni",
+		"%s: an edited name is trimmed and saved" % tag)
+	field.edit.text = "   "
+	field.commit()
+	_check(field.current_name() == "Boni" and field.edit.text == "Boni", "%s: an empty name goes back to the last one" % tag)
+	field.dice.pressed.emit()
+	_check(field.current_name() != "Boni" and Profile.is_valid(field.current_name()), "%s: the dice picks a new name" % tag)
+	field.edit.text = "Gabi"
+	field.commit()
+
+	_check(screen.find_match_button.disabled, "%s: Find Match is locked" % tag)
+	_check(screen.quit_button != null and screen.quit_button.visible, "%s: Quit shows outside the web build" % tag)
+
+	_check(screen.current_character() == "knight" and screen.hero.character == "knight", "%s: shows the saved character" % tag)
+	var characters := StartArt.character_names()
+	var knight := characters.find("knight")
+	screen.next_character_button.pressed.emit()
+	var next := characters[(knight + 1) % characters.size()]
+	_check(screen.current_character() == next and screen.hero.character == next, "%s: the right arrow shows the next character" % tag)
+	_check(Profile.load_character(RandomNumberGenerator.new(), characters) == next, "%s: a changed character is saved" % tag)
+	screen.previous_character_button.pressed.emit()
+	screen.previous_character_button.pressed.emit()
+	var previous := characters[posmod(knight - 1, characters.size())]
+	_check(screen.current_character() == previous, "%s: the left arrow goes back" % tag)
+	screen.characters_button.pressed.emit()
+	_check(screen.character_panel.visible, "%s: the list button opens all characters" % tag)
+	_check(screen.character_panel.cell_for(previous) != null and screen.character_panel.selected == previous,
+		"%s: the list marks the current character" % tag)
+	screen.character_panel.cell_for("knight").pressed.emit()
+	await create_timer(0.3).timeout
+	_check(screen.current_character() == "knight" and not screen.character_panel.visible, "%s: picking from the list changes and closes" % tag)
+	screen.character_panel.open(screen.current_character())
+	screen.character_panel.dice_button.pressed.emit()
+	await create_timer(0.3).timeout
+	_check(screen.current_character() != "knight" and characters.has(screen.current_character()), "%s: the list's dice picks another" % tag)
+	screen.set_character("knight")
+
+	screen.create_button.pressed.emit()
+	_check(created == [["Gabi", "knight"]], "%s: Create Room asks for a room with the name and character" % tag)
+
+	screen.join_button.pressed.emit()
+	_check(screen.join_panel.visible, "%s: Join Room opens the invite code card" % tag)
+	screen.join_panel.code_input.set_code("ab1")
+	screen.join_panel.join_button.pressed.emit()
+	_check(joined.is_empty() and not screen.join_panel._error.text.is_empty(), "%s: a short code shows an error" % tag)
+	var code_edit := screen.join_panel.code_input.edit
+	code_edit.clear()
+	# A paste goes in at the caret in one go; nothing may cut it before the spaces and dash are dropped.
+	code_edit.insert_text_at_caret(" ab-12cd9x ")
+	code_edit.text_changed.emit(code_edit.text)
+	_check(screen.join_panel.code_input.code() == "AB12CD", "%s: a pasted code is cleaned up, uppercase and six long" % tag)
+	_check(code_edit.caret_column == 6, "%s: the caret ends after the code" % tag)
+	screen.join_panel.join_button.pressed.emit()
+	_check(joined == [["AB12CD", "Gabi", "knight"]], "%s: Join asks for the room with the code, name and character" % tag)
+
+	screen.set_connection_status(true, "Connecting…")
+	_check(screen.create_button.disabled and screen.join_button.disabled, "%s: buttons lock while connecting" % tag)
+	_check(not field.edit.editable, "%s: the name locks while connecting" % tag)
+	_check(screen.next_character_button.disabled, "%s: the character locks while connecting" % tag)
+	_check(screen.status_banner.visible and screen.status_banner.cancel_button.visible, "%s: Cancel shows while connecting" % tag)
+	screen.status_banner.cancel_button.pressed.emit()
+	_check(cancelled[0] == 1, "%s: Cancel asks to stop" % tag)
+	screen.create_button.pressed.emit()
+	_check(created.size() == 1, "%s: no second request while connecting" % tag)
+
+	screen.show_with_status("Invite code not found. Check it and try again.")
+	_check(not screen.create_button.disabled and field.edit.editable, "%s: buttons unlock afterwards" % tag)
+	_check(screen.join_panel.visible and screen.join_panel._error.text.begins_with("Invite code not found"),
+		"%s: a failed join shows its error on the code card" % tag)
+	_check(not screen.status_banner.visible, "%s: no banner for a failed join" % tag)
+
+	screen.join_panel.close()
+	await create_timer(0.3).timeout
+	screen.create_button.pressed.emit()
+	screen.show_with_status("Could not enter the lobby. Try again.")
+	_check(screen.status_banner.visible and screen.status_banner.label.text == "Could not enter the lobby. Try again.",
+		"%s: a failed create shows its error in the banner" % tag)
+	_check(not screen.join_panel.visible, "%s: a failed create leaves the code card shut" % tag)
+	screen.show_with_status("")
+	_check(not screen.status_banner.visible, "%s: an empty message clears the banner" % tag)
+
+	screen.open_join("xyz789")
+	_check(screen.join_panel.visible and screen.join_panel.code_input.code() == "XYZ789", "%s: an invite link fills in the code" % tag)
+	screen.join_panel.close()
+
+	screen.settings_button.pressed.emit()
+	_check(screen.settings_panel.visible, "%s: Settings opens" % tag)
+	_check(screen.create_button.get_focus_mode_with_override() == Control.FOCUS_NONE
+		and field.edit.get_focus_mode_with_override() == Control.FOCUS_NONE,
+		"%s: the menu cannot take the keyboard focus behind Settings" % tag)
+	screen.settings_panel.close_button.pressed.emit()
+	await create_timer(0.3).timeout
+	_check(not screen.settings_panel.visible, "%s: Settings closes" % tag)
+	_check(screen.create_button.get_focus_mode_with_override() != Control.FOCUS_NONE, "%s: the menu takes the focus again" % tag)
+	screen.characters_button.pressed.emit()
+	_check(screen.join_button.get_focus_mode_with_override() == Control.FOCUS_NONE,
+		"%s: the menu cannot take the keyboard focus behind the character list" % tag)
+	screen.character_panel.close_button.pressed.emit()
+	await create_timer(0.3).timeout
+
+	screen.join_button.pressed.emit()
+	screen.create_button.pressed.emit()
+	await create_timer(0.3).timeout
+	_check(not screen.join_panel.visible, "%s: Create Room shuts the code card" % tag)
+	screen.show_with_status("")
+
+	screen.join_button.pressed.emit()
+	screen.join_panel.code_input.set_code("abc123")
+	screen.join_panel.join_button.pressed.emit()
+	screen.set_connection_status(true, "Connecting…")
+	screen.status_banner.cancel_button.pressed.emit()
+	screen.set_connection_status(false, "")
+	_check(screen.join_panel.visible and screen.join_panel.join_button.has_focus(), "%s: after Cancel the code card keeps the focus" % tag)
+
+	# The join worked: the lobby replaces the screen. Settings was left open on the way.
+	screen.set_connection_status(true, "Connecting…")
+	screen.settings_panel.open()
+	screen.hide()
+	_check(not screen.join_panel.visible and not screen.settings_panel.visible, "%s: hiding the screen shuts the card and windows" % tag)
+	_check(not screen.can_process(), "%s: nothing on the screen runs while it is hidden" % tag)
+	screen.show_with_status("Connection lost during the match.")
+	_check(screen.can_process(), "%s: the screen runs again when shown" % tag)
+	_check(screen.status_banner.visible and screen.status_banner.label.text == "Connection lost during the match.",
+		"%s: an error after a joined room shows in the banner" % tag)
+	_check(not screen.join_panel.visible, "%s: an error after a joined room does not open the code card" % tag)
+	_check(screen.create_button.get_focus_mode_with_override() != Control.FOCUS_NONE, "%s: the menu can take the focus after coming back" % tag)
+	screen.request_join("ABC123")
+	screen.hide()
+	screen.show_with_status("")
+	_check(not screen.join_panel.visible and not screen.status_banner.visible, "%s: leaving a room comes back to a clean screen" % tag)
+
+	await _check_keys(screen, tag)
+	screen.queue_free()
+	await process_frame
+
+
+## W A S D move the focus like the arrow keys, and stay letters in a text field.
+func _check_keys(screen: StartScreen, tag: String) -> void:
+	screen.create_button.grab_focus()
+	_press(KEY_S)
+	_check(screen.join_button.has_focus(), "%s: S moves down the menu" % tag)
+	_press(KEY_S)
+	_check(screen.settings_button.has_focus(), "%s: S skips the locked Find Match" % tag)
+	_press(KEY_W)
+	_check(screen.join_button.has_focus(), "%s: W moves up the menu" % tag)
+	_press(KEY_DOWN)
+	_check(screen.settings_button.has_focus(), "%s: the arrow keys still work" % tag)
+	var name_before := screen.name_field.current_name()
+	_press(KEY_D)
+	_press(KEY_RIGHT)
+	_press(KEY_A)
+	_press(KEY_W)
+	_check(screen.join_button.has_focus() and screen.name_field.current_name() == name_before,
+		"%s: A and D stay in the menu and never reach the name" % tag)
+
+	var field := screen.name_field.edit
+	field.grab_focus()
+	# The name field selects everything when it takes the focus; type after the name instead.
+	field.deselect()
+	field.caret_column = field.text.length()
+	var before := field.text
+	_press(KEY_W)
+	_check(field.has_focus() and field.text == before + "w", "%s: W is a letter in the name field" % tag)
+	field.text = before
+	field.release_focus()
+
+	_press(KEY_S)
+	_check(screen.create_button.has_focus(), "%s: with nothing chosen, a key starts at Create Room" % tag)
+
+	screen.characters_button.pressed.emit()
+	var characters := StartArt.character_names()
+	var current := characters.find(screen.current_character())
+	_press(KEY_D)
+	_check(screen.character_panel.cell_for(characters[current + 1]).has_focus(), "%s: D moves right in the character list" % tag)
+	_press(KEY_S)
+	_check(screen.character_panel.cell_for(characters[current + 1 + 12]).has_focus(), "%s: S moves down a row in the character list" % tag)
+	_check(not screen.create_button.has_focus(), "%s: the keys stay inside the character list" % tag)
+	screen.character_panel.close_button.pressed.emit()
+	await create_timer(0.3).timeout
+
+
+func _press(keycode: Key) -> void:
+	for pressed in [true, false]:
+		var event := InputEventKey.new()
+		event.keycode = keycode
+		event.physical_keycode = keycode
+		event.pressed = pressed
+		if keycode >= KEY_A and keycode <= KEY_Z:
+			event.unicode = String.chr(keycode).to_lower().unicode_at(0)
+		root.push_input(event)
+
+
+func _check(ok: bool, label: String) -> void:
+	_checks += 1
+	if not ok:
+		_failures += 1
+		print("FAIL: %s" % label)

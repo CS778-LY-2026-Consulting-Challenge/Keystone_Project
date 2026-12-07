@@ -41,6 +41,16 @@ test('validation order, Unicode names and field types', () => {
     assert.equal(parse({ v: 0, type: 'switch_squad', squadId }).error.code, 'INVALID_MESSAGE');
   }
   assert.equal(parse({ ...join, squadId: 7 }).message.squadId, 7);
+  const create = { v: 0, type: 'create_room', requestId: 1, displayName: 'A' };
+  for (const request of [join, create]) {
+    assert.equal(parse({ ...request, character: 'knight' }).message.character, 'knight');
+    assert.ok(!('character' in parse({ ...request, character: 'no_such_character' }).message), 'an unknown character is dropped');
+    for (const character of [null, 7, true, ['knight']]) {
+      const { error } = parse({ ...request, character });
+      assert.equal(error.code, 'INVALID_MESSAGE');
+      assert.equal(error.requestId, 1);
+    }
+  }
   for (const squadId of [null, 0, -1, 1.5, '7']) {
     const { error } = parse({ ...join, squadId });
     assert.equal(error.code, 'INVALID_MESSAGE');
@@ -1102,6 +1112,26 @@ test('characters are drawn fresh for each match', () => {
       .find(({ playerId }) => playerId === clients[0].client.player.playerId).character;
   });
   assert.ok(new Set(picks).size > 1, 'the same human does not always get the same character');
+});
+
+test('a character picked on the start screen is used in the match, and everyone else stays random', () => {
+  const game = new Game({ powerUpShare: 0, fuseMs: 3000, startRange: 1, now: () => 0 });
+  const messages = [[], []];
+  const [a, b] = messages.map(list => game.connect((type, data) => list.push({ type, ...structuredClone(data) })));
+  game.handle(a, { type: 'create_room', requestId: 1, displayName: 'A', character: 'knight' });
+  game.handle(b, { type: 'join_room', requestId: 1, inviteCode: a.room.inviteCode, displayName: 'B' });
+  game.tick();
+  for (const client of [a, b]) game.handle(client, { type: 'client_ready', ready: true });
+  game.tick();
+  game.handle(a, { type: 'start_match' });
+  game.tick();
+  const [first, second] = messages.map(list => list.find(m => m.type === 'match_start'));
+  const pick = (start, client) => start.roster.find(({ playerId }) => playerId === client.player.playerId).character;
+  assert.equal(pick(first, a), 'knight');
+  assert.equal(pick(second, a), 'knight', 'everyone sees the chosen character');
+  assert.ok(CHARACTERS.includes(pick(first, b)));
+  assert.ok(new Set(first.roster.map(({ character }) => character)).size > 1, 'bots still get random characters');
+  assert.equal(a.player.chosenCharacter, 'knight', 'the choice stays on the seat for the next match');
 });
 
 test('every character the server can pick has a sprite sheet in the client', async () => {

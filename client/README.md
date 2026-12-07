@@ -14,9 +14,10 @@ Each part of the game has its own folder. The folder holds the part's scenes (`.
 | Folder | What goes there |
 |---|---|
 | `main/` | The first scene that runs when the game starts. Its script switches between the screens, and shows the reconnecting notice during a match (#114). |
+| `screens/start/` | The start screen: the game's name over a living island, the player's name and character, and Create Room, Join Room, Find Match, Settings and Quit. See [Start screen](#start-screen-266). |
 | `network/` | The connection to the server (#96) and reading its messages (#103). Scripts only, no scenes. They run as autoloads, so they keep running when the screen changes. |
 | `audio/` | Sound effects player (#143). Scripts only, no scenes; runs as an autoload so any screen or match part can trigger sounds. |
-| `screens/home/`, `screens/lobby/` | Creating or joining a squad, and the lobby (#100) |
+| `screens/lobby/` | The lobby (#100) |
 | `screens/results/` | Knockout notice, spectating controls and squad results (#109) |
 | `match/` | The match view, which holds the parts below (#97), the keyboard controls (#98) and the art style values (#117) |
 | `match/map/` | The tiles (#97), and the flash before a tile collapses (#108) |
@@ -25,7 +26,7 @@ Each part of the game has its own folder. The folder holds the part's scenes (`.
 | `match/hud/` | Hearts, the match timer and the final stage notice (#106) |
 | `assets/` | Art, fonts and sounds (#83). Log every file in the [asset register](assets/README.md) (#120). |
 | `sandbox/` | Practice scenes (#95) and experiments. Put yours in `sandbox/<your-github-name>/`, in lowercase, for example `sandbox/huiyugao26/`. This folder is not part of the game, so the web build leaves it out. |
-| `tools/` | Scripts that build files for the game, run by hand. `tools/sprites/` builds and checks the map tiles, player, bomb, explosion and power-up sprites (#118, #119, #121, #145). `tools/web/` writes the web build's licence notices (#222). `tools/checks/` checks the lobby's squad board, how the match view shows players (#104), the HUD (#106), the in-match Esc menu (#241), collapse warnings (#108), the reconnecting notice (#114), the island map (#121), power-ups (#145) and ghosts (#112). Each tool folder has a `.gdignore`, so Godot doesn't import it and the web build leaves it out. |
+| `tools/` | Scripts that build files for the game, run by hand. `tools/sprites/` builds and checks the map tiles, player, bomb, explosion and power-up sprites (#118, #119, #121, #145). `tools/web/` writes the web build's licence notices (#222). `tools/checks/` checks the start screen, the lobby's squad board, how the match view shows players (#104), the HUD (#106), the in-match Esc menu (#241), collapse warnings (#108), the reconnecting notice (#114), the island map (#121), power-ups (#145) and ghosts (#112). Each tool folder has a `.gdignore`, so Godot doesn't import it and the web build leaves it out. |
 | `web/` | The page around the web build, with the loading screen (#92). See [Web build](#web-build-92). |
 
 If your work needs a folder that is not listed here, add the folder and a row in this table in the same PR.
@@ -37,7 +38,7 @@ Git cannot merge Godot scene files (`.tscn`) well. So each scene has one owner, 
 | Scene | Issue | Owner |
 |---|---|---|
 | `main/main.tscn` | #90 | HuiyuGao26 |
-| `screens/home/home.tscn` | #100 | chenjunxi424 |
+| `screens/start/start.tscn` | #266 | HuiyuGao26 |
 | `screens/lobby/lobby.tscn` | #100 | chenjunxi424 |
 | `screens/squad_theme.tres` | #100 | chenjunxi424 |
 | `screens/results/results.tscn` | #109 | chenjunxi424 |
@@ -116,7 +117,7 @@ The map is a `TileMapLayer` that uses [`map_tiles.tres`](match/map/map_tiles.tre
 
 **Player animations.** Each character has its own SpriteFrames: [`me_frames.tres`](match/player/me_frames.tres) for you and [`others_frames.tres`](match/player/others_frames.tres) for everyone else, set as **Me** and **Others** on the `Player` node. **Is Me** picks which one a player uses; in a match, `configure()` sets it. Both have the same eight animations, `idle_down`, `idle_left`, `idle_right`, `idle_up` and the four matching `walk_` ones, and `player.gd` plays them by name. Which frames they use, how many and how fast (8 per second) is set in the SpriteFrames, not in code. In the editor, `player.tscn` plays `walk_down`: untick **Is Me** to watch the others' walk. To watch another animation, select `Body` and pick it in the **SpriteFrames** panel at the bottom of the editor. They cut the player sheets in the table above, so a new sheet with the same size and frame order needs no change. A character with a different sheet gets its own SpriteFrames with the same eight names.
 
-**Random characters (#236).** When a `match_start` roster entry has a `character` (see [Protocol v0](../shared/protocol-v0.md#player-characters-236)), `match.gd` calls `set_character()` and `player.gd` draws that player from `assets/player/characters/<name>.png` instead of **Me** or **Others**, building the same eight animations in code (`CHARACTER_FPS`, 8 per second). Players with the same character share one SpriteFrames. A missing or unknown name keeps **Me** or **Others**. You, your squad and enemies are told apart by the ring, the arrow and the name colour, not the character, and a knocked-out character turns grey as before.
+**Random characters (#236).** Each player's character is the one they picked on the [start screen](#start-screen-266), or a random one for bots and older clients. When a `match_start` roster entry has a `character` (see [Protocol v0](../shared/protocol-v0.md#player-characters-236)), `match.gd` calls `set_character()` and `player.gd` draws that player from `assets/player/characters/<name>.png` instead of **Me** or **Others**, building the same eight animations in code (`CHARACTER_FPS`, 8 per second). Players with the same character share one SpriteFrames. A missing or unknown name keeps **Me** or **Others**. You, your squad and enemies are told apart by the ring, the arrow and the name colour, not the character, and a knocked-out character turns grey as before.
 
 All these sprites are 16 px art scaled up 6 times with no smoothing, so they fit the 96 px TileSet, and they use one shared palette (#119). Don't edit them in `assets/`. Change [`tools/sprites/make_sprites.gd`](tools/sprites/make_sprites.gd) and run it again, as its [README](tools/sprites/README.md) explains. Before committing any new art, run [`check_sprites.gd`](tools/sprites/check_sprites.gd) from the same folder: it fails if a file in `assets/` breaks the size or palette rules. Pull requests that change `assets/` run it too.
 
@@ -199,9 +200,24 @@ When several direction keys are held, the last one pressed that is still held wi
 
 `InputHandler` is created as a child of `MatchView` in `match.gd`, and `MatchView.start_match()` calls its `start()`, so other code does not need to. Call `suspend()` to immediately send `"none"` and pause input while an overlay such as the in-match menu (#241) is open, then call `start()` to resume. Call `stop()` when the match ends but `MatchView` stays on screen, for example behind the results screen (#109). If `MatchView` is freed, the handler is freed with it.
 
+## Start screen (#266)
+
+[`screens/start/start.tscn`](screens/start/start.tscn) is the first screen. [`main.gd`](main/main.gd) shows it when the game opens and whenever the player leaves a lobby or a match. The menu runs down the left, and your character and name are on the right. The old home form it replaced is in `sandbox/chenjunxi424/old_home/`, for reference only.
+
+- **The name.** The first time the game opens, [`profile.gd`](screens/start/profile.gd) picks a random name, such as `BraveOtter42`, and keeps it in `user://profile.cfg` (IndexedDB in the web build). The player can click the name or the pencil to type another one, or roll the dice for a new random one. Every change is saved. An empty name goes back to the last one, and names follow the server's rules: 1 to 24 characters, no control characters.
+- **The character.** The first time the game opens, the player also gets a random character, kept in the same file. The arrows on either side of it step through every sheet in `assets/player/characters/`. Clicking the character, or the button next to its name, opens [`character_panel.gd`](screens/start/character_panel.gd), a window with all of them, where the one under the mouse walks on the spot and the dice picks one at random. The character goes to the server with Create Room and Join Room, and the player plays as it in every match from that room on, including after **Play again** (see [Protocol v0](../shared/protocol-v0.md#player-characters-236)).
+- **Create Room** sends `create_room` with the name and character, and opens the lobby for 27 players in 9 squads.
+- **Join Room** opens a card with six boxes for the invite code. Letters become uppercase, and anything that is not a letter or a digit is dropped. On the web, opening an invite URL (`?invite=CODE`) opens the card with the code filled in. If the server cannot find the room, the error shows on the card.
+- **Find Match** is locked and says it is coming soon. **Settings** opens a window with one tab, Controls, which is a placeholder for key bindings. **Quit** closes the desktop build. The web build has no Quit, because a page cannot close its own tab.
+- **Keys.** W A S D move between buttons like the arrow keys, as in the match menu (#241), in the menu, the invite code card, Settings and the character list. Enter or Space presses the chosen button and Esc shuts a card or window. Left and right do nothing in the menu, so A or D cannot jump into the name field. While the name or the invite code is being typed, the keys are letters.
+- **Connecting.** While the client connects, the buttons, the name and the character lock, and a strip at the bottom says **Connecting…** with a Cancel button. If it fails, the strip says why.
+- **The background.** [`start_background.gd`](screens/start/start_background.gd) drifts slowly over the island map. Random characters walk its paths, drop bombs and set them off, and pixel clouds float over it. It uses the match art and draws everything else in code: the logo, the buttons, the icons and the clouds. Nothing in it talks to the server.
+
+To check it without a server, run [`check_start.gd`](tools/checks/check_start.gd) as its first lines explain. To look at it, open `start.tscn` and press **F6**.
+
 ## Home and lobby (#100)
 
-Enter a display name and create a squad, or enter an invite code and join. On the web, opening an invite URL (`?invite=CODE`) pre-fills the six-character invite code in uppercase.
+The [start screen](#start-screen-266) creates and joins rooms; this section is about the lobby they lead to.
 
 The lobby fills the screen. The header shows the invite code and the shareable invite link. Below it, a 3×3 board shows the room's nine squads from `lobby_state.squads`, one [`SquadCard`](screens/lobby/squad_card.gd) each, with three seats per card: your squad has a blue border, your name is yellow, and the host is marked. Every other squad with a free seat has a **Join** button, which sends `switch_squad`; if the squad filled up first, the server answers `SQUAD_FULL` and the lobby says so. Join is disabled once the match is starting. Older servers send no `squads`, so the board shows only your own squad from `squadMembers`. The footer shows the room-wide seat count out of the room capacity and the countdown. To check the board without a server, run [`check_lobby.gd`](tools/checks/check_lobby.gd) as its first lines explain. Players can copy either the code or the link, with automatic fallback for manual copying if clipboard access is unavailable.
 
@@ -209,7 +225,7 @@ The room's host (`lobby_state.hostPlayerId`) sees **Start Match**, which is enab
 
 Each `lobby_state.countdownMs` update replaces the displayed duration (rounded up to whole seconds). An absent or `null` value displays **Waiting**. At zero, the lobby displays **Starting…** until `match_start`.
 
-For a smoke check, create a room in one client and join from a second with its invite code or URL. Check the same names, squads and seat count on both clients. Press **Join** on another squad in the second client and check that both boards move that player. Verify that only the host sees **Start Match**, and confirm that starting enters the 99-player match on both clients. Try an invalid code and leave a lobby to confirm the home form is usable again.
+For a smoke check, create a room in one client and join from a second with its invite code or URL. Check the same names, squads and seat count on both clients. Press **Join** on another squad in the second client and check that both boards move that player. Verify that only the host sees **Start Match**, and confirm that starting enters the 99-player match on both clients. Try an invalid code and leave a lobby to confirm the start screen is usable again.
 
 ## Bombs and explosions (#105)
 

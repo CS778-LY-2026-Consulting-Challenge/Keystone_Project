@@ -107,6 +107,11 @@ const POWER_UP_PATTERN = new RegExp(`^[${POWER_UP_TILES}]$`);
 const POWER_UP_PATTERN_ALL = new RegExp(`[${POWER_UP_TILES}]`, 'g');
 
 // Set iteration follows admission order, including after a lobby departure.
+// The character a player picked on the start screen, kept on their lobby seat until each match starts (#236).
+function chosen(character) {
+  return character ? { chosenCharacter: character } : {};
+}
+
 function lobbyHost(room) {
   return room.members.values().next().value;
 }
@@ -389,7 +394,8 @@ export class Game {
     const [squadId] = asked?.size < SQUAD_SIZE ? [message.squadId]
       : [...room.squads].find(([, members]) => members.size < SQUAD_SIZE);
     client.room = room;
-    client.player = { playerId: unusedId(room.playerIds), squadId, displayName: message.displayName };
+    client.player = { playerId: unusedId(room.playerIds), squadId, displayName: message.displayName,
+      ...chosen(message.character) };
     room.members.add(client);
     room.squads.get(squadId).add(client);
     room.startRequested = false;
@@ -456,7 +462,8 @@ export class Game {
     // Reusing the connection resets input sequence tracking and match state for the new lobby.
     Object.assign(client, {
       room: nextRoom,
-      player: { playerId: unusedId(nextRoom.playerIds), squadId, displayName: oldPlayer.displayName },
+      player: { playerId: unusedId(nextRoom.playerIds), squadId, displayName: oldPlayer.displayName,
+        ...chosen(oldPlayer.chosenCharacter) },
       ready: false,
       startPending: false,
       highestSeq: 0,
@@ -583,8 +590,8 @@ export class Game {
     // Tile index -> elapsedMs when that healing tile works again.
     room.healReadyAtMs = new Map();
     const humans = [...room.members].map(client => {
-      const { playerId, squadId, displayName } = client.player;
-      client.player = { playerId, squadId, displayName };
+      const { playerId, squadId, displayName, chosenCharacter } = client.player;
+      client.player = { playerId, squadId, displayName, ...chosen(chosenCharacter) };
       return client.player;
     });
     room.bots = fillBots(humans, room.playerIds, MAX_SEATS, SQUAD_SIZE);
@@ -595,7 +602,7 @@ export class Game {
     players.forEach((player, index) => {
       const tile = tiles[index];
       Object.assign(player, { x: tile % this.map.width, y: Math.floor(tile / this.map.width), facing: 'down',
-        hp: MAX_HEARTS, invulnerableUntilMs: 0, character: randomCharacter(), maxBombs: START.bombs,
+        hp: MAX_HEARTS, invulnerableUntilMs: 0, character: player.chosenCharacter ?? randomCharacter(), maxBombs: START.bombs,
         blastRange: this.startRange, speed: START.speed, kick: START.kick, shield: START.shield, remote: START.remote,
         pierce: START.pierce });
     });
