@@ -167,6 +167,11 @@ func open() -> void:
 	opened.emit()
 
 
+func open_leave_confirmation() -> void:
+	open()
+	_show_confirm()
+
+
 func close() -> void:
 	if _step == Step.CLOSED:
 		hide()

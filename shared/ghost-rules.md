@@ -76,8 +76,8 @@ considers open also knocks out a living player. The replacement socket owns
 the seat before the old socket is closed, so a late close from the old socket
 cannot release it. The new socket starts its input sequence from the beginning.
 
-**Leave match** releases the seat immediately, so there is no automatic ghost
-conversion or later resume. If multiple squads lose their last living player
+During play, **Leave match** opens a confirmation. Confirming releases the
+seat immediately and ends that player’s participation. If multiple squads lose their last living player
 on the same tick, the rank tie-break uses hearts from before that tick's
 disconnects and combat.
 

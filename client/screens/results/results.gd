@@ -25,6 +25,7 @@ var _ghost_mode := ""
 var _can_return_as_ghost := false
 var _ghost_cooldown := ""
 var _become_ghost: Button
+var _leave_match: Button
 var _players_toggle: Button
 var _spectator_list: ItemList
 
@@ -67,12 +68,12 @@ func _ready() -> void:
 	actions.add_child(_become_ghost)
 	actions.move_child(_become_ghost, 0)
 	_become_ghost.pressed.connect(_request_choice.bind("ghost"))
-	var leave_match := Button.new()
-	leave_match.name = "LeaveMatch"
-	leave_match.text = "Leave match"
-	leave_match.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	actions.add_child(leave_match)
-	leave_match.pressed.connect(func() -> void: leave_requested.emit())
+	_leave_match = Button.new()
+	_leave_match.name = "LeaveMatch"
+	_leave_match.text = "Leave match"
+	_leave_match.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	actions.add_child(_leave_match)
+	_leave_match.pressed.connect(func() -> void: leave_requested.emit())
 	_create_spectator_list()
 
 
@@ -123,6 +124,7 @@ func reset() -> void:
 	_spectator_list.clear()
 	_refresh_spectator_list()
 	_clear_standings()
+	_update_dock_focus()
 	_screen.hide()
 	_dock.hide()
 
@@ -137,14 +139,15 @@ func show_knockout(cause: String) -> void:
 	_standings = []
 	_refresh()
 	show()
-	get_viewport().gui_release_focus()
+	_release_own_focus()
 
 
 func set_ghost_mode(mode: String, can_return: bool) -> void:
 	_ghost_mode = mode
 	_can_return_as_ghost = can_return
 	_spectate.set_pressed_no_signal(mode == "spectating")
-	get_viewport().gui_release_focus()
+	_release_own_focus()
+	_update_dock_focus()
 	_refresh()
 
 
@@ -180,9 +183,26 @@ func show_result(
 	_populate_standings()
 	_refresh()
 	show()
-	# Release focus so an in-flight bomb key (Space) cannot immediately trigger Play again or Spectate.
-	if get_viewport() != null:
-		get_viewport().gui_release_focus()
+	_update_dock_focus()
+	# An in-flight bomb key must not activate an action on this screen.
+	_release_own_focus()
+
+
+func _release_own_focus() -> void:
+	var viewport := get_viewport()
+	if viewport == null:
+		return
+	var focused := viewport.gui_get_focus_owner()
+	if focused != null and is_ancestor_of(focused):
+		viewport.gui_release_focus()
+
+
+func _update_dock_focus() -> void:
+	# Space places bombs during ghost play. Mouse clicks still work on the dock,
+	# and the buttons can receive keyboard focus again once the player spectates.
+	var focus_mode := Control.FOCUS_NONE if _ghost_mode == "ghost" else Control.FOCUS_ALL
+	for button: Button in [_become_ghost, _leave_match, _spectate, _play_again, _prev_target, _next_target, _players_toggle]:
+		button.focus_mode = focus_mode
 
 
 func is_spectating() -> bool:
@@ -249,7 +269,7 @@ func _on_spectate_toggled(pressed: bool) -> void:
 
 
 func _request_choice(choice: String) -> void:
-	get_viewport().gui_release_focus()
+	_release_own_focus()
 	knockout_choice_requested.emit(choice)
 
 
@@ -314,12 +334,13 @@ func _refresh() -> void:
 		_title.text = "Spectating"
 		if not _watching.is_empty():
 			_title.text = ("Possessing %s" if _can_return_as_ghost else "Watching %s") % _watching
+		var details: PackedStringArray = []
+		if _ghost_mode == "spectating" and not _can_return_as_ghost and not _cause.is_empty():
+			details.append(_cause)
 		if _watching_total > 0:
-			_cause_label.text = "Survivor %d / %d" % [_watching_index + 1, _watching_total]
-			_cause_label.visible = true
-		else:
-			_cause_label.text = ""
-			_cause_label.visible = false
+			details.append("Survivor %d / %d" % [_watching_index + 1, _watching_total])
+		_cause_label.text = "\n".join(details)
+		_cause_label.visible = not details.is_empty()
 	elif _ghost_mode == "ghost":
 		_title.text = "Ghost"
 		_cause_label.text = _ghost_cooldown

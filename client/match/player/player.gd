@@ -48,7 +48,6 @@ const CHARACTERS_DIR := "res://assets/player/characters/"
 const CHARACTER_WALK_FRAMES := 4
 ## Frames per second of a character's walk, as in me_frames.tres and others_frames.tres.
 const CHARACTER_FPS := 8.0
-const GHOST_COLOR := Color(0.66, 0.86, 1.0, 0.68)
 const GHOST_FADE_SEC := 0.35
 const GHOST_STEP_TIME := STEP_TIME / 0.8
 
@@ -183,7 +182,8 @@ func set_ghost_state(active: bool, gone: bool) -> void:
 		_ghost_fade = null
 	if active:
 		_body.material = null
-		modulate = GHOST_COLOR
+		modulate = ArtStyle.GHOST_TINT
+		modulate.a = ArtStyle.GHOST_OPACITY
 		_placed = false # Land at the server's tile immediately on the next position update.
 	elif fade:
 		_ghost_fade = create_tween()

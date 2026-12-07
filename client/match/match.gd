@@ -146,7 +146,7 @@ func _ready() -> void:
 	_results = RESULTS_SCENE.instantiate() as ResultsView
 	add_child(_results)
 	_results.play_again_requested.connect(Connection.play_again)
-	_results.leave_requested.connect(Connection.leave)
+	_results.leave_requested.connect(_on_results_leave_requested)
 	_results.knockout_choice_requested.connect(_request_knockout_choice)
 	_results.spectate_prev_requested.connect(_cycle_spectator.bind(-1))
 	_results.spectate_next_requested.connect(_cycle_spectator.bind(1))
@@ -192,6 +192,13 @@ func _on_match_menu_closed() -> void:
 
 func _can_control_player() -> bool:
 	return not _match_finished and (_knockout_cause.is_empty() or _local_ghost_mode == "ghost")
+
+
+func _on_results_leave_requested() -> void:
+	if _match_finished:
+		_on_leave_match_requested()
+	else:
+		_match_menu.open_leave_confirmation()
 
 
 func _on_leave_match_requested() -> void:
@@ -294,11 +301,15 @@ func _select_spectator_target(player_id: int) -> void:
 
 
 func _request_knockout_choice(choice: String) -> void:
+	Connection.send(_knockout_choice_message(choice))
+
+
+func _knockout_choice_message(choice: String) -> Dictionary:
 	var message := {"type": "knockout_choice", "choice": choice}
 	# The camera selects a target locally. The server finds the landing and confirms the mode.
 	if choice == "ghost" and _can_return_as_ghost and _spectator_candidates.has(_spectator_target_id):
 		message["targetPlayerId"] = _spectator_target_id
-	Connection.send(message)
+	return message
 
 
 ## Shows the EDITOR_PREVIEW_* players, bombs and explosions on nodes with no owner. Godot saves only nodes the scene

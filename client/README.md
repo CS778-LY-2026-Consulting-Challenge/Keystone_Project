@@ -23,7 +23,6 @@ Each part of the game has its own folder. The folder holds the part's scenes (`.
 | `match/player/` | One player, used for you and for everyone else (#97, #104) |
 | `match/bomb/` | Bombs, fuses and blasts (#105) |
 | `match/hud/` | Hearts, the match timer and the final stage notice (#106) |
-| `match/ghost/` | Ghosts and the ghost bomb cooldown (#112) |
 | `assets/` | Art, fonts and sounds (#83). Log every file in the [asset register](assets/README.md) (#120). |
 | `sandbox/` | Practice scenes (#95) and experiments. Put yours in `sandbox/<your-github-name>/`, in lowercase, for example `sandbox/huiyugao26/`. This folder is not part of the game, so the web build leaves it out. |
 | `tools/` | Scripts that build files for the game, run by hand. `tools/sprites/` builds and checks the map tiles, player, bomb, explosion and power-up sprites (#118, #119, #121, #145). `tools/web/` writes the web build's licence notices (#222). `tools/checks/` checks the lobby's squad board, how the match view shows players (#104), the HUD (#106), the in-match Esc menu (#241), collapse warnings (#108), the reconnecting notice (#114), the island map (#121) and power-ups (#145). Each tool folder has a `.gdignore`, so Godot doesn't import it and the web build leaves it out. |
@@ -50,8 +49,6 @@ Git cannot merge Godot scene files (`.tscn`) well. So each scene has one owner, 
 | `match/bomb/bomb.tscn` | #105 | wwan509 |
 | `match/bomb/explosion.tscn` | #105 | wwan509 |
 | `match/hud/hud.tscn` | #106 | HuiyuGao26 |
-| `match/ghost/ghost.tscn` | #112 | — |
-| `match/ghost/ghost_cooldown.tscn` | #112 | — |
 
 - **Taking a scene.** When you assign yourself an issue, you own the scenes it makes. Put your GitHub name in the Owner column in your PR for that issue. Until that PR is merged, the column still shows "—", so before you start on a scene, also check who is assigned to its issue. If two people share an issue, each puts their name on the scenes they make.
 - **Adding a scene.** Add its row in the same PR that adds the scene. The scenes above are a plan, so rename or split them if your issue needs something different.
@@ -138,7 +135,7 @@ Our art base is the [Ninja Adventure](https://pixel-boy.itch.io/ninja-adventure-
 
 There are 33 squads, too many to tell apart by colour, so every other squad shares one colour. The ring and arrow have a 1 px `#1B1826` outline, so they stay readable on light and dark floors. The squads come from `roster[].squadId` in `match_start`.
 
-- **Ghosts (#112)** use a light blue tint at 68% opacity and have no squad ring. The tint is defined in [`player.gd`](match/player/player.gd).
+- **Ghosts (#112)** use a light blue tint at 68% opacity and have no squad ring. The tint is defined in [`art_style.gd`](match/art_style.gd).
 
 **Swapping in new 16 px art (#121).** Add it to [`make_sprites.gd`](tools/sprites/make_sprites.gd), which scales it up 6 times with no smoothing, moves it onto the shared palette and replaces the files in the table above. Keep the sizes in the table. No scene or TileSet needs to change. Changing the TileSet tile size in `map_tiles.tres` to 16×16 and using unscaled files also works, but it is optional, and the owner of `map_tiles.tres` has to make that change. Either way, the camera zoom, rings and names adjust on their own. The ring and arrow sizes in [`player.gd`](match/player/player.gd) are in pixels of 16 px art and scale with the tile size. Ninja Adventure character sheets put the facings in the order down, up, left, right; `make_sprites.gd` reorders them to down, left, right, up, the order the player SpriteFrames read them in.
 
@@ -163,11 +160,11 @@ If the connection drops:
 
 **Using a local server.** The client connects to `wss://cs778.gaoharry.com/ws`. To use a server on your own machine, start it as described in [server/README.md](../server/README.md) and pass `--server-url=ws://127.0.0.1:3000/ws`. In the editor, open **Debug > Customize Run Instances...**, turn on **Enable Multiple Instances**, and put the argument under **Launch Arguments** for each instance. With two instances you can play both sides of a room. Do not use **Main Run Args**, because it is saved in `project.godot`. The full steps are in [TESTING.md](../TESTING.md).
 
-The knockout panel's **Leave match** action takes the player back to Home. It sends WebSocket close code `4001` so the server can release the seat without treating the exit as a disconnect.
+The knockout panel's **Leave match** action opens the match menu's confirmation during play. Confirming takes the player back to Home and sends WebSocket close code `4001` so the server can release the seat.
 
 ### Ghosts (#112)
 
-Enable ghosts for the next match through the [server admin API](../server/ADMIN.md#post-adminapiconfig). After a knockout, the panel offers **Become a ghost**, **Spectate** and **Leave match** while ghost play is available. Ghosts appear blue and translucent, move with the usual keys at 80% speed, and use Space to place bombs. The panel shows the next bomb's cooldown from the server. Ghosts can still spectate or leave without waiting for the final stage.
+Enable ghosts for the next match through the [server admin API](../server/ADMIN.md#post-adminapiconfig). After a knockout, the panel offers **Become a ghost**, **Spectate** and **Leave match** while ghost play is available. Ghosts appear blue and translucent, move with the usual keys at 80% speed, and use Space to place bombs. The panel shows the next bomb's cooldown from the server. Ghosts can still spectate or leave without waiting for the final stage. If ghost play is unavailable, the client follows a surviving player and keeps the knockout reason visible.
 
 Before the final collapse warning, choose a survivor to possess from **Show players** or cycle with the arrow keys. The camera starts on a living squadmate when available. **Return as a ghost** lands beside the watched player if an adjacent floor tile is open. If the target is knocked out or the adjacent tiles are blocked, you return at or near your previous position. Both cases preserve your bomb cooldown. Squadmates are green, other players are neutral, and the rival whose bomb knocked you out is marked in red while still alive. After a drop, the reconnect uses the server's ghost state and preserves the bomb cooldown. At the final collapse warning, ghost sprites fade out and returning as a ghost is disabled. See the [ghost rules](../shared/ghost-rules.md) for landing order, reconnect behavior and the exact cutoff.
 

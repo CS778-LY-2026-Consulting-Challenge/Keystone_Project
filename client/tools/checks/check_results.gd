@@ -19,8 +19,10 @@ func _initialize() -> void:
 	await _check_survivor_spectate_and_optional_rank()
 	await _check_long_standings_wrap_and_space_safety()
 	await _check_ghost_actions()
+	await _check_disabled_ghosts_keep_knockout_reason()
 	await _check_final_warning_with_ghost_menu_open()
 	_check_protocol_v0_results()
+	_check_ghost_protocol()
 	_check_binary_codec()
 	if _failures == 0:
 		print("All %d results checks passed." % _checks)
@@ -83,6 +85,7 @@ func _check_knockout_causes_and_spectate() -> void:
 	results.leave_requested.connect(func() -> void: leave_requests.append(1))
 	leave_match.pressed.emit()
 	_check(leave_requests.size() == 1, "knockout: Leave match emits one leave request")
+	view._match_menu.close()
 
 	# Start with the squad and allow cycling to rivals while squadmates still live.
 	spectate.button_pressed = true
@@ -340,6 +343,39 @@ func _check_protocol_v0_results() -> void:
 	_check(not ProtocolV0.decode_fields(high_rank_standings, MAP_SIZE), "ProtocolV0: rejects rank above player count in standings")
 
 
+func _check_ghost_protocol() -> void:
+	var start := {
+		"v": 0, "type": "match_start", "matchId": "check", "tick": 0,
+		"map": {"width": 1, "height": 1, "tiles": "."},
+		"roster": [{"playerId": 1, "squadId": 1, "displayName": "Me"}],
+	}
+	_check(ProtocolV0.decode_fields(_round_trip(start), MAP_SIZE), "ghost protocol: accepts legacy match_start")
+	var settings := {"ghostControls": true, "ghostsEnabled": false, "ghostBombCooldownMs": 10000}
+	_check(ProtocolV0.decode_fields(_round_trip(start.merged(settings)), MAP_SIZE),
+		"ghost protocol: accepts boolean settings and the minimum cooldown")
+	for invalid: Dictionary in [
+		{"ghostControls": 1}, {"ghostsEnabled": "false"}, {"ghostBombCooldownMs": 9999},
+		{"ghostBombCooldownMs": 10000.5}, {"ghostBombCooldownMs": "10000"},
+	]:
+		_check(not ProtocolV0.decode_fields(_round_trip(start.merged(invalid)), MAP_SIZE),
+			"ghost protocol: rejects invalid match_start settings %s" % str(invalid))
+
+	var message := {"v": 0, "type": "ghost_state", "matchId": "check", "tick": 1}
+	var ghost := {"playerId": 1, "mode": "ghost", "wasGhost": true, "disconnected": true, "lastBombAtMs": 0}
+	_check(ProtocolV0.decode_fields(_round_trip(message.merged({"players": [ghost]})), MAP_SIZE),
+		"ghost protocol: accepts flags and a zero placement timestamp")
+	for invalid: Dictionary in [
+		{"wasGhost": false}, {"wasGhost": 1}, {"wasGhost": "true"}, {"wasGhost": null},
+		{"disconnected": false}, {"disconnected": 1}, {"disconnected": "true"}, {"disconnected": null},
+		{"mode": "alive"}, {"mode": 1}, {"lastBombAtMs": -1},
+	]:
+		var invalid_player := ghost.merged(invalid, true)
+		_check(not ProtocolV0.decode_fields(_round_trip(message.merged({"players": [invalid_player]})), MAP_SIZE),
+			"ghost protocol: rejects invalid ghost_state entry %s" % str(invalid))
+	_check(not ProtocolV0.decode_fields(_round_trip(message.merged({"players": [ghost, ghost]})), MAP_SIZE),
+		"ghost protocol: rejects duplicate player IDs")
+
+
 func _check_binary_codec() -> void:
 	var roster: Array[Dictionary] = [
 		{"playerId": 1, "squadId": 10},
@@ -451,6 +487,8 @@ func _check_ghost_actions() -> void:
 	_check(view.apply_snapshot(snapshot), "ghost: choosing snapshot applies")
 	_check(become_ghost.is_visible_in_tree() and spectate.is_visible_in_tree() and leave_match.is_visible_in_tree(),
 		"ghost: all three choices are visible")
+	_check(not view._knockout_choice_message("ghost").has("targetPlayerId"),
+		"ghost: the initial choice has no possession target")
 	become_ghost.pressed.emit()
 	_check(actions == ["ghost"] and not view._input_handler._in_match, "ghost: request waits for server confirmation")
 
@@ -464,6 +502,30 @@ func _check_ghost_actions() -> void:
 	_check(not become_ghost.visible and spectate.is_visible_in_tree() and leave_match.is_visible_in_tree(),
 		"ghost: spectate and leave remain available after becoming a ghost")
 	_check(results.get_node("%Cause").text == "Bomb ready in 15 s", "ghost: uses the server's cooldown")
+	var bomb_requests := [0]
+	var leave_requests := [0]
+	view._input_handler.input_sent.connect(func(_move: String, bomb: bool, _detonate: bool) -> void:
+		if bomb:
+			bomb_requests[0] += 1
+	)
+	results.leave_requested.connect(func() -> void: leave_requests[0] += 1)
+	for button: Button in [leave_match, spectate]:
+		button.grab_focus()
+		root.push_input(_key_event(KEY_SPACE, true))
+		root.push_input(_key_event(KEY_SPACE, false))
+	_check(bomb_requests[0] == 2, "ghost: Space still requests a bomb with the dock visible")
+	_check(leave_requests[0] == 0 and actions == ["ghost"] and not view._match_menu.is_open(),
+		"ghost: Space cannot activate Leave match or Spectate")
+
+	leave_match.pressed.emit()
+	_check(view._match_menu.is_confirming_leave() and view._match_menu._cancel_button.has_focus(),
+		"ghost: clicking Leave match opens confirmation with Cancel focused")
+	_check(not view._input_handler._in_match, "ghost: leave confirmation suspends gameplay")
+	view._match_menu._cancel_button.pressed.emit()
+	view._match_menu._resume_button.pressed.emit()
+	await process_frame
+	_check(view._input_handler._in_match and not view._match_menu.is_open(),
+		"ghost: cancelling the leave lets the ghost keep playing")
 	spectate.button_pressed = true
 	_check(actions == ["ghost", "spectate"] and not results.is_spectating(), "ghost: spectate waits for server confirmation")
 
@@ -490,6 +552,11 @@ func _check_ghost_actions() -> void:
 	view._process(0.016)
 	_check(view._camera_player_id == 3 and results.get_node("%Cause").text == "Survivor 1 / 1",
 		"ghost: spectator keeps watching a living rival after the squad is eliminated")
+	var possession: Dictionary = view._knockout_choice_message("ghost")
+	_check(possession == {"type": "knockout_choice", "choice": "ghost", "targetPlayerId": 3},
+		"ghost: Return includes the selected rival's player ID")
+	_check(not view._knockout_choice_message("spectate").has("targetPlayerId"),
+		"ghost: Spectate does not send a landing target")
 	become_ghost.pressed.emit()
 	_check(actions == ["ghost", "spectate", "ghost"], "ghost: Return sends the ghost choice")
 
@@ -526,6 +593,34 @@ func _check_ghost_actions() -> void:
 	await process_frame
 
 
+func _check_disabled_ghosts_keep_knockout_reason() -> void:
+	var view := await _start_match(1, [
+		{"playerId": 1, "squadId": 1, "displayName": "Me"},
+		{"playerId": 2, "squadId": 2, "displayName": "Rival"},
+	], {"ghostControls": true, "ghostsEnabled": false, "finalStageAtMs": 1000})
+	view._input(_key_event(KEY_ESCAPE))
+	view._match_menu._leave_button.grab_focus()
+	_check(view.apply_snapshot({
+		"matchId": "check", "tick": 1, "elapsedMs": 50, "tileChanges": [],
+		"players": [
+			_player(1, 1, 1, 1, 0, {"cause": "collapse", "tick": 1}),
+			_player(2, 2, 2, 1, 3),
+		],
+		"ghostStates": {1: {"mode": "spectating", "disconnected": true}},
+	}), "ghost disabled: disconnect knockout snapshot applies")
+	_check(root.gui_get_focus_owner() == view._match_menu._leave_button,
+		"ghost disabled: a knockout preserves the selected Esc menu button")
+	view._input(_key_event(KEY_ESCAPE))
+	view._process(0.016)
+	_check(view._results.is_spectating() and view._results.get_node("%Title").text == "Watching Rival",
+		"ghost disabled: the camera follows the survivor immediately")
+	var cause: Label = view._results.get_node("%Cause")
+	_check(cause.visible and cause.text.begins_with("Your connection dropped."),
+		"ghost disabled: the disconnect reason stays visible while spectating")
+	view.queue_free()
+	await process_frame
+
+
 func _check_final_warning_with_ghost_menu_open() -> void:
 	var view := await _start_match(1, [
 		{"playerId": 1, "squadId": 1, "displayName": "Me"},
@@ -544,13 +639,16 @@ func _check_final_warning_with_ghost_menu_open() -> void:
 	_check(view._input_handler._in_match, "ghost cutoff: active ghost can move before the warning")
 	view._input(_key_event(KEY_ESCAPE))
 	_check(view._match_menu.is_open(), "ghost cutoff: menu is open when the warning arrives")
+	var resume_button: Button = view._match_menu._resume_button
+	_check(root.gui_get_focus_owner() == resume_button, "ghost cutoff: the Resume button starts focused")
 
 	snapshot.merge({
 		"tick": 20, "elapsedMs": 1000, "finalStage": true,
 		"ghostStates": {1: {"mode": "spectating", "wasGhost": true}},
 	}, true)
 	_check(view.apply_snapshot(snapshot), "ghost cutoff: warning snapshot applies")
-	view._input(_key_event(KEY_ESCAPE))
+	_check(root.gui_get_focus_owner() == resume_button, "ghost cutoff: the warning preserves Esc menu focus")
+	view._input(_key_event(KEY_ENTER))
 	await process_frame
 	_check(not view._match_menu.is_open() and not view._input_handler._in_match,
 		"ghost cutoff: closing the menu cannot restore ghost controls")

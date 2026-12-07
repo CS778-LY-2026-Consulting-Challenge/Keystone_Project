@@ -164,10 +164,11 @@ static func _read_ghost_state(message: Dictionary) -> bool:
 			not state is Dictionary
 			or not _read_ints(state, ["playerId"], 1)
 			or seen.has(state.playerId)
-			or state.get("mode") not in ["choosing", "ghost", "spectating"]
+			or not state.get("mode") is String
+			or state.mode not in ["choosing", "ghost", "spectating"]
 			or (state.has("lastBombAtMs") and not _read_ints(state, ["lastBombAtMs"]))
-			or (state.has("disconnected") and state.disconnected != true)
-			or (state.has("wasGhost") and state.wasGhost != true)
+			or (state.has("disconnected") and (not state.disconnected is bool or not state.disconnected))
+			or (state.has("wasGhost") and (not state.wasGhost is bool or not state.wasGhost))
 		):
 			return false
 		seen[state.playerId] = true
