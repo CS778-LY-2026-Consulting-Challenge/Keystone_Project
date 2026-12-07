@@ -1,13 +1,13 @@
 extends CanvasLayer
-## Shown at the top of the screen while no message comes from the server during a match (#114): a Wi-Fi sign whose
-## arcs light up one by one, next to "Connection lost. Reconnecting…". It stays clear of the middle of the screen,
-## where your player is. main.gd adds it and shows it from Connection.match_stalled_changed.
+## Shown below the match timer when the connection stalls (#114) or the view is catching up (#148).
+## main.gd updates it from Connection's signals. The Wi-Fi sign lights up one arc at a time.
 ## The sign is pixel art drawn in code, like the HUD hearts, so it needs no image file.
 
 const ArtStyle = preload("res://match/art_style.gd")
 const HudView = preload("res://match/hud/hud.gd")
 
 const TEXT := "Connection lost. Reconnecting…"
+const RESYNC_TEXT := "Resyncing"
 ## Above the match HUD (layer 10).
 const LAYER := 20
 ## The Wi-Fi sign in art pixels: 0 is the dot, 1 to 3 are the arcs from the inside out. A 1 px outline is added.
@@ -97,6 +97,11 @@ func _init() -> void:
 
 	visibility_changed.connect(_on_visibility_changed)
 	set_process(false)
+
+
+func show_status(stalled: bool, resyncing: bool) -> void:
+	_label.text = TEXT if stalled else RESYNC_TEXT
+	visible = stalled or resyncing
 
 
 ## How many arcs are lit now, from 0 to ARC_COUNT.

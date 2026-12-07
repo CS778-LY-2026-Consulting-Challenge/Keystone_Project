@@ -7,6 +7,11 @@ const PlayerView = preload("res://match/player/player.gd")
 const BombView = preload("res://match/bomb/bomb.gd")
 const ExplosionView = preload("res://match/bomb/explosion.gd")
 const InputHandler = preload("res://match/input_handler.gd")
+const MovementSim = preload("res://match/movement_sim.gd")
+const ServerClock = preload("res://match/server_clock.gd")
+const LocalPredictor = preload("res://match/local_predictor.gd")
+const RemoteInterpolator = preload("res://match/remote_interpolator.gd")
+const GridFollower = preload("res://match/grid_follower.gd")
 const ArtStyle = preload("res://match/art_style.gd")
 const OverlapBadges = preload("res://match/overlap_badges.gd")
 const MapOverlay = preload("res://match/map/map_overlay.gd")
@@ -65,10 +70,20 @@ var _squad_ids: Dictionary[int, int] = {}
 var _characters: Dictionary[int, String] = {}
 var _player_views: Dictionary[int, PlayerView] = {}
 var _bomb_views: Dictionary[int, BombView] = {}
+var _bomb_cells: Dictionary[Vector2i, bool] = {}
 var _explosion_views: Dictionary[int, ExplosionView] = {}
 var _bombs: Node2D
 var _explosions: Node2D
 var _input_handler: InputHandler
+## Where players are drawn (#97): your own player is predicted from your keys, everyone else is drawn from buffered
+## snapshots, both timed by one estimate of the server's tick, and a GridFollower per player walks the drawn sprite
+## there along the tile grid.
+var _clock := ServerClock.new()
+var _local_predictor := LocalPredictor.new()
+var _remote_interpolator := RemoteInterpolator.new()
+var _followers: Dictionary[int, GridFollower] = {}
+## Checks set this to drive the match's clock by hand, in milliseconds. Below 0, the real clock is used.
+var clock_override_ms := -1.0
 var _overlap_badges: OverlapBadges
 var _hud: HudView
 var _map_overlay: MapOverlay
@@ -124,6 +139,8 @@ func _ready() -> void:
 
 	_input_handler = InputHandler.new()
 	add_child(_input_handler)
+	_input_handler.move_input_changed.connect(_on_move_input_changed)
+	Connection.match_input_suspended.connect(_local_predictor.suspend_input)
 	_overlap_badges = OverlapBadges.new()
 	add_child(_overlap_badges)
 	# The HUD has its own scene (#106), added here so match.tscn stays as it is.
@@ -216,10 +233,14 @@ func _on_leave_match_requested() -> void:
 	Connection.leave()
 
 
-func _process(_delta: float) -> void:
+func _process(delta: float) -> void:
+	var moved := false
+	if not _match_id.is_empty():
+		moved = _move_players(delta)
+
 	# Keep overlaps on the players while anyone slides, and the overlap markers of hidden players blinking with
 	# them. Update once more on the frame the last slide or blink ends.
-	var animating := false
+	var animating := moved
 	for player: PlayerView in _player_views.values():
 		if player.is_sliding() or player.is_blinking():
 			animating = true
@@ -356,7 +377,7 @@ func _show_editor_preview() -> void:
 		player.configure(entry.name, entry.side == ArtStyle.Side.SELF)
 		player.set_side(entry.side, tile_size, zoom)
 		player.set_facing(entry.facing)
-		player.move_to(_map.tile_center(entry.tile))
+		player.place_at(_map.tile_center(entry.tile))
 		player.set_knocked_out(entry.get("knocked_out", false))
 
 	# In a match, bombs sit just before Players and explosions after it (see _ready()). Bombs added at the front of
@@ -460,6 +481,14 @@ func start_match(match_start: Dictionary, local_player_id: int) -> void:
 	_overlap_badges.set_badges([])
 	_local_power_ups = {}
 	_local_hp = -1
+	_bomb_cells.clear()
+	var tick_rate_hz := Connection.get_tick_rate_hz()
+	var raw_speed: Variant = match_start.get("movementSpeed", MovementSim.DEFAULT_MOVEMENT_SPEED)
+	var movement_speed := float(raw_speed) if _is_positive_number(raw_speed) else MovementSim.DEFAULT_MOVEMENT_SPEED
+	_clock.reset(tick_rate_hz)
+	_local_predictor.reset(tick_rate_hz, movement_speed, _clock)
+	_remote_interpolator.reset(tick_rate_hz, movement_speed, _clock)
+	_followers.clear()
 	_combat_stats = {}
 	var final_at_ms := _optional_ms(match_start, "finalStageAtMs", 0)
 	_hud.start(_optional_ms(match_start, "matchDurationMs", 1), final_at_ms)
@@ -733,8 +762,14 @@ func _optional_ms(match_start: Dictionary, key: String, minimum: int) -> int:
 
 
 func _apply_entities(snapshot: Dictionary) -> void:
+	_refresh_bomb_cells(snapshot.get("bombs", []))
 	var local_state: Dictionary = {}
 	var present_players: Dictionary[int, bool] = {}
+	var tick := int(snapshot.tick)
+	var now := _now_ms()
+	_clock.observe(tick, now)
+	# Others who spawned, were knocked out, changed ghost mode or jumped: put on their tile at once.
+	var placed := _remote_interpolator.push_snapshot(tick, snapshot.players, _local_player_id, _ghost_states)
 	for state: Dictionary in snapshot.players:
 		var player_id := int(state.playerId)
 		if present_players.has(player_id):
@@ -754,12 +789,22 @@ func _apply_entities(snapshot: Dictionary) -> void:
 		var ghost_state: Dictionary = _ghost_states.get(player_id, {})
 		var is_ghost: bool = ghost_state.get("mode") == "ghost"
 		player.set_ghost_state(is_ghost, not is_ghost and ghost_state.get("wasGhost") == true)
-		player.set_facing(str(state.facing))
-		player.move_to(_map.tile_center(Vector2i(int(state.x), int(state.y))))
+		var tile := Vector2i(int(state.x), int(state.y))
+		var facing := str(state.facing)
 		# Servers without combat send no hp: 3 hearts, never invulnerable (shared/protocol-v0.md).
 		var knocked_out := int(state.get("hp", 3)) == 0 or state.has("knockout")
 		if knocked_out and player_id == _local_player_id:
 			local_state = state
+
+		if player_id == _local_player_id:
+			var power_ups: Variant = state.get("powerUps", {})
+			var speed := int(power_ups.get("speed", 0)) if power_ups is Dictionary else 0
+			var ack_seq := int(snapshot.get("ackSeq", 0))
+			if _local_predictor.on_snapshot(tick, ack_seq, tile, facing, speed, is_ghost, knocked_out, now) or is_new:
+				_place(player_id, player, tile, facing)
+		elif is_new or placed.has(player_id):
+			_place(player_id, player, tile, facing)
+
 		if knocked_out != player.is_knocked_out():
 			var by_you := knocked_out and not is_new and player_id != _local_player_id \
 					and int(state.get("knockout", {}).get("ownerPlayerId", 0)) == _local_player_id
@@ -782,6 +827,8 @@ func _apply_entities(snapshot: Dictionary) -> void:
 			_players.remove_child(player)
 			player.queue_free()
 			_player_views.erase(player_id)
+			_followers.erase(player_id)
+			_remote_interpolator.remove_player(player_id)
 
 	_update_overlaps()
 	apply_bombs(snapshot.get("bombs", []))
@@ -789,6 +836,101 @@ func _apply_entities(snapshot: Dictionary) -> void:
 	_update_match_status(snapshot, local_state)
 	if _results.visible:
 		_update_spectator_candidates()
+
+
+## Each input sent to the server. The next frame draws its effect, as _process() runs after input events.
+func _on_move_input_changed(move: String, seq: int) -> void:
+	if not _match_id.is_empty():
+		_local_predictor.on_input(move, seq, _now_ms())
+
+
+## Draws you where the prediction has you now, and everyone else where the snapshot buffer has them (#97).
+## Returns true if anyone moved.
+func _move_players(delta: float) -> bool:
+	var now := _now_ms()
+	var moved := false
+	var me: PlayerView = _player_views.get(_local_player_id)
+	if me != null:
+		_local_predictor.set_can_control(_can_control_player())
+		moved = _move_player(_local_player_id, me, _local_predictor.update(now, _can_enter_tile), delta)
+	for player_id: int in _player_views:
+		if player_id != _local_player_id:
+			var where := _remote_interpolator.sample(player_id, now)
+			if not where.is_empty() and _move_player(player_id, _player_views[player_id], where, delta):
+				moved = true
+	return moved
+
+
+## Walks one player's sprite towards where = {position (in tiles), facing, speed (tiles a second)}.
+func _move_player(player_id: int, player: PlayerView, where: Dictionary, delta: float) -> bool:
+	var follower: GridFollower = _followers.get(player_id)
+	if follower == null:
+		follower = GridFollower.new()
+		_followers[player_id] = follower
+	var direction := follower.follow(where.position, float(where.speed), delta)
+	var facing := str(where.facing)
+	if facing != player.get_facing():
+		player.set_facing(facing)
+	var moving := direction != Vector2.ZERO
+	var at := _tile_point(follower.position)
+	if moving or player.is_sliding():
+		player.show_motion(at, _facing_of(direction), moving)
+	elif not player.position.is_equal_approx(at):
+		# The follower jumped instead of walking, as it does to a target more than GridFollower.SNAP_TILES away:
+		# put the sprite there too, or it would stay where it was drawn until the player next moved.
+		player.place_at(at)
+		return true
+	return moving
+
+
+## Puts a player on a tile at once: a spawn, a knockout, a ghost landing or a jump.
+func _place(player_id: int, player: PlayerView, tile: Vector2i, facing: String) -> void:
+	var follower: GridFollower = _followers.get(player_id)
+	if follower == null:
+		follower = GridFollower.new()
+		_followers[player_id] = follower
+	follower.place(Vector2(tile))
+	player.set_facing(facing)
+	player.place_at(_map.tile_center(tile))
+
+
+## A point in tiles, where tile (x, y) is Vector2(x, y), in this node's pixels.
+func _tile_point(point: Vector2) -> Vector2:
+	var tile := Vector2i(floori(point.x + 0.0005), floori(point.y + 0.0005))
+	var part := point - Vector2(tile)
+	var centre := _map.tile_center(tile)
+	if absf(part.x) < 0.0005 and absf(part.y) < 0.0005:
+		return centre
+	return centre + (_map.tile_center(tile + Vector2i.ONE) - centre) * part
+
+
+static func _facing_of(direction: Vector2) -> String:
+	if absf(direction.x) > absf(direction.y):
+		return "right" if direction.x > 0.0 else "left"
+	return "down" if direction.y > 0.0 else "up"
+
+
+func _now_ms() -> float:
+	return clock_override_ms if clock_override_ms >= 0.0 else Time.get_ticks_usec() / 1000.0
+
+
+func _can_enter_tile(tile: Vector2i) -> bool:
+	return _map.is_floor_tile(tile) and not _bomb_cells.has(tile)
+
+
+func _refresh_bomb_cells(bombs: Variant) -> void:
+	_bomb_cells.clear()
+	if not (bombs is Array):
+		return
+	for entry: Variant in bombs:
+		if not (entry is Dictionary):
+			continue
+		var raw_x: Variant = entry.get("x")
+		var raw_y: Variant = entry.get("y")
+		if _is_non_negative_int(raw_x) and _is_non_negative_int(raw_y):
+			var cell := Vector2i(int(raw_x), int(raw_y))
+			if _map.is_in_bounds(cell):
+				_bomb_cells[cell] = true
 
 
 func _update_match_status(snapshot: Dictionary, local_state: Dictionary) -> void:

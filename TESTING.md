@@ -37,7 +37,7 @@ The [Smoke test workflow](.github/workflows/smoke-test.yml) runs the same comman
 3. **Start the client** with the argument `--server-url=ws://127.0.0.1:3000/ws`:
    - **In the editor:** open **Debug > Customize Run Instances...**, turn on **Enable Multiple Instances**, choose how many windows you want, and put the argument under **Launch Arguments** for each instance. Then press **F5** (Run Project, or Cmd+B on macOS). Two windows let you play both sides of a room. Do not use **Main Run Args**, because it is saved in `project.godot`.
    - **From a terminal:** `godot --path client -- --server-url=ws://127.0.0.1:3000/ws`. Run it again in another terminal for each extra player.
-4. **Create a squad** in one window. Other windows join with the six-character **code**. Don't open the invite link: it points to `/dev`, which uses the live server, where your room doesn't exist.
+4. Click **Create Room** in one window. Other windows click **Join Room** and type the six-character **code**. Don't open the invite link: it points to `/dev`, which uses the live server, where your room doesn't exist.
 
 When you switch to another branch, stop the server with Ctrl+C and start it again, because it doesn't reload changed files. Run `npm ci --prefix server` again if `server/package-lock.json` changed.
 
@@ -55,7 +55,7 @@ The live server, `wss://cs778.gaoharry.com/ws`, is the one that https://cs778.ga
 Good to know:
 
 - Use it only when your branch doesn't change `server/` or `shared/`. Otherwise use a [local server](#local-client-local-server).
-- To play with someone in a browser, create a squad in your client and send them the invite link. It opens `/dev`, which uses the same server. You can also join a squad made on `/dev` with its code.
+- To play with someone in a browser, create a room in your client and send them the invite link. It opens `/dev`, which uses the same server. You can also join a room made on `/dev` with its code.
 - Each merge that changes `server/` restarts the live server, which ends your match.
 - Other people play on this server. Don't run the fake players in `loadtest/` against it unless the team agreed to it.
 

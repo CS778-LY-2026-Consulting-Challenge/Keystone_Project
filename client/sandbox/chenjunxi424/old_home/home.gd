@@ -1,5 +1,6 @@
-class_name HomeScreen
 extends Control
+## The old home form (#100), kept for reference. The game no longer uses it: the start screen in
+## screens/start/ took its place. It has no class_name, so nothing in the game can pick it up by mistake.
 
 signal create_requested(display_name: String)
 signal join_requested(invite_code: String, display_name: String)

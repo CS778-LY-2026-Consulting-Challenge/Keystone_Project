@@ -1,26 +1,29 @@
 extends Node
-## Switches between the home, lobby and match screens.
+## Switches between the start, lobby and match screens.
 
 const MATCH_SCENE := preload("res://match/match.tscn")
-const HOME_SCENE := preload("res://screens/home/home.tscn")
+const START_SCENE := preload("res://screens/start/start.tscn")
 const LOBBY_SCENE := preload("res://screens/lobby/lobby.tscn")
 const ReconnectingNotice := preload("res://main/reconnecting_notice.gd")
 
-var _home: HomeScreen
+var _home: StartScreen
 var _lobby: LobbyScreen
 var _match_view: MatchView
 var _active_match_id := ""
 var _pending_match_start: Dictionary = {}
-## Shown over the match while messages have stopped coming (#114).
+## Shown over the match while the connection is stalled or the view is catching up.
 var _reconnecting: ReconnectingNotice
 
 
 func _ready() -> void:
-	_home = HOME_SCENE.instantiate()
+	_home = START_SCENE.instantiate()
 	add_child(_home)
 	_home.create_requested.connect(Connection.create_room)
 	_home.join_requested.connect(Connection.join_room)
 	_home.cancel_requested.connect(Connection.leave)
+	var invite_code := Connection.invite_code_from_page()
+	if not invite_code.is_empty():
+		_home.open_join(invite_code)
 
 	_lobby = LOBBY_SCENE.instantiate()
 	_lobby.hide()
@@ -36,8 +39,13 @@ func _ready() -> void:
 	Connection.message_received.connect(_on_message_received)
 	Connection.status_changed.connect(_on_status_changed)
 	Connection.room_joined.connect(_on_room_joined)
-	Connection.match_stalled_changed.connect(_reconnecting.set_visible)
+	Connection.match_stalled_changed.connect(_update_connection_notice)
+	Connection.match_resyncing_changed.connect(_update_connection_notice)
 	SoundEffects.play_lobby_music()
+
+
+func _update_connection_notice(_changed: bool) -> void:
+	_reconnecting.show_status(Connection.match_stalled, Connection.match_resyncing)
 
 
 func _on_message_received(message: Dictionary) -> void:
@@ -100,7 +108,7 @@ func _apply_snapshot(snapshot: Dictionary) -> void:
 	if _match_view != null and _match_view.apply_snapshot(snapshot, loaded_map) and snapshot.has("mapBaseTick"):
 		var tile_changes: Variant = snapshot.get("tileChanges")
 		var has_changes: bool = (tile_changes is Dictionary and not tile_changes.is_empty()) or (tile_changes is Array and not tile_changes.is_empty())
-		Connection.snapshot_applied(int(snapshot.tick), full_map or has_changes)
+		Connection.snapshot_applied(int(snapshot.tick), full_map, has_changes)
 
 
 func _show_match(match_start: Dictionary) -> void:
@@ -138,7 +146,7 @@ func _connection_message() -> String:
 					return "The match is starting or in progress. Try another invite code."
 			return "Could not enter the lobby. Try again."
 		Connection.StopReason.REJOIN_FAILED:
-			return "Could not rejoin the room. Create a squad or use a new invite code."
+			return "Could not rejoin the room. Create a room or use a new invite code."
 		Connection.StopReason.LOST_IN_MATCH:
 			return "Connection lost during the match."
 		Connection.StopReason.REFUSED:

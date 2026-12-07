@@ -25,6 +25,9 @@ var _heartbeat: Timer
 
 ## Emitted with each input sent to the server. Checks listen to it.
 signal input_sent(move: String, place_bomb: bool, detonate: bool)
+## Emitted with each input's direction and sequence number, for movement prediction (local_predictor.gd). seq is 0
+## when the input could not be sent.
+signal move_input_changed(move: String, seq: int)
 
 
 func _ready() -> void:
@@ -129,17 +132,26 @@ func _clear_held_input() -> void:
 
 func _on_heartbeat() -> void:
 	if _in_match:
-		Connection.send_input(_current_move(), false)
+		var move := _current_move()
+		var seq := _dispatch_input(move, false, false)
+		move_input_changed.emit(move, seq)
 
 
 ## Sends the current direction and starts or stops the heartbeat to match.
 func _send_current(place_bomb: bool, detonate := false) -> void:
-	Connection.send_input(_current_move(), place_bomb, detonate)
-	input_sent.emit(_current_move(), place_bomb, detonate)
+	var move := _current_move()
+	var seq := _dispatch_input(move, place_bomb, detonate)
+	input_sent.emit(move, place_bomb, detonate)
+	move_input_changed.emit(move, seq)
 	if _held_keys.is_empty():
 		_heartbeat.stop()
 	else:
 		_heartbeat.start()
+
+
+## Sends one input. Returns its sequence number, or 0 if it could not be sent.
+func _dispatch_input(move: String, place_bomb: bool, detonate: bool) -> int:
+	return Connection.get_input_seq() if Connection.send_input(move, place_bomb, detonate) else 0
 
 
 func _current_move() -> String:
