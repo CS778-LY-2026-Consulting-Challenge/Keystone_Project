@@ -14,11 +14,15 @@ export function createGameServer({ movementSpeed = 5, countdownMs, playAgainCoun
   game.onEvent = event => eventLog.record(event);
   const http = createServer();
   const wss = new WebSocketServer({ server: http, path: '/ws', maxPayload, perMessageDeflate: false });
+  const initialMemory = process.memoryUsage();
   const metrics = {
     tickDurationMs: 0,
     cpuPercent: 0,
     outgoingBytesPerSecond: 0,
-    get connections() { return wss.clients.size; }
+    memoryRssBytes: initialMemory.rss,
+    memoryHeapUsedBytes: initialMemory.heapUsed,
+    get connections() { return wss.clients.size; },
+    get reconnects() { return game.reconnects; }
   };
   http.on('request', createHttpApp({ game, metrics, adminToken, eventLog, onError }));
 
@@ -46,8 +50,11 @@ export function createGameServer({ movementSpeed = 5, countdownMs, playAgainCoun
       bytes += Math.max(0, socket.bytesWritten - socket.writableLength);
     }
 
+    const memory = process.memoryUsage();
     metrics.cpuPercent = 100 * cpuMicros / (elapsedMs * 1000);
     metrics.outgoingBytesPerSecond = 1000 * Math.max(0, bytes - previousBytes) / elapsedMs;
+    metrics.memoryRssBytes = memory.rss;
+    metrics.memoryHeapUsedBytes = memory.heapUsed;
     previousSampleAt = now;
     previousCpu = cpu;
     previousBytes = bytes;

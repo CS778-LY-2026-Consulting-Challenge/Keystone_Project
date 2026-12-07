@@ -86,10 +86,16 @@ export function adminState(game, metrics) {
     totals[room.phase]++;
     for (const key of ['humans', 'bots', 'alive', 'ghosts']) totals[key] += room[key];
   }
-  const { tickDurationMs, cpuPercent, outgoingBytesPerSecond, connections } = metrics;
+  const {
+    tickDurationMs, cpuPercent, outgoingBytesPerSecond,
+    memoryRssBytes, memoryHeapUsedBytes, connections, reconnects
+  } = metrics;
   return {
     uptimeSeconds: Math.floor(process.uptime()),
-    metrics: { tickDurationMs, cpuPercent, outgoingBytesPerSecond, connections },
+    metrics: {
+      tickDurationMs, cpuPercent, outgoingBytesPerSecond,
+      memoryRssBytes, memoryHeapUsedBytes, connections, reconnects
+    },
     nextMatchSettings: game.settings,
     totals,
     rooms

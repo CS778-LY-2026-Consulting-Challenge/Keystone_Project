@@ -120,11 +120,14 @@ Lobby changes are coalesced to at most one `lobby_state` broadcast per room per 
 
 ## Server metrics (#115)
 
-`createGameServer().metrics` is the in-memory object that [`GET /admin/api/state`](ADMIN.md) reports. CPU and outbound throughput update about once per second using the actual time between samples.
+`createGameServer().metrics` is the in-memory object that [`GET /admin/api/state`](ADMIN.md) reports (#115, #152). CPU, memory and outbound throughput update about once per second using the actual time between samples; memory is also sampled once at server startup.
 
 | Field | Meaning |
 |---|---|
 | `tickDurationMs` | Time spent inside the most recent game tick across all rooms, including snapshot generation and queuing sends. |
 | `cpuPercent` | CPU use by the Node.js process. A value of 100 represents one logical CPU fully busy during the sampling interval. |
 | `outgoingBytesPerSecond` | Throughput on the server's TCP sockets, including HTTP responses and WebSocket frames. Excludes data still in Node's write buffer. |
+| `memoryRssBytes` | Resident set size (RSS) of the Node.js process in bytes (`process.memoryUsage().rss`). |
+| `memoryHeapUsedBytes` | V8 JavaScript heap currently in use in bytes (`process.memoryUsage().heapUsed`). |
 | `connections` | Current WebSocket connection count. |
+| `reconnects` | Cumulative count of successful match reconnects (`resume_match`) since the server started. |

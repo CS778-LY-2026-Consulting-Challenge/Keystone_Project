@@ -123,7 +123,10 @@ The server runs many rooms at once: each invite link has its own room of up to 2
 ```json
 {
   "uptimeSeconds": 3605,
-  "metrics": { "tickDurationMs": 0.36, "cpuPercent": 5.1, "outgoingBytesPerSecond": 204837, "connections": 2 },
+  "metrics": {
+    "tickDurationMs": 0.36, "cpuPercent": 5.1, "outgoingBytesPerSecond": 204837,
+    "memoryRssBytes": 54525952, "memoryHeapUsedBytes": 16777216, "connections": 2, "reconnects": 0
+  },
   "nextMatchSettings": {
     "map": { "name": "island", "width": 100, "height": 100 },
     "movementSpeed": 5, "countdownMs": 10000, "matchDurationMs": 210000,
@@ -144,7 +147,7 @@ The server runs many rooms at once: each invite link has its own room of up to 2
 | Field | Meaning |
 |---|---|
 | `uptimeSeconds` | Seconds since the server process started. It drops to 0 after a deploy or restart. |
-| `metrics` | The server metrics from #115. The [server README](README.md#server-metrics-115) explains each field. |
+| `metrics` | The server metrics from #115 and #152. The [server README](README.md#server-metrics-115) explains each field. |
 | `nextMatchSettings` | The settings the next match starts with. `POST /admin/api/config` updates the ghost settings. |
 | `totals` | `rooms` and the number of rooms in each phase, then `humans`, `bots`, `alive` and `ghosts` added up over all rooms. |
 | `rooms` | One entry per room, oldest first. |
