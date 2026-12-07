@@ -1,5 +1,5 @@
 import { randomInt, randomUUID } from 'node:crypto';
-import { BOT_DIFFICULTIES, BotController, forecastDanger } from './bots.js';
+import { BotController, forecastDanger } from './bots.js';
 import { Combat, FUSE_MS, MAX_HEARTS } from './combat.js';
 import ghostDefaults from './ghost-config.json' with { type: 'json' };
 import { POWER_UP_SHARE, POWER_UP_TILES, START, hasDefaultPowerUps, powerUpState } from './power-ups.js';
@@ -593,7 +593,14 @@ export class Game {
     // so a client can opt in on resume and receive the full match totals.
     room.combatStats = new Map(humans.map(({ playerId }) => [playerId, { kills: 0, damage: 0 }]));
     room.bots = fillBots(humans, room.playerIds, MAX_SEATS, SQUAD_SIZE);
-    const difficulties = shuffle(room.bots.map((_, index) => BOT_DIFFICULTIES[index % BOT_DIFFICULTIES.length]));
+    const advancedCount = 5 + Math.floor(this.botRandom() * 6);
+    const remainingCount = room.bots.length - advancedCount;
+    const beginnerCount = Math.floor(this.botRandom() * (remainingCount + 1));
+    const difficulties = shuffle([
+      ...Array(advancedCount).fill('advanced'),
+      ...Array(beginnerCount).fill('beginner'),
+      ...Array(remainingCount - beginnerCount).fill('regular'),
+    ]);
     room.botControllers = new Map(room.bots.map((bot, index) => [bot, new BotController(this.botRandom, difficulties[index])]));
     const players = [...humans, ...room.bots];
     const tiles = shuffle([...this.spawnTiles]);
@@ -963,7 +970,7 @@ export class Game {
       room.combat.slideBombs(room.tick, room.players);
       for (const player of room.players) {
         if (player.hp === 0) continue;
-        const change = room.combat.collect(player, MAX_HEARTS);
+        const change = room.combat.collect(player, MAX_HEARTS, room.botControllers.has(player));
         if (change) tileChanges.set(change.y * this.map.width + change.x, change);
       }
       for (const [bot, controller] of activeBots) {

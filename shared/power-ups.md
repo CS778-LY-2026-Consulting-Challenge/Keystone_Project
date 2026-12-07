@@ -1,6 +1,6 @@
 # Power-ups (#145)
 
-Power-ups hide inside breakable walls. Blowing up the wall leaves the power-up on the floor, and the first living player to stand on it picks it up. See [Bomb rules](bomb-rules.md) for the rest of combat, and [Protocol v0](protocol-v0.md#power-ups-145) and [Binary snapshots](binary-snapshots.md) for how snapshots carry them.
+Power-ups hide inside breakable walls. Blowing up the wall leaves the power-up on the floor for a player to pick up. See [Bomb rules](bomb-rules.md) for the rest of combat, and [Protocol v0](protocol-v0.md#power-ups-145) and [Binary snapshots](binary-snapshots.md) for how snapshots carry them.
 
 ## Kinds
 
@@ -10,14 +10,14 @@ Each kind is one lowercase tile character, next to `.`, `#`, `+` and `~`.
 |---|---|---|---|
 | `b` | Bomb | One more bomb out at a time. | 4 bombs |
 | `r` | Range | The blast reaches one more tile in each direction. | 4 tiles, so 3 pick-ups from the start of 1 |
-| `s` | Speed | Steps take fewer ticks: 4, then 3, then 2 at the default speed of 5 tiles a second. A step takes `max(1, round(moveInterval × 3 / (3 + speed)))` ticks. | Speed 2 |
+| `s` | Speed | Steps take fewer ticks: 4, then 3, then 2 at the default speed of 5 tiles a second. A step takes `max(1, round(moveInterval × 3 / (3 + speed)))` ticks. | Speed 2 for humans, speed 1 for bots |
 | `k` | Kick | Walking into a bomb sends it sliding. | Once |
 | `p` | Shield | The next hit costs no heart, and the player is invulnerable for one second as after a hit. The shield is then gone. | One at a time |
 | `h` | Heal | One heart back. A player with all three hearts leaves it on the floor. | 3 hearts |
 | `d` | Remote (rare) | The detonate key sets off all of the player's bombs on that tick. Fuses still run, so bombs also go off on their own. | Once |
 | `x` | Pierce (rare) | The player's blasts go through breakable walls and break every one they reach. Solid walls still stop them. A bomb keeps the pierce its owner had when placing it. | Once |
 
-A player starts with 1 bomb, range 1, speed 0, and no kick, shield, remote or pierce. Picking up a kind at its limit uses it up and does nothing.
+A player starts with 1 bomb, range 1, speed 0, and no kick, shield, remote or pierce. Picking up a kind at its limit uses it up and does nothing. A full-health player leaves a heal on the floor, and a bot that has already picked up a speed power-up leaves further speed power-ups on the floor.
 
 ## Hiding and uncovering
 
@@ -29,7 +29,7 @@ A player starts with 1 bomb, range 1, speed 0, and no kick, shield, remote or pi
 
 ## Picking up
 
-After movement and sliding bombs each tick, every living player standing on a power-up picks it up, unless it is a heal they cannot use. The tile becomes floor in that tick's tile changes.
+After movement and sliding bombs each tick, every living player standing on a power-up can pick it up subject to the limits above. A successful pickup changes the tile to floor in that tick's tile changes.
 
 ## Kicking
 

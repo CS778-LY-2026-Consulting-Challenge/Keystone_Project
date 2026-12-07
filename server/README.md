@@ -52,11 +52,13 @@ A room accepts up to 27 people via its invite link (`ROOM_CAPACITY` in `src/game
 
 ## Bot difficulty
 
-Each match assigns its `99 - human players` bots randomly to three difficulty tiers that differ in size by at most one. Extra seats go to beginners first, then regular bots. For one human, that is 33 beginners, 33 regular bots and 32 advanced bots. Difficulty is stored on the server for the match. The roster and snapshots use the same fields for all players.
+Each match randomly picks 5 to 10 advanced bots, inclusive, and randomly splits the remaining bot seats between beginner and regular bots. Either of those two tiers can have zero bots. The server shuffles the assignments among its `99 - human players` bots and stores difficulty for the match. The roster and snapshots use the same fields for all players.
 
 - **Advanced bots** predict chain reactions and warned collapses. They bomb opponents or breakable walls when they can find an escape route, and seek useful power-ups within five safe steps.
 - **Regular bots** react to nearby blasts and collapses in the last five ticks (0.25 seconds) and look for escape routes up to two steps long. They bomb opponents or breakable walls and pick up power-ups they happen to walk over.
 - **Beginner bots** roam randomly and place bombs at random intervals, including on empty tiles. Power-ups they happen to walk over still apply.
+
+Each bot can pick up one speed power-up per match. It leaves any further speed power-ups on the floor for other players.
 
 ## Bomb rules (#101)
 
@@ -80,7 +82,7 @@ The [v0 protocol](../shared/protocol-v0.md#combat-fields-101) defines the snapsh
 
 ## Power-ups (#145)
 
-About a third of the breakable walls (35%) hide a power-up: an extra bomb, a longer blast, speed, kick, a shield or a heart, or rarely a remote detonator or blasts that pierce crates. Blowing up the wall leaves it on the floor for the first player to walk over. [Power-ups](../shared/power-ups.md) has the rules; [`src/power-ups.js`](src/power-ups.js) has the kinds, weights and limits.
+About a third of the breakable walls (35%) hide a power-up: an extra bomb, a longer blast, speed, kick, a shield or a heart, or rarely a remote detonator or blasts that pierce crates. Blowing up the wall leaves it on the floor for a player to pick up. [Power-ups](../shared/power-ups.md) has the rules; [`src/power-ups.js`](src/power-ups.js) has the kinds, weights and limits.
 
 - `POWER_UP_SHARE` sets the share of breakable walls that hide one, from `0` to `1` (default `0.35`). `POWER_UP_SHARE=0 npm start --prefix server` plays without them.
 - A client sees power-ups only if it asks with `powerUps=1` in the `/ws` query, as the Godot client does. Other clients, such as the load tool and the browser smoke page, see power-up tiles as floor and no `powerUps` field, but the rules still apply to them.

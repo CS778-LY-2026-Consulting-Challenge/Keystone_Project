@@ -1,9 +1,8 @@
 import { MAX_HEARTS } from './combat.js';
-import { MAX } from './power-ups.js';
+import { BOT_SPEED_LIMIT, MAX } from './power-ups.js';
 import { directions } from './protocol.js';
 
 const moves = ['up', 'down', 'left', 'right'];
-export const BOT_DIFFICULTIES = Object.freeze(['beginner', 'regular', 'advanced']);
 const ADVANCED_ESCAPE_STEPS = 16;
 const REGULAR_ESCAPE_STEPS = 2;
 const REGULAR_REACTION_TICKS = 5;
@@ -71,7 +70,7 @@ function wantsPowerUp(player, tile) {
   switch (tile) {
     case 'b': return player.maxBombs < MAX.bombs;
     case 'r': return player.blastRange < MAX.range;
-    case 's': return player.speed < MAX.speed;
+    case 's': return player.speed < BOT_SPEED_LIMIT;
     case 'k': return !player.kick;
     case 'p': return !player.shield;
     case 'h': return player.hp < MAX_HEARTS;
