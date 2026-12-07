@@ -158,6 +158,8 @@ If the connection drops:
 |---|---|
 | In the lobby | Reconnects after 1, 2, 4 and 8 seconds, then every 10 seconds, and joins the same room again. The player gets a new `playerId`. If the room no longer exists, for example because the server restarted or nobody else was in it, the client stops with `REJOIN_FAILED`. |
 | During a match | Shows **Connection lost. Reconnecting…** once no message has arrived for 1 second (#114). When the connection closes, or after 10 seconds without a message, it reconnects at once and then with the delays above, and gets back into the match with its resume token (#113). If it is not back within 30 seconds, it stops with `LOST_IN_MATCH`. |
+
+When the server detects a dropped connection, the character stays still and can be hit for up to 10 seconds (#146). A player who resumes before that deadline and is still alive can keep playing. If the player is knocked out while disconnected, the [ghost rules](../shared/ghost-rules.md#disconnects-and-intentional-exits) determine how they return.
 | The server closes with code 1007, 1008 or 1009, or sends a fatal error | Stops and waits for the player to try again, as protocol v0 requires. |
 
 **Using a local server.** The client connects to `wss://cs778.gaoharry.com/ws`. To use a server on your own machine, start it as described in [server/README.md](../server/README.md) and pass `--server-url=ws://127.0.0.1:3000/ws`. In the editor, open **Debug > Customize Run Instances...**, turn on **Enable Multiple Instances**, and put the argument under **Launch Arguments** for each instance. With two instances you can play both sides of a room. Do not use **Main Run Args**, because it is saved in `project.godot`. The full steps are in [TESTING.md](../TESTING.md).

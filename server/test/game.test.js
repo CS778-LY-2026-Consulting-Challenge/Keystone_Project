@@ -216,7 +216,13 @@ test('walls block movement but update facing; lobby and match cleanup', () => {
   s.game.handle(a,{type:'input',seq:1,move:'up',placeBomb:false});s.game.tick();
   assert.equal(a.player.y,1);assert.equal(a.player.facing,'up');assert.equal(a.ackSeq,1);
   s.game.disconnect(a);assert.equal(a.move,'none');assert.equal(a.room.members.size,2);
-  s.game.disconnect(s.clients[1].client);assert.equal(s.game.rooms.size,0);
+  s.game.disconnect(s.clients[1].client);
+  s.advance(9_999); s.game.tick();
+  assert.equal(s.game.rooms.size, 1);
+  assert.equal(a.player.hp, 3);
+  s.advance(1); s.game.tick();
+  assert.equal(a.player.hp, 0);
+  assert.equal(s.game.rooms.size, 0);
   const lobby=setup();lobby.game.disconnect(lobby.clients[0].client);lobby.game.tick();
   assert.equal(lobby.clients[1].messages.at(-1).seatCount,1);
 });
@@ -727,7 +733,8 @@ test('a ready solo player waits for friends and can start manually with 98 bots'
   assert.ok([...squads.values()].every(size => size === SQUAD_SIZE));
   assert.equal(owner.room.bots.filter(p => p.squadId === owner.player.squadId).length, 2);
 
-  game.disconnect(owner);
+  game.disconnect(owner, { voluntary: true });
+  assert.equal(owner.player.hp, 0, 'leaving intentionally knocks the player out immediately');
   assert.equal(game.rooms.size, 0, 'bots do not keep an abandoned match alive');
 });
 

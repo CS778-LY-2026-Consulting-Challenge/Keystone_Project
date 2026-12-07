@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { on, once } from 'node:events';
 import test from 'node:test';
+import { setTimeout as delay } from 'node:timers/promises';
 import { WebSocket } from 'ws';
 import { Game } from '../src/game.js';
 import { getMap } from '../src/maps.js';
@@ -348,6 +349,8 @@ test('server and JavaScript reader reject a trailing non-tile byte in a full map
 
 test('real WebSocket resumes as a ghost, receives the full map and can place a bomb', { timeout: 5000 }, async t => {
   const server = createGameServer({ map });
+  let now = 0;
+  server.game.now = () => now;
   server.game.configureGhosts({ ghostsEnabled: true });
   t.after(() => server.close());
   const { port } = await server.listen(0);
@@ -375,12 +378,16 @@ test('real WebSocket resumes as a ghost, receives the full map and can place a b
   const start = await next(old, 'match_start');
   assert.equal(start.ghostControls, true);
   assert.equal(start.ghostsEnabled, true);
-  server.game.rooms.get(joined.inviteCode).botControllers.clear();
+  const room = server.game.rooms.get(joined.inviteCode);
+  room.botControllers.clear();
   const original = readSnapshot(await next(old, 'snapshot'), start);
+  const [seat] = room.members;
   const closed = once(old.ws, 'close');
   old.ws.terminate();
   await closed;
   await old.stream.return();
+  while (seat.connected) await delay(1, undefined, { signal: t.signal });
+  now += 10_000;
 
   const resumed = await connect();
   resumed.send('resume_match', { token: start.resumeToken });
@@ -578,7 +585,7 @@ test('resume seats expire and ACK messages validate their counters', () => {
   }
 });
 
-test('snapshot_sync is throttled per client and resuming a live socket also stops participation', () => {
+test('snapshot_sync is throttled per client and replacing a live socket preserves health', () => {
   const { first, connect, advance } = setup();
   const { resumeToken } = first.last('match_start');
   const beforeSync = first.messages.length;
@@ -601,8 +608,32 @@ test('snapshot_sync is throttled per client and resuming a live socket also stop
   resumed.send({ type: 'resume_match', token: resumeToken });
   resumed.send({ type: 'input', seq: 1, move: 'right', placeBomb: false });
   for (let i = 0; i < 5; i++) advance(50);
-  assert.equal(resumed.client.player.x, 51);
-  assert.equal(resumed.client.player.hp, 0);
-  assert.equal(resumed.client.player.ghostMode, 'spectating');
+  assert.equal(resumed.client.player.x, 52);
+  assert.equal(resumed.client.player.hp, 3);
+  assert.equal(resumed.client.player.ghostMode, undefined);
   assert.equal(resumed.client.ackSeq, 1);
+});
+
+test('resuming during grace preserves the living player and discards input from the dropped socket', () => {
+  const { game, first, connect, advance } = setup({ collapseSnapshots: true });
+  const start = first.last('match_start');
+  const { player } = first.client;
+  Object.assign(player, { x: 50, y: 50, hp: 2 });
+  first.send({ type: 'input', seq: 10, move: 'right', placeBomb: true });
+  game.disconnect(first.client);
+  advance(9_999);
+
+  const resumed = connect(true, true);
+  resumed.send({ type: 'resume_match', token: start.resumeToken });
+  const recovered = readSnapshot(resumed.last(), resumed.last('match_start'));
+  assert.equal(recovered.ackSeq, 0);
+  assert.equal(recovered.bombs.length, 0);
+  assert.deepEqual(recovered.players.find(entry => entry.playerId === player.playerId), {
+    playerId: player.playerId, squadId: player.squadId, x: 50, y: 50, facing: 'down', hp: 2, invulnerableUntilMs: 0
+  });
+  advance(1);
+  assert.equal(player.hp, 2);
+  resumed.send({ type: 'input', seq: 1, move: 'right' });
+  advance(50);
+  assert.equal(player.x, 51);
 });

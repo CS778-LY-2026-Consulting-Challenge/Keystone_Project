@@ -989,7 +989,7 @@ test('bombs already placed remain in play after owner is knocked out', () => {
   });
 });
 
-test('a disconnect immediately knocks out the player and their placed bomb still detonates', () => {
+test('a disconnected player can be knocked out by their already placed bomb during grace', () => {
   const s = setupMatch({ playerCount: 2, movementSpeed: 20 });
   const [leaver, stayer] = s.clients;
   // Put stayer in an opposing squad so leaver's bomb can hit stayer and vice versa.
@@ -1005,8 +1005,8 @@ test('a disconnect immediately knocks out the player and their placed bomb still
 
   s.game.disconnect(leaver.client);
   assert.equal(leaver.client.connected, false);
-  assert.equal(leaver.client.player.hp, 0);
-  assert.deepEqual(leaver.client.player.knockout, { cause: 'disconnect', tick: 1 });
+  assert.equal(leaver.client.player.hp, 1);
+  assert.equal(leaver.client.player.knockout, undefined);
 
   // Advance to tick 61: the already-placed bomb detonates and damages the stayer.
   s.tick(60); // tick 61
@@ -1020,7 +1020,10 @@ test('a disconnect immediately knocks out the player and their placed bomb still
   const stayerState = s.playerInSnapshot(stayer.client.player.playerId, snap);
   assert.equal(stayerState.hp, 2, 'bomb placed before disconnect must still damage opponents');
   assert.equal(leaverState.hp, 0);
-  assert.equal(leaverState.knockout.tick, 1, 'the detonation does not overwrite the disconnect knockout');
+  assert.equal(leaverState.knockout.cause, 'bomb');
+  assert.equal(leaverState.knockout.tick, 61);
+  s.tick(140); // The disconnect deadline passes without overwriting the combat knockout.
+  assert.deepEqual(s.playerInSnapshot(leaver.client.player.playerId, s.latest(stayer)).knockout, leaverState.knockout);
 });
 
 // ---------------------------------------------------------------------------

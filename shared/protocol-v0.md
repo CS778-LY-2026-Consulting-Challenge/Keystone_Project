@@ -153,10 +153,10 @@ The mode list omits living players and bots.
 
 - `wasGhost?: true` marks players who entered ghost mode during this match. Fade their sprite when they switch from `ghost` to `spectating`. If a client first sees an already faded ghost on resume, it can hide it immediately.
 - `lastBombAtMs?: integer >= 0` records the elapsed time of the last successful ghost placement and stays fixed when the player switches modes. For a ghost with this field, the remaining cooldown is `max(0, ghostBombCooldownMs - (elapsedMs - lastBombAtMs))`. Without it, the ghost has no cooldown from a previous placement.
-- `disconnected?: true` identifies a knockout caused by a dropped or replaced connection. Base snapshots use the existing non-bomb knockout encoding for compatibility. An opted-in client uses this flag to display the disconnect reason.
+- `disconnected?: true` identifies a knockout caused by a disconnect timeout or an intentional exit. Base snapshots use the existing non-bomb knockout encoding for compatibility. An opted-in client uses this flag to display the disconnect reason.
 
-A disconnect can activate ghost mode without a choice. On resume, use the
-returned mode to decide whether to enable ghost controls or spectate. The
+A disconnect can activate ghost mode without a choice after knockout. On resume,
+use the snapshot health and returned ghost state to determine the player's mode. The
 last successful placement timestamp is preserved. An intentional exit uses
 WebSocket close code `4001`, releases the seat, and prevents ghost activation.
 
@@ -219,7 +219,7 @@ Collapse warnings last 5 seconds and leave tiles passable. At 60 seconds and eve
 - Players already on a tile when a bomb is placed can move off it. An active bomb blocks all movement into its tile, including a return by a player who left it. A blocked step updates `facing` and uses the usual movement cooldown, as with a wall. Players can enter the tile starting on the tick after detonation, subject to normal movement rules.
 - A bomb placed on tick `T` starts with `fuseRemainingMs: 2500` and counts down by 50 ms per tick. Unless a chain triggers it earlier, the last bomb snapshot is on `T + 49` with 50 ms left, and it detonates on `T + 50`. A bomb that detonates on its placement tick appears only as an explosion. An explosion starts with `remainingMs: 650` on detonation tick `D`, has 50 ms left on `D + 12` and is absent from `D + 13` onward.
 - A solid wall stops a blast before its tile. A breakable wall is included in the blast and stops it there. Any bomb reached detonates immediately in the same tick. All blasts in that tick use the same pre-detonation walls. Destroyed walls become floor before the next tick.
-- Damage happens on the detonation tick. Each bomb keeps the player who placed it as its owner, including when triggered by another bomb. Each blast can damage its own bomb's owner and opponents. Other members of that owner's squad are immune. A living player can take damage again when `elapsedMs >= invulnerableUntilMs`. Disconnecting immediately knocks out a living player. Bombs they already placed still detonate.
+- Damage happens on the detonation tick. Each bomb keeps the player who placed it as its owner, including when triggered by another bomb. Each blast can damage its own bomb's owner and opponents. Other members of that owner's squad are immune. A living player can take damage again when `elapsedMs >= invulnerableUntilMs`. A dropped connection leaves the player vulnerable for up to 10 seconds, as described in the [ghost rules](ghost-rules.md#disconnects-and-intentional-exits). Bombs they already placed still detonate.
 - Everyone who reaches 0 hearts on the same tick is knocked out together. If several bombs can damage a player that tick, the lowest `bombId` among them supplies the cause. Record that bomb's ID, placer's player ID and placer's squad ID in `knockout.bombId`, `knockout.ownerPlayerId` and `knockout.ownerSquadId`. For example, if A's Bomb 1 triggers B's Bomb 2 and only Bomb 2 hits C, check C's immunity against B's squad. If that blast knocks C out, record Bomb 2 and B's player and squad IDs.
 
 ### Errors

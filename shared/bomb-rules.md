@@ -28,7 +28,7 @@ See [Protocol v0](protocol-v0.md#combat-fields-101) for the message fields and c
 - A player who survives a hit is invulnerable for one second (20 ticks). The player can take damage again on the tick when the invulnerability expires.
 - Players who reach zero hearts on the same tick are knocked out together. Knocked-out players stop moving and placing bombs until they choose to play as a [ghost](ghost-rules.md), when available. If more than one bomb could damage a player on the knockout tick, the lowest eligible bomb ID determines the recorded bomb, player and squad.
 - A healing tile gives a living player one heart back on the tick they step onto it, up to three, then rests for 20 seconds. See [Protocol v0](protocol-v0.md#healing-tiles-144).
-- Bombs already placed remain in play after their owner is knocked out or disconnects. Disconnecting knocks the player out immediately.
+- Bombs already placed remain in play after their owner is knocked out or disconnects. A player with a dropped connection stays vulnerable during the [10-second grace period](ghost-rules.md#disconnects-and-intentional-exits).
 
 ## Server tick and snapshots
 
