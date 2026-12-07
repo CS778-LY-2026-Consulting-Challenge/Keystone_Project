@@ -17,6 +17,14 @@ const TIMER_COLOR := Color("f4f1e8")
 const FINAL_STAGE_COLOR := Color("ff6b57")
 ## Power-up icons (#145), one 96 px tile each in the order of map.gd's POWER_UP_TILES: bomb, blast, speed, kick, shield, heal,
 ## remote, pierce.
+## Notices for your bomb hits and knockouts (#238): under the timer, newest at the bottom, at most FEEDBACK_MAX at a
+## time. Each stays FEEDBACK_TIME seconds and fades out over the last FEEDBACK_FADE_TIME.
+const FEEDBACK_MAX := 3
+const FEEDBACK_TIME := 2.5
+const FEEDBACK_FADE_TIME := 0.5
+const FEEDBACK_TOP := 96.0
+const FEEDBACK_HIT_COLOR := Color("f4f1e8")
+const FEEDBACK_KNOCKOUT_COLOR := Color("ffd166")
 const POWER_UPS_TEX := preload("res://assets/power_ups/power_ups.png")
 const POWER_UP_ICON_SIZE := 44
 ## The controls hint in the bottom-left corner: its distance from the screen edges, and its size with the three rows
@@ -56,6 +64,7 @@ var _hint_rows: VBoxContainer
 var _power_up_hint_rows := {}
 var _player_count: Label
 var _power_ups: HBoxContainer
+var _feedback: VBoxContainer
 
 @onready var _hearts: Hearts = $Hearts
 @onready var _timer: Label = $Timer
@@ -87,6 +96,16 @@ func _ready() -> void:
 	add_child(_power_ups)
 	_power_ups.position = Vector2(32, 84)
 	_power_ups.hide()
+
+	_feedback = VBoxContainer.new()
+	_feedback.name = "Feedback"
+	_feedback.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_feedback.add_theme_constant_override("separation", 2)
+	add_child(_feedback)
+	_feedback.set_anchors_and_offsets_preset(Control.PRESET_CENTER_TOP)
+	_feedback.offset_left = -480
+	_feedback.offset_right = 480
+	_feedback.offset_top = FEEDBACK_TOP
 
 	_controls_hint = PanelContainer.new()
 	_controls_hint.name = "ControlsHint"
@@ -173,6 +192,7 @@ func start(match_duration_ms: int, final_stage_at_ms: int) -> void:
 	_timer.add_theme_color_override("font_color", TIMER_COLOR)
 	_timer.text = _format_time(0)
 	_hearts.reset()
+	clear_feedback()
 	set_power_ups({})
 	_controls_hint.show()
 	_player_count.hide()
@@ -269,6 +289,46 @@ func _add_power_up(kind: int, text: String, key: String) -> void:
 		label.add_theme_constant_override("outline_size", 6)
 		row.add_child(label)
 	_power_ups.add_child(row)
+
+
+## Shows "You hit Name" or "You knocked out Name" under the timer (#238). Several in a row stack instead of hiding
+## each other; past FEEDBACK_MAX the oldest goes.
+func show_feedback(text: String, knockout: bool) -> void:
+	while _feedback.get_child_count() >= FEEDBACK_MAX:
+		var oldest := _feedback.get_child(0)
+		_feedback.remove_child(oldest)
+		oldest.queue_free()
+	var label := Label.new()
+	label.text = text
+	label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	label.add_theme_font_size_override("font_size", 34 if knockout else 28)
+	label.add_theme_color_override("font_color", FEEDBACK_KNOCKOUT_COLOR if knockout else FEEDBACK_HIT_COLOR)
+	label.add_theme_color_override("font_outline_color", Color("1b1826"))
+	label.add_theme_constant_override("outline_size", 8)
+	_feedback.add_child(label)
+	var tween := label.create_tween()
+	if knockout:
+		label.pivot_offset = Vector2(480, 22)
+		label.scale = Vector2.ONE * NOTICE_POP_SCALE
+		tween.tween_property(label, "scale", Vector2.ONE, NOTICE_POP_TIME).set_ease(Tween.EASE_OUT)
+	tween.tween_interval(FEEDBACK_TIME - FEEDBACK_FADE_TIME - (NOTICE_POP_TIME if knockout else 0.0))
+	tween.tween_property(label, "modulate:a", 0.0, FEEDBACK_FADE_TIME)
+	tween.tween_callback(label.queue_free)
+
+
+## The texts of the notices on screen, oldest first, for the checks.
+func feedback_texts() -> PackedStringArray:
+	var texts := PackedStringArray()
+	for label in _feedback.get_children():
+		texts.append((label as Label).text)
+	return texts
+
+
+func clear_feedback() -> void:
+	for child in _feedback.get_children():
+		_feedback.remove_child(child)
+		child.queue_free()
 
 
 ## Your hearts from the latest snapshot. Losing or gaining one makes it flash.

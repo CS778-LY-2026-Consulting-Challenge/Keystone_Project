@@ -327,6 +327,9 @@ func _open_socket() -> void:
 		url += ("&" if url.contains("?") else "?") + "snapshot=binary-v2&squadRank=1&standings=1&collapseShape=1&powerUps=1&heal=1"
 	if not url.contains("ghosts="):
 		url += ("&" if url.contains("?") else "?") + "ghosts=1"
+	# bomb_hits messages say whom your bombs hit (#238).
+	if not url.contains("hits="):
+		url += ("&" if url.contains("?") else "?") + "hits=1"
 	var err := _socket.connect_to_url(url)
 	if err != OK:
 		push_warning("Connection: could not open %s (error %d)." % [server_url, err])
@@ -380,6 +383,8 @@ func _handle_text(text: String) -> void:
 				states[state.playerId] = state
 			_ghost_states = states
 			_ghost_state_tick = message.tick
+		return
+	if type == "bomb_hits" and (not _in_match or message.matchId != _match_id):
 		return
 	if type == "snapshot":
 		if not _in_match or message.matchId != _match_id or message.tick <= _last_json_snapshot_tick:

@@ -57,6 +57,9 @@ func _on_message_received(message: Dictionary) -> void:
 				_pending_match_start = message
 		"snapshot":
 			_apply_snapshot(message)
+		"bomb_hits":
+			if _match_view != null:
+				_match_view.apply_bomb_hits(message)
 
 
 func _on_status_changed(status: Connection.Status) -> void:

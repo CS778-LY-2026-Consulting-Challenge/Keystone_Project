@@ -543,6 +543,28 @@ const POWER_UP_WORDS := {
 }
 
 
+## How many players a bomb of player_id knocked out, from the knockouts in a snapshot's players (#238). Your own bomb
+## knocking you out doesn't count.
+static func count_knockouts_by(player_id: int, players: Array) -> int:
+	var count := 0
+	for state: Variant in players:
+		if state is Dictionary and int(state.get("playerId", 0)) != player_id and state.get("knockout") is Dictionary \
+				and state.knockout.get("cause") == "bomb" and int(state.knockout.get("ownerPlayerId", 0)) == player_id:
+			count += 1
+	return count
+
+
+## `bomb_hits` (#238): a notice for each player your bomb took a heart from without knocking them out. Knockouts
+## come from the snapshot that follows, which says "You knocked out …".
+func apply_bomb_hits(message: Dictionary) -> void:
+	if message.get("matchId") != _match_id or _match_finished:
+		return
+	for hit: Dictionary in message.hits:
+		var player_id := int(hit.playerId)
+		if int(hit.hp) > 0 and player_id != _local_player_id:
+			_hud.show_feedback("You hit %s" % _display_names.get(player_id, "a player"), false)
+
+
 ## Feedback for what just happened to you (#145): a word over your head and a sound for each power-up picked up, and
 ## a hit sound and a shake of the camera when you are hit or your shield breaks.
 func _react_to_local_changes(hp: int, power_ups: Dictionary) -> void:
@@ -707,6 +729,7 @@ func _apply_entities(snapshot: Dictionary) -> void:
 			if knocked_out and not is_new and player_id != _local_player_id \
 					and int(state.get("knockout", {}).get("ownerPlayerId", 0)) == _local_player_id:
 				_play_sfx(&"play_knockout")
+				_hud.show_feedback("You knocked out %s" % _display_names.get(player_id, "a player"), true)
 			player.set_knocked_out(knocked_out)
 			# The knocked-out go first among the players, so living players on the same z_index draw over them.
 			_players.move_child(player, 0 if knocked_out else -1)
@@ -805,13 +828,17 @@ func _show_match_result(snapshot: Dictionary, result: Dictionary, was_ghost: boo
 	var local_members: PackedStringArray = members_by_squad.get(local_squad, PackedStringArray())
 	var standings_rows := _build_standings_rows(snapshot.get("standings", []), members_by_squad, local_squad)
 	var cause := _knockout_cause
+	var summary := _describe_result_reason(str(result.get("reason", "")))
+	var knockouts := count_knockouts_by(_local_player_id, snapshot.get("players", []))
+	summary += ("\n" if not summary.is_empty() else "") + (
+			"You knocked out 1 player." if knockouts == 1 else "You knocked out %d players." % knockouts)
 	if was_ghost and not cause.is_empty():
 		cause = "Before becoming a ghost\n" + cause
 	_results.show_result(
 		heading,
 		int(snapshot.get("squadRank", 0)),
 		cause,
-		_describe_result_reason(str(result.get("reason", ""))),
+		summary,
 		local_members,
 		standings_rows
 	)
