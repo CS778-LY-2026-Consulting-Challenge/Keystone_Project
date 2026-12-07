@@ -117,7 +117,7 @@ Apply `tileChanges` from every received snapshot to the initial map before disca
 
 Clients ask for `bomb_hits` with `hits=1` on `/ws`, with any snapshot format. Older servers ignore the parameter and send none, and older clients ignore the message.
 
-On a tick when your bombs take a heart from other players, the server sends you one `bomb_hits` message immediately before that tick's snapshot. `hits` has one entry per player hit, with the hearts they have left: `hp: 0` is a knockout. A hit that a shield absorbs, and a hit from your own bomb on you, are not in it. Your squadmates can't be hit by your bombs, so they never appear either. Bots get no messages, and a ghost's bombs count as the ghost player's.
+On a tick when your bombs take a heart from other players, the server sends you one `bomb_hits` message immediately before that tick's snapshot. `hits` has one entry per player hit, with the hearts they have left: `hp: 0` is a knockout. A hit that a shield absorbs, and a hit from your own bomb on you, are not in it. Your squadmates can't be hit by your bombs, so they never appear either. Bots get no messages, and a ghost's bombs count as the ghost player's. A client whose binary snapshots are paused (no `snapshot_ack` for a second, see [binary snapshots](binary-snapshots.md)) gets no `bomb_hits` either, like no `ghost_state`: it would come with a snapshot that isn't sent. A client that reconnects with `resume_match` asks again with `hits=1` on its new connection.
 
 ```json
 {"v":0,"type":"bomb_hits","matchId":"m1","tick":412,"hits":[{"playerId":42,"hp":2}]}

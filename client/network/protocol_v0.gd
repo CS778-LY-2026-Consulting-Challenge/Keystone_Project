@@ -163,9 +163,12 @@ static func _read_match_start(message: Dictionary) -> bool:
 static func _read_bomb_hits(message: Dictionary) -> bool:
 	if not _non_empty_string(message.get("matchId")) or not _read_ints(message, ["tick"]) or not message.get("hits") is Array:
 		return false
+	var seen: Dictionary[int, bool] = {}
 	for hit: Variant in message.hits:
-		if not hit is Dictionary or not _read_ints(hit, ["playerId"], 1) or not _read_ints(hit, ["hp"]):
+		if not hit is Dictionary or not _read_ints(hit, ["playerId"], 1) or seen.has(hit.playerId) \
+				or not _read_ints(hit, ["hp"]):
 			return false
+		seen[hit.playerId] = true
 	return true
 
 

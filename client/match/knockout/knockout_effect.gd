@@ -30,13 +30,14 @@ const SPARK_COUNT := 14
 const SPARK_SPEED := Vector2(28.0, 46.0)
 const SPARK_GRAVITY := 70.0
 const SPARK_LIFE := 0.8
-## The "KO!" label: slams from STAMP_FROM times its size in STAMP_TIME, waits, then rises and fades.
+## The "KO!" label: slams from STAMP_FROM times its size in STAMP_TIME, waits STAMP_HOLD, then rises STAMP_RISE
+## tiles and fades for the rest of DURATION.
 const STAMP_TEXT := "KO!"
 const STAMP_FONT_SIZE := 64
 const STAMP_FROM := 2.6
 const STAMP_TIME := 0.14
 const STAMP_HOLD := 0.55
-const STAMP_RISE := 1.4
+const STAMP_RISE := 0.6
 
 ## Screen pixels per art pixel: the tile height over 16.
 var art_scale := 1.0
@@ -44,6 +45,8 @@ var _time := 0.0
 ## Each spark: start velocity in art pixels a second, and its colour index.
 var _sparks: Array[Vector3] = []
 var _stamp: Label
+## The stamp's slam, hold, rise and fade. The checks step it.
+var _stamp_tween: Tween
 
 
 ## Shows the burst at position (in parent's coordinates) for a player tile_height pixels tall. seed_value only varies
@@ -83,13 +86,14 @@ func _ready() -> void:
 	_stamp.position = Vector2(-_stamp.size.x / 2.0, -_stamp.size.y / 2.0 - ArtStyle.TILE_SIZE * art_scale * 0.9)
 	_stamp.scale = Vector2.ONE * STAMP_FROM
 	_stamp.rotation = deg_to_rad(-10.0)
-	var tween := _stamp.create_tween()
+	_stamp_tween = _stamp.create_tween()
+	var tween := _stamp_tween
 	tween.tween_property(_stamp, "scale", Vector2.ONE, STAMP_TIME).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
 	tween.tween_interval(STAMP_HOLD)
-	tween.set_parallel()
-	tween.tween_property(_stamp, "position:y", _stamp.position.y - ArtStyle.TILE_SIZE * art_scale * 0.6,
+	# After the hold, the rise with the fade alongside it.
+	tween.tween_property(_stamp, "position:y", _stamp.position.y - ArtStyle.TILE_SIZE * art_scale * STAMP_RISE,
 			DURATION - STAMP_TIME - STAMP_HOLD)
-	tween.tween_property(_stamp, "modulate:a", 0.0, DURATION - STAMP_TIME - STAMP_HOLD)
+	tween.parallel().tween_property(_stamp, "modulate:a", 0.0, DURATION - STAMP_TIME - STAMP_HOLD)
 
 
 func _process(delta: float) -> void:

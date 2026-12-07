@@ -1,17 +1,21 @@
-## Checks the feedback for your bomb hits and knockouts (#238): bomb_hits messages, the notices under the timer, the
-## knockout notice from snapshots, and the knockout count on the results screen.
+## Checks the feedback for your bomb hits and knockouts (#238): bomb_hits messages, the hit notices, the knockout
+## celebration from snapshots (banner, count, burst and camera punch), the layout at 1920×1080, and the knockout
+## count on the results screen.
 ## Run from the repo root:
 ##   godot --headless --path client --script res://tools/checks/check_hit_feedback.gd
 ## It prints each failed check and exits with code 1 if there are any.
 extends SceneTree
 
 const ProtocolV0 = preload("res://network/protocol_v0.gd")
+const KnockoutEffect = preload("res://match/knockout/knockout_effect.gd")
+const AudioControls = preload("res://audio/audio_controls.gd")
 const MATCH_SCENE_PATH := "res://match/match.tscn"
 const MAP_SIZE := Vector2i(10, 10)
 const ME := 1
 const SQUADMATE := 2
 const ENEMY := 3
 const OTHER_ENEMY := 4
+const THIRD_ENEMY := 5
 
 var _checks := 0
 var _failures := 0
@@ -37,6 +41,7 @@ func _check_protocol() -> void:
 		{"matchId": "m", "tick": 4, "hits": [{"playerId": 0, "hp": 1}]},
 		{"matchId": "m", "tick": 4, "hits": [{"playerId": 3}]},
 		{"matchId": "m", "tick": 4, "hits": [{"playerId": 3, "hp": -1}]},
+		{"matchId": "m", "tick": 4, "hits": [{"playerId": 3, "hp": 2}, {"playerId": 3, "hp": 1}]},
 	]:
 		var message := broken.merged({"v": 0, "type": "bomb_hits"})
 		_check(not ProtocolV0.decode_fields(message, MAP_SIZE), "protocol: rejects bomb_hits %s" % JSON.stringify(broken))
@@ -46,18 +51,10 @@ func _check_match_view() -> void:
 	var view: Node2D = (load(MATCH_SCENE_PATH) as PackedScene).instantiate()
 	root.add_child(view)
 	await process_frame
-	view.start_match({
-		"matchId": "check", "tick": 0,
-		"map": {"width": MAP_SIZE.x, "height": MAP_SIZE.y, "tiles": ".".repeat(MAP_SIZE.x * MAP_SIZE.y)},
-		"roster": [
-			{"playerId": ME, "squadId": 1, "displayName": "Me"},
-			{"playerId": SQUADMATE, "squadId": 1, "displayName": "Mate"},
-			{"playerId": ENEMY, "squadId": 2, "displayName": "Rival"},
-			{"playerId": OTHER_ENEMY, "squadId": 3, "displayName": "Bot 7"},
-		],
-	}, ME)
+	view.start_match(_match_start(), ME)
 	var hud: CanvasLayer = view.get("_hud")
-	var players := [_player(ME, 1, 3), _player(SQUADMATE, 1, 3), _player(ENEMY, 2, 3), _player(OTHER_ENEMY, 3, 3)]
+	var players := [_player(ME, 1, 3), _player(SQUADMATE, 1, 3), _player(ENEMY, 2, 3), _player(OTHER_ENEMY, 3, 3),
+		_player(THIRD_ENEMY, 2, 3)]
 	_check(view.apply_snapshot(_snapshot(1, players)), "first snapshot applied")
 	_check(hud.feedback_texts().is_empty(), "notices: none at the start")
 
@@ -71,49 +68,140 @@ func _check_match_view() -> void:
 	var banner: Control = hud.get_node("KnockoutBanner")
 	var counter: Label = hud.get_node("Knockouts")
 	_check(not banner.visible and not counter.visible, "knockouts: no banner and no counter before your first")
+	# One blast of yours knocks out two players, one of them as they step onto the next tile, and someone else's
+	# bomb knocks out a third.
 	players[3] = _knocked_out(OTHER_ENEMY, 3, ME)
+	players[3].y = 2
+	players[4] = _knocked_out(THIRD_ENEMY, 2, ME)
 	players[2] = _knocked_out(ENEMY, 2, OTHER_ENEMY)
-	_check(view.apply_snapshot(_snapshot(3, players)), "snapshot with two knockouts applied")
-	_check(banner.visible and _banner_texts(banner) == ["KNOCKOUT!", "Bot 7"],
-		"knockouts: your knockout shows the banner with the name, and bots look like humans")
-	_check(counter.visible and counter.text == "KO  1", "knockouts: the counter shows one, not someone else's")
-	_check(_effects(view) == 1, "knockouts: one burst where the player fell, none for someone else's")
+	_check(view.apply_snapshot(_snapshot(3, players)), "snapshot with three knockouts applied")
+	_check(banner.visible and _banner_texts(banner) == ["DOUBLE KNOCKOUT!", "Bot 7, Cat"],
+		"knockouts: two at once both show their names on the banner, and bots look like humans")
+	_check(counter.visible and counter.text == "KO  2", "knockouts: the counter counts yours, not someone else's")
+	var effects := _effects(view)
+	_check(effects.size() == 2, "knockouts: a burst for each of yours, none for someone else's")
+	var landed: Vector2 = view.get("_players").position + view.get("_map").tile_center(Vector2i(OTHER_ENEMY, 2))
+	_check(effects.any(func(effect: Node2D) -> bool: return effect.position.is_equal_approx(landed)),
+		"knockouts: the burst is on the tile the player stepped onto, not the one they left")
 	_check(hud.feedback_texts() == PackedStringArray(["You hit Rival"]), "knockouts: no extra line in the hit notices")
 	var punch: Tween = view.get("_punch_tween")
 	_check(punch != null and punch.is_running(), "knockouts: the camera punches in")
 
+	# A bomb that appears during the punch sizes its countdown for the camera's own zoom, not the punched one.
+	var with_bomb := _snapshot(4, players)
+	with_bomb["bombs"] = [{"bombId": 7, "x": 2, "y": 2, "fuseRemainingMs": 2000}]
+	_check(view.apply_snapshot(with_bomb), "snapshot with a bomb applied")
+	var bomb: Node = view.get("_bomb_views")[7]
+	_check(is_equal_approx(float(bomb.get("_camera_zoom")), float(view.call("_camera_zoom"))),
+		"knockouts: a bomb placed during the punch doesn't keep its zoom")
+
+	# The KO! stamp slams, holds, then rises and fades.
+	var stamp_effect: Node2D = effects[0]
+	var stamp: Label = stamp_effect.get("_stamp")
+	var stamp_tween: Tween = stamp_effect.get("_stamp_tween")
+	var start_y := stamp.position.y
+	stamp_tween.custom_step(KnockoutEffect.STAMP_TIME + KnockoutEffect.STAMP_HOLD - 0.05)
+	_check(is_equal_approx(stamp.modulate.a, 1.0) and is_equal_approx(stamp.position.y, start_y),
+		"stamp: holds still before it rises and fades")
+	stamp_tween.custom_step(0.3)
+	_check(stamp.modulate.a < 1.0 and stamp.position.y < start_y, "stamp: then rises and fades")
+
 	_check(hud.celebrate_knockout("A", 10_000) == "KNOCKOUT!", "streak: a first knockout")
 	_check(hud.celebrate_knockout("B", 12_000) == "DOUBLE KNOCKOUT!", "streak: a second within 4 s is a double")
+	_check(_banner_texts(banner)[1] == "A, B", "banner: a knockout while it is up adds its name")
 	_check(hud.celebrate_knockout("C", 15_500) == "TRIPLE KNOCKOUT!", "streak: a third within 4 s of the second")
 	_check(hud.celebrate_knockout("D", 16_000) == "QUAD KNOCKOUT!", "streak: a fourth is a quad")
 	_check(hud.celebrate_knockout("E", 16_100) == "KNOCKOUT ×5!", "streak: past four it counts")
+	_check(_banner_texts(banner)[1] == "A, B, C +2", "banner: past three names it says how many more")
 	_check(hud.celebrate_knockout("F", 30_000) == "KNOCKOUT!", "streak: a gap of 4 s or more starts again")
+	_check(_banner_texts(banner)[1] == "F", "banner: a new streak starts a new list of names")
 
 	view.apply_bomb_hits({"matchId": "check", "tick": 4, "hits": [{"playerId": ENEMY, "hp": 1}, {"playerId": SQUADMATE, "hp": 2}]})
 	view.apply_bomb_hits({"matchId": "check", "tick": 5, "hits": [{"playerId": OTHER_ENEMY, "hp": 1}]})
 	_check(hud.feedback_texts().size() == 3, "notices: several in a row stack (at most three)")
 	_check(hud.feedback_texts()[0] == "You hit Rival" and hud.feedback_texts()[2] == "You hit Bot 7",
 		"notices: past three the oldest goes")
-	await process_frame
-	var feedback: Control = hud.get_node("Feedback")
-	_check(feedback.get_global_rect().position.y >= counter.get_global_rect().end.y, "notices: sit under the counter")
-	_check(banner.get_global_rect().position.y > feedback.get_global_rect().position.y + 100.0,
-		"knockouts: the banner sits below the notices")
+	await _check_layout(view, hud)
 
 	players[0] = _knocked_out(ME, 1, ME)
-	_check(view.call("count_knockouts_by", ME, players) == 1, "results: your own bomb on you doesn't count")
-	var result := _snapshot(5, players)
+	_check(view.call("count_knockouts_by", ME, players) == 2, "results: your own bomb on you doesn't count")
+	var result := _snapshot(6, players)
 	result["result"] = {"winnerSquadId": 1, "reason": "time_limit"}
 	result["squadRank"] = 1
 	_check(view.apply_snapshot(result), "result snapshot applied")
 	var summary: Label = view.get("_results").get_node("%Summary")
-	_check(summary.visible and summary.text.contains("You knocked out 1 player."),
+	_check(summary.visible and summary.text.contains("You knocked out 2 players."),
 		"results: show how many players you knocked out")
 	var before: PackedStringArray = hud.feedback_texts()
-	view.apply_bomb_hits({"matchId": "check", "tick": 6, "hits": [{"playerId": OTHER_ENEMY, "hp": 1}]})
+	view.apply_bomb_hits({"matchId": "check", "tick": 7, "hits": [{"playerId": OTHER_ENEMY, "hp": 1}]})
 	_check(hud.feedback_texts() == before, "notices: nothing new after the match ends")
+
+	# A new match mid-celebration starts clean.
+	var bump: Tween = hud.get("_knockouts_tween")
+	hud.set_knockouts(3)
+	view.call("_celebrate_knockout", ENEMY, view.get("_player_views")[ENEMY])
+	view.start_match(_match_start("next"), ME)
+	var camera: Camera2D = view.get("_camera")
+	await process_frame
+	_check(camera.zoom.is_equal_approx(Vector2.ONE * float(view.call("_camera_zoom"))) and camera.offset == Vector2.ZERO,
+		"new match: the camera punch and shake stop")
+	_check(_effects(view).is_empty(), "new match: no bursts left over")
+	bump = hud.get("_knockouts_tween")
+	_check(not counter.visible and counter.scale == Vector2.ONE and (bump == null or not bump.is_valid() or not bump.is_running()),
+		"new match: the counter is hidden and its bump stopped")
 	view.queue_free()
 	await process_frame
+
+
+## The count, the hit notices and the banner keep clear of the rest of the screen at 1920×1080, the window size.
+func _check_layout(view: Node, hud: CanvasLayer) -> void:
+	var final_stage: Control = hud.get_node("FinalStage")
+	var dock: Control = view.get("_results").get_node("%Dock")
+	var area: Label = view.get("_map_overlay").get("_label")
+	var status: Label = view.get("_match_status")
+	# Show what only shows sometimes, so it has its size.
+	final_stage.show()
+	dock.show()
+	area.text = "Ice Field"
+	status.text = "Tiles collapsing — move inward"
+	await process_frame
+	await process_frame
+	var mine := {}
+	for node_name: String in ["Knockouts", "Feedback", "KnockoutBanner"]:
+		var node: Control = hud.get_node(node_name)
+		mine[node_name] = Rect2(node.global_position, node.size)
+	var audio := Rect2(1920.0 - AudioControls.RESERVED_WIDTH, AudioControls.TOP,
+		AudioControls.RESERVED_WIDTH - AudioControls.MARGIN, AudioControls.BUTTON_SIZE + AudioControls.PANEL_PADDING * 2.0)
+	var others := {"the timer": hud.get_node("Timer"), "the player count": hud.get_node("PlayerCount"),
+		"the final stage notice": final_stage, "the area name": area, "the collapse warning": status,
+		"the controls hint": hud.get_node("ControlsHint"), "the knockout dock": dock.get_child(0)}
+	for node_name: String in mine:
+		var rect: Rect2 = mine[node_name]
+		_check(Rect2(0, 0, 1920, 1080).encloses(rect), "layout: %s is on screen" % node_name)
+		_check(not rect.intersects(audio), "layout: %s clears the volume control" % node_name)
+		for other_name: String in others:
+			var other: Control = others[other_name]
+			_check(not rect.intersects(Rect2(other.global_position, other.size)),
+				"layout: %s clears %s" % [node_name, other_name])
+	_check(not mine.Knockouts.intersects(mine.Feedback), "layout: the count clears the hit notices")
+	final_stage.hide()
+	dock.hide()
+	area.text = ""
+	status.text = ""
+
+
+func _match_start(match_id := "check") -> Dictionary:
+	return {
+		"matchId": match_id, "tick": 0,
+		"map": {"width": MAP_SIZE.x, "height": MAP_SIZE.y, "tiles": ".".repeat(MAP_SIZE.x * MAP_SIZE.y)},
+		"roster": [
+			{"playerId": ME, "squadId": 1, "displayName": "Me"},
+			{"playerId": SQUADMATE, "squadId": 1, "displayName": "Mate"},
+			{"playerId": ENEMY, "squadId": 2, "displayName": "Rival"},
+			{"playerId": OTHER_ENEMY, "squadId": 3, "displayName": "Bot 7"},
+			{"playerId": THIRD_ENEMY, "squadId": 2, "displayName": "Cat"},
+		],
+	}
 
 
 func _banner_texts(banner: Control) -> Array:
@@ -121,8 +209,8 @@ func _banner_texts(banner: Control) -> Array:
 
 
 ## The knockout bursts in the match view.
-func _effects(view: Node) -> int:
-	return view.get_children().filter(func(child: Node) -> bool: return child.name.begins_with("KnockoutEffect")).size()
+func _effects(view: Node) -> Array:
+	return view.get_children().filter(func(child: Node) -> bool: return child.get_script() == KnockoutEffect)
 
 
 func _player(id: int, squad: int, hp: int) -> Dictionary:

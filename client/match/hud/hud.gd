@@ -17,19 +17,28 @@ const TIMER_COLOR := Color("f4f1e8")
 const FINAL_STAGE_COLOR := Color("ff6b57")
 ## Power-up icons (#145), one 96 px tile each in the order of map.gd's POWER_UP_TILES: bomb, blast, speed, kick, shield, heal,
 ## remote, pierce.
-## Notices for your bomb hits and knockouts (#238): under the timer, newest at the bottom, at most FEEDBACK_MAX at a
-## time. Each stays FEEDBACK_TIME seconds and fades out over the last FEEDBACK_FADE_TIME.
+## Your knockout count and the notices for your bomb hits (#238) sit in the top-right corner under the player count
+## and the volume control (audio_controls.gd, which ends at 152), right-aligned, so they keep clear of the timer, the
+## area name, the collapse warning and the final stage notice in the middle.
+const SCORE_RIGHT := 32.0
+const SCORE_WIDTH := 400.0
+## Your knockout count, hidden until your first knockout. It bumps each time it goes up.
+const KNOCKOUTS_TOP := 168.0
+const KNOCKOUTS_HEIGHT := 40.0
+const KNOCKOUTS_BUMP_SCALE := 1.7
+const KNOCKOUTS_BUMP_TIME := 0.3
+## Notices for your bomb hits, under the count, newest at the bottom, at most FEEDBACK_MAX at a time. Each stays
+## FEEDBACK_TIME seconds and fades out over the last FEEDBACK_FADE_TIME.
 const FEEDBACK_MAX := 3
 const FEEDBACK_TIME := 2.5
 const FEEDBACK_FADE_TIME := 0.5
-const FEEDBACK_TOP := 132.0
-## Your knockout count (#238), under the timer, hidden until your first knockout. It bumps each time it goes up.
-const KNOCKOUTS_TOP := 86.0
-const KNOCKOUTS_BUMP_SCALE := 1.7
-const KNOCKOUTS_BUMP_TIME := 0.3
-## The banner for a knockout (#238): a big title and the name, a little above the middle of the screen. Knockouts
-## less than STREAK_WINDOW_MSEC apart make a streak, and the title names it.
-const BANNER_TOP_SHARE := 0.22
+const FEEDBACK_TOP := 214.0
+## The banner for a knockout (#238): a big title and the names, under your player in the middle of the screen, so it
+## clears the notices at the top and the knockout dock at the bottom. Knockouts less than STREAK_WINDOW_MSEC apart
+## make a streak, and the title names it. Knockouts while the banner is up add their names, up to BANNER_NAMES_MAX
+## and then "+N".
+const BANNER_TOP_SHARE := 0.565
+const BANNER_NAMES_MAX := 3
 const BANNER_POP_SCALE := 1.9
 const BANNER_POP_TIME := 0.22
 const BANNER_TIME := 1.6
@@ -86,6 +95,7 @@ var _banner_title: Label
 var _banner_name: Label
 var _banner_tween: Tween
 var _streak := 0
+var _banner_names := PackedStringArray()
 var _last_knockout_msec := -STREAK_WINDOW_MSEC
 
 @onready var _hearts: Hearts = $Hearts
@@ -124,20 +134,22 @@ func _ready() -> void:
 	_feedback.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_feedback.add_theme_constant_override("separation", 2)
 	add_child(_feedback)
-	_feedback.set_anchors_and_offsets_preset(Control.PRESET_CENTER_TOP)
-	_feedback.offset_left = -480
-	_feedback.offset_right = 480
+	_feedback.set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT)
+	_feedback.offset_left = -SCORE_RIGHT - SCORE_WIDTH
+	_feedback.offset_right = -SCORE_RIGHT
 	_feedback.offset_top = FEEDBACK_TOP
 
 	_knockouts = _outlined_label(30, FEEDBACK_KNOCKOUT_COLOR, 8)
 	_knockouts.name = "Knockouts"
 	add_child(_knockouts)
-	_knockouts.set_anchors_and_offsets_preset(Control.PRESET_CENTER_TOP)
-	_knockouts.offset_left = -120
-	_knockouts.offset_right = 120
+	_knockouts.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	_knockouts.set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT)
+	_knockouts.offset_left = -SCORE_RIGHT - SCORE_WIDTH
+	_knockouts.offset_right = -SCORE_RIGHT
 	_knockouts.offset_top = KNOCKOUTS_TOP
-	_knockouts.offset_bottom = KNOCKOUTS_TOP + 40
-	_knockouts.pivot_offset = Vector2(120, 20)
+	_knockouts.offset_bottom = KNOCKOUTS_TOP + KNOCKOUTS_HEIGHT
+	# It bumps from its right edge, where the text is.
+	_knockouts.pivot_offset = Vector2(SCORE_WIDTH, KNOCKOUTS_HEIGHT / 2.0)
 	_knockouts.hide()
 
 	_banner = VBoxContainer.new()
@@ -246,8 +258,12 @@ func start(match_duration_ms: int, final_stage_at_ms: int) -> void:
 	_hearts.reset()
 	clear_feedback()
 	_knockout_count = 0
+	if _knockouts_tween != null:
+		_knockouts_tween.kill()
+	_knockouts.scale = Vector2.ONE
 	_knockouts.hide()
 	_streak = 0
+	_banner_names.clear()
 	_last_knockout_msec = -STREAK_WINDOW_MSEC
 	if _banner_tween != null:
 		_banner_tween.kill()
@@ -350,9 +366,9 @@ func _add_power_up(kind: int, text: String, key: String) -> void:
 	_power_ups.add_child(row)
 
 
-## Shows "You hit Name" or "You knocked out Name" under the timer (#238). Several in a row stack instead of hiding
+## Shows a notice such as "You hit Name" under your knockout count (#238). Several in a row stack instead of hiding
 ## each other; past FEEDBACK_MAX the oldest goes.
-func show_feedback(text: String, knockout: bool) -> void:
+func show_feedback(text: String) -> void:
 	while _feedback.get_child_count() >= FEEDBACK_MAX:
 		var oldest := _feedback.get_child(0)
 		_feedback.remove_child(oldest)
@@ -360,18 +376,14 @@ func show_feedback(text: String, knockout: bool) -> void:
 	var label := Label.new()
 	label.text = text
 	label.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	label.add_theme_font_size_override("font_size", 34 if knockout else 28)
-	label.add_theme_color_override("font_color", FEEDBACK_KNOCKOUT_COLOR if knockout else FEEDBACK_HIT_COLOR)
+	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	label.add_theme_font_size_override("font_size", 28)
+	label.add_theme_color_override("font_color", FEEDBACK_HIT_COLOR)
 	label.add_theme_color_override("font_outline_color", Color("1b1826"))
 	label.add_theme_constant_override("outline_size", 8)
 	_feedback.add_child(label)
 	var tween := label.create_tween()
-	if knockout:
-		label.pivot_offset = Vector2(480, 22)
-		label.scale = Vector2.ONE * NOTICE_POP_SCALE
-		tween.tween_property(label, "scale", Vector2.ONE, NOTICE_POP_TIME).set_ease(Tween.EASE_OUT)
-	tween.tween_interval(FEEDBACK_TIME - FEEDBACK_FADE_TIME - (NOTICE_POP_TIME if knockout else 0.0))
+	tween.tween_interval(FEEDBACK_TIME - FEEDBACK_FADE_TIME)
 	tween.tween_property(label, "modulate:a", 0.0, FEEDBACK_FADE_TIME)
 	tween.tween_callback(label.queue_free)
 
@@ -394,13 +406,17 @@ func set_knockouts(count: int) -> void:
 
 
 ## The big banner for a knockout by your bomb (#238): "KNOCKOUT!" over the name, or "DOUBLE KNOCKOUT!" and so on
-## for a streak. Returns the title. now_msec is the time it happened, so the checks can set it.
+## for a streak. Knockouts while it is up, such as two players caught by one blast, add their names to it instead of
+## hiding the ones before. Returns the title. now_msec is the time it happened, so the checks can set it.
 func celebrate_knockout(player_name: String, now_msec := Time.get_ticks_msec()) -> String:
 	_streak = _streak + 1 if now_msec - _last_knockout_msec < STREAK_WINDOW_MSEC else 1
 	_last_knockout_msec = now_msec
 	var title := STREAK_TITLES[_streak - 1] if _streak <= STREAK_TITLES.size() else "KNOCKOUT ×%d!" % _streak
+	if _streak == 1 or not _banner.visible:
+		_banner_names.clear()
+	_banner_names.append(player_name)
 	_banner_title.text = title
-	_banner_name.text = player_name
+	_banner_name.text = _names_text(_banner_names)
 	_banner.show()
 	_banner.modulate.a = 1.0
 	_banner.scale = Vector2.ONE * BANNER_POP_SCALE
@@ -413,6 +429,13 @@ func celebrate_knockout(player_name: String, now_msec := Time.get_ticks_msec()) 
 	_banner_tween.tween_property(_banner, "modulate:a", 0.0, BANNER_FADE_TIME)
 	_banner_tween.tween_callback(_banner.hide)
 	return title
+
+
+## "Ann, Bob, Cat +2": the first BANNER_NAMES_MAX names, then how many more.
+static func _names_text(names: PackedStringArray) -> String:
+	if names.size() <= BANNER_NAMES_MAX:
+		return ", ".join(names)
+	return "%s +%d" % [", ".join(names.slice(0, BANNER_NAMES_MAX)), names.size() - BANNER_NAMES_MAX]
 
 
 func _outlined_label(font_size: int, color: Color, outline: int) -> Label:

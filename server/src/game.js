@@ -719,7 +719,7 @@ export class Game {
     room.pendingTiles.set(y * this.map.width + x, tile);
     return true;
   }
-  snapshot(room, recipients = room.members, { forceFull = false, sync = false, tileChanges = [] } = {}) {
+  snapshot(room, recipients = room.members, { forceFull = false, sync = false, tileChanges = [], hitsByOwner } = {}) {
     const elapsedMs = room.tick * TICK_MS;
     const wave = this.collapseWaves[room.collapseWave];
     const warning = !room.result && wave && elapsedMs >= wave.atMs - COLLAPSE_WARNING_MS
@@ -758,6 +758,14 @@ export class Game {
       if (needsGhostState(client)) {
         client.lastGhostRevision = ghostRevision;
         client.send('ghost_state', ghostState);
+        if (!client.connected) continue;
+      }
+      // Whom this client's bombs took a heart from this tick (#238), only to clients that asked with hits=1, and
+      // like ghost_state not to the paused ones skipped above.
+      const hits = client.hitFeedback && hitsByOwner?.get(client.player.playerId);
+      if (hits) {
+        client.send('bomb_hits', { matchId: room.matchId, tick: room.tick,
+          hits: [...hits].map(([playerId, hp]) => ({ playerId, hp })) });
         if (!client.connected) continue;
       }
       const shown = client.powerUpSnapshots ? players : plainPlayers;
@@ -982,15 +990,17 @@ export class Game {
       }
       // After the collapse, so a tile that just sank no longer heals; before blasts, so a heart can absorb one.
       this.heal(room, arrivals, elapsedMs);
-      // Hearts each bomb owner took from other players this tick, for bomb_hits (#238).
+      // Hearts each bomb owner took from other players this tick, for bomb_hits (#238). Shields that absorb a hit
+      // and a player's own bombs on themselves don't count.
       const hitsByOwner = new Map();
       for (const change of room.combat.advance(room.tick, room.players, (player, bomb, damage) => {
         const { bombId, ownerPlayerId, ownerSquadId } = bomb;
         const source = { cause: 'bomb', bombId, ownerPlayerId, ownerSquadId };
         this.recordPlayerEvent(room, 'hit', player, { ...source, damage, hp: player.hp });
         if (damage > 0 && player.playerId !== ownerPlayerId) {
-          if (!hitsByOwner.has(ownerPlayerId)) hitsByOwner.set(ownerPlayerId, []);
-          hitsByOwner.get(ownerPlayerId).push({ playerId: player.playerId, hp: player.hp });
+          // Keyed by player, so a player hit by two of your bombs at once is one entry with the hearts left.
+          if (!hitsByOwner.has(ownerPlayerId)) hitsByOwner.set(ownerPlayerId, new Map());
+          hitsByOwner.get(ownerPlayerId).set(player.playerId, player.hp);
         }
         if (player.hp === 0) this.recordPlayerEvent(room, 'knockout', player, source);
       })) {
@@ -1019,17 +1029,7 @@ export class Game {
       }
       // Landing uses settled combat tiles and only runs while the match is still playing.
       for (const client of room.members) this.updateGhostAfterCombat(client);
-      this.sendBombHits(room, hitsByOwner);
-      this.snapshot(room, room.members, { tileChanges: [...tileChanges.values()] });
-    }
-  }
-  // Tells each human who opted in with hits=1 which players their bombs took a heart from this tick, before the
-  // tick's snapshot (#238). Shields that absorb a hit and a player's own bombs on themselves don't count.
-  sendBombHits(room, hitsByOwner) {
-    if (!hitsByOwner.size) return;
-    for (const client of [...room.members]) {
-      const hits = client.connected && client.hitFeedback && hitsByOwner.get(client.player.playerId);
-      if (hits) client.send('bomb_hits', { matchId: room.matchId, tick: room.tick, hits });
+      this.snapshot(room, room.members, { tileChanges: [...tileChanges.values()], hitsByOwner });
     }
   }
   settleDisconnectedPlayer(client) {

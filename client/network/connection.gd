@@ -409,7 +409,11 @@ func _handle_text(text: String) -> void:
 			_ghost_states = states
 			_ghost_state_tick = message.tick
 		return
-	if type == "bomb_hits" and (not _in_match or message.matchId != _match_id):
+	if type == "bomb_hits":
+		# Feedback only (#238): dropped outside this match and while the page is hidden, and it doesn't count as
+		# traffic for the stall check, which waits for snapshots.
+		if _in_match and message.matchId == _match_id and _page_visible:
+			message_received.emit(message)
 		return
 	if type == "snapshot":
 		if not _in_match or message.matchId != _match_id or message.tick <= _last_json_snapshot_tick:
