@@ -87,8 +87,9 @@ func _ready() -> void:
 	_become_ghost.theme_type_variation = &"PrimaryButton"
 	_become_ghost.hide()
 	var actions := _spectate.get_parent()
-	actions.add_child(_become_ghost)
-	actions.move_child(_become_ghost, 0)
+	var content := actions.get_parent()
+	content.add_child(_become_ghost)
+	content.move_child(_become_ghost, actions.get_index())
 	_become_ghost.pressed.connect(_request_choice.bind("ghost"))
 	_leave_match = Button.new()
 	_leave_match.name = "LeaveMatch"
@@ -449,7 +450,8 @@ func _refresh() -> void:
 	_become_ghost.tooltip_text = ""
 	if _can_return_as_ghost and not _watching.is_empty():
 		_become_ghost.tooltip_text = "Land beside the player you follow if a tile is open. Otherwise, return near your last position."
-	_play_again.visible = _ghost_mode.is_empty()
+	_play_again.visible = true
+	_play_again.theme_type_variation = &"PrimaryButton" if not _become_ghost.visible and _ghost_mode != "ghost" else &""
 	_spectate.visible = _ghost_mode != "spectating"
 
 	_result_title.text = _heading
