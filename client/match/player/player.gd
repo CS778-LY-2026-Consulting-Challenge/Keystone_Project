@@ -112,7 +112,7 @@ func configure(display_name: String, is_local: bool) -> void:
 ## Draws this player as the named character from the roster (#236). An empty or unknown name, for example
 ## from an older server or a character this build doesn't have, keeps the default me or others sprites.
 func set_character(character: String) -> void:
-	_character = _frames_for(character) if not character.is_empty() else null
+	_character = frames_for(character) if not character.is_empty() else null
 	_apply_frames()
 
 
@@ -363,8 +363,9 @@ func _show_state() -> void:
 
 
 ## SpriteFrames for a character sheet, with idle_<facing> and walk_<facing> laid out as in me_frames.tres.
+## Shared by every player with that character, and by the start screen (#236).
 ## Returns null, with one warning, when the build has no sheet for the name.
-static func _frames_for(character: String) -> SpriteFrames:
+static func frames_for(character: String) -> SpriteFrames:
 	if _character_frames.has(character):
 		return _character_frames[character]
 	var path := CHARACTERS_DIR + character + ".png"

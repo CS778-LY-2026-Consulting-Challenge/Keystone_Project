@@ -86,6 +86,8 @@ var _request_sent := false
 var _joined_on_socket := false
 var _create_new_room := false
 var _display_name := ""
+## The character picked on the start screen, or "" for a random one each match (#236).
+var _character := ""
 var _in_room := false
 var _in_match := false
 var _match_finished := false
@@ -185,13 +187,14 @@ static func invite_code_from_page() -> String:
 
 
 ## Opens the connection and creates a room. The reply arrives as `joined` or `error`.
-func create_room(display_name: String) -> void:
-	_start(display_name, "", true)
+## `character` is the look picked on the start screen; "" lets the server pick one at random.
+func create_room(display_name: String, character := "") -> void:
+	_start(display_name, "", true, character)
 
 
 ## Opens the connection and joins the room with this invite code.
-func join_room(code: String, display_name: String) -> void:
-	_start(display_name, code, false)
+func join_room(code: String, display_name: String, character := "") -> void:
+	_start(display_name, code, false, character)
 
 
 ## Closes the connection and stops reconnecting.
@@ -216,7 +219,7 @@ func play_again() -> void:
 		_pending_request_id = 0
 		_play_again_sent_msec = 0
 	leave()
-	create_room(_display_name)
+	create_room(_display_name, _character)
 
 
 ## Sends one message and adds `v`. Returns false if the connection is not open.
@@ -280,7 +283,7 @@ func _process(_delta: float) -> void:
 			_pending_request_id = 0
 			_play_again_sent_msec = 0
 			leave()
-			create_room(_display_name)
+			create_room(_display_name, _character)
 		elif _in_match and not _match_finished and _joined_on_socket and _page_visible:
 			if now - _last_message_msec > MATCH_SILENCE_LIMIT_MSEC:
 				_close_socket()
@@ -358,12 +361,13 @@ func _request_snapshot(immediate: bool = true, full_map: bool = false) -> void:
 		_last_sync_msec = now
 
 
-func _start(display_name: String, code: String, create_new_room: bool) -> void:
+func _start(display_name: String, code: String, create_new_room: bool, character: String) -> void:
 	if status == Status.ONLINE or status == Status.RECONNECTING:
 		push_error("Connection: already in a room. Call leave() first.")
 		return
 	_close_socket()
 	_display_name = display_name
+	_character = character
 	invite_code = code
 	invite_url = ""
 	_create_new_room = create_new_room
@@ -421,6 +425,8 @@ func _send_room_request() -> void:
 	_pending_request_id = _next_request_id
 	_next_request_id += 1
 	var message := {"requestId": _pending_request_id, "displayName": _display_name}
+	if not _character.is_empty():
+		message["character"] = _character
 	if _create_new_room:
 		message["type"] = "create_room"
 	else:
@@ -592,7 +598,7 @@ func _on_error(message: Dictionary) -> void:
 		_pending_request_id = 0
 		_play_again_sent_msec = 0
 		leave()
-		create_room(_display_name)
+		create_room(_display_name, _character)
 	elif _play_again_pending and _is_reply_to_request(message):
 		_play_again_pending = false
 		_pending_request_id = 0
@@ -618,7 +624,7 @@ func _on_closed(code: int) -> void:
 			_stop(StopReason.REFUSED)
 		else:
 			_stop(StopReason.LEFT)
-			create_room(_display_name)
+			create_room(_display_name, _character)
 		return
 	if _match_finished:
 		_retry_at_msec = -1

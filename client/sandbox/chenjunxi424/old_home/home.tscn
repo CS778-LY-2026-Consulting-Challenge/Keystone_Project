@@ -1,6 +1,6 @@
 [gd_scene format=3]
 
-[ext_resource type="Script" path="res://screens/home/home.gd" id="1_home"]
+[ext_resource type="Script" path="res://sandbox/chenjunxi424/old_home/home.gd" id="1_home"]
 [ext_resource type="Theme" path="res://screens/squad_theme.tres" id="2_theme"]
 
 [node name="Home" type="Control"]

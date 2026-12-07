@@ -108,7 +108,7 @@ test('knocked-out player plays again straight into a new bot-filled match withou
 
   const a = await connect({ binary: true, ghosts: true });
   const b = await connect({ ghosts: true });
-  a.send({ type: 'create_room', requestId: 1, displayName: 'Alice' });
+  a.send({ type: 'create_room', requestId: 1, displayName: 'Alice', character: 'knight' });
   const joined1 = await a.wait(m => m.type === 'joined' && m.requestId === 1);
   b.send({ type: 'join_room', requestId: 1, inviteCode: joined1.inviteCode, displayName: 'Bob' });
   await b.wait(m => m.type === 'joined' && m.requestId === 1);
@@ -118,6 +118,7 @@ test('knocked-out player plays again straight into a new bot-filled match withou
   a.send({ type: 'start_match' });
 
   const start1 = await a.wait(m => m.type === 'match_start');
+  assert.equal(start1.roster.find(p => p.playerId === joined1.playerId).character, 'knight');
   await b.wait(m => m.type === 'match_start');
   const firstSnap = await a.wait(m => m.type === 'snapshot' && m.matchId === start1.matchId && m.tick === 0);
   a.send({ type: 'snapshot_ack', tick: firstSnap.tick });
@@ -161,6 +162,8 @@ test('knocked-out player plays again straight into a new bot-filled match withou
   // Bots fill the remaining 98 seats and Match 2 starts automatically without waiting for Match 1 to end.
   const start2 = await a.wait(m => m.type === 'match_start' && m.matchId !== start1.matchId, 'second match_start');
   assert.equal(start2.roster.length, 99);
+  assert.equal(start2.roster.find(p => p.playerId === joined2.playerId).character, 'knight',
+    'play again keeps the chosen character');
   assert.notEqual(start2.resumeToken, start1.resumeToken);
   const snap2Tick0 = await a.wait(m => m.type === 'snapshot' && m.matchId === start2.matchId && m.tick === 0, 'second match tick 0');
   assert.equal(snap2Tick0.ackSeq, 0, 'input ackSeq resets to 0 for the new match');
