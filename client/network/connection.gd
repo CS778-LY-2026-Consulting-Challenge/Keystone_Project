@@ -99,6 +99,10 @@ var _match_roster: Array[Dictionary] = []
 var _ghost_controls := false
 var _ghost_state_tick := -1
 var _ghost_states: Dictionary = {}
+## Latest personal totals from a validated combat_stats message for this match.
+## Start and resume both reset this cache so the next snapshot uses the server's baseline.
+var _combat_stats_tick := -1
+var _combat_stats: Dictionary = {}
 var _tick_rate_hz := 20
 var _resume_token := ""
 var _resume_deadline_msec := 0
@@ -277,7 +281,7 @@ func _handle_binary(packet: PackedByteArray) -> void:
 	_last_message_msec = Time.get_ticks_msec()
 	snapshot["matchId"] = _match_id
 	snapshot["elapsedMs"] = floori(int(snapshot.tick) * 1000.0 / _tick_rate_hz)
-	_attach_ghost_states(snapshot)
+	_attach_match_state(snapshot)
 	if snapshot.has("result"):
 		_match_finished = true
 	message_received.emit(snapshot)
@@ -355,6 +359,8 @@ func _open_socket() -> void:
 	# bomb_hits messages say whom your bombs hit (#238).
 	if not url.contains("hits="):
 		url += ("&" if url.contains("?") else "?") + "hits=1"
+	if not url.contains("combatStats="):
+		url += ("&" if url.contains("?") else "?") + "combatStats=1"
 	var err := _socket.connect_to_url(url)
 	if err != OK:
 		push_warning("Connection: could not open %s (error %d)." % [server_url, err])
@@ -415,11 +421,16 @@ func _handle_text(text: String) -> void:
 		if _in_match and message.matchId == _match_id and _page_visible:
 			message_received.emit(message)
 		return
+	if type == "combat_stats":
+		if _in_match and message.matchId == _match_id and message.tick >= _combat_stats_tick:
+			_combat_stats_tick = message.tick
+			_combat_stats = {"kills": message.kills, "damage": message.damage}
+		return
 	if type == "snapshot":
 		if not _in_match or message.matchId != _match_id or message.tick <= _last_json_snapshot_tick:
 			return
 		_last_json_snapshot_tick = message.tick
-		_attach_ghost_states(message)
+		_attach_match_state(message)
 	_last_message_msec = Time.get_ticks_msec()
 	if type == "joined":
 		_on_joined(message)
@@ -457,6 +468,8 @@ func _on_joined(message: Dictionary) -> void:
 	_ghost_controls = false
 	_ghost_state_tick = -1
 	_ghost_states = {}
+	_combat_stats_tick = -1
+	_combat_stats = {}
 	_resume_token = ""
 	_resume_deadline_msec = 0
 	_last_applied_tick = -1
@@ -490,6 +503,8 @@ func _on_match_start(message: Dictionary) -> void:
 	_ghost_controls = message.get("ghostControls") == true
 	_ghost_state_tick = -1
 	_ghost_states = {}
+	_combat_stats_tick = -1
+	_combat_stats = {}
 	_match_roster.clear()
 	_match_map_size = Vector2i(message.map.width, message.map.height)
 	if _resume_token.is_empty():
@@ -498,10 +513,15 @@ func _on_match_start(message: Dictionary) -> void:
 		_match_roster.append({"playerId": member.playerId, "squadId": member.squadId})
 
 
-func _attach_ghost_states(snapshot: Dictionary) -> void:
+func _attach_match_state(snapshot: Dictionary) -> void:
 	snapshot.erase("ghostStates") # This is a client-side field, filled only from validated ghost_state messages.
 	if _ghost_controls and _ghost_state_tick >= 0 and _ghost_state_tick <= snapshot.tick:
 		snapshot["ghostStates"] = _ghost_states
+	snapshot.erase("combatStats")
+	# The server sends totals before the snapshot they belong to. Keep that
+	# baseline for later snapshots that arrive without a new stats message.
+	if _combat_stats_tick >= 0 and _combat_stats_tick <= snapshot.tick:
+		snapshot["combatStats"] = _combat_stats
 
 
 func _invite_link(fallback: String) -> String:

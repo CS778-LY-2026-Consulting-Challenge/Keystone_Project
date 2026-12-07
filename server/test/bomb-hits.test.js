@@ -178,19 +178,26 @@ test('a real WebSocket asks for bomb_hits with hits=1', { timeout: 5000 }, async
   const start = await wait(asked, message => message.type === 'match_start');
   await wait(plain, message => message.type === 'match_start');
 
-  // The two stand side by side, in each other's blasts, and each sets off a bomb: only the one that asked hears of its hit.
+  // Each lands a hit with its own bomb: Asked's bomb hits Plain, and Plain's hits an enemy bot that only Plain's
+  // blast reaches. Only Asked, who asked, hears of it.
   const room = [...server.game.rooms.values()].find(candidate => candidate.matchId === start.matchId);
   room.botControllers.clear();
   for (const bot of room.bots) Object.assign(bot, { x: 90, y: 90 });
   const [askedPlayer, plainPlayer] = ['Asked', 'Plain'].map(name => room.players.find(player => player.displayName === name));
-  for (const [player, x] of [[askedPlayer, 10], [plainPlayer, 11]]) {
-    Object.assign(player, { x, y: 10, invulnerableUntilMs: 0 });
-    assert.ok(room.combat.placeBomb(player, room.tick));
-  }
+  const bot = room.bots.find(candidate => candidate.squadId !== askedPlayer.squadId && candidate.squadId !== plainPlayer.squadId);
+  Object.assign(askedPlayer, { x: 10, y: 10 });
+  Object.assign(plainPlayer, { x: 11, y: 10 });
+  Object.assign(bot, { x: 11, y: 12 });
+  assert.ok(room.combat.placeBomb(askedPlayer, room.tick));
+  Object.assign(plainPlayer, { y: 11 });
+  assert.ok(room.combat.placeBomb(plainPlayer, room.tick));
+  Object.assign(plainPlayer, { y: 10 });
+  for (const player of room.players) player.invulnerableUntilMs = 0;
   for (const bomb of room.combat.bombs.values()) bomb.detonateAtMs = 0;
   const hits = await wait(asked, message => message.type === 'bomb_hits');
   assert.ok(hits.hits.some(hit => hit.playerId === plainPlayer.playerId));
   await wait(plain, message => message.type === 'snapshot' && message.tick >= hits.tick);
+  assert.ok(bot.hp < 3, 'Plain\'s bomb hit the bot, so Plain had a hit to hear of');
   assert.ok(!plain.received.some(message => message.type === 'bomb_hits'), 'no bomb_hits without hits=1');
   await Promise.all([asked, plain].map(client => client.stream.return()));
 });

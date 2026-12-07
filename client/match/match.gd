@@ -13,12 +13,12 @@ const MapOverlay = preload("res://match/map/map_overlay.gd")
 const HudView = preload("res://match/hud/hud.gd")
 const HealEffect = preload("res://match/player/heal_effect.gd")
 const KnockoutEffect = preload("res://match/knockout/knockout_effect.gd")
-## Your knockouts punch the camera in by this much for this long (#238).
-const CAMERA_PUNCH_ZOOM := 1.08
-const CAMERA_PUNCH_TIME := 0.3
 const MatchMenu = preload("res://match/match_menu.gd")
 const ResultsView = preload("res://screens/results/results.gd")
 const PLAYER_SCENE := preload("res://match/player/player.tscn")
+## Your knockouts punch the camera in by this much for this long (#238).
+const CAMERA_PUNCH_ZOOM := 1.08
+const CAMERA_PUNCH_TIME := 0.3
 const BOMB_SCENE := preload("res://match/bomb/bomb.tscn")
 const EXPLOSION_SCENE := preload("res://match/bomb/explosion.tscn")
 const HUD_SCENE := preload("res://match/hud/hud.tscn")
@@ -84,6 +84,7 @@ var _results: ResultsView
 var _match_menu: MatchMenu
 var _knockout_cause := ""
 var _match_finished := false
+var _combat_stats: Dictionary = {}
 var _ghost_states: Dictionary = {}
 var _local_ghost_mode := ""
 var _ghost_bomb_cooldown_ms := 0
@@ -459,6 +460,7 @@ func start_match(match_start: Dictionary, local_player_id: int) -> void:
 	_overlap_badges.set_badges([])
 	_local_power_ups = {}
 	_local_hp = -1
+	_combat_stats = {}
 	var final_at_ms := _optional_ms(match_start, "finalStageAtMs", 0)
 	_hud.start(_optional_ms(match_start, "matchDurationMs", 1), final_at_ms)
 	_hud.set_player_count(_display_names.size(), _display_names.size())
@@ -501,6 +503,12 @@ func apply_snapshot(snapshot: Dictionary, full_map_loaded: bool = false) -> bool
 			return false
 	elif tick > _last_snapshot_tick and snapshot.has("tileChanges"):
 		_map.apply_tile_changes(snapshot.tileChanges)
+	# Apply totals before _apply_entities can open results for the final tick.
+	# These belong to the local seat regardless of which player the camera follows.
+	var stats: Dictionary = snapshot.get("combatStats", {})
+	if stats != _combat_stats:
+		_combat_stats = stats
+		_hud.set_combat_stats(_combat_stats)
 	var elapsed_ms := int(snapshot.elapsedMs) if snapshot.has("elapsedMs") else -1
 	var ghost_states: Dictionary = snapshot.get("ghostStates", {})
 	if tick == _last_snapshot_tick and ghost_states == _ghost_states:
@@ -544,7 +552,6 @@ func _update_hud(snapshot: Dictionary) -> bool:
 				_local_power_ups = power_ups
 				_hud.set_power_ups(power_ups)
 	_hud.set_player_count(alive_ids.size(), _display_names.size())
-	_hud.set_knockouts(count_knockouts_by(_local_player_id, snapshot.players))
 	_hud.set_controls_visible(_can_control_player())
 	if snapshot.has("elapsedMs"):
 		return _hud.set_elapsed(int(snapshot.elapsedMs))
@@ -561,17 +568,6 @@ const POWER_UP_WORDS := {
 	"remote": "Remote: press E",
 	"pierce": "Pierce: blasts go through crates",
 }
-
-
-## How many players a bomb of player_id knocked out, from the knockouts in a snapshot's players (#238). Your own bomb
-## knocking you out doesn't count.
-static func count_knockouts_by(player_id: int, players: Array) -> int:
-	var count := 0
-	for state: Variant in players:
-		if state is Dictionary and int(state.get("playerId", 0)) != player_id and state.get("knockout") is Dictionary \
-				and state.knockout.get("cause") == "bomb" and int(state.knockout.get("ownerPlayerId", 0)) == player_id:
-			count += 1
-	return count
 
 
 ## Your bomb knocked out player_id (#238): a burst and "KO!" where they fell, a banner in the HUD, and a punch of
@@ -870,19 +866,16 @@ func _show_match_result(snapshot: Dictionary, result: Dictionary, was_ghost: boo
 	var local_members: PackedStringArray = members_by_squad.get(local_squad, PackedStringArray())
 	var standings_rows := _build_standings_rows(snapshot.get("standings", []), members_by_squad, local_squad)
 	var cause := _knockout_cause
-	var summary := _describe_result_reason(str(result.get("reason", "")))
-	var knockouts := count_knockouts_by(_local_player_id, snapshot.get("players", []))
-	summary += ("\n" if not summary.is_empty() else "") + (
-			"You knocked out 1 player." if knockouts == 1 else "You knocked out %d players." % knockouts)
 	if was_ghost and not cause.is_empty():
 		cause = "Before becoming a ghost\n" + cause
 	_results.show_result(
 		heading,
 		int(snapshot.get("squadRank", 0)),
 		cause,
-		summary,
+		_describe_result_reason(str(result.get("reason", ""))),
 		local_members,
-		standings_rows
+		standings_rows,
+		_combat_stats
 	)
 
 

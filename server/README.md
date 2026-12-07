@@ -60,6 +60,14 @@ Each match assigns its `99 - human players` bots randomly to three difficulty ti
 
 ## Bomb rules (#101)
 
+### Personal combat stats (#260)
+
+[`Combat.advance()`](src/combat.js) resolves bomb damage and reports the credited bomb, the victim's remaining health and the hearts actually removed. [`Game.tick()`](src/game.js) credits those hearts to the bomb owner's damage total when the victim belongs to another squad. Reaching zero health on that hit adds one kill. A blast can score multiple kills if it knocks out several enemies on the same tick.
+
+The match stores totals by human `playerId`, so ownership survives reconnecting, spectating and becoming a ghost. Bot targets count toward human totals. Shield and invulnerability blocks, self-hits, collapse and disconnect knockouts do not add to the totals. The same resolved bomb owner gets credit for chain reactions and overlapping blasts.
+
+For a client that requests stats, the server sends one cumulative update before the snapshot on a scoring tick. It also sends the current totals at match start, resume and snapshot sync. Stats from the last tick go out before the final snapshot. See the [wire format](../shared/protocol-v0.md#personal-combat-stats) and [regression tests](test/combat-stats.test.js).
+
 Both maps are 100×100 tiles with solid and breakable walls. Every spawn has at least two adjacent floor tiles. Bombs have a 2.5-second fuse (3 seconds before #145) and reach 1 tile in each cardinal direction. Each player can have one active bomb and gains 1 second of invulnerability after surviving a hit.
 
 - The server applies movement, attempts placements in ascending `playerId` order, then resolves explosions. Successful placements receive increasing `bombId` values. A floor tile can hold one active bomb, so the eligible player with the lowest `playerId` gets the tile when several players request it in the same tick.

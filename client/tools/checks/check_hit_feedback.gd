@@ -1,6 +1,5 @@
 ## Checks the feedback for your bomb hits and knockouts (#238): bomb_hits messages, the hit notices, the knockout
-## celebration from snapshots (banner, count, burst and camera punch), the layout at 1920×1080, and the knockout
-## count on the results screen.
+## celebration from snapshots (banner, burst and camera punch), the Kills badge's bump, and the layout at 1920×1080.
 ## Run from the repo root:
 ##   godot --headless --path client --script res://tools/checks/check_hit_feedback.gd
 ## It prints each failed check and exits with code 1 if there are any.
@@ -66,8 +65,7 @@ func _check_match_view() -> void:
 	_check(hud.feedback_texts().size() == 1, "notices: a knockout in bomb_hits waits for the snapshot")
 
 	var banner: Control = hud.get_node("KnockoutBanner")
-	var counter: Label = hud.get_node("Knockouts")
-	_check(not banner.visible and not counter.visible, "knockouts: no banner and no counter before your first")
+	_check(not banner.visible, "knockouts: no banner before your first")
 	# One blast of yours knocks out two players, one of them as they step onto the next tile, and someone else's
 	# bomb knocks out a third.
 	players[3] = _knocked_out(OTHER_ENEMY, 3, ME)
@@ -77,7 +75,6 @@ func _check_match_view() -> void:
 	_check(view.apply_snapshot(_snapshot(3, players)), "snapshot with three knockouts applied")
 	_check(banner.visible and _banner_texts(banner) == ["DOUBLE KNOCKOUT!", "Bot 7, Cat"],
 		"knockouts: two at once both show their names on the banner, and bots look like humans")
-	_check(counter.visible and counter.text == "KO  2", "knockouts: the counter counts yours, not someone else's")
 	var effects := _effects(view)
 	_check(effects.size() == 2, "knockouts: a burst for each of yours, none for someone else's")
 	var landed: Vector2 = view.get("_players").position + view.get("_map").tile_center(Vector2i(OTHER_ENEMY, 2))
@@ -123,22 +120,24 @@ func _check_match_view() -> void:
 		"notices: past three the oldest goes")
 	await _check_layout(view, hud)
 
+	# Your kills are #261's Kills badge, which bumps when they go up, but not for the first totals of a match.
+	var kills_badge: Control = hud.get("_combat_stats").get("_kills_value").get_parent().get_parent()
+	hud.set_combat_stats({"kills": 0, "damage": 1})
+	_check(kills_badge.scale == Vector2.ONE, "kills: the first totals don't bump")
+	hud.set_combat_stats({"kills": 2, "damage": 3})
+	_check(kills_badge.scale.x > 1.0, "kills: the Kills badge bumps when your kills go up")
+
 	players[0] = _knocked_out(ME, 1, ME)
-	_check(view.call("count_knockouts_by", ME, players) == 2, "results: your own bomb on you doesn't count")
 	var result := _snapshot(6, players)
 	result["result"] = {"winnerSquadId": 1, "reason": "time_limit"}
 	result["squadRank"] = 1
 	_check(view.apply_snapshot(result), "result snapshot applied")
-	var summary: Label = view.get("_results").get_node("%Summary")
-	_check(summary.visible and summary.text.contains("You knocked out 2 players."),
-		"results: show how many players you knocked out")
 	var before: PackedStringArray = hud.feedback_texts()
 	view.apply_bomb_hits({"matchId": "check", "tick": 7, "hits": [{"playerId": OTHER_ENEMY, "hp": 1}]})
 	_check(hud.feedback_texts() == before, "notices: nothing new after the match ends")
 
 	# A new match mid-celebration starts clean.
-	var bump: Tween = hud.get("_knockouts_tween")
-	hud.set_knockouts(3)
+	hud.set_combat_stats({"kills": 3, "damage": 4})
 	view.call("_celebrate_knockout", ENEMY, view.get("_player_views")[ENEMY])
 	view.start_match(_match_start("next"), ME)
 	var camera: Camera2D = view.get("_camera")
@@ -146,46 +145,60 @@ func _check_match_view() -> void:
 	_check(camera.zoom.is_equal_approx(Vector2.ONE * float(view.call("_camera_zoom"))) and camera.offset == Vector2.ZERO,
 		"new match: the camera punch and shake stop")
 	_check(_effects(view).is_empty(), "new match: no bursts left over")
-	bump = hud.get("_knockouts_tween")
-	_check(not counter.visible and counter.scale == Vector2.ONE and (bump == null or not bump.is_valid() or not bump.is_running()),
-		"new match: the counter is hidden and its bump stopped")
+	_check(not banner.visible, "new match: no banner")
+	hud.set_combat_stats({"kills": 1, "damage": 1})
+	_check(kills_badge.scale == Vector2.ONE, "new match: the Kills bump stops, and the first totals don't bump")
 	view.queue_free()
 	await process_frame
 
 
-## The count, the hit notices and the banner keep clear of the rest of the screen at 1920×1080, the window size.
+## The hit notices and the banner keep clear of the rest of the screen at 1920×1080, the window size, with long names
+## and with every state of the knockout dock, which is drawn over the HUD.
 func _check_layout(view: Node, hud: CanvasLayer) -> void:
 	var final_stage: Control = hud.get_node("FinalStage")
-	var dock: Control = view.get("_results").get_node("%Dock")
+	var results: CanvasLayer = view.get("_results")
+	var dock: Control = results.get_node("%Dock").get_child(0)
 	var area: Label = view.get("_map_overlay").get("_label")
 	var status: Label = view.get("_match_status")
-	# Show what only shows sometimes, so it has its size.
+	# Show what only shows sometimes, so it has its size, and the longest names: 24 characters, the most allowed.
 	final_stage.show()
-	dock.show()
 	area.text = "Ice Field"
 	status.text = "Tiles collapsing — move inward"
-	await process_frame
-	await process_frame
-	var mine := {}
-	for node_name: String in ["Knockouts", "Feedback", "KnockoutBanner"]:
-		var node: Control = hud.get_node(node_name)
-		mine[node_name] = Rect2(node.global_position, node.size)
+	hud.set_combat_stats({"kills": 12, "damage": 34})
+	hud.show_feedback("You hit %s" % "W".repeat(24))
+	hud.celebrate_knockout("W".repeat(24), 50_000)
+	hud.celebrate_knockout("W".repeat(24), 50_100)
+	hud.celebrate_knockout("W".repeat(24), 50_200)
 	var audio := Rect2(1920.0 - AudioControls.RESERVED_WIDTH, AudioControls.TOP,
 		AudioControls.RESERVED_WIDTH - AudioControls.MARGIN, AudioControls.BUTTON_SIZE + AudioControls.PANEL_PADDING * 2.0)
-	var others := {"the timer": hud.get_node("Timer"), "the player count": hud.get_node("PlayerCount"),
-		"the final stage notice": final_stage, "the area name": area, "the collapse warning": status,
-		"the controls hint": hud.get_node("ControlsHint"), "the knockout dock": dock.get_child(0)}
-	for node_name: String in mine:
-		var rect: Rect2 = mine[node_name]
-		_check(Rect2(0, 0, 1920, 1080).encloses(rect), "layout: %s is on screen" % node_name)
-		_check(not rect.intersects(audio), "layout: %s clears the volume control" % node_name)
-		for other_name: String in others:
-			var other: Control = others[other_name]
-			_check(not rect.intersects(Rect2(other.global_position, other.size)),
-				"layout: %s clears %s" % [node_name, other_name])
-	_check(not mine.Knockouts.intersects(mine.Feedback), "layout: the count clears the hit notices")
+	var dock_states := {
+		"the knockout dock": func() -> void:
+			results.show_knockout("You were hit by a bomb placed by %s, and it took your last heart." % "W".repeat(24)),
+		"the dock while choosing to be a ghost": func() -> void: results.set_ghost_mode("choosing", false),
+		"the ghost dock": func() -> void:
+			results.set_ghost_mode("ghost", false)
+			results.set_ghost_cooldown(5000, 10000)
+			results.show_transition_notice("You are back in control of your ghost."),
+	}
+	for dock_name: String in dock_states:
+		dock_states[dock_name].call()
+		await process_frame
+		await process_frame
+		var others := {"the timer": hud.get_node("Timer"), "the match counters": hud.get_node("MatchCounters"),
+			"the final stage notice": final_stage, "the area name": area, "the collapse warning": status,
+			"the controls hint": hud.get_node("ControlsHint"), dock_name: dock}
+		for node_name: String in ["Feedback", "KnockoutBanner"]:
+			var node: Control = hud.get_node(node_name)
+			var rect := Rect2(node.global_position, node.size)
+			_check(Rect2(0, 0, 1920, 1080).encloses(rect), "layout: %s is on screen with long names" % node_name)
+			_check(not rect.intersects(audio), "layout: %s clears the volume control" % node_name)
+			for other_name: String in others:
+				var other: Control = others[other_name]
+				_check(not other.is_visible_in_tree() or not rect.intersects(Rect2(other.global_position, other.size)),
+					"layout: %s clears %s" % [node_name, other_name])
+	_check(dock.is_visible_in_tree(), "layout: the dock was on screen to measure")
 	final_stage.hide()
-	dock.hide()
+	results.reset()
 	area.text = ""
 	status.text = ""
 

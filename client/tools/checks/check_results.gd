@@ -216,8 +216,7 @@ func _check_knockout_causes_and_spectate() -> void:
 	_check(result_title.text == "Another squad wins", "results: heading")
 	_check(rank.visible and rank.text == "Squad rank #3", "results: displays squad rank")
 	_check(your_squad.visible and your_squad.text == "Your squad: Me, Mate1, Mate2", "results: displays your squad members")
-	_check(summary.visible and summary.text == "Last squad standing.\nYou knocked out 0 players.",
-		"results: displays match end reason and your knockouts (#238)")
+	_check(summary.visible and summary.text == "Last squad standing.", "results: displays match end reason")
 	_check(result_cause.visible and result_cause.text == "You were hit by a bomb placed by Rival1.", "results: keeps knockout cause")
 	_check(standings_panel.visible and standings_list.get_child_count() == 3, "results: displays all ranked squads")
 	_check((standings_list.get_child(0) as Label).text == "#1  Squad 1 — Rival1", "results: row 1 shows winning squad and member")

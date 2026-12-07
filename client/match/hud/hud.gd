@@ -4,6 +4,7 @@ extends CanvasLayer
 ## It is a CanvasLayer, so it stays put on screen while the match camera moves.
 
 const Hearts = preload("res://match/hud/hearts.gd")
+const CombatStatsView = preload("res://match/hud/combat_stats.gd")
 const ProtocolV0 = preload("res://network/protocol_v0.gd")
 
 ## The final stage notice shows for this many seconds after the final stage starts.
@@ -15,29 +16,23 @@ const NOTICE_FADE_TIME := 0.5
 const TIMER_COLOR := Color("f4f1e8")
 ## The timer turns this colour once the final stage starts. The notice uses it too.
 const FINAL_STAGE_COLOR := Color("ff6b57")
-## Power-up icons (#145), one 96 px tile each in the order of map.gd's POWER_UP_TILES: bomb, blast, speed, kick, shield, heal,
-## remote, pierce.
-## Your knockout count and the notices for your bomb hits (#238) sit in the top-right corner under the player count
-## and the volume control (audio_controls.gd, which ends at 152), right-aligned, so they keep clear of the timer, the
-## area name, the collapse warning and the final stage notice in the middle.
-const SCORE_RIGHT := 32.0
-const SCORE_WIDTH := 400.0
-## Your knockout count, hidden until your first knockout. It bumps each time it goes up.
-const KNOCKOUTS_TOP := 168.0
-const KNOCKOUTS_HEIGHT := 40.0
-const KNOCKOUTS_BUMP_SCALE := 1.7
-const KNOCKOUTS_BUMP_TIME := 0.3
-## Notices for your bomb hits, under the count, newest at the bottom, at most FEEDBACK_MAX at a time. Each stays
-## FEEDBACK_TIME seconds and fades out over the last FEEDBACK_FADE_TIME.
+## Notices for your bomb hits (#238) sit in the top-right corner under the match counters and the volume control
+## (audio_controls.gd, which ends at 152), right-aligned, so they keep clear of the timer, the area name, the collapse
+## warning and the final stage notice in the middle. A long name is cut short with "…" to stay in FEEDBACK_WIDTH.
+## Newest at the bottom, at most FEEDBACK_MAX at a time. Each stays FEEDBACK_TIME seconds and fades out over the last
+## FEEDBACK_FADE_TIME.
+const FEEDBACK_RIGHT := 32.0
+const FEEDBACK_WIDTH := 400.0
+const FEEDBACK_TOP := 168.0
 const FEEDBACK_MAX := 3
 const FEEDBACK_TIME := 2.5
 const FEEDBACK_FADE_TIME := 0.5
-const FEEDBACK_TOP := 214.0
-## The banner for a knockout (#238): a big title and the names, under your player in the middle of the screen, so it
-## clears the notices at the top and the knockout dock at the bottom. Knockouts less than STREAK_WINDOW_MSEC apart
-## make a streak, and the title names it. Knockouts while the banner is up add their names, up to BANNER_NAMES_MAX
-## and then "+N".
-const BANNER_TOP_SHARE := 0.565
+## The banner for a knockout (#238): a big title and the names, between the final stage notice (which ends at 332)
+## and your player in the middle of the screen, so it also clears the knockout dock at the bottom. Knockouts less
+## than STREAK_WINDOW_MSEC apart make a streak, and the title names it. Knockouts while the banner is up add their
+## names, up to BANNER_NAMES_MAX and then "+N", cut short with "…" past the banner's width.
+const BANNER_TOP_SHARE := 0.31
+const BANNER_WIDTH := 1200.0
 const BANNER_NAMES_MAX := 3
 const BANNER_POP_SCALE := 1.9
 const BANNER_POP_TIME := 0.22
@@ -47,6 +42,8 @@ const STREAK_WINDOW_MSEC := 4000
 const STREAK_TITLES: Array[String] = ["KNOCKOUT!", "DOUBLE KNOCKOUT!", "TRIPLE KNOCKOUT!", "QUAD KNOCKOUT!"]
 const FEEDBACK_HIT_COLOR := Color("f4f1e8")
 const FEEDBACK_KNOCKOUT_COLOR := Color("ffd166")
+## Power-up icons (#145), one 96 px tile each in the order of map.gd's POWER_UP_TILES: bomb, blast, speed, kick, shield, heal,
+## remote, pierce.
 const POWER_UPS_TEX := preload("res://assets/power_ups/power_ups.png")
 const POWER_UP_ICON_SIZE := 44
 ## The controls hint in the bottom-left corner: its distance from the screen edges, and its size with the three rows
@@ -86,10 +83,8 @@ var _hint_rows: VBoxContainer
 var _power_up_hint_rows := {}
 var _player_count: Label
 var _power_ups: HBoxContainer
+var _combat_stats: CombatStatsView
 var _feedback: VBoxContainer
-var _knockouts: Label
-var _knockout_count := 0
-var _knockouts_tween: Tween
 var _banner: VBoxContainer
 var _banner_title: Label
 var _banner_name: Label
@@ -104,21 +99,35 @@ var _last_knockout_msec := -STREAK_WINDOW_MSEC
 
 
 func _ready() -> void:
+	var counters := HBoxContainer.new()
+	counters.name = "MatchCounters"
+	counters.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	counters.alignment = BoxContainer.ALIGNMENT_END
+	counters.add_theme_constant_override("separation", 24)
+	add_child(counters)
+	counters.set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT)
+	counters.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+	counters.offset_left = -32
+	counters.offset_right = -32
+	counters.offset_top = 32
+	counters.offset_bottom = 76
+
 	_player_count = Label.new()
 	_player_count.name = "PlayerCount"
 	_player_count.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_player_count.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	_player_count.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	_player_count.add_theme_font_size_override("font_size", 30)
 	_player_count.add_theme_color_override("font_color", TIMER_COLOR)
 	_player_count.add_theme_color_override("font_outline_color", Color("1b1826"))
 	_player_count.add_theme_constant_override("outline_size", 8)
-	add_child(_player_count)
-	_player_count.set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT)
-	_player_count.offset_left = -332
-	_player_count.offset_right = -32
-	_player_count.offset_top = 32
-	_player_count.offset_bottom = 76
+	counters.add_child(_player_count)
 	_player_count.hide()
+
+	# Sharing a row with the alive count leaves the space below for audio controls.
+	_combat_stats = CombatStatsView.new(true)
+	counters.add_child(_combat_stats)
+	counters.move_child(_combat_stats, 0)
 
 	# Under the hearts. Empty, and so hidden, until you pick up your first power-up.
 	_power_ups = HBoxContainer.new()
@@ -135,39 +144,29 @@ func _ready() -> void:
 	_feedback.add_theme_constant_override("separation", 2)
 	add_child(_feedback)
 	_feedback.set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT)
-	_feedback.offset_left = -SCORE_RIGHT - SCORE_WIDTH
-	_feedback.offset_right = -SCORE_RIGHT
+	_feedback.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+	_feedback.offset_left = -FEEDBACK_RIGHT - FEEDBACK_WIDTH
+	_feedback.offset_right = -FEEDBACK_RIGHT
 	_feedback.offset_top = FEEDBACK_TOP
-
-	_knockouts = _outlined_label(30, FEEDBACK_KNOCKOUT_COLOR, 8)
-	_knockouts.name = "Knockouts"
-	add_child(_knockouts)
-	_knockouts.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	_knockouts.set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT)
-	_knockouts.offset_left = -SCORE_RIGHT - SCORE_WIDTH
-	_knockouts.offset_right = -SCORE_RIGHT
-	_knockouts.offset_top = KNOCKOUTS_TOP
-	_knockouts.offset_bottom = KNOCKOUTS_TOP + KNOCKOUTS_HEIGHT
-	# It bumps from its right edge, where the text is.
-	_knockouts.pivot_offset = Vector2(SCORE_WIDTH, KNOCKOUTS_HEIGHT / 2.0)
-	_knockouts.hide()
 
 	_banner = VBoxContainer.new()
 	_banner.name = "KnockoutBanner"
 	_banner.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_banner.add_theme_constant_override("separation", -8)
+	_banner.add_theme_constant_override("separation", -12)
 	add_child(_banner)
 	_banner.set_anchors_preset(Control.PRESET_CENTER_TOP)
 	_banner.anchor_top = BANNER_TOP_SHARE
 	_banner.anchor_bottom = BANNER_TOP_SHARE
-	_banner.offset_left = -600
-	_banner.offset_right = 600
+	_banner.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	_banner.offset_left = -BANNER_WIDTH / 2.0
+	_banner.offset_right = BANNER_WIDTH / 2.0
 	_banner.offset_top = 0
 	_banner.offset_bottom = 150
-	_banner.pivot_offset = Vector2(600, 60)
-	_banner_title = _outlined_label(84, FEEDBACK_KNOCKOUT_COLOR, 18)
+	_banner.pivot_offset = Vector2(BANNER_WIDTH / 2.0, 60)
+	_banner_title = _outlined_label(64, FEEDBACK_KNOCKOUT_COLOR, 14)
 	_banner.add_child(_banner_title)
-	_banner_name = _outlined_label(38, FEEDBACK_HIT_COLOR, 10)
+	_banner_name = _outlined_label(28, FEEDBACK_HIT_COLOR, 8)
+	_banner_name.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	_banner.add_child(_banner_name)
 	_banner.hide()
 
@@ -240,6 +239,10 @@ func set_player_count(alive: int, total: int) -> void:
 	_player_count.visible = total > 0
 
 
+func set_combat_stats(stats: Dictionary) -> void:
+	_combat_stats.show_totals(stats)
+
+
 func set_controls_visible(active: bool) -> void:
 	_controls_hint.visible = active
 
@@ -257,11 +260,6 @@ func start(match_duration_ms: int, final_stage_at_ms: int) -> void:
 	_timer.text = _format_time(0)
 	_hearts.reset()
 	clear_feedback()
-	_knockout_count = 0
-	if _knockouts_tween != null:
-		_knockouts_tween.kill()
-	_knockouts.scale = Vector2.ONE
-	_knockouts.hide()
 	_streak = 0
 	_banner_names.clear()
 	_last_knockout_msec = -STREAK_WINDOW_MSEC
@@ -271,6 +269,8 @@ func start(match_duration_ms: int, final_stage_at_ms: int) -> void:
 	set_power_ups({})
 	_controls_hint.show()
 	_player_count.hide()
+	# Hidden, and the next match's first totals don't bump.
+	_combat_stats.show_totals({})
 
 
 ## Your power-ups from the latest snapshot: {bombs, range, speed, kick, shield}, or {} for the ones you start with.
@@ -366,7 +366,7 @@ func _add_power_up(kind: int, text: String, key: String) -> void:
 	_power_ups.add_child(row)
 
 
-## Shows a notice such as "You hit Name" under your knockout count (#238). Several in a row stack instead of hiding
+## Shows a notice such as "You hit Name" in the top-right corner (#238). Several in a row stack instead of hiding
 ## each other; past FEEDBACK_MAX the oldest goes.
 func show_feedback(text: String) -> void:
 	while _feedback.get_child_count() >= FEEDBACK_MAX:
@@ -377,6 +377,7 @@ func show_feedback(text: String) -> void:
 	label.text = text
 	label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	label.add_theme_font_size_override("font_size", 28)
 	label.add_theme_color_override("font_color", FEEDBACK_HIT_COLOR)
 	label.add_theme_color_override("font_outline_color", Color("1b1826"))
@@ -386,23 +387,6 @@ func show_feedback(text: String) -> void:
 	tween.tween_interval(FEEDBACK_TIME - FEEDBACK_FADE_TIME)
 	tween.tween_property(label, "modulate:a", 0.0, FEEDBACK_FADE_TIME)
 	tween.tween_callback(label.queue_free)
-
-
-## Your knockout count from the latest snapshot (#238). Shown from the first one, and it bumps when it goes up.
-func set_knockouts(count: int) -> void:
-	if count == _knockout_count:
-		return
-	var went_up := count > _knockout_count
-	_knockout_count = count
-	_knockouts.text = "KO  %d" % count
-	_knockouts.visible = count > 0
-	if went_up:
-		if _knockouts_tween != null:
-			_knockouts_tween.kill()
-		_knockouts.scale = Vector2.ONE * KNOCKOUTS_BUMP_SCALE
-		_knockouts_tween = create_tween()
-		_knockouts_tween.tween_property(_knockouts, "scale", Vector2.ONE, KNOCKOUTS_BUMP_TIME) \
-				.set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
 
 
 ## The big banner for a knockout by your bomb (#238): "KNOCKOUT!" over the name, or "DOUBLE KNOCKOUT!" and so on
