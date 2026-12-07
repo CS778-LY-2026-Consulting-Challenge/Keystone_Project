@@ -13,7 +13,7 @@ Each part of the game has its own folder. The folder holds the part's scenes (`.
 
 | Folder | What goes there |
 |---|---|
-| `main/` | The first scene that runs when the game starts. Its script switches between the screens, and shows the reconnecting notice during a match (#114). |
+| `main/` | The first scene that runs when the game starts. Its script switches between the screens and shows the match connection notices (#114, #148). |
 | `network/` | The connection to the server (#96) and reading its messages (#103). Scripts only, no scenes. They run as autoloads, so they keep running when the screen changes. |
 | `audio/` | Sound effects player (#143). Scripts only, no scenes; runs as an autoload so any screen or match part can trigger sounds. |
 | `screens/home/`, `screens/lobby/` | Creating or joining a squad, and the lobby (#100) |
@@ -150,6 +150,7 @@ There are 33 squads, too many to tell apart by colour, so every other squad shar
 - **Sending.** `Connection.send(message)` adds `v` and sends the message. For keys, use `Connection.send_input(move, place_bomb)`, which numbers `seq` for you (#98).
 - **Status.** The `status_changed(status)` signal reports `CONNECTING`, `ONLINE`, `RECONNECTING` and `OFFLINE`. When the status becomes `OFFLINE`, `Connection.stop_reason` says why, and `Connection.error_code` holds the server's error code if there was one.
 - **Stalls in a match.** `match_stalled_changed(stalled)` reports `true` when no message has arrived for `STALL_NOTICE_MSEC` (1 second) during a match, and `false` when one arrives again or the match is left. A hidden browser tab never counts as stalled, because it ignores snapshots on purpose. Meanwhile [`main.gd`](main/main.gd) shows [`reconnecting_notice.gd`](main/reconnecting_notice.gd) at the top of the screen, below the HUD timer and clear of your player: a Wi-Fi sign whose arcs light up one by one, drawn in code like the hearts, next to **Connection lost. Reconnecting…** (#114). To check it without a server, run [`check_reconnecting.gd`](tools/checks/check_reconnecting.gd) as its first lines explain.
+- **Catching up in a match (#148).** The same notice says **Resyncing** when you return to the browser tab during a binary match or the server confirms a match reconnect. The view clears it after applying a usable snapshot on tab return or the full map on reconnect. It shows for at least 250 ms on a successful recovery so even a fast catch-up can draw the notice. Leaving the match or hiding the tab clears the notice immediately. `check_reconnecting.gd` covers both recovery paths.
 - `Connection.player_id` and `Connection.invite_code` come from the latest `joined` message. On the web, `Connection.invite_url` uses the current page and room code, and `Connection.invite_code_from_page()` reads the code from an invite URL. Native builds use the server-provided invite URL.
 
 If the connection drops:

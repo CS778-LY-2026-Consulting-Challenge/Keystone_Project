@@ -1,6 +1,5 @@
-## Checks the reconnecting notice (#114): Connection reports a stall when a match goes quiet, and main.tscn shows the
-## notice, with its Wi-Fi sign lighting up arc by arc, until messages come back. It needs no server: it sets
-## Connection's match state by hand.
+## Checks the match notice for stalls (#114) and resyncs (#148), including snapshots applied by the match view.
+## It needs no server: it sets Connection's match state by hand.
 ## Run from the repo root. The first command is only needed once on a fresh clone, to import the art:
 ##   godot --headless --path client --import
 ##   godot --headless --path client --script res://tools/checks/check_reconnecting.gd
@@ -73,10 +72,77 @@ func _initialize() -> void:
 	connection._update_match_stalled()
 	_check(_reports == [true, false] and not notice.visible, "match finished: no stall while waiting at the result")
 
+	_check_resync(connection, main, notice)
 	main.free()
 	if _failures == 0:
 		print("All %d reconnecting notice checks passed." % _checks)
 	quit(1 if _failures > 0 else 0)
+
+
+func _check_resync(connection: Node, main: Node, notice: CanvasLayer) -> void:
+	var start := {
+		"type": "match_start", "matchId": "resync", "tick": 1,
+		"map": {"width": 5, "height": 5}, "resumeToken": "test-token",
+		"roster": [{"playerId": 1, "squadId": 1, "displayName": "Player"}],
+	}
+	var snapshot := {
+		"type": "snapshot", "matchId": "resync", "tick": 1, "mapBaseTick": 1, "ackSeq": 0,
+		"players": [{"playerId": 1, "squadId": 1, "x": 2, "y": 2, "facing": "down"}],
+		"fullTiles": ".".repeat(25),
+	}
+	connection.player_id = 1
+	connection._on_match_start(start)
+	main._on_message_received(start)
+	main._on_message_received(snapshot)
+	_check(connection._last_applied_tick == 1 and not notice.visible, "initial full map: no resync notice")
+
+	connection._set_page_visible(false)
+	connection._set_page_visible(true)
+	_check(notice.visible and notice._label.text == "Resyncing", "tab return: shows Resyncing")
+	connection._last_message_msec = Time.get_ticks_msec()
+	connection._resync_notice_until_msec = 0
+	connection._update_match_resyncing()
+	_check(notice.visible, "tab return: network traffic alone cannot clear the notice")
+	var delta := snapshot.duplicate()
+	delta.erase("fullTiles")
+	main._on_message_received(delta)
+	_check(notice.visible, "tab return: match view rejects an already-applied delta")
+	delta["tick"] = 2
+	main._on_message_received(delta)
+	_check(connection._last_applied_tick == 2 and not notice.visible, "tab return: an applied delta clears the notice")
+
+	connection._on_closed(-1)
+	connection._on_match_start(start)
+	main._on_message_received(start)
+	_check(notice.visible and notice._label.text == "Resyncing", "reconnect: match_start starts the notice")
+	delta["tick"] = 3
+	main._on_message_received(delta)
+	connection._resync_notice_until_msec = 0
+	connection._update_match_resyncing()
+	_check(notice.visible, "reconnect: a delta cannot clear the notice while waiting for the full map")
+	connection._set_page_visible(false)
+	_check(not notice.visible, "hidden tab: hides the recovery notice")
+	connection._set_page_visible(true)
+	_check(notice.visible, "reconnect: returning to the tab still waits for the full map")
+	snapshot["tick"] = 3
+	main._on_message_received(snapshot)
+	_check(notice.visible, "fast recovery: the notice has time to draw after applying the full map")
+	connection._resync_notice_until_msec = 0
+	connection._update_match_resyncing()
+	_check(not notice.visible, "reconnect: same-tick full map clears the notice")
+
+	connection._set_page_visible(false)
+	connection._set_page_visible(true)
+	connection._stop(connection.StopReason.LOST_IN_MATCH)
+	_check(not notice.visible, "failed recovery: leaving the match clears the notice")
+
+	connection._on_match_start(start)
+	connection._set_page_visible(false)
+	connection._set_page_visible(true)
+	_check(notice.visible, "play again: notice is visible before entering a new lobby")
+	connection._pending_request_id = 1
+	connection._on_joined({"requestId": 1})
+	_check(not notice.visible, "play again: joining the lobby clears the notice")
 
 
 ## The arcs light up one by one, then start again from the dot alone. Showing the notice again restarts it.
