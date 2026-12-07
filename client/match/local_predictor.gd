@@ -25,7 +25,7 @@ const MAX_LEAD := 10.0
 const LEAD_SAMPLES := 12
 ## How fast the lead in use follows a new measurement, in ticks per second.
 const LEAD_SLEW := 1.0
-## An input the server has not used this many ticks after it was due is taken as lost.
+## An input the server has not used this many ticks after it was first due is taken as lost.
 const LOST_INPUT_TICKS := 40
 ## A step the server makes up to this many ticks from where it was predicted is the same step, so it keeps sliding.
 const SAME_STEP_TICKS := 2
@@ -45,7 +45,8 @@ var _auth_step := {}
 var _acked_move := "none"
 var _last_ack := 0
 var _last_seq := 0
-## Inputs sent but not used yet, oldest first: {seq, move, tick (when it should be used), sent (clock tick when sent)}.
+## Inputs sent but not used yet, oldest first: {seq, move, tick (when it should be used, moved on while it is late),
+## due (the tick it was first due, -1 until the first snapshot), sent (clock tick when sent)}.
 var _pending: Array[Dictionary] = []
 
 var _lead_samples: Array[float] = []
@@ -109,6 +110,13 @@ func get_pending_count() -> int:
 	return _pending.size()
 
 
+## The server will not use the inputs sent so far and has stopped holding a direction: the connection closed, or the
+## match resumed on a new one (Connection.match_input_suspended).
+func suspend_input() -> void:
+	_pending.clear()
+	_acked_move = "none"
+
+
 ## Records an input sent to the server with sequence number seq. seq 0 means it was not sent, so the server will not
 ## use it, and it is ignored.
 func on_input(move: String, seq: int, now_ms: float) -> void:
@@ -124,13 +132,13 @@ func on_input(move: String, seq: int, now_ms: float) -> void:
 	var previous_move: String = _pending.back().move if not _pending.is_empty() else _acked_move
 	if _auth_tick < 0:
 		# Sent before the first snapshot, as the held keys are when a match starts: used from the first tick on.
-		_pending.append({"seq": seq, "move": move, "tick": 0, "sent": NAN})
+		_pending.append({"seq": seq, "move": move, "tick": 0, "due": -1, "sent": NAN})
 		return
 	var tick := floori(_present_tick(now_ms)) + 1
 	tick = maxi(tick, _auth_tick + 1)
 	if not _pending.is_empty():
 		tick = maxi(tick, int(_pending.back().tick))
-	_pending.append({"seq": seq, "move": move, "tick": tick, "sent": _clock.smooth_tick(now_ms)})
+	_pending.append({"seq": seq, "move": move, "tick": tick, "due": tick, "sent": _clock.smooth_tick(now_ms)})
 	if _pending.size() > 64:
 		_pending.remove_at(0)
 	if move != previous_move:
@@ -160,6 +168,8 @@ func on_snapshot(
 		_facing = facing
 		_until = tick
 		_use_inputs(tick, ack_seq)
+		for input in _pending:
+			input.due = tick + 1
 		return true
 	if tick < _auth_tick:
 		return false
@@ -171,6 +181,10 @@ func on_snapshot(
 		_auth.is_ghost = is_ghost
 		_knocked_out = knocked_out
 		if mode_changed:
+			# The server used the inputs it had when the mode changed, as in a new tick.
+			if ack_seq > _last_ack:
+				_last_ack = ack_seq
+				_use_inputs(tick, ack_seq)
 			_restart(tick, tile)
 		return mode_changed
 
@@ -224,7 +238,7 @@ func on_snapshot(
 	var move := _acked_move
 	_until = maxi(_until, tick)
 	for input in _pending:
-		if tick - int(input.tick) > LOST_INPUT_TICKS:
+		if tick - int(input.due) > LOST_INPUT_TICKS:
 			continue
 		input.tick = maxi(int(input.tick), tick + 1)
 		if str(input.move) != move:
@@ -353,9 +367,11 @@ func _update_lead() -> void:
 	_lead = clampf(median - 0.5, 0.0, MAX_LEAD)
 
 
-## A knockout or a switch to or from ghost mode: the server puts you on its tile, free to move from the next tick.
+## A knockout or a switch to or from ghost mode: the server puts you on its tile, free to move from the next tick, and
+## drops the direction you held (setGhostMode() in server/src/game.js), so you stand until your next input arrives.
 func _restart(tick: int, tile: Vector2i) -> void:
 	_auth.tile = tile
 	_auth.next_move_tick = float(tick + 1)
 	_auth_step = {}
+	_acked_move = "none"
 	_slides.clear()

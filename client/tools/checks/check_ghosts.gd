@@ -9,6 +9,7 @@ extends SceneTree
 
 const ArtStyle = preload("res://match/art_style.gd")
 const Island = preload("res://match/map/island.gd")
+const MovementSim = preload("res://match/movement_sim.gd")
 const PlayerView = preload("res://match/player/player.gd")
 const ResultsView = preload("res://screens/results/results.gd")
 const MATCH_SCENE_PATH := "res://match/match.tscn"
@@ -38,25 +39,25 @@ func _check_ghost_visuals_and_speed() -> void:
 		{"playerId": 3, "squadId": 2, "displayName": "Rival"},
 	], {"ghostControls": true, "ghostsEnabled": true, "ghostBombCooldownMs": 12000, "finalStageAtMs": 30000})
 
-	# Measure living 1-tile slide speed first.
+	# Measure the living walk first: hold right and time the sprite.
+	view.clock_override_ms = 50.0
 	_check(view.apply_snapshot({
 		"matchId": "ghost-speed", "tick": 1, "elapsedMs": 50, "tileChanges": [],
-		"players": [_player(1, 1, 2, 2, 3), _player(2, 1, 5, 5, 3), _player(3, 2, 9, 8, 3)],
+		"players": [_player(1, 1, 1, 2, 3), _player(2, 1, 5, 5, 3), _player(3, 2, 9, 8, 3)],
 	}), "visuals: initial living snapshot applies")
-	_check(view.apply_snapshot({
-		"matchId": "ghost-speed", "tick": 2, "elapsedMs": 100, "tileChanges": [],
-		"players": [_player(1, 1, 3, 2, 3), _player(2, 1, 5, 5, 3), _player(3, 2, 9, 8, 3)],
-	}), "visuals: living 1-tile step applies")
 	var me: PlayerView = view._player_views[1]
-	var living_speed: float = me._slide_speed
+	var living_speed := _walk_speed(view, me, 1)
+	_check(absf(living_speed - 5.0) < 0.25, "living: walks at 5 tiles a second (got %.2f)" % living_speed)
+	view._on_move_input_changed("none", 2)
 	var living_body_y: float = me.get_node("Body").position.y
 	_check(is_equal_approx(me.get_node("Body").speed_scale, 1.0), "living: walk animation at 100% speed")
 
-	# Enter ghost mode: translucent blue tint, no grey shader, no name label, 80% animation & slide speed, gentle hover.
+	# Enter ghost mode: translucent blue tint, no grey shader, no name label, 80% animation & walk speed, gentle hover.
+	view.clock_override_ms += 2.0
 	_check(view.apply_snapshot({
-		"matchId": "ghost-speed", "tick": 3, "elapsedMs": 150, "tileChanges": [],
+		"matchId": "ghost-speed", "tick": 21, "ackSeq": 2, "elapsedMs": 1050, "tileChanges": [],
 		"players": [
-			_player(1, 1, 3, 2, 0, {"cause": "bomb", "tick": 3, "bombId": 1, "ownerPlayerId": 3, "ownerSquadId": 2}),
+			_player(1, 1, 3, 2, 0, {"cause": "bomb", "tick": 21, "bombId": 1, "ownerPlayerId": 3, "ownerSquadId": 2}),
 			_player(2, 1, 5, 5, 3),
 			_player(3, 2, 9, 8, 3),
 		],
@@ -68,23 +69,32 @@ func _check_ghost_visuals_and_speed() -> void:
 	_check(me.get_node("Body").material == null, "ghost: keeps character colours instead of grey shader")
 	_check(not me.get_node("NameLabel").visible, "ghost: hides name label")
 	_check(is_equal_approx(me.get_node("Body").speed_scale, 0.8), "ghost: walk animation plays at 80% speed")
+	_check(is_equal_approx(PlayerView.GHOST_SPEED_SCALE, MovementSim.GHOST_MOVEMENT_FACTOR),
+		"ghost: walk animation speed matches the ghost movement factor")
 	_check(me.is_processing(), "ghost: active hover processes while standing")
 	me._process(0.5)
 	_check(me.get_node("Body").position.y < living_body_y, "ghost: floats gently upward while active")
 
-	# Ghost 1-tile move slides at exactly 80% of living speed.
+	_check(me.position == view.get_node("Map").tile_center(Vector2i(3, 2)), "ghost: lands on the server's tile")
+	view.queue_free()
+	await process_frame
+
+	# The ghost walks at 80% of living speed. Timed in a new match, as the living walk was, so nothing left from that
+	# walk changes how this one is predicted.
+	view = await _start_match("ghost-walk", 1, [
+		{"playerId": 1, "squadId": 1, "displayName": "Me"},
+		{"playerId": 2, "squadId": 2, "displayName": "Rival"},
+	], {"ghostControls": true, "ghostsEnabled": true, "ghostBombCooldownMs": 12000, "finalStageAtMs": 30000})
+	view.clock_override_ms = 50.0
 	_check(view.apply_snapshot({
-		"matchId": "ghost-speed", "tick": 4, "elapsedMs": 200, "tileChanges": [],
-		"players": [
-			_player(1, 1, 4, 2, 0, {"cause": "bomb", "tick": 3, "bombId": 1, "ownerPlayerId": 3, "ownerSquadId": 2}),
-			_player(2, 1, 5, 5, 3),
-			_player(3, 2, 9, 8, 3),
-		],
+		"matchId": "ghost-walk", "tick": 1, "elapsedMs": 50, "tileChanges": [],
+		"players": [_player(1, 1, 1, 2, 0, {"cause": "collapse", "tick": 1}), _player(2, 2, 9, 8, 3)],
 		"ghostStates": {1: {"mode": "ghost", "wasGhost": true}},
-	}), "visuals: ghost 1-tile step applies")
-	var ghost_speed: float = me._slide_speed
-	_check(is_equal_approx(ghost_speed, living_speed * 0.8), "ghost: slides at 80% of living movement speed")
-	_check(is_equal_approx(PlayerView.GHOST_STEP_TIME, PlayerView.STEP_TIME / 0.8), "ghost: step time matches 80% speed")
+	}), "ghost walk: snapshot applies")
+	me = view._player_views[1]
+	var ghost_speed := _walk_speed(view, me, 1)
+	_check(absf(ghost_speed - 4.0) < 0.25 and absf(ghost_speed / living_speed - 0.8) < 0.03,
+		"ghost: walks at 80%% of living speed (%.2f against %.2f tiles a second)" % [ghost_speed, living_speed])
 
 	view.queue_free()
 	await process_frame
@@ -389,6 +399,21 @@ func _start_match(match_id: String, you_id: int, roster: Array[Dictionary], sett
 		"roster": roster,
 	}.merged(settings), you_id)
 	return view
+
+
+## Holds right, sent with input number seq, and runs the match for a second with no snapshots, so the prediction
+## walks you on its own. Returns the sprite's speed in tiles a second over the last 0.8 s, once the walk is under way.
+func _walk_speed(view: Node2D, me: PlayerView, seq: int) -> float:
+	var map: Node = view.get_node("Map")
+	var tile_width: float = map.tile_center(Vector2i(1, 0)).x - map.tile_center(Vector2i.ZERO).x
+	view._on_move_input_changed("right", seq)
+	var start_x := 0.0
+	for frame in 60:
+		view.clock_override_ms += 1000.0 / 60.0
+		view._process(1.0 / 60.0)
+		if frame == 11:
+			start_x = me.position.x
+	return (me.position.x - start_x) / tile_width / (48.0 / 60.0)
 
 
 func _player(id: int, squad_id: int, x: int, y: int, hp: int, knockout: Dictionary = {}) -> Dictionary:

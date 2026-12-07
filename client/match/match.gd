@@ -134,6 +134,7 @@ func _ready() -> void:
 	_input_handler = InputHandler.new()
 	add_child(_input_handler)
 	_input_handler.move_input_changed.connect(_on_move_input_changed)
+	Connection.match_input_suspended.connect(_local_predictor.suspend_input)
 	_overlap_badges = OverlapBadges.new()
 	add_child(_overlap_badges)
 	# The HUD has its own scene (#106), added here so match.tscn stays as it is.
@@ -365,7 +366,7 @@ func _show_editor_preview() -> void:
 		player.configure(entry.name, entry.side == ArtStyle.Side.SELF)
 		player.set_side(entry.side, tile_size, zoom)
 		player.set_facing(entry.facing)
-		player.move_to(_map.tile_center(entry.tile))
+		player.place_at(_map.tile_center(entry.tile))
 		player.set_knocked_out(entry.get("knocked_out", false))
 
 	# In a match, bombs sit just before Players and explosions after it (see _ready()). Bombs added at the front of
@@ -810,8 +811,14 @@ func _move_player(player_id: int, player: PlayerView, where: Dictionary, delta: 
 	if facing != player.get_facing():
 		player.set_facing(facing)
 	var moving := direction != Vector2.ZERO
+	var at := _tile_point(follower.position)
 	if moving or player.is_sliding():
-		player.show_motion(_tile_point(follower.position), _facing_of(direction), moving)
+		player.show_motion(at, _facing_of(direction), moving)
+	elif not player.position.is_equal_approx(at):
+		# The follower jumped instead of walking, as it does to a target more than GridFollower.SNAP_TILES away:
+		# put the sprite there too, or it would stay where it was drawn until the player next moved.
+		player.place_at(at)
+		return true
 	return moving
 
 

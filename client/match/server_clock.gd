@@ -7,7 +7,8 @@ extends RefCounted
 ## too, from the earliest arrivals PERIOD_WINDOW snapshots apart, because the server's timer runs a little slower than
 ## its nominal tick rate (about 51 ms instead of 50 ms per tick).
 ##
-## tick_at() is the raw estimate. smooth_tick() follows it without jumps or going backwards, for drawing.
+## tick_at() is the raw estimate. smooth_tick() follows it without going backwards, and without jumps except forward
+## when it falls far behind, for drawing.
 ## LocalPredictor and RemoteInterpolator share one clock.
 
 ## Snapshots kept to measure the period (4 s at 20 Hz).
@@ -20,7 +21,8 @@ const JITTER_WINDOW := 40
 const MIN_PERIOD_TICKS := 20
 ## smooth_tick() closes a gap with the raw estimate at up to this share of the time that passes...
 const MAX_SLEW := 0.25
-## ...and jumps when the gap is bigger than this many ticks.
+## ...and jumps forward when it is more than this many ticks behind. When it is ahead, as after a pause on the server,
+## it only slows down, so it never goes backwards.
 const SNAP_TICKS := 3.0
 
 var _nominal_ms := 50.0
@@ -76,19 +78,21 @@ func tick_at(now_ms: float) -> float:
 	return (now_ms - _offset_ms) / _period_ms
 
 
-## Like tick_at(), but never goes backwards and closes small gaps gradually, so what is drawn from it moves evenly.
-## Calls with the same or an earlier now_ms return the same value.
+## Like tick_at(), but never goes backwards and closes gaps gradually, so what is drawn from it moves evenly. Only a
+## gap of more than SNAP_TICKS behind the raw estimate is closed at once. Ahead of it, it runs slower, at no less than
+## (1 - MAX_SLEW) times real time: LocalPredictor and RemoteInterpolator never go backwards either, so a jump back
+## would freeze them until the clock caught up again. Calls with the same or an earlier now_ms return the same value.
 func smooth_tick(now_ms: float) -> float:
 	if _ticks.is_empty():
 		return 0.0
 	if _smooth_at_ms >= 0.0 and now_ms <= _smooth_at_ms:
 		return _smooth
 	var raw := tick_at(now_ms)
-	if _smooth_at_ms < 0.0 or absf(raw - _smooth) > SNAP_TICKS + (now_ms - _smooth_at_ms) / _period_ms:
+	var passed := (now_ms - _smooth_at_ms) / _period_ms
+	if _smooth_at_ms < 0.0 or raw - (_smooth + passed) > SNAP_TICKS:
 		_smooth = raw
 		_smooth_at_ms = now_ms
 		return _smooth
-	var passed := (now_ms - _smooth_at_ms) / _period_ms
 	var gap := raw - (_smooth + passed)
 	var adjust := clampf(gap * minf(1.0, passed * 0.5), -passed * MAX_SLEW, passed * MAX_SLEW)
 	_smooth += passed + adjust

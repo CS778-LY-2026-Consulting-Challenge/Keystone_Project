@@ -212,6 +212,40 @@ func _check_server_clock() -> void:
 	_check(earlier == latest and clock.smooth_tick(now) == latest,
 		"clock: an earlier time returns the last smooth tick (%.2f, then %.2f)" % [latest, earlier])
 
+	# The 300 ms server pause, drawn at 60 fps. When the snapshots from before the pause leave OFFSET_WINDOW, the raw
+	# estimate drops back about 6 ticks. smooth_tick slows down instead of jumping back, so what is drawn from it
+	# keeps moving, and it is back on the raw estimate within a few seconds.
+	clock.reset(20)
+	var paused_arrival := func(t: int) -> float:
+		return t * 50.0 + 2.0 + (300.0 if t >= 60 else 0.0)
+	next_arrival_tick = 0
+	previous = -INF
+	backwards = 0
+	var slowest := INF
+	var behind_raw := 0.0
+	var settled_at := -1.0
+	now = 0.0
+	while now < 8000.0:
+		while paused_arrival.call(next_arrival_tick) <= now:
+			clock.observe(next_arrival_tick, paused_arrival.call(next_arrival_tick))
+			next_arrival_tick += 1
+		if clock.has_samples():
+			var smooth := clock.smooth_tick(now)
+			if previous > -INF:
+				backwards += 1 if smooth < previous else 0
+				slowest = minf(slowest, (smooth - previous) / (1000.0 / 60.0 / clock.period_ms()))
+			previous = smooth
+			behind_raw = maxf(behind_raw, clock.tick_at(now) - smooth)
+			if now > 4000.0 and settled_at < 0.0 and absf(smooth - clock.tick_at(now)) < 0.3:
+				settled_at = now
+		now += 1000.0 / 60.0
+	_check(backwards == 0 and slowest > 0.7,
+		"clock: through a server pause, smooth tick never stops or goes back (%d times back, slowest %.2f of real time)"
+			% [backwards, slowest])
+	_check(settled_at > 0.0 and settled_at < 6500.0,
+		"clock: back on the raw estimate within 2.5 s of the pause being noticed (at %.0f ms)" % settled_at)
+	_check(behind_raw < ServerClock.SNAP_TICKS + 0.5, "clock: never falls far behind the raw estimate (%.2f)" % behind_raw)
+
 
 # --- GridFollower ----------------------------------------------------------------------------------------------
 
@@ -413,6 +447,109 @@ func _check_local_predictor() -> void:
 		queued.append({"seq": seq, "at": ceili(clock.tick_at(now) + 1.3)})
 	_check(absf(pred.get_lead_ticks() - 1.3) < 0.35, "predictor: measures a 1.3 tick lead (got %.2f)" % pred.get_lead_ticks())
 
+	# After a 300 ms pause on the server, a key press still slides on the next frames. Were the clock to jump back
+	# when it noticed the pause, the present tick would wait for it and the step would hold still for about 18 frames.
+	clock = ServerClock.new()
+	clock.reset(20)
+	pred = LocalPredictor.new()
+	pred.reset(20, 5.0, clock)
+	var arrival_of := func(t: int) -> float:
+		return t * 50.0 + 2.0 + (300.0 if t >= 60 else 0.0)
+	var next_tick := 0
+	var pressed := false
+	var frames_still := -1
+	now = 0.0
+	while now < 4600.0:
+		while arrival_of.call(next_tick) <= now:
+			clock.observe(next_tick, arrival_of.call(next_tick))
+			pred.on_snapshot(next_tick, 0, Vector2i(5, 5), "down", 0, false, false, arrival_of.call(next_tick))
+			next_tick += 1
+		if not pressed and next_tick > 60 + ServerClock.OFFSET_WINDOW:
+			# The clock has just let go of the snapshots from before the pause.
+			pred.on_input("right", 1, now)
+			pressed = true
+			frames_still = 0
+		out = pred.update(now, open_map)
+		if pressed and frames_still >= 0:
+			if out.position.x > 5.0:
+				frames_still = -1 - frames_still
+			else:
+				frames_still += 1
+		now += 1000.0 / 60.0
+	var waited := -1 - frames_still if frames_still < 0 else frames_still
+	_check(frames_still < 0 and waited <= 1,
+		"predictor: after a server pause, a key press slides at once (%d frames standing)" % waited)
+
+	# An input the server never uses is dropped LOST_INPUT_TICKS after it was first due, even with a snapshot every
+	# tick moving it on.
+	clock = _fed_clock(10)
+	pred = LocalPredictor.new()
+	pred.reset(20, 5.0, clock)
+	pred.on_snapshot(10, 0, Vector2i(5, 5), "down", 0, false, false, 502.0)
+	pred.on_input("right", 1, 510.0)
+	var kept_until := -1
+	for t in range(11, 11 + LocalPredictor.LOST_INPUT_TICKS + 5):
+		clock.observe(t, t * 50.0 + 2.0)
+		pred.on_snapshot(t, 0, Vector2i(5, 5), "down", 0, false, false, t * 50.0 + 2.0)
+		if pred.get_pending_count() == 1:
+			kept_until = t
+	_check(pred.get_pending_count() == 0 and kept_until >= 11 + LocalPredictor.LOST_INPUT_TICKS - 1,
+		"predictor: an input never used is dropped %d ticks after it was due (kept until tick %d)"
+			% [LocalPredictor.LOST_INPUT_TICKS, kept_until])
+
+	# A key held when you join a match already under way is sent before the first snapshot. It is due from that
+	# snapshot, not from tick 0, so it is not taken as lost on the next one.
+	clock = _fed_clock(51)
+	pred = LocalPredictor.new()
+	pred.reset(20, 5.0, clock)
+	pred.on_input("right", 1, 2550.0)
+	pred.on_snapshot(51, 0, Vector2i(5, 5), "down", 0, false, false, 2552.0)
+	clock.observe(52, 2602.0)
+	pred.on_snapshot(52, 0, Vector2i(5, 5), "right", 0, false, false, 2602.0)
+	_check(pred.get_pending_count() == 1, "predictor: an input sent before the first snapshot is kept")
+
+	# The connection drops while you hold a key: the server stops you, so the prediction stops too.
+	clock = _fed_clock(10)
+	pred = LocalPredictor.new()
+	pred.reset(20, 5.0, clock)
+	pred.on_snapshot(10, 0, Vector2i(5, 5), "down", 0, false, false, 502.0)
+	pred.on_input("right", 1, 505.0)
+	clock.observe(11, 552.0)
+	pred.on_snapshot(11, 1, Vector2i(6, 5), "right", 0, false, false, 552.0)
+	pred.suspend_input()
+	pred.on_input("none", 0, 560.0)
+	_check(pred.update(1552.0, open_map).tile == Vector2i(6, 5), "predictor: a dropped connection stops a held walk")
+
+	# Becoming a ghost while holding a key: the server drops the direction held, so the ghost stands until your next
+	# input reaches it.
+	clock = _fed_clock(10)
+	pred = LocalPredictor.new()
+	pred.reset(20, 5.0, clock)
+	pred.on_snapshot(10, 0, Vector2i(5, 5), "down", 0, false, false, 502.0)
+	clock.observe(11, 552.0)
+	pred.on_snapshot(11, 0, Vector2i(5, 5), "down", 0, false, true, 552.0)
+	pred.on_input("right", 1, 560.0)
+	clock.observe(12, 602.0)
+	pred.on_snapshot(12, 1, Vector2i(5, 5), "right", 0, false, true, 602.0)
+	clock.observe(13, 652.0)
+	pred.on_snapshot(13, 1, Vector2i(9, 9), "down", 0, true, true, 652.0)
+	_check(pred.update(1200.0, open_map).tile == Vector2i(9, 9),
+		"predictor: a new ghost does not walk on with the key held before")
+
+	# The same when the ghost comes in a repeat of the last tick, with the inputs it used.
+	clock = _fed_clock(10)
+	pred = LocalPredictor.new()
+	pred.reset(20, 5.0, clock)
+	pred.on_snapshot(10, 0, Vector2i(5, 5), "down", 0, false, false, 502.0)
+	clock.observe(11, 552.0)
+	pred.on_snapshot(11, 0, Vector2i(5, 5), "down", 0, false, true, 552.0)
+	pred.on_input("right", 1, 560.0)
+	_check(pred.on_snapshot(11, 1, Vector2i(9, 9), "down", 0, true, true, 570.0), "predictor: a ghost in a repeated tick lands at once")
+	clock.observe(12, 602.0)
+	pred.on_snapshot(12, 1, Vector2i(9, 9), "down", 0, true, true, 602.0)
+	_check(pred.update(1200.0, open_map).tile == Vector2i(9, 9),
+		"predictor: a ghost from a repeated tick does not walk on with the key held before")
+
 
 # --- RemoteInterpolator ----------------------------------------------------------------------------------------
 
@@ -513,7 +650,8 @@ func _check_remote_interpolator() -> void:
 
 # --- MatchView -------------------------------------------------------------------------------------------------
 
-func _check_match_view() -> void:
+## A match on an open MAP_SIZE map with you (player 1) and a rival (player 2), its clock driven by hand from 0 ms.
+func _start_prediction_view() -> Node2D:
 	var view: Node2D = (load(MATCH_SCENE_PATH) as PackedScene).instantiate()
 	root.add_child(view)
 	await process_frame
@@ -528,21 +666,33 @@ func _check_match_view() -> void:
 	}, 1)
 	await process_frame
 	await process_frame
+	return view
+
+
+func _prediction_snapshot(tick: int, ack: int, me: Vector2i, rival: Vector2i, rival_hp := 3) -> Dictionary:
+	return {
+		"matchId": "pred-check", "tick": tick, "ackSeq": ack, "elapsedMs": tick * 50,
+		"players": [
+			{"playerId": 1, "squadId": 1, "x": me.x, "y": me.y, "facing": "down", "hp": 3},
+			{"playerId": 2, "squadId": 2, "x": rival.x, "y": rival.y, "facing": "left", "hp": rival_hp},
+		],
+		"bombs": [], "explosions": [], "tileChanges": [],
+	}
+
+
+## Runs the view's frames at 60 fps for ms milliseconds of its clock. view comes last for Callable.bind().
+func _run_frames(ms: float, view: Node2D) -> void:
+	var end: float = view.clock_override_ms + ms
+	while view.clock_override_ms < end:
+		view.clock_override_ms += 1000.0 / 60.0
+		view._process(1.0 / 60.0)
+
+
+func _check_match_view() -> void:
+	var view := await _start_prediction_view()
 	var map: Node = view.get_node("Map")
-	var snapshot := func(tick: int, ack: int, me: Vector2i, rival: Vector2i, rival_hp := 3) -> Dictionary:
-		return {
-			"matchId": "pred-check", "tick": tick, "ackSeq": ack, "elapsedMs": tick * 50,
-			"players": [
-				{"playerId": 1, "squadId": 1, "x": me.x, "y": me.y, "facing": "down", "hp": 3},
-				{"playerId": 2, "squadId": 2, "x": rival.x, "y": rival.y, "facing": "left", "hp": rival_hp},
-			],
-			"bombs": [], "explosions": [], "tileChanges": [],
-		}
-	var run := func(ms: float) -> void:
-		var end: float = view.clock_override_ms + ms
-		while view.clock_override_ms < end:
-			view.clock_override_ms += 1000.0 / 60.0
-			view._process(1.0 / 60.0)
+	var snapshot := _prediction_snapshot
+	var run := _run_frames.bind(view)
 
 	view.clock_override_ms = 2.0
 	_check(view.apply_snapshot(snapshot.call(0, 0, Vector2i(4, 4), Vector2i(10, 4))), "match: first snapshot applied")
@@ -577,6 +727,33 @@ func _check_match_view() -> void:
 	view.clock_override_ms += 50.0
 	view.apply_snapshot(snapshot.call(9, 2, Vector2i(5, 4), Vector2i(8, 4), 0))
 	_check(rival.position == map.tile_center(Vector2i(8, 4)) and not rival.is_sliding(), "match: a knockout places the rival at once")
+	view.free()
+
+	# A correction too far to walk: you walk right while snapshots stall, and the next one shows a bomb kept you on
+	# your tile. The follower jumps back, and the sprite goes with it instead of staying where it was drawn.
+	view = await _start_prediction_view()
+	map = view.get_node("Map")
+	run = _run_frames.bind(view)
+	for tick in range(0, 20):
+		view.clock_override_ms = tick * 50.0 + 2.0
+		view.apply_snapshot(snapshot.call(tick, 0, Vector2i(3, 4), Vector2i(12, 8)))
+		run.call(48.0)
+	me = view._player_views[1]
+	view._on_move_input_changed("right", 1)
+	run.call(800.0)
+	view._on_move_input_changed("none", 2)
+	run.call(400.0)
+	_check(me.position.x >= map.tile_center(Vector2i(7, 4)).x and not me.is_sliding(),
+		"match: walked on ahead while snapshots stalled (x %.0f)" % me.position.x)
+	view.clock_override_ms += 2.0
+	var blocked: Dictionary = snapshot.call(20, 2, Vector2i(3, 4), Vector2i(12, 8))
+	blocked.bombs = [{"bombId": 1, "x": 4, "y": 4, "fuseRemainingMs": 2000, "fuseDurationMs": 2500,
+		"blastCells": [{"x": 4, "y": 4}]}]
+	view.apply_snapshot(blocked)
+	run.call(17.0)
+	_check(me.position == map.tile_center(Vector2i(3, 4)),
+		"match: a correction too far to walk puts you back on the server's tile (x %.0f, not %.0f)"
+			% [me.position.x, map.tile_center(Vector2i(3, 4)).x])
 	view.free()
 
 
