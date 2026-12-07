@@ -122,6 +122,17 @@ either total changes, including damage dealt on the final tick. Keep the latest
 message for the current match and use it for snapshots at that tick or later.
 Clients without the opt-in keep receiving their existing messages.
 
+This example shows two kills and four hearts taken from enemies at tick 80.
+
+```json
+{"v":0,"type":"combat_stats","matchId":"example-match","tick":80,"kills":2,"damage":4}
+```
+
+Each message carries cumulative totals, so applying the same message again
+after a sync leaves the totals unchanged. Ignore stats for a different match or
+with a tick older than the most recent accepted stats message. Each kill
+requires a damaging hit, so `kills` is at most `damage`.
+
 Damage counts actual hearts lost to your bombs by players on other squads,
 including bots. A kill adds one when that damage reduces an opponent to zero
 hearts. Shields, invulnerability, self-hits, collapse and disconnect knockouts

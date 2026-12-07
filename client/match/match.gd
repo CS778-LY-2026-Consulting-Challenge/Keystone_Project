@@ -489,6 +489,8 @@ func apply_snapshot(snapshot: Dictionary, full_map_loaded: bool = false) -> bool
 			return false
 	elif tick > _last_snapshot_tick and snapshot.has("tileChanges"):
 		_map.apply_tile_changes(snapshot.tileChanges)
+	# Apply totals before _apply_entities can open results for the final tick.
+	# These belong to the local seat regardless of which player the camera follows.
 	var stats: Dictionary = snapshot.get("combatStats", {})
 	if stats != _combat_stats:
 		_combat_stats = stats

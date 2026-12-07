@@ -107,3 +107,23 @@ test('the final damage is sent before results, survives resume and clears for th
   assert.notEqual(room.matchId, final.matchId);
   assert.deepEqual(resumed.stats().at(-1), { matchId: room.matchId, tick: 0, kills: 0, damage: 0 });
 });
+
+test('chain damage is credited to the bomb that hit, even when another player set it off', () => {
+  const { room, player, legacy, tick } = startMatch();
+  const owner = player.client.player;
+  const trigger = legacy.client.player;
+  const rivals = room.bots.filter(bot => bot.squadId !== owner.squadId);
+  // Both victims are outside the triggering bomb's range. The second bomb hits
+  // both in the same tick and should produce one update with both kills.
+  Object.assign(rivals[0], { x: 7, y: 6, hp: 1 });
+  Object.assign(rivals[1], { x: 6, y: 7, hp: 1 });
+  assert.ok(room.combat.placeBomb({ ...trigger, x: 5, y: 6 }, room.tick));
+  room.combat.bombs.get(6 * room.combat.width + 5).detonateAtMs = 0;
+  assert.ok(room.combat.placeBomb({ ...owner, x: 6, y: 6 }, room.tick));
+  tick();
+
+  assert.equal(player.stats().length, 2);
+  assert.deepEqual(player.stats().at(-1), { matchId: room.matchId, tick: room.tick, kills: 2, damage: 2 });
+  assert.deepEqual(room.combatStats.get(trigger.playerId), { kills: 0, damage: 0 });
+  for (const rival of rivals.slice(0, 2)) assert.equal(rival.knockout.ownerPlayerId, owner.playerId);
+});

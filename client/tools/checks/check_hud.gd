@@ -111,23 +111,25 @@ func _check_player_count_and_controls() -> void:
 func _check_combat_stats() -> void:
 	var view := await _start_match("stats", {})
 	var hud := _hud(view)
-	var label: Label = hud._combat_stats
-	_check(not label.visible, "combat stats: hidden until the server supplies totals")
+	var live: Control = hud._combat_stats
+	_check(not live.visible, "combat stats: hidden until the server supplies totals")
 	_apply(view, "stats", 1, [_player(YOU, 3), _player(2, 3)], {"combatStats": {"kills": 0, "damage": 0}})
-	_check(label.visible and label.text == "Kills 0 · Damage 0", "combat stats: initial totals are visible")
+	_check(live.visible and live._kills_value.text == "0" and live._damage_value.text == "0",
+		"combat stats: both counters show their initial zero")
 	_apply(view, "stats", 2, [_player(YOU, 0), _player(2, 3)], {"combatStats": {"kills": 1, "damage": 2}})
 	view._results.get_node("%Spectate").button_pressed = true
-	_check(label.visible and label.text == "Kills 1 · Damage 2", "combat stats: spectating shows your own totals")
+	_check(live.visible and live._kills_value.text == "1" and live._damage_value.text == "2",
+		"combat stats: spectating shows your own totals")
 	_apply(view, "stats", 3, [_player(YOU, 0), _player(2, 3)], {
 		"result": {"winnerSquadId": 2, "reason": "last_squad"},
 		"squadRank": 2,
 		"combatStats": {"kills": 2, "damage": 3},
 	})
-	var result_label: Label = view._results._combat_stats_label
-	_check(result_label.is_visible_in_tree() and result_label.text == "Kills 2 · Damage 3",
+	var results: Control = view._results._combat_stats
+	_check(results.is_visible_in_tree() and results._kills_value.text == "2" and results._damage_value.text == "3",
 		"combat stats: results include changes from the final tick")
 	_restart(view, "stats-2", {})
-	_check(not label.visible and not result_label.is_visible_in_tree(), "combat stats: reset when a new match starts")
+	_check(not live.visible and not results.is_visible_in_tree(), "combat stats: reset when a new match starts")
 	view.free()
 
 

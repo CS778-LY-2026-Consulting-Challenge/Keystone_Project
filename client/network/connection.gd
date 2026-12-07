@@ -99,6 +99,8 @@ var _match_roster: Array[Dictionary] = []
 var _ghost_controls := false
 var _ghost_state_tick := -1
 var _ghost_states: Dictionary = {}
+## Latest personal totals from a validated combat_stats message for this match.
+## Start and resume both reset this cache so the next snapshot uses the server's baseline.
 var _combat_stats_tick := -1
 var _combat_stats: Dictionary = {}
 var _tick_rate_hz := 20
@@ -507,6 +509,8 @@ func _attach_match_state(snapshot: Dictionary) -> void:
 	if _ghost_controls and _ghost_state_tick >= 0 and _ghost_state_tick <= snapshot.tick:
 		snapshot["ghostStates"] = _ghost_states
 	snapshot.erase("combatStats")
+	# The server sends totals before the snapshot they belong to. Keep that
+	# baseline for later snapshots that arrive without a new stats message.
 	if _combat_stats_tick >= 0 and _combat_stats_tick <= snapshot.tick:
 		snapshot["combatStats"] = _combat_stats
 
