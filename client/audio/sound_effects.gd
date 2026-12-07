@@ -168,10 +168,10 @@ func stop_match_music() -> void:
 		stop_music()
 
 
-## Starts the match track from the beginning, looping. While muted it starts when sound is turned back on.
+## Fades out the lobby track, then starts the match track from the beginning, looping. While muted it starts when sound is turned back on.
 ## Headless runs (checks, the server preview) play no music: a stream still playing at quit is reported as a leak.
 func play_music() -> void:
-	_start_music(Music.MATCH)
+	_switch_music(Music.MATCH)
 
 
 ## Fades the match track out and starts the final-stage track, looping. Does nothing if it is already playing.

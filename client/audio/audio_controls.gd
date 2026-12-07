@@ -8,6 +8,10 @@ const MARGIN := 32.0
 const TOP := 88.0 # Under the HUD's player count, which ends at 76.
 const BUTTON_SIZE := 48.0
 const SLIDER_WIDTH := 160.0
+const PANEL_PADDING := 8.0
+const ROW_SEPARATION := 10.0
+## How far the panel reaches in from the right edge of the screen. Screens with controls there keep clear of it.
+const RESERVED_WIDTH := MARGIN + PANEL_PADDING * 2.0 + BUTTON_SIZE + ROW_SEPARATION + SLIDER_WIDTH
 const PANEL_COLOR := Color(0.106, 0.094, 0.149, 0.6) # #1B1826 at 60%.
 const ICON_COLOR := Color(1, 1, 1)
 const MUTED_COLOR := Color(0.894, 0.427, 0.227) # #E46D3A.
@@ -30,7 +34,7 @@ func _ready() -> void:
 	var style := StyleBoxFlat.new()
 	style.bg_color = PANEL_COLOR
 	style.set_corner_radius_all(12)
-	style.set_content_margin_all(8)
+	style.set_content_margin_all(PANEL_PADDING)
 	_panel.add_theme_stylebox_override("panel", style)
 	_panel.set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT)
 	_panel.grow_horizontal = Control.GROW_DIRECTION_BEGIN
@@ -39,7 +43,7 @@ func _ready() -> void:
 	add_child(_panel)
 
 	var row := HBoxContainer.new()
-	row.add_theme_constant_override("separation", 10)
+	row.add_theme_constant_override("separation", int(ROW_SEPARATION))
 	_panel.add_child(row)
 
 	_button = Button.new()
@@ -70,7 +74,10 @@ func _ready() -> void:
 
 func _unhandled_input(event: InputEvent) -> void:
 	var key := event as InputEventKey
-	if key != null and key.pressed and not key.echo and key.keycode == KEY_M:
+	# Leave Cmd+M, Ctrl+M and the like to the system.
+	if key == null or key.ctrl_pressed or key.alt_pressed or key.meta_pressed:
+		return
+	if key.pressed and not key.echo and key.keycode == KEY_M:
 		_toggle_mute()
 		get_viewport().set_input_as_handled()
 

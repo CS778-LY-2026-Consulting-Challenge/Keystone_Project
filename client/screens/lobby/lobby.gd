@@ -5,6 +5,7 @@ signal leave_requested
 signal start_requested
 signal switch_requested(squad_id: int)
 
+const AudioControls = preload("res://audio/audio_controls.gd")
 const START_ERROR_TEXT := "Could not start the match. Try again."
 const SWITCH_ERROR_TEXT := "That squad just filled up. Pick another one."
 
@@ -31,6 +32,7 @@ var _invite_url := ""
 
 
 func _ready() -> void:
+	_keep_clear_of_audio_controls()
 	_copy_button.pressed.connect(_copy_text.bind("code"))
 	_copy_link_button.pressed.connect(_copy_text.bind("link"))
 	_leave_button.pressed.connect(leave_requested.emit)
@@ -38,6 +40,20 @@ func _ready() -> void:
 	if OS.has_feature("web"):
 		_clipboard_callback = JavaScriptBridge.create_callback(_on_web_copy_finished)
 	set_process(false)
+
+
+## The sound controls sit in the top-right corner over every screen. A spacer at the end of the header moves the
+## invite panel left of them, so they don't cover its Copy buttons. lobby.tscn is not edited.
+func _keep_clear_of_audio_controls() -> void:
+	var margin: MarginContainer = $Margin
+	var header: HBoxContainer = $Margin/Layout/Header
+	var spacer := Control.new()
+	spacer.name = "AudioControlsSpace"
+	spacer.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var gap := 24.0
+	spacer.custom_minimum_size.x = maxf(0.0, AudioControls.RESERVED_WIDTH + gap
+			- margin.get_theme_constant("margin_right") - header.get_theme_constant("separation"))
+	header.add_child(spacer)
 
 
 func open(invite_code: String, invite_url: String = "") -> void:
