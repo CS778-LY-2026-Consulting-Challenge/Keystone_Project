@@ -34,7 +34,7 @@ After movement and sliding bombs each tick, every living player standing on a po
 
 ## Kicking
 
-- A player with kick who tries to step into a tile with a bomb sends that bomb sliding in the direction of the step. The player stays where they are. A bomb that is already sliding cannot be kicked again until it stops.
+- A player with kick who tries to step into a tile with a bomb sends that bomb sliding in the direction of the step, unless the player also holds Bomb Pass (`w`), which takes precedence so a living player walks onto the bomb tile instead (#318). The player stays where they are. A bomb that is already sliding cannot be kicked again until it stops.
 - A sliding bomb moves one tile every 2 ticks (10 tiles a second). It stops before a blocked tile, another bomb or a living player. Both cells of a living player's step block the bomb until the step ends. A bomb under a living player stays in that tile. Sliding bombs pass through ghosts. A stopped bomb keeps its fuse, owner and range and can be kicked again once the path clears.
 - Sliding bombs move after players and before placement requests, in ascending bomb ID order.
 

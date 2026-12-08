@@ -67,6 +67,8 @@ const POWER_UP_TOOLTIPS := {
 	"pierce": "Pierce: your blasts go through crates",
 	"bombPass": "Bomb Pass: walk right through bombs",
 }
+## Shown on the Kick icon while Bomb Pass is also held, since Bomb Pass takes precedence (#318).
+const KICK_OVERRIDDEN_TOOLTIP := "Kick: overridden by Bomb Pass (you walk through bombs instead)"
 ## Extra rows in the controls hint while you hold these power-ups (#246, #318), in this order.
 const POWER_UP_HINT_ROWS := [
 	{"key": "kick", "icon": KICK_ICON, "action": "Walk into a bomb: kick it"},
@@ -291,23 +293,26 @@ func set_power_ups(power_ups: Dictionary) -> void:
 	_add_power_up(1, "x%d" % int(power_ups.get("range", 1)), "range")
 	if int(power_ups.get("speed", 0)) > 0:
 		_add_power_up(2, "+%d" % int(power_ups.speed), "speed")
+	var has_bomb_pass: bool = power_ups.get("bombPass", false)
 	if power_ups.get("kick", false):
-		_add_power_up(KICK_ICON, "", "kick")
+		_add_power_up(KICK_ICON, "", "kick", KICK_OVERRIDDEN_TOOLTIP if has_bomb_pass else "")
 	if power_ups.get("shield", false):
 		_add_power_up(4, "", "shield")
 	if power_ups.get("remote", false):
 		_add_power_up(REMOTE_ICON, "E", "remote")
 	if power_ups.get("pierce", false):
 		_add_power_up(PIERCE_ICON, "", "pierce")
-	if power_ups.get("bombPass", false):
+	if has_bomb_pass:
 		_add_power_up(BOMB_PASS_ICON, "", "bombPass")
 
 
 ## Adds a controls hint row for each action power-up you hold and takes away the rest (#246).
+## Bomb Pass takes precedence over Kick (#318), so hide the Kick hint while both are held.
 func _set_power_up_hints(power_ups: Dictionary) -> void:
+	var has_bomb_pass: bool = power_ups.get("bombPass", false)
 	for entry: Dictionary in POWER_UP_HINT_ROWS:
 		var key: String = entry.key
-		var held: bool = power_ups.get(key, false)
+		var held: bool = power_ups.get(key, false) and not (key == "kick" and has_bomb_pass)
 		if held and not _power_up_hint_rows.has(key):
 			var caps := PackedStringArray([entry.cap]) if entry.has("cap") else PackedStringArray()
 			_power_up_hint_rows[key] = _add_hint_row(caps, 36, entry.action, int(entry.get("icon", -1)))
@@ -354,13 +359,13 @@ func _power_up_icon(kind: int, icon_size: int) -> TextureRect:
 	return icon
 
 
-func _add_power_up(kind: int, text: String, key: String) -> void:
+func _add_power_up(kind: int, text: String, key: String, tooltip_override := "") -> void:
 	var row := HBoxContainer.new()
 	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	row.add_theme_constant_override("separation", 2)
 	var icon := _power_up_icon(kind, POWER_UP_ICON_SIZE)
 	# Hovering the icon says what it does (#246).
-	icon.tooltip_text = POWER_UP_TOOLTIPS[key]
+	icon.tooltip_text = tooltip_override if not tooltip_override.is_empty() else POWER_UP_TOOLTIPS[key]
 	icon.mouse_filter = Control.MOUSE_FILTER_PASS
 	row.add_child(icon)
 	if not text.is_empty():

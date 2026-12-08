@@ -227,12 +227,12 @@ See [Ghost rules](ghost-rules.md) for the gameplay transitions.
 
 ### Power-ups (#145)
 
-A client opts into [power-ups](power-ups.md) with `powerUps=1` in the `/ws` query: on its own for JSON snapshots, or with the version 4 binary options for [binary version 5](binary-snapshots.md). Every client plays by the same rules; a client that did not opt in sees power-up tiles as `.` and gets no `powerUps` field.
+A client opts into [power-ups](power-ups.md) with `powerUps=1` in the `/ws` query: on its own for JSON snapshots, or with the version 4 binary options for [binary version 5](binary-snapshots.md). Bomb Pass (#318) is negotiated separately with `bombPass=1` alongside `powerUps=1`. Every client plays by the same rules; a client that did not opt into `powerUps=1` sees power-up tiles as `.` and gets no `powerUps` field, and a client with `powerUps=1` but without `bombPass=1` sees `w` tiles as `.`, gets no `bombPass` flag, and omits `powerUps` for players whose only pickup is Bomb Pass.
 
 | Location | Added fields | Meaning |
 |---|---|---|
-| `Player` | Optional `powerUps: {bombs: integer 1–4, range: integer 1–4, speed: integer 0–2, kick: boolean, shield: boolean, remote: boolean, pierce: boolean, optional bombPass: boolean}` | Present only while the player's power-ups differ from the start: 1 bomb, range 1, speed 0, no kick, shield, remote, pierce or bomb pass. `bombPass` is optional so older servers and clients stay compatible (#318). |
-| `snapshot` | `tileChanges[].tile` may also be `b`, `r`, `s`, `k`, `p`, `h`, `d`, `x` or `w` | A wall broke and left that power-up. |
+| `Player` | Optional `powerUps: {bombs: integer 1–4, range: integer 1–4, speed: integer 0–2, kick: boolean, shield: boolean, remote: boolean, pierce: boolean, optional bombPass: boolean}` | Present only while the player's power-ups differ from the start: 1 bomb, range 1, speed 0, no kick, shield, remote, pierce or bomb pass. `bombPass` is sent only when `bombPass=1` is negotiated (#318). |
+| `snapshot` | `tileChanges[].tile` may also be `b`, `r`, `s`, `k`, `p`, `h`, `d`, `x`, or `w` (with `bombPass=1`) | A wall broke and left that power-up. |
 
 `map.tiles` in `match_start` never shows a power-up, because they are all hidden when a match starts.
 

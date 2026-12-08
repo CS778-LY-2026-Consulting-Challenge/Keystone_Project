@@ -241,52 +241,65 @@ func _check_match_view() -> void:
 	_check(row.visible and row.get_child_count() == 3, "HUD: shows bombs, range and kick")
 	_check(Array(hud.controls_hint_text()).has("Walk into a bomb: kick it"), "HUD: the controls hint says how to kick")
 	var kick_icon: Control = row.get_child(2).get_child(0)
-	_check(kick_icon.tooltip_text.begins_with("Kick:") and kick_icon.mouse_filter != Control.MOUSE_FILTER_IGNORE,
+	_check(kick_icon.tooltip_text == hud.POWER_UP_TOOLTIPS["kick"] and kick_icon.mouse_filter != Control.MOUSE_FILTER_IGNORE,
 		"HUD: hovering the kick icon says what it does")
 
+	# Picking up Bomb Pass while already holding Kick hides the Kick hint and updates the Kick tooltip (#318).
+	me["powerUps"] = {"bombs": 2, "range": 1, "speed": 0, "kick": true, "shield": false, "bombPass": true}
+	_check(view.apply_snapshot(_snapshot(2, [me], [])), "snapshot adding bombPass on top of kick applied")
+	await process_frame
+	_check(Array(hud.controls_hint_text()).slice(3) == ["Walk through bombs"],
+		"HUD: acquiring bombPass hides the kick controls hint")
+	var overridden_kick_icon: Control = row.get_child(2).get_child(0)
+	_check(overridden_kick_icon.tooltip_text == hud.KICK_OVERRIDDEN_TOOLTIP,
+		"HUD: kick icon tooltip explains Bomb Pass precedence while both are held")
+
 	me.erase("powerUps")
-	_check(view.apply_snapshot(_snapshot(2, [me], [{"x": 2, "y": 0, "tile": "~"}])), "snapshot without power-ups applied")
+	_check(view.apply_snapshot(_snapshot(3, [me], [{"x": 2, "y": 0, "tile": "~"}])), "snapshot without power-ups applied")
 	_check(map.power_ups().is_empty(), "map: a collapsed tile loses its power-up")
 	await process_frame
 	_check(not row.visible, "HUD: hides the row when you have the starting power-ups again")
-	_check(hud.controls_hint_text().size() == 3, "HUD: the controls hint loses the kick row with the kick")
+	_check(hud.controls_hint_text().size() == 3, "HUD: the controls hint loses the power-up rows")
 
 	me["powerUps"] = {"bombs": 1, "range": 2, "speed": 0, "kick": false, "shield": true, "remote": false, "pierce": false}
-	_check(view.apply_snapshot(_snapshot(3, [me], [])), "snapshot with a new shield applied")
+	_check(view.apply_snapshot(_snapshot(4, [me], [])), "snapshot with a new shield applied")
 	_check(_words(view).has("Shield"), "feedback: a word pops up for a power-up you just picked up")
 	me["hp"] = 2
 	me.erase("powerUps")
-	_check(view.apply_snapshot(_snapshot(4, [me], [])), "snapshot with a hit applied")
+	_check(view.apply_snapshot(_snapshot(5, [me], [])), "snapshot with a hit applied")
 	_check(_words(view).has("Shield broke"), "feedback: a word pops up when your shield breaks")
 	var shake: Tween = view.get("_shake_tween")
 	_check(shake != null and shake.is_running(), "feedback: the camera shakes when you are hit")
 
 	me["powerUps"] = {"bombs": 1, "range": 1, "speed": 0, "kick": true, "shield": false, "remote": true, "pierce": true, "bombPass": true}
-	var bomb_snap := _snapshot(5, [me], [])
+	var bomb_snap := _snapshot(6, [me], [])
 	bomb_snap["bombs"] = [{"bombId": 1, "x": 2, "y": 1, "fuseRemainingMs": 1500, "fuseDurationMs": 2000, "blastCells": [{"x": 2, "y": 1}]}]
 	_check(view.apply_snapshot(bomb_snap), "snapshot with kick, remote, pierce and bombPass applied")
 	var words := _words(view)
 	_check(words.has("Kick: walk into a bomb") and words.has("Pierce: blasts go through crates")
 		and words.has("Remote: press E") and words.has("Bomb Pass: walk through bombs"),
 		"feedback: the action power-ups say how they work")
-	_check(Array(hud.controls_hint_text()).slice(3) == ["Walk into a bomb: kick it", "E Set off your bombs",
+	_check(Array(hud.controls_hint_text()).slice(3) == ["E Set off your bombs",
 		"Blasts go through crates", "Walk through bombs"],
-		"HUD: the controls hint gets kick, remote, pierce and bombPass rows in order")
+		"HUD: the controls hint hides kick when bombPass is held and keeps remote, pierce and bombPass in order")
 	await process_frame
+	var combined_kick_icon: Control = row.get_child(2).get_child(0)
+	_check(combined_kick_icon.tooltip_text == hud.KICK_OVERRIDDEN_TOOLTIP,
+		"HUD: kick tooltip reflects Bomb Pass precedence when held alongside all action power-ups")
 	var hint: Control = hud.get_node("ControlsHint")
 	_check(hint.get_global_rect().end.y <= 1080.0 - 31.0 and hint.size.y >= hint.get_combined_minimum_size().y,
 		"HUD: the controls hint grows upwards and stays on screen")
 	_check(view._can_enter_tile(Vector2i(2, 1)), "prediction: living player with bombPass can enter a bomb tile")
 
 	me["hp"] = 0
-	var ko_snap := _snapshot(6, [me], [])
+	var ko_snap := _snapshot(7, [me], [])
 	ko_snap["bombs"] = bomb_snap["bombs"]
 	_check(view.apply_snapshot(ko_snap), "knocked-out snapshot with bombPass applied")
 	_check(not view._can_enter_tile(Vector2i(2, 1)), "prediction: knocked-out/ghost player cannot pass bombs via bombPass")
 
 	me["hp"] = 3
 	me.erase("powerUps")
-	var plain_snap := _snapshot(7, [me], [])
+	var plain_snap := _snapshot(8, [me], [])
 	plain_snap["bombs"] = bomb_snap["bombs"]
 	_check(view.apply_snapshot(plain_snap), "plain snapshot with bomb applied")
 	_check(not view._can_enter_tile(Vector2i(2, 1)), "prediction: living player without bombPass is blocked by a bomb")

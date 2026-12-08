@@ -406,7 +406,7 @@ test('only clients that ask for power-ups see them; others see floor', () => {
   assert.deepEqual(me.powerUps, { bombs: 2, range: 2, speed: 0, kick: false, shield: false, remote: false, pierce: false, bombPass: false });
   assert.equal(decode(seen[1]).players.find(player => player.playerId === withPowerUps.player.playerId).powerUps, undefined);
   const jsonMe = seen[2].findLast(([type]) => type === 'snapshot')[1].players.find(player => player.playerId === withPowerUps.player.playerId);
-  assert.deepEqual(jsonMe.powerUps, { bombs: 2, range: 2, speed: 0, kick: false, shield: false, remote: false, pierce: false, bombPass: false });
+  assert.deepEqual(jsonMe.powerUps, { bombs: 2, range: 2, speed: 0, kick: false, shield: false, remote: false, pierce: false });
 });
 
 test('bombs start with a range of 1 and detonate after 2 seconds, and three range power-ups reach the limit', () => {
@@ -487,7 +487,8 @@ test('bomb pass boots (w) let living players walk through resting bombs and take
   const game = new Game({ now: () => now, powerUpShare: 0, botRandom: () => 0.5 });
   const seen = [];
   const client = game.connect((type, fields) => seen.push([type, fields]),
-    { binarySnapshots: true, collapseSnapshots: true, rankedSnapshots: true, standingsSnapshots: true, powerUpSnapshots: true });
+    { binarySnapshots: true, collapseSnapshots: true, rankedSnapshots: true, standingsSnapshots: true,
+      powerUpSnapshots: true, bombPassSnapshots: true });
   game.handle(client, { type: 'create_room', requestId: 1, displayName: 'Boots' });
   game.handle(client, { type: 'client_ready', ready: true });
   game.handle(client, { type: 'start_match' });
@@ -542,26 +543,146 @@ test('bomb pass boots (w) let living players walk through resting bombs and take
 });
 
 test('bots seek bomb pass boots (w) and escape through bombs when holding bombPass (#318)', () => {
-  const combat = combatWith([
+  const seekCombat = combatWith([
+    '#####',
+    '#...#',
+    '#.#.#',
+    '#####',
+  ]);
+  // Bot at (1, 1) has two legal moves: ['down', 'right']. With random 0.2 (>= 0.15), roaming picks choices[0] ('down').
+  const bot = makePlayer(1, 1, 1, { bombPass: false });
+  assert.equal(new BotController(() => 0.2, 'advanced').chooseMove(bot, { combat: seekCombat, tick: 1 }, () => undefined, 4), 'down',
+    'ordinary roaming picks down when no pickup is present');
+
+  // Advanced bot without bombPass walks right toward 'w' at (3, 1) instead of roaming down.
+  seekCombat.tiles[1 * 5 + 3] = 'w';
+  assert.equal(new BotController(() => 0.2, 'advanced').chooseMove(bot, { combat: seekCombat, tick: 1 }, () => undefined, 4), 'right',
+    'advanced bot seeks w instead of falling back to roaming');
+
+  // Once the bot already holds bombPass, it ignores 'w' and roams down.
+  assert.equal(new BotController(() => 0.2, 'advanced').chooseMove({ ...bot, bombPass: true }, { combat: seekCombat, tick: 1 }, () => undefined, 4), 'down',
+    'bot holding bombPass ignores additional w pickups');
+
+  // Trapped at (1, 1) behind a resting bomb at (2, 1) with safety at (3, 1):
+  // without bombPass cannot escape; with bombPass escapes right through the bomb.
+  const escapeCombat = combatWith([
     '#####',
     '#...#',
     '#####',
   ]);
-  // Advanced bot at (1, 1) sees 'w' at (3, 1) and walks right toward it.
-  combat.tiles[1 * 5 + 3] = 'w';
-  const bot = makePlayer(1, 1, 1, { bombPass: false });
-  const controller = new BotController(() => 0.5, 'advanced');
-  assert.equal(controller.chooseMove(bot, { combat, tick: 1 }, () => undefined, 4), 'right');
-
-  // Trapped at (1, 1) behind a resting bomb at (2, 1) with safety at (3, 1):
-  // without bombPass cannot escape; with bombPass escapes right through the bomb.
-  combat.tiles[1 * 5 + 3] = '.';
-  combat.placeBomb(makePlayer(99, 2, 1, { blastRange: 1 }), 1);
+  escapeCombat.placeBomb(makePlayer(99, 2, 1, { blastRange: 1 }), 1);
   // Make (3, 1) safe from blast by putting a bomb only threatening (1, 1) and (2, 1) via custom dangerAt.
   const dangerAt = (x, y) => (y === 1 && (x === 1 || x === 2) ? 20 : undefined);
-  assert.equal(controller.chooseMove(bot, { combat, tick: 1 }, dangerAt, 4), 'none', 'blocked by bomb without bombPass');
+  const escapeController = new BotController(() => 0.5, 'advanced');
+  assert.equal(escapeController.chooseMove(bot, { combat: escapeCombat, tick: 1 }, dangerAt, 4), 'none', 'blocked by bomb without bombPass');
   bot.bombPass = true;
-  assert.equal(controller.chooseMove(bot, { combat, tick: 1 }, dangerAt, 4), 'right', 'escapes through bomb with bombPass');
+  assert.equal(escapeController.chooseMove(bot, { combat: escapeCombat, tick: 1 }, dangerAt, 4), 'right', 'escapes through bomb with bombPass');
+});
+
+test('older powerUps=1 clients without bombPass=1 receive w as floor and no bombPass flag (#318)', () => {
+  let now = 0;
+  const map = makeMap(['+' + '.'.repeat(99), ...Array(99).fill('.'.repeat(100))]);
+  const game = new Game({ map, now: () => now, powerUpShare: 1, powerUpRandom: () => 0.99 });
+  const seen = [];
+  const connect = options => {
+    const messages = [];
+    seen.push(messages);
+    return game.connect((type, fields) => messages.push([type, fields]), options);
+  };
+  const v6WithBoots = connect({ binarySnapshots: true, collapseSnapshots: true, rankedSnapshots: true,
+    standingsSnapshots: true, powerUpSnapshots: true, bombPassSnapshots: true, healSnapshots: true });
+  const v6Legacy = connect({ binarySnapshots: true, collapseSnapshots: true, rankedSnapshots: true,
+    standingsSnapshots: true, powerUpSnapshots: true, healSnapshots: true });
+  const jsonWithBoots = connect({ powerUpSnapshots: true, bombPassSnapshots: true });
+  const jsonLegacy = connect({ powerUpSnapshots: true });
+  const v4BootsOnly = connect({ binarySnapshots: true, collapseSnapshots: true, rankedSnapshots: true,
+    standingsSnapshots: true, powerUpSnapshots: false, bombPassSnapshots: true });
+
+  game.handle(v6WithBoots, { type: 'create_room', requestId: 1, displayName: 'New' });
+  const inviteCode = seen[0].find(([type]) => type === 'joined')[1].inviteCode;
+  for (const [client, name] of [[v6Legacy, 'Old'], [jsonWithBoots, 'JsonNew'], [jsonLegacy, 'JsonOld'], [v4BootsOnly, 'V4']]) {
+    game.handle(client, { type: 'join_room', requestId: 1, displayName: name, inviteCode });
+  }
+  for (const client of [v6WithBoots, v6Legacy, jsonWithBoots, jsonLegacy, v4BootsOnly]) {
+    game.handle(client, { type: 'client_ready', ready: true });
+  }
+  game.handle(v6WithBoots, { type: 'start_match' });
+  game.tick();
+  const room = v6WithBoots.room;
+  room.botControllers.clear();
+  for (const bot of room.bots) Object.assign(bot, { x: 98, y: 98 });
+  for (const client of room.members) Object.assign(client.player, { x: 50, y: 50 });
+
+  // Break the wall at (0, 0), which hides 'w' (powerUpRandom = 0.99).
+  Object.assign(v6WithBoots.player, { x: 1, y: 0, blastRange: 1, maxBombs: 1 });
+  game.handle(v6WithBoots, { type: 'input', seq: 1, move: 'none', placeBomb: true });
+  game.tick();
+  v6WithBoots.player.x = 5;
+  for (let i = 0; i < FUSE_TICKS; i++) game.tick();
+  assert.equal(room.combat.tiles[0], 'w');
+
+  const decodeLast = messages => {
+    const start = messages.findLast(([type]) => type === 'match_start')[1];
+    const frame = messages.findLast(([type]) => type === 'snapshot')[1];
+    return snapshotReader.decodeBinarySnapshot(frame.buffer.slice(frame.byteOffset, frame.byteOffset + frame.byteLength),
+      { ...start, map: { width: 100, height: 100 } });
+  };
+  const allDeltaTiles = messages => {
+    const start = messages.findLast(([type]) => type === 'match_start')[1];
+    return messages.filter(([type]) => type === 'snapshot').flatMap(([, frame]) => [
+      ...(snapshotReader.decodeBinarySnapshot(frame.buffer.slice(frame.byteOffset, frame.byteOffset + frame.byteLength),
+        { ...start, map: { width: 100, height: 100 } }).tileChanges ?? [])
+    ]);
+  };
+  // Delta snapshots: opted-in sees 'w', legacy v6 and v4 see '.', JSON opted-in sees 'w', JSON legacy sees '.'.
+  assert.equal(new Map(allDeltaTiles(seen[0])).get(0), 'w');
+  assert.equal(new Map(allDeltaTiles(seen[1])).get(0), '.');
+  assert.equal(new Map(allDeltaTiles(seen[4])).get(0), '.');
+  assert.ok(seen[2].some(([type, s]) => type === 'snapshot' && s.tileChanges.some(c => c.x === 0 && c.y === 0 && c.tile === 'w')));
+  assert.ok(!seen[3].some(([type, s]) => type === 'snapshot' && s.tileChanges.some(c => c.tile === 'w')));
+  assert.ok(seen[3].some(([type, s]) => type === 'snapshot' && s.tileChanges.some(c => c.x === 0 && c.y === 0 && c.tile === '.')));
+
+  // Forced full snapshot while 'w' is on the map: opted-in gets 'w', legacy gets '.'.
+  game.snapshot(room, room.members, { forceFull: true, sync: true });
+  assert.equal(decodeLast(seen[0]).fullTiles[0], 'w');
+  assert.equal(decodeLast(seen[1]).fullTiles[0], '.');
+  assert.ok(!decodeLast(seen[1]).fullTiles.includes('w'));
+
+  // Pick up ONLY 'w': opted-in clients see bombPass: true; legacy clients omit powerUps entirely (no bit 4, no default entry).
+  v6WithBoots.player.x = 0;
+  v6WithBoots.player.y = 0;
+  game.tick();
+  assert.equal(v6WithBoots.player.bombPass, true);
+  assert.equal(decodeLast(seen[0]).players.find(p => p.playerId === v6WithBoots.player.playerId).powerUps.bombPass, true);
+  assert.equal(decodeLast(seen[1]).players.find(p => p.playerId === v6WithBoots.player.playerId).powerUps, undefined);
+  assert.equal(seen[2].findLast(([t]) => t === 'snapshot')[1].players.find(p => p.playerId === v6WithBoots.player.playerId).powerUps.bombPass, true);
+  assert.equal(seen[3].findLast(([t]) => t === 'snapshot')[1].players.find(p => p.playerId === v6WithBoots.player.playerId).powerUps, undefined);
+
+  // Add kick alongside bombPass: legacy clients receive kick without bombPass (no bit 4, no bombPass key in JSON).
+  v6WithBoots.player.kick = true;
+  game.tick();
+  const newBinMe = decodeLast(seen[0]).players.find(p => p.playerId === v6WithBoots.player.playerId);
+  const oldBinMe = decodeLast(seen[1]).players.find(p => p.playerId === v6WithBoots.player.playerId);
+  const newJsonMe = seen[2].findLast(([t]) => t === 'snapshot')[1].players.find(p => p.playerId === v6WithBoots.player.playerId);
+  const oldJsonMe = seen[3].findLast(([t]) => t === 'snapshot')[1].players.find(p => p.playerId === v6WithBoots.player.playerId);
+  assert.equal(newBinMe.powerUps.kick, true);
+  assert.equal(newBinMe.powerUps.bombPass, true);
+  assert.equal(oldBinMe.powerUps.kick, true);
+  assert.equal(oldBinMe.powerUps.bombPass, false);
+  assert.equal(newJsonMe.powerUps.kick, true);
+  assert.equal(newJsonMe.powerUps.bombPass, true);
+  assert.equal(oldJsonMe.powerUps.kick, true);
+  assert.equal(Object.hasOwn(oldJsonMe.powerUps, 'bombPass'), false);
+
+  // Confirm raw binary bytes for legacy v6 never set flag bit 4 (flags <= 15).
+  const legacyFrame = seen[1].findLast(([t]) => t === 'snapshot')[1];
+  const healCount = legacyFrame.readUInt16LE(legacyFrame.length - 2);
+  const healStart = legacyFrame.length - (2 + healCount * 6);
+  const powerUpCount = legacyFrame[healStart - 1];
+  assert.equal(powerUpCount, 1);
+  const flags = legacyFrame[healStart - 1 - 5 + 4];
+  assert.equal(flags, 1, 'legacy binary frame carries only kick (bit 0), never bombPass (bit 4)');
+  assert.equal(seen[4].findLast(([t]) => t === 'snapshot')[1][0], 4, 'bombPass=1 without powerUps=1 stays on version 4');
 });
 
 test('collapse clears hidden and uncovered power-ups', () => {
@@ -624,5 +745,98 @@ test('real WebSocket negotiates power-ups with powerUps=1', { timeout: 5000 }, a
   assert.equal((await next(v2, 'snapshot'))[0], 2);
   const jsonSnapshot = await next(json, 'snapshot');
   assert.ok(Array.isArray(jsonSnapshot.players), 'powerUps=1 on its own gets JSON snapshots');
+  await Promise.all(clients.map(client => client.stream.return()));
+});
+
+test('real WebSocket negotiates bombPass=1 separately from powerUps=1 (#318)', { timeout: 5000 }, async t => {
+  const server = createGameServer({ map: makeMap(Array(100).fill('.'.repeat(100))) });
+  t.after(() => server.close());
+  const { port } = await server.listen(0);
+  async function connect(query) {
+    const ws = new WebSocket(`ws://127.0.0.1:${port}/ws?${query}`);
+    const stream = on(ws, 'message', { signal: AbortSignal.timeout(4000) });
+    await once(ws, 'open');
+    return { ws, stream, send: (type, fields = {}) => ws.send(JSON.stringify({ v: 0, type, ...fields })) };
+  }
+  async function next(client, type) {
+    for (;;) {
+      const { value: [bytes, binary] } = await client.stream.next();
+      if (binary && type === 'snapshot') return bytes;
+      if (!binary) {
+        const message = JSON.parse(bytes);
+        if (message.type === type) return message;
+      }
+    }
+  }
+  const optedIn = await connect('snapshot=binary-v2&squadRank=1&standings=1&powerUps=1&heal=1&bombPass=1');
+  optedIn.send('create_room', { requestId: 1, displayName: 'New' });
+  const joined = await next(optedIn, 'joined');
+  const legacyV6 = await connect('snapshot=binary-v2&squadRank=1&standings=1&powerUps=1&heal=1');
+  const jsonBoots = await connect('powerUps=1&bombPass=1');
+  const jsonLegacy = await connect('powerUps=1');
+  const bootsWithoutPowerUps = await connect('snapshot=binary-v2&squadRank=1&standings=1&bombPass=1');
+  for (const [client, name] of [[legacyV6, 'Old'], [jsonBoots, 'JsonNew'], [jsonLegacy, 'JsonOld'], [bootsWithoutPowerUps, 'NoPU']]) {
+    client.send('join_room', { requestId: 1, displayName: name, inviteCode: joined.inviteCode });
+    await next(client, 'joined');
+  }
+  const clients = [optedIn, legacyV6, jsonBoots, jsonLegacy, bootsWithoutPowerUps];
+  for (const client of clients) client.send('client_ready', { ready: true });
+  for (;;) {
+    const state = await next(optedIn, 'lobby_state');
+    if (state.squadMembers.length === 3 && state.squadMembers.every(member => member.ready)) break;
+  }
+  optedIn.send('start_match');
+  const starts = new Map();
+  for (const client of clients) starts.set(client, { ...(await next(client, 'match_start')), map: { width: 100, height: 100 } });
+  for (const client of clients) await next(client, 'snapshot');
+
+  // Put a 'w' tile on the map and give the host bombPass + kick, then request a sync full snapshot from each client.
+  const [room] = server.game.rooms.values();
+  room.combat.tiles[5] = 'w';
+  room.fullTiles = null;
+  room.mapChanges.set(5, room.tick + 1);
+  room.lastMapChangeTick = room.tick + 1;
+  const host = room.players[0];
+  host.bombPass = true;
+  host.kick = true;
+
+  // Trigger a full snapshot via snapshot_sync (tick: -1) for binary clients, and check the next tick for JSON clients.
+  optedIn.send('snapshot_sync', { tick: -1 });
+  legacyV6.send('snapshot_sync', { tick: -1 });
+  bootsWithoutPowerUps.send('snapshot_sync', { tick: -1 });
+
+  const waitForFull = async (client) => {
+    for (;;) {
+      const frame = await next(client, 'snapshot');
+      const decoded = snapshotReader.decodeBinarySnapshot(Uint8Array.from(frame).buffer, starts.get(client));
+      if (decoded.fullTiles && decoded.players.find(p => p.playerId === host.playerId)) {
+        return { frame, decoded };
+      }
+    }
+  };
+  const newBin = await waitForFull(optedIn);
+  const oldBin = await waitForFull(legacyV6);
+  const v4Bin = await waitForFull(bootsWithoutPowerUps);
+  assert.equal(newBin.frame[0], 6);
+  assert.equal(oldBin.frame[0], 6);
+  assert.equal(v4Bin.frame[0], 4, 'bombPass=1 alone does not opt into v5/v6 power-ups');
+  assert.equal(newBin.decoded.fullTiles[5], 'w', 'opted-in v6 receives w tile');
+  assert.equal(oldBin.decoded.fullTiles[5], '.', 'legacy v6 receives w as floor');
+  assert.ok(!oldBin.decoded.fullTiles.includes('w'), 'legacy v6 full map never contains w');
+  assert.equal(newBin.decoded.players.find(p => p.playerId === host.playerId).powerUps.bombPass, true);
+  assert.equal(oldBin.decoded.players.find(p => p.playerId === host.playerId).powerUps.bombPass, false);
+  assert.equal(oldBin.decoded.players.find(p => p.playerId === host.playerId).powerUps.kick, true);
+
+  const nextJsonWithKick = async (client) => {
+    for (;;) {
+      const snap = await next(client, 'snapshot');
+      const found = snap.players.find(p => p.playerId === host.playerId);
+      if (found?.powerUps?.kick) return found.powerUps;
+    }
+  };
+  const newJsonPU = await nextJsonWithKick(jsonBoots);
+  const oldJsonPU = await nextJsonWithKick(jsonLegacy);
+  assert.equal(newJsonPU.bombPass, true, 'JSON powerUps=1&bombPass=1 gets bombPass');
+  assert.equal(Object.hasOwn(oldJsonPU, 'bombPass'), false, 'JSON powerUps=1 without bombPass=1 omits bombPass');
   await Promise.all(clients.map(client => client.stream.return()));
 });

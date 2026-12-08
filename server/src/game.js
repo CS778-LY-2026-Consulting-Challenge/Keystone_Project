@@ -430,9 +430,11 @@ export class Game {
     return true;
   }
   connect(send, { binarySnapshots = false, collapseSnapshots = false, rankedSnapshots = false, standingsSnapshots = false,
-    powerUpSnapshots = false, healSnapshots = false, coastlineCollapse = false, ghostControls = false,
-    shortGhostCooldown = false, hitFeedback = false, combatStats = false, close } = {}) {
-    return { send, close, binarySnapshots, collapseSnapshots, rankedSnapshots, standingsSnapshots, powerUpSnapshots, healSnapshots, coastlineCollapse,
+    powerUpSnapshots = false, bombPassSnapshots = false, healSnapshots = false, coastlineCollapse = false,
+    ghostControls = false, shortGhostCooldown = false, hitFeedback = false, combatStats = false, close } = {}) {
+    const canSeeBombPass = powerUpSnapshots && bombPassSnapshots;
+    return { send, close, binarySnapshots, collapseSnapshots, rankedSnapshots, standingsSnapshots, powerUpSnapshots,
+      bombPassSnapshots: canSeeBombPass, healSnapshots, coastlineCollapse,
       ghostControls, shortGhostCooldown, hitFeedback, lastGhostRevision: -1, combatStats, lastCombatDamage: -1,
       room: null, player: null, ready: false, startPending: false, highestSeq: 0, ackSeq: 0,
       pending: null, pendingGhostReturnTargetId: undefined, move: 'none', lastInput: 0, nextMoveTick: 1,
@@ -881,18 +883,32 @@ export class Game {
     const warning = !room.result && wave && elapsedMs >= wave.atMs - COLLAPSE_WARNING_MS
       ? { currentInset: this.collapseWaves[room.collapseWave - 1]?.inset ?? 0, nextInset: wave.inset }
       : null;
+    const startPowerUps = { ...START, range: this.startRange };
     const players = room.players.map(player => {
       const { playerId, squadId, x, y, facing, hp, invulnerableUntilMs, knockout } = player;
       return { playerId, squadId, x, y, facing, hp, invulnerableUntilMs,
         // Legacy snapshots use the non-bomb knockout form. ghost_state adds the disconnect reason.
         ...(knockout && { knockout: knockout.cause === 'disconnect' || knockout.cause === 'vent'
           ? { ...knockout, cause: 'collapse' } : knockout }),
-        ...(!hasDefaultPowerUps(player, { ...START, range: this.startRange }) && { powerUps: powerUpState(player) }) };
+        ...(!hasDefaultPowerUps(player, startPowerUps) && { powerUps: powerUpState(player) }) };
     });
-    // Clients that did not ask for power-ups see them as floor.
+    // Clients without powerUps=1 see all power-up tiles as floor and get no powerUps field.
+    // Clients with powerUps=1 but without bombPass=1 see 'w' as floor and get no bombPass flag (#318).
     const plainPlayers = players.map(({ powerUps, ...player }) => player);
+    let legacyPowerUpPlayers;
+    const getLegacyPowerUpPlayers = () => (legacyPowerUpPlayers ??= players.map(({ powerUps, ...player }) => {
+      if (!powerUps) return player;
+      const { bombPass, ...rest } = powerUps;
+      if (rest.bombs === startPowerUps.bombs && rest.range === startPowerUps.range && rest.speed === startPowerUps.speed &&
+          !rest.kick && !rest.shield && !rest.remote && !rest.pierce) return player;
+      return { ...player, powerUps: rest };
+    }));
     const plainTile = tile => (POWER_UP_PATTERN.test(tile) ? '.' : tile);
     const plainChanges = tileChanges.map(change => ({ ...change, tile: plainTile(change.tile) }));
+    let legacyPowerUpChanges;
+    const getLegacyPowerUpChanges = () => (legacyPowerUpChanges ??= tileChanges.map(
+      change => (change.tile === 'w' ? { ...change, tile: '.' } : change)
+    ));
     const ghostRevision = room.ghostRevision;
     const clients = [...recipients];
     const needsGhostState = client => client.connected && client.ghostControls &&
@@ -936,7 +952,8 @@ export class Game {
           hits: [...hits].map(([playerId, hp]) => ({ playerId, hp })) });
         if (!client.connected) continue;
       }
-      const shown = client.powerUpSnapshots ? players : plainPlayers;
+      const shown = !client.powerUpSnapshots ? plainPlayers
+        : client.bombPassSnapshots ? players : getLegacyPowerUpPlayers();
       const snapshot = {
         matchId: room.matchId,
         tick: room.tick,
@@ -954,7 +971,9 @@ export class Game {
         healCooldowns,
       };
       if (!client.binarySnapshots) {
-        client.send('snapshot', { ...snapshot, ...combat, tileChanges: client.powerUpSnapshots ? tileChanges : plainChanges });
+        const changes = !client.powerUpSnapshots ? plainChanges
+          : client.bombPassSnapshots ? tileChanges : getLegacyPowerUpChanges();
+        client.send('snapshot', { ...snapshot, ...combat, tileChanges: changes });
         continue;
       }
       const baseTick = Math.max(client.lastAckTick, client.fullMapTick);
@@ -962,7 +981,8 @@ export class Game {
       let map;
       if (full) {
         room.fullTiles ??= room.combat.tiles.join('');
-        let tiles = client.powerUpSnapshots ? room.fullTiles : room.fullTiles.replace(POWER_UP_PATTERN_ALL, '.');
+        let tiles = !client.powerUpSnapshots ? room.fullTiles.replace(POWER_UP_PATTERN_ALL, '.')
+          : client.bombPassSnapshots ? room.fullTiles : room.fullTiles.replaceAll('w', '.');
         if (!client.collapseSnapshots) tiles = tiles.replaceAll('~', '#');
         map = { tiles };
         client.fullMapTick = room.tick;
@@ -973,6 +993,7 @@ export class Game {
             if (changedAt > baseTick) {
               let tile = room.combat.tiles[index];
               if (!client.powerUpSnapshots) tile = plainTile(tile);
+              else if (!client.bombPassSnapshots && tile === 'w') tile = '.';
               changes.push([index, tile === '~' && !client.collapseSnapshots ? '#' : tile]);
             }
           }
@@ -983,7 +1004,7 @@ export class Game {
       if (client.collapseSnapshots) {
         playerBytes ??= encodePlayers(players, room.rosterSlots);
         combatBytes ??= encodeCombat(players, room.rosterSlots, combat);
-        client.send('snapshot', encodeSnapshot({ ...snapshot, players }, room.rosterSlots, map, playerBytes, combatBytes,
+        client.send('snapshot', encodeSnapshot(snapshot, room.rosterSlots, map, playerBytes, combatBytes,
           client.healSnapshots ? 6 : client.powerUpSnapshots ? 5 : client.standingsSnapshots ? 4 : client.rankedSnapshots ? 3 : 2));
       } else {
         legacyPlayers ??= players.filter(player => player.knockout?.cause !== 'collapse');
