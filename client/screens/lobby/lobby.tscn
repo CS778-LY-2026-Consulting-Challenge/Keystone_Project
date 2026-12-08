@@ -5,6 +5,7 @@
 [ext_resource type="Script" path="res://screens/ui/island_background.gd" id="3_background"]
 [ext_resource type="Script" path="res://screens/ui/code_boxes.gd" id="4_code_boxes"]
 [ext_resource type="Script" path="res://screens/ui/action_button.gd" id="5_action_button"]
+[ext_resource type="PackedScene" path="res://screens/start/settings_panel.tscn" id="6_settings_panel"]
 
 [sub_resource type="Gradient" id="TopShadeGradient"]
 offsets = PackedFloat32Array(0, 0.28)
@@ -197,10 +198,17 @@ theme_type_variation = &"SmallButton"
 text = "Copy link"
 script = ExtResource("5_action_button")
 
-[node name="SoundControlsSpace" type="Control" parent="Margin/Layout/Header"]
-custom_minimum_size = Vector2(194, 0)
+[node name="Settings" type="Button" parent="Margin/Layout/Header"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(76, 72)
 layout_mode = 2
-mouse_filter = 2
+size_flags_vertical = 4
+tooltip_text = "Settings"
+mouse_default_cursor_shape = 2
+theme_type_variation = &"IconButton"
+script = ExtResource("5_action_button")
+icon_name = "gear"
+icon_pixel = 4.0
 
 [node name="Squads" type="ScrollContainer" parent="Margin/Layout"]
 layout_mode = 2
@@ -279,3 +287,8 @@ mouse_default_cursor_shape = 2
 theme_type_variation = &"PrimaryButton"
 text = "Start Match"
 script = ExtResource("5_action_button")
+
+[node name="SettingsWindow" parent="." instance=ExtResource("6_settings_panel")]
+unique_name_in_owner = true
+visible = false
+layout_mode = 1

@@ -5,6 +5,7 @@ const MATCH_SCENE := preload("res://match/match.tscn")
 const START_SCENE := preload("res://screens/start/start.tscn")
 const LOBBY_SCENE := preload("res://screens/lobby/lobby.tscn")
 const ReconnectingNotice := preload("res://main/reconnecting_notice.gd")
+const RECONNECTING_SCENE := preload("res://main/reconnecting_notice.tscn")
 
 var _home: StartScreen
 var _lobby: LobbyScreen
@@ -33,7 +34,7 @@ func _ready() -> void:
 	_lobby.switch_requested.connect(func(squad_id: int) -> void:
 		Connection.send({"type": "switch_squad", "squadId": squad_id}))
 
-	_reconnecting = ReconnectingNotice.new()
+	_reconnecting = RECONNECTING_SCENE.instantiate()
 	add_child(_reconnecting)
 
 	Connection.message_received.connect(_on_message_received)

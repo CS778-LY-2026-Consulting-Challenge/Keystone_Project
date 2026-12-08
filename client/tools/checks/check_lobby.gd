@@ -1,6 +1,6 @@
 ## Checks the lobby's squad board: lobby_state.squads validation, one card per squad, Join buttons and switch_squad
-## requests, the characters on the seats, room-wide readiness for Start Match, room for the sound controls, and the
-## fallback for servers that send no squads.
+## requests, the characters on the seats, room-wide readiness for Start Match, the Settings window behind the gear,
+## and the fallback for servers that send no squads.
 ## It needs no server: it feeds lobby_state messages to the lobby screen by hand.
 ## Run from the repo root. The first command is only needed once on a fresh clone, to import the art:
 ##   godot --headless --path client --import
@@ -9,7 +9,6 @@
 extends SceneTree
 
 const ProtocolV0 = preload("res://network/protocol_v0.gd")
-const AudioControls = preload("res://audio/audio_controls.gd")
 const LOBBY_SCENE := preload("res://screens/lobby/lobby.tscn")
 
 const HOST := 11
@@ -24,6 +23,7 @@ func _initialize() -> void:
 	_check_protocol()
 	await _check_board()
 	await _check_layout()
+	await _check_settings()
 	if _failures == 0:
 		print("All %d lobby checks passed." % _checks)
 	quit(1 if _failures > 0 else 0)
@@ -81,9 +81,6 @@ func _check_board() -> void:
 	_check(cards[0]._seats[0].avatar.character.is_empty(), "board: a player without a character shows an empty ring")
 	_check(cards[1].theme_type_variation == &"OwnSquadCard" and cards[1]._seats[0].avatar.ring == "yellow",
 		"board: your squad and your ring are yellow")
-	var invite: Control = lobby.get_node("%Invite")
-	_check(invite.get_global_rect().end.x <= lobby.size.x - AudioControls.RESERVED_WIDTH,
-		"board: the invite card keeps clear of the sound controls")
 	_check(not start.visible, "board: a guest has no Start Match")
 
 	cards[2]._join.pressed.emit()
@@ -142,7 +139,39 @@ func _check_layout() -> void:
 	var widths: Array = card._seats.map(func(seat: Control) -> float: return seat.size.x)
 	_check(card._seats[0].host.visible and card._seats[0].you.visible, "layout: the host who is you shows both badges")
 	_check(widths.max() - widths.min() <= 1.0, "layout: the seats on a card stay the same width (%s)" % [widths])
+	var gear: Rect2 = lobby.get_node("%Settings").get_global_rect()
+	var invite: Rect2 = lobby.get_node("%Invite").get_global_rect()
+	_check(Rect2(0, 0, 1920, 1080).encloses(gear) and invite.end.x <= gear.position.x,
+		"layout: the settings gear is on screen, beside the invite card")
 	viewport.free()
+
+
+## The gear opens the same Settings window as the start screen, on Sound, and the lobby keeps the focus off its own
+## buttons until the window shuts.
+func _check_settings() -> void:
+	var lobby: LobbyScreen = LOBBY_SCENE.instantiate()
+	root.add_child(lobby)
+	await process_frame
+	lobby.open("ABC123", "")
+	var gear: Button = lobby.get_node("%Settings")
+	var settings: Control = lobby.get_node("%SettingsWindow")
+	var leave: Button = lobby.get_node("%Leave")
+	gear.pressed.emit()
+	_check(settings.is_open() and settings.sound_tab.button_pressed and settings.volume_control.is_visible_in_tree(),
+		"settings: the gear opens Settings on Sound, with the volume")
+	_check(settings.close_button.has_focus() and leave.get_focus_mode_with_override() == Control.FOCUS_NONE,
+		"settings: the lobby cannot take the keyboard focus behind Settings")
+	lobby.show_reconnecting()
+	_check(settings.close_button.has_focus(), "settings: a reconnect leaves the focus in Settings")
+	_press(KEY_ESCAPE)
+	await create_timer(0.3).timeout
+	_check(not settings.visible and gear.has_focus() and leave.get_focus_mode_with_override() != Control.FOCUS_NONE,
+		"settings: Esc shuts Settings and the gear takes the focus back")
+	gear.pressed.emit()
+	lobby.close()
+	_check(not settings.visible and leave.get_focus_mode_with_override() != Control.FOCUS_NONE,
+		"settings: leaving the lobby shuts Settings")
+	lobby.free()
 
 
 ## Squads 1 and 2 hold the five players: the host's squad is full and mine has two. The other seven are empty.
@@ -172,6 +201,15 @@ func _state(squads: Array, own_squad_id: int, countdown_ms: Variant = null) -> D
 	return {"type": "lobby_state", "roomId": "room", "phase": "lobby", "seatCount": seats, "maxSeats": 27,
 		"countdownMs": countdown_ms, "hostPlayerId": HOST, "squadId": own_squad_id, "squadMembers": own,
 		"squads": squads}
+
+
+func _press(keycode: Key) -> void:
+	for pressed in [true, false]:
+		var event := InputEventKey.new()
+		event.keycode = keycode
+		event.physical_keycode = keycode
+		event.pressed = pressed
+		root.push_input(event)
 
 
 func _check(condition: bool, label: String) -> void:
