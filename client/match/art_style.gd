@@ -21,6 +21,9 @@ const OTHER_SQUAD_COLOR := Color("f0426b")
 ## A ghost has no squad ring and uses this light blue tint at reduced opacity.
 const GHOST_TINT := Color(0.66, 0.86, 1.0)
 const GHOST_OPACITY := 0.68
+## A living teammate or local player standing in cover ("g") uses this subtle translucent tint (#289).
+const COVER_TINT := Color(0.78, 0.96, 0.82)
+const COVER_OPACITY := 0.58
 ## Explosions cover bombs and living players. Your own ghost draws above the blast.
 const EXPLOSIONS_Z_INDEX := 6
 ## A knocked-out player is grey at this opacity until they enter ghost mode.
