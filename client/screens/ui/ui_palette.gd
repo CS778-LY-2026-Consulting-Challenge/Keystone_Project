@@ -99,6 +99,35 @@ extends Resource
 		emit_changed()
 
 
+@export_group("Guide")
+## The face of a key cap in How to Play.
+@export var key := Color("f4e9c8"):
+	set(value):
+		key = value
+		emit_changed()
+@export var key_dark := Color("9d8568"):
+	set(value):
+		key_dark = value
+		emit_changed()
+## Accents for the How to Play tips: winning, bombs, the island and knockouts.
+@export var gold := Color("ffd276"):
+	set(value):
+		gold = value
+		emit_changed()
+@export var peach := Color("ffad87"):
+	set(value):
+		peach = value
+		emit_changed()
+@export var mint := Color("abe8ca"):
+	set(value):
+		mint = value
+		emit_changed()
+@export var lavender := Color("d6c4ff"):
+	set(value):
+		lavender = value
+		emit_changed()
+
+
 ## The names of the colours, in the order the Inspector shows them.
 func names() -> PackedStringArray:
 	var found := PackedStringArray()

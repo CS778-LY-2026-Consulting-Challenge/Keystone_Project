@@ -17,6 +17,7 @@ var _failures := 0
 func _initialize() -> void:
 	await _check_knockout_causes_and_spectate()
 	await _check_survivor_spectate_and_optional_rank()
+	await _check_time_limit_draw()
 	await _check_long_standings_wrap_and_space_safety()
 	await _check_ghost_actions()
 	await _check_disabled_ghosts_keep_knockout_reason()
@@ -267,6 +268,25 @@ func _check_survivor_spectate_and_optional_rank() -> void:
 	_check(title.text == "Spectating", "sole survivor spectate: generic title instead of Watching self")
 	_check(results.get_node("%Cause").text == "No living players to watch.",
 		"sole survivor spectate: tells the player why there is no target")
+	view.free()
+
+
+func _check_time_limit_draw() -> void:
+	var view := await _start_match(1, [
+		{"playerId": 1, "squadId": 1, "displayName": "Me"},
+		{"playerId": 2, "squadId": 2, "displayName": "Rival"},
+	])
+	_apply(view, 1, [_player(1, 1, 4, 4, 1), _player(2, 2, 8, 8, 3)],
+		{"winnerSquadId": null, "reason": "time_limit"}, 1, [
+			{"squadId": 1, "rank": 1}, {"squadId": 2, "rank": 1},
+		])
+	var results: CanvasLayer = view._results
+	_check(results.get_node("%ResultTitle").text == "Draw", "time limit: surviving squads draw")
+	_check(results.get_node("%Summary").text == "Time limit reached. First place is shared.",
+		"time limit: explains shared first place")
+	var standings: VBoxContainer = results.get_node("%Standings")
+	_check(standings.get_child_count() == 2 and standings.get_child(0).text.begins_with("#1")
+		and standings.get_child(1).text.begins_with("#1"), "time limit: both squads appear in first place")
 	view.free()
 
 
@@ -540,11 +560,11 @@ func _check_ghost_actions() -> void:
 	)
 	results.leave_requested.connect(func() -> void: leave_requests[0] += 1)
 	results.play_again_requested.connect(func() -> void: play_again_requests[0] += 1)
-	for button: Button in [leave_match, spectate, play_again]:
-		button.grab_focus()
-		root.push_input(_key_event(KEY_SPACE, true))
-		root.push_input(_key_event(KEY_SPACE, false))
-	_check(bomb_requests[0] == 3, "ghost: Space still requests a bomb with the dock visible")
+	_check(leave_match.focus_mode == Control.FOCUS_NONE and spectate.focus_mode == Control.FOCUS_NONE
+		and play_again.focus_mode == Control.FOCUS_NONE, "ghost: dock buttons cannot steal gameplay key presses")
+	root.push_input(_key_event(KEY_SPACE, true))
+	root.push_input(_key_event(KEY_SPACE, false))
+	_check(bomb_requests[0] == 1, "ghost: Space still requests a bomb with the dock visible")
 	_check(leave_requests[0] == 0 and play_again_requests[0] == 0 and actions == ["ghost"] and not view._match_menu.is_open(),
 		"ghost: Space cannot activate Leave match, Spectate or Play again")
 

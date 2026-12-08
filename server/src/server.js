@@ -2,25 +2,55 @@ import { createServer } from 'node:http';
 import { WebSocket, WebSocketServer } from 'ws';
 import { Game, TICK_RATE } from './game.js';
 import { EventLog } from './event-log.js';
+import { readGhostConfig, writeGhostConfig } from './ghost-config-store.js';
 import { createHttpApp } from './http-app.js';
 import { decode, MATCH_LEFT_CLOSE_CODE } from './protocol.js';
 
 export function createGameServer({ movementSpeed = 5, countdownMs, playAgainCountdownMs, inviteBaseUrl, roomCapacity,
-  collapseStartMs, collapseIntervalMs, matchDurationMs, map, powerUpShare, adminToken, eventLogPath, admissionMs = 30000, pingMs = 30000,
+  collapseStartMs, collapseIntervalMs, matchDurationMs, map, powerUpShare, adminToken, eventLogPath, ghostConfigPath,
+  admissionMs = 30000, pingMs = 30000,
   burst = 240, rate = 60, maxPayload = 4096, maxBuffered = 262144, onError = (error) => console.error('Server error:', error) } = {}) {
   const game = new Game({ movementSpeed, countdownMs, playAgainCountdownMs, inviteBaseUrl, roomCapacity, collapseStartMs, collapseIntervalMs, matchDurationMs, map,
     powerUpShare });
+  let saveGhostConfig;
+  if (ghostConfigPath) {
+    try {
+      const saved = readGhostConfig(ghostConfigPath);
+      if (saved !== undefined && !game.configureGhosts(saved)) {
+        throw new Error('Invalid ghost settings');
+      }
+    } catch (error) {
+      onError(new Error(`Cannot load ghost settings from ${ghostConfigPath}. Using defaults.`, { cause: error }));
+    }
+    saveGhostConfig = config => writeGhostConfig(ghostConfigPath, config);
+  }
   const eventLog = new EventLog(eventLogPath, onError);
-  game.onEvent = event => eventLog.record(event);
+  game.onEvent = (event, room) => eventLog.record(event, room);
   const http = createServer();
   const wss = new WebSocketServer({ server: http, path: '/ws', maxPayload, perMessageDeflate: false });
+  const initialMemory = process.memoryUsage();
+  const metricSampleMs = 1000;
+  const metricWindowMs = 5 * 60 * 1000;
+  const metricSamples = [];
+  const tickDurations = [];
   const metrics = {
     tickDurationMs: 0,
     cpuPercent: 0,
     outgoingBytesPerSecond: 0,
-    get connections() { return wss.clients.size; }
+    memoryRssBytes: initialMemory.rss,
+    memoryHeapUsedBytes: initialMemory.heapUsed,
+    get connections() { return wss.clients.size; },
+    get reconnects() { return game.reconnects; },
+    get history() {
+      const endMs = Math.round(performance.now());
+      return {
+        endMs,
+        windowMs: metricWindowMs,
+        samples: metricSamples.filter(([atMs]) => atMs >= endMs - metricWindowMs)
+      };
+    }
   };
-  http.on('request', createHttpApp({ game, metrics, adminToken, eventLog, onError }));
+  http.on('request', createHttpApp({ game, metrics, adminToken, eventLog, saveGhostConfig, onError }));
 
   const sockets = new Set();
   let closedSocketBytes = 0;
@@ -46,12 +76,24 @@ export function createGameServer({ movementSpeed = 5, countdownMs, playAgainCoun
       bytes += Math.max(0, socket.bytesWritten - socket.writableLength);
     }
 
+    const memory = process.memoryUsage();
     metrics.cpuPercent = 100 * cpuMicros / (elapsedMs * 1000);
     metrics.outgoingBytesPerSecond = 1000 * Math.max(0, bytes - previousBytes) / elapsedMs;
+    metrics.memoryRssBytes = memory.rss;
+    metrics.memoryHeapUsedBytes = memory.heapUsed;
+
+    tickDurations.sort((a, b) => a - b);
+    const p95 = tickDurations[Math.ceil(0.95 * tickDurations.length) - 1];
+    // Compact [atMs, tickP95Ms, outgoingBytesPerSecond] samples keep poll responses small.
+    metricSamples.push([Math.round(now), p95 === undefined ? null : Math.round(p95 * 1000) / 1000,
+      Math.round(metrics.outgoingBytesPerSecond)]);
+    if (metricSamples.length > metricWindowMs / metricSampleMs) metricSamples.shift();
+    tickDurations.length = 0;
+
     previousSampleAt = now;
     previousCpu = cpu;
     previousBytes = bytes;
-  }, 1000);
+  }, metricSampleMs);
   // ws forwards HTTP errors; report each error once and retain both listeners.
   const reported = new WeakSet();
   const reportError = (error) => {
@@ -127,6 +169,7 @@ export function createGameServer({ movementSpeed = 5, countdownMs, playAgainCoun
     const start = performance.now();
     game.tick();
     metrics.tickDurationMs = performance.now() - start;
+    tickDurations.push(metrics.tickDurationMs);
   }, 1000 / TICK_RATE);
   return { http, game, metrics,
     listen(port = 3000, host = '127.0.0.1') { return new Promise((resolve, reject) => {

@@ -1,6 +1,6 @@
 # Admin API
 
-The admin API lets the team check and control the server during playtests and load tests. It lives under `/admin/api/` on the game server. The admin page at `/admin` (#75) uses the same API.
+The admin API lets the team check and control the server during playtests and load tests. It lives under `/admin/api/` on the game server. The [admin page](#the-admin-page-75) at `/admin` (#75) uses the same API from a browser.
 
 | Endpoint | Issue | What it does |
 |---|---|---|
@@ -11,6 +11,21 @@ The admin API lets the team check and control the server during playtests and lo
 | `GET /admin/api/events` | #116 | Read recent events from memory |
 | `GET /admin/api/log` | #116 | Download the JSONL event log |
 | `POST /admin/api/config` | #111 | Update ghost settings for matches that start after the request |
+
+## The admin page (#75)
+
+Open `/admin` on the server in a browser, for example https://cs778.gaoharry.com/admin or, on your machine, http://127.0.0.1:3000/admin. Paste the admin token once: the page keeps it in the browser's `localStorage`, sends it in the `Authorization` header and asks for it again after a `401`. The page itself holds no secrets, so the server sends it without the token.
+
+The page polls `GET /state` and `GET /events?limit=200` every 2 seconds. It has four tabs, and the open tab is in the URL hash, for example `/admin#rooms`:
+
+- **Overview**: totals for rooms in each phase, humans, bots, alive players and ghosts, then the uptime and server metrics, including memory and reconnects. Tick time turns amber from 10 ms and red from 25 ms (a tick has 50 ms). CPU turns amber from 50 % and red from 80 %. Below the current metrics, line charts show tick time p95 and outgoing traffic rate over the last five minutes (#158). The last 10 match results follow the charts.
+- **Rooms**: one card per room with its phase, countdown or time left, counts and result. Click a playing or finished room card or its **View events** button to see up to 200 events for that match, newest first. The dialog refreshes with the dashboard while open. **Start** forces a lobby to start. **Reset** and **End** ask for confirmation in a dialog first, and send the `matchId` the card showed, so a confirmation cannot act on a match that has replaced it. A message in the corner says whether a command worked.
+- **Settings**: a form for the next match's ghost settings, the only ones `POST /config` accepts, with the cooldown in seconds. Beside it, every setting of the next match next to those of a running match; pick the room when several matches run. Values that differ are highlighted.
+- **Events**: the latest 50 events, newest first. The filter hides `hit` events by default, because bots in a full match send many; it can show all events or one type. **Download the log** saves the JSONL from `GET /log`.
+
+The button in the top bar switches the page between English and Chinese, and the browser remembers the choice. The first visit uses Chinese when the browser's language is Chinese. Event types, event details and finish reasons stay as the server writes them, so they match the downloaded log. A new piece of text on the page needs an entry in both languages in `STRINGS` in `admin-page.js`. **Sign out** removes the token from the browser and clears everything the page showed. After a token is pasted, the dashboard appears only once the server has accepted it, and answers to requests made with an earlier token are dropped.
+
+The page is plain HTML, CSS and JavaScript in [`src/admin-page/`](src/admin-page/), with no framework and no build step. The server reads the three files at start-up and sends them with `Cache-Control: no-store` and a Content Security Policy that lets the page load only its own files and call only this server.
 
 ## The admin token
 
@@ -74,6 +89,8 @@ Every response has `Cache-Control: no-store`. The log download is JSONL. Other r
 
 Set `ROOM_ID` to the `roomId` from `GET /admin/api/state`. Each successful command returns the updated room in the same shape as an entry in `state.rooms`.
 
+The body can also hold the room's `matchId` from `GET /admin/api/state`. The command then runs only if the room still has that match, and otherwise answers `409` with the room's current `phase` and `matchId` (`null` in a lobby). Send it with `reset` and `end` whenever you act on a match you looked at earlier, as the admin page does. Without it, the command acts on whatever the room holds.
+
 ```sh
 ADMIN_API=http://127.0.0.1:3000/admin/api
 curl -fsS -H "Authorization: Bearer $ADMIN_TOKEN" -H 'Content-Type: application/json' \
@@ -86,7 +103,7 @@ curl -fsS -H "Authorization: Bearer $ADMIN_TOKEN" -H 'Content-Type: application/
 
 - `start` starts a lobby immediately, regardless of readiness or countdown.
 - `reset` starts a fresh match in a playing or finished room with at least one connected player. It keeps connected players in their squads, fills vacant seats with bots and issues fresh resume tokens. If the previous match was running, the log closes it with `admin_reset` and a null winner.
-- `end` finishes a playing match and ranks squads under the existing time-limit rules. It advances one tick to deliver the final result snapshot to clients. The event log uses `admin_end` to identify the manual finish.
+- `end` finishes a playing match under the time-limit rules. Multiple surviving squads share first place and produce a draw. The server advances one tick to deliver the final result snapshot. The event log uses `admin_end` to identify the manual finish.
 - Both `start` and `reset` apply `nextMatchSettings` through the same initialization as a normal lobby start.
 
 ## Playtest events (#116)
@@ -97,6 +114,8 @@ curl -fsS -H "Authorization: Bearer $ADMIN_TOKEN" "$ADMIN_API/log" -o events.jso
 ```
 
 `GET /events` returns `{ "events": [...] }` in oldest-to-newest order within the requested window. `limit` defaults to 50 and accepts integers from 1 to 200. The latest 200 records are kept in memory for the current process. `GET /log` serves the full JSONL file as an attachment, one event per line in recording order. The local default is `server/data/events.jsonl`. Use `EVENT_LOG_PATH` to set a different path. Docker stores it on the `event-log` volume, so the file survives container replacement.
+
+Add `matchId` from `GET /state` to `GET /events` to read the current match of a room. Each room keeps up to 200 events for its match independently of the global event window. The endpoint returns `404` after the room is removed or starts another match. Use the downloaded JSONL log to look up those matches or older events by `matchId`.
 
 Each event includes `type`, UTC timestamp `at`, `roomId`, `matchId`, and simulation `tick`. Lobby events have a null `matchId` and `tick`. For player identity the log records anonymous IDs and in-game nicknames only. It never records IP addresses, request headers, admin tokens or resume tokens.
 
@@ -123,10 +142,17 @@ The server runs many rooms at once: each invite link has its own room of up to 2
 ```json
 {
   "uptimeSeconds": 3605,
-  "metrics": { "tickDurationMs": 0.36, "cpuPercent": 5.1, "outgoingBytesPerSecond": 204837, "connections": 2 },
+  "metrics": {
+    "tickDurationMs": 0.36, "cpuPercent": 5.1, "outgoingBytesPerSecond": 204837,
+    "memoryRssBytes": 54525952, "memoryHeapUsedBytes": 16777216, "connections": 2, "reconnects": 0
+  },
+  "metricHistory": {
+    "endMs": 3605230, "windowMs": 300000,
+    "samples": [[3604000, 0.49, 197480], [3605000, 0.51, 204837]]
+  },
   "nextMatchSettings": {
     "map": { "name": "island", "width": 100, "height": 100 },
-    "movementSpeed": 5, "countdownMs": 10000, "matchDurationMs": 210000,
+    "movementSpeed": 5, "countdownMs": 10000, "matchDurationMs": 300000,
     "collapseStartMs": 60000, "collapseIntervalMs": 15000, "finalStageAtMs": 175000,
     "ghostsEnabled": false, "ghostBombCooldownMs": 10000
   },
@@ -136,7 +162,12 @@ The server runs many rooms at once: each invite link has its own room of up to 2
       "humans": 1, "connected": 1, "ready": 0, "bots": 0, "alive": 0, "ghosts": 0, "countdownMs": null },
     { "roomId": "2697…", "inviteCode": "KLQY01", "phase": "playing", "matchId": "c737…",
       "humans": 1, "connected": 1, "bots": 98, "alive": 99, "ghosts": 0,
-      "elapsedMs": 1600, "remainingMs": 208400, "result": null, "settings": { "…": "same fields as nextMatchSettings" } }
+      "elapsedMs": 1600, "remainingMs": 298400, "result": null, "settings": { "…": "same fields as nextMatchSettings" } }
+  ],
+  "recentResults": [
+    { "at": "2026-12-08T01:02:03.456Z", "roomId": "2697…", "inviteCode": "KLQY01", "matchId": "a1b2…",
+      "reason": "time_limit", "winnerSquadId": 7, "elapsedMs": 300000,
+      "humans": 1, "bots": 98, "connected": 1, "alive": 12, "ghosts": 0 }
   ]
 }
 ```
@@ -144,10 +175,14 @@ The server runs many rooms at once: each invite link has its own room of up to 2
 | Field | Meaning |
 |---|---|
 | `uptimeSeconds` | Seconds since the server process started. It drops to 0 after a deploy or restart. |
-| `metrics` | The server metrics from #115. The [server README](README.md#server-metrics-115) explains each field. |
+| `metrics` | The server metrics from #115 and #152. The [server README](README.md#server-metrics-115) explains each field. |
+| `metricHistory` | Up to 300 samples from the last five minutes, oldest first. `endMs` and each sample time use the same monotonic process clock. |
 | `nextMatchSettings` | The settings the next match starts with. `POST /admin/api/config` updates the ghost settings. |
 | `totals` | `rooms` and the number of rooms in each phase, then `humans`, `bots`, `alive` and `ghosts` added up over all rooms. |
 | `rooms` | One entry per room, oldest first. |
+| `recentResults` | The last 10 finished matches, newest first, kept apart from the event log so other events cannot push them out. Each has `at`, `roomId`, `inviteCode`, `matchId` and the fields of its `match_end` event: `reason`, `winnerSquadId`, `elapsedMs`, `humans`, `bots`, `connected`, `alive` and `ghosts`. The list starts empty when the server starts. |
+
+`metricHistory.samples` contains `[atMs, tickP95Ms, outgoingBytesPerSecond]` tuples. The server takes one sample about every second. `tickP95Ms` is the nearest-rank 95th percentile of all ticks measured during that sampling interval and is `null` if the interval had no ticks. Outgoing traffic uses the same rate as `metrics.outgoingBytesPerSecond`, rounded to whole bytes per second. The history starts empty after each restart. The time axis runs from `endMs - windowMs` to `endMs`.
 
 Match settings:
 
@@ -192,4 +227,6 @@ Send either field or both. `ghostsEnabled` is a boolean and `ghostBombCooldownMs
 
 For the live server, use `https://cs778.gaoharry.com/admin/api/config` in the same command. Collapse timing uses separate settings for the first wave and time between waves, so this endpoint accepts only the two ghost fields.
 
-Updates last until the process restarts. The startup defaults are in [ghost-config.json](src/ghost-config.json).
+The server saves both ghost settings before returning success and reloads them on restart. The runtime file is `server/data/ghost-config.json` locally and `/app/data/ghost-config.json` in Docker. Docker keeps it in the same named volume as the event log, including when a deploy replaces the container. `GHOST_CONFIG_PATH` overrides the runtime file path.
+
+If the file is missing, the server uses the defaults in [ghost-config.json](src/ghost-config.json). If the runtime file is unreadable or invalid, the server logs the error, leaves the file in place, and starts with those defaults. The next successful admin update replaces the file. If a save fails, the API returns `500` and keeps the previous settings.

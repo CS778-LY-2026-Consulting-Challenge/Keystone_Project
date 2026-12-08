@@ -17,6 +17,7 @@ const MenuItem = preload("res://screens/start/menu_item.gd")
 const NameField = preload("res://screens/start/name_field.gd")
 const JoinPanel = preload("res://screens/start/join_panel.gd")
 const SettingsPanel = preload("res://screens/start/settings_panel.gd")
+const GameRulesPanel = preload("res://screens/start/game_rules_panel.gd")
 const CharacterPanel = preload("res://screens/start/character_panel.gd")
 const StatusBanner = preload("res://screens/start/status_banner.gd")
 const Hero = preload("res://screens/start/hero.gd")
@@ -26,11 +27,13 @@ const Profile = preload("res://screens/start/profile.gd")
 @onready var name_field: NameField = %NameField
 @onready var join_panel: JoinPanel = %JoinPanel
 @onready var settings_panel: SettingsPanel = %SettingsWindow
+@onready var game_rules_panel: GameRulesPanel = %GameRulesWindow
 @onready var character_panel: CharacterPanel = %CharacterWindow
 @onready var status_banner: StatusBanner = %Status
 @onready var create_button: Button = %CreateRoom
 @onready var join_button: Button = %JoinRoom
 @onready var find_match_button: Button = %FindMatch
+@onready var game_rules_button: Button = %HowToPlay
 @onready var settings_button: Button = %Settings
 ## Null in the web build, where a page cannot close its own tab.
 @onready var quit_button: Button = %Quit
@@ -39,8 +42,7 @@ const Profile = preload("res://screens/start/profile.gd")
 @onready var characters_button: Button = %AllCharacters
 @onready var hero: Hero = %Hero
 
-## Everything but the background and the two windows. Its buttons cannot take the keyboard focus
-## while Settings or the character list is open.
+## Everything but the background and the windows. Its controls give up focus while a window is open.
 @onready var _page: Control = $Page
 @onready var _logo: Logo = %Logo
 @onready var _menu: VBoxContainer = %Menu
@@ -79,6 +81,7 @@ func _ready() -> void:
 		else:
 			join_panel.open())
 	settings_button.pressed.connect(_open_settings)
+	game_rules_button.pressed.connect(_open_game_rules)
 	if quit_button != null:
 		quit_button.pressed.connect(get_tree().quit)
 	join_panel.join_pressed.connect(request_join)
@@ -86,6 +89,7 @@ func _ready() -> void:
 		if is_visible_in_tree() and not _busy and not _window_open():
 			join_button.grab_focus())
 	settings_panel.closed.connect(_on_window_closed.bind(settings_button))
+	game_rules_panel.closed.connect(_on_window_closed.bind(game_rules_button))
 	character_panel.closed.connect(_on_window_closed.bind(create_button))
 	character_panel.picked.connect(set_character)
 	status_banner.cancel_pressed.connect(cancel_requested.emit)
@@ -159,6 +163,7 @@ func set_connection_status(connecting: bool, message: String) -> void:
 	_busy = connecting
 	_set_enabled(create_button, not connecting)
 	_set_enabled(join_button, not connecting)
+	_set_enabled(game_rules_button, not connecting)
 	for button in [previous_character_button, next_character_button, characters_button]:
 		_set_enabled(button, not connecting)
 	hero.mouse_filter = MOUSE_FILTER_IGNORE if connecting else MOUSE_FILTER_STOP
@@ -248,17 +253,26 @@ func _on_visibility_changed() -> void:
 	_last_action = ""
 	join_panel.dismiss()
 	settings_panel.dismiss()
+	game_rules_panel.dismiss()
 	character_panel.dismiss()
 	_page.focus_behavior_recursive = FOCUS_BEHAVIOR_INHERITED
 
 
 func _window_open() -> bool:
-	return settings_panel.is_open() or character_panel.is_open()
+	return settings_panel.is_open() or character_panel.is_open() or game_rules_panel.is_open()
 
 
 func _open_settings() -> void:
 	_page.focus_behavior_recursive = FOCUS_BEHAVIOR_DISABLED
 	settings_panel.open()
+
+
+func _open_game_rules() -> void:
+	if _busy:
+		return
+	join_panel.close()
+	_page.focus_behavior_recursive = FOCUS_BEHAVIOR_DISABLED
+	game_rules_panel.open()
 
 
 func _open_characters() -> void:

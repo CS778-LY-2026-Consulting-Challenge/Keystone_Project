@@ -69,6 +69,26 @@ func _check_movement_sim() -> void:
 	_check(MovementSim.ticks_per_step(4.0, 2) == 2, "sim: speed 2 takes 2 ticks per step")
 	_check(MovementSim.ticks_per_step(2.0, 0) == 2, "sim: custom speed (10 tiles/s) takes 2 ticks per step")
 	_check(is_equal_approx(MovementSim.step_interval_ticks(4.0, 0, true), 5.0), "sim: a ghost step takes 5 ticks")
+	# Ice terrain ("i") shortens steps to round(base * 2 / 3), minimum 1.
+	_check(MovementSim.ticks_per_step(4.0, 0, "i") == 3, "sim: ice speed 0 takes 3 ticks per step")
+	_check(MovementSim.ticks_per_step(4.0, 1, "i") == 2, "sim: ice speed 1 takes 2 ticks per step")
+	_check(MovementSim.ticks_per_step(4.0, 2, "i") == 1, "sim: ice speed 2 takes 1 tick per step")
+	_check(MovementSim.ticks_per_step(2.0, 0, "i") == 1, "sim: ice at 10 tiles/s takes 1 tick per step")
+	_check(MovementSim.ticks_per_step(1.0, 2, "i") == 1, "sim: ice clamps at 1 tick minimum")
+	_check(is_equal_approx(MovementSim.step_interval_ticks(4.0, 0, true, "i"), 3.75), "sim: a ghost step on ice takes 3.75 ticks")
+	# Mud ("m") and quicksand ("q") increase step intervals (at least +1 / +2 ticks).
+	_check(MovementSim.ticks_per_step(4.0, 0, "m") == 5, "sim: mud speed 0 takes 5 ticks per step")
+	_check(MovementSim.ticks_per_step(4.0, 1, "m") == 4, "sim: mud speed 1 takes 4 ticks per step")
+	_check(MovementSim.ticks_per_step(4.0, 2, "m") == 3, "sim: mud speed 2 takes 3 ticks per step")
+	_check(MovementSim.ticks_per_step(2.0, 0, "m") == 3, "sim: mud at 10 tiles/s takes 3 ticks per step")
+	_check(MovementSim.ticks_per_step(10.0, 0, "m") == 13, "sim: mud at 2 tiles/s takes 13 ticks per step")
+	_check(is_equal_approx(MovementSim.step_interval_ticks(4.0, 0, true, "m"), 6.25), "sim: a ghost step on mud takes 6.25 ticks")
+	_check(MovementSim.ticks_per_step(4.0, 0, "q") == 6, "sim: quicksand speed 0 takes 6 ticks per step")
+	_check(MovementSim.ticks_per_step(4.0, 1, "q") == 5, "sim: quicksand speed 1 takes 5 ticks per step")
+	_check(MovementSim.ticks_per_step(4.0, 2, "q") == 4, "sim: quicksand speed 2 takes 4 ticks per step")
+	_check(MovementSim.ticks_per_step(2.0, 0, "q") == 4, "sim: quicksand at 10 tiles/s takes 4 ticks per step")
+	_check(MovementSim.ticks_per_step(10.0, 0, "q") == 15, "sim: quicksand at 2 tiles/s takes 15 ticks per step")
+	_check(is_equal_approx(MovementSim.step_interval_ticks(4.0, 0, true, "q"), 7.5), "sim: a ghost step on quicksand takes 7.5 ticks")
 
 	# Normal movement respects cooldown and facing, and blocked steps still consume cooldown.
 	var blocked_tiles := {Vector2i(4, 2): true}
@@ -99,6 +119,30 @@ func _check_movement_sim() -> void:
 		if MovementSim.simulate_tick(ghost_state, "right", tick, 4.0, can_enter):
 			ghost_step_ticks.append(tick)
 	_check(ghost_step_ticks == [1, 5, 9, 13], "sim: ghost fractional accumulation matches server (ticks 1, 5, 9, 13)")
+
+	# Ice terrain speeds up simulate_tick only when stepping away from an ice tile.
+	var ice_terrain := func(tile: Vector2i) -> String:
+		return "i" if tile.y == 3 and tile.x >= 3 and tile.x <= 4 else "."
+	var ice_state := {"tile": Vector2i(2, 3), "facing": "down", "next_move_tick": 1.0, "speed": 0, "is_ghost": false}
+	var ice_steps: Array[int] = []
+	for tick in range(1, 16):
+		if MovementSim.simulate_tick(ice_state, "right", tick, 4.0, can_enter, ice_terrain):
+			ice_steps.append(tick)
+	_check(ice_steps == [1, 5, 8, 11, 15], "sim: stepping across ice uses 3-tick interval only from ice tiles (got %s)" % [ice_steps])
+
+	# Mud and quicksand slow simulate_tick only when stepping away from those tiles.
+	var slow_terrain := func(tile: Vector2i) -> String:
+		if tile.y == 3 and tile.x == 3:
+			return "m"
+		if tile.y == 3 and tile.x == 4:
+			return "q"
+		return "."
+	var slow_state := {"tile": Vector2i(2, 3), "facing": "down", "next_move_tick": 1.0, "speed": 0, "is_ghost": false}
+	var slow_steps: Array[int] = []
+	for tick in range(1, 21):
+		if MovementSim.simulate_tick(slow_state, "right", tick, 4.0, can_enter, slow_terrain):
+			slow_steps.append(tick)
+	_check(slow_steps == [1, 5, 10, 16, 20], "sim: stepping across mud and quicksand uses 5- and 6-tick intervals (got %s)" % [slow_steps])
 
 
 # --- ServerClock -----------------------------------------------------------------------------------------------
@@ -552,6 +596,58 @@ func _check_local_predictor() -> void:
 	_check(pred.update(1200.0, open_map).tile == Vector2i(9, 9),
 		"predictor: a ghost from a repeated tick does not walk on with the key held before")
 
+	# Ice terrain: local prediction matches the server's 3-tick ice steps without stepping backwards.
+	var ice_row := func(tile: Vector2i) -> String:
+		return "i" if tile.y == 5 else "."
+	clock = _fed_clock(10)
+	pred = LocalPredictor.new()
+	pred.reset(20, 5.0, clock, ice_row)
+	pred.on_snapshot(10, 0, Vector2i(2, 5), "down", 0, false, false, 502.0)
+	pred.on_input("right", 1, 510.0)
+	var ice_server := {"tile": Vector2i(2, 5), "facing": "down", "next_move_tick": 11.0, "speed": 0, "is_ghost": false}
+	var ice_backwards := 0
+	var ice_last_x := 2.0
+	now = 552.0
+	for t in range(11, 35):
+		MovementSim.simulate_tick(ice_server, "right", t, 4.0, open_map, ice_row)
+		clock.observe(t, t * 50.0 + 2.0)
+		pred.on_snapshot(t, 1, ice_server.tile, ice_server.facing, 0, false, false, t * 50.0 + 2.0)
+		for frame in 3:
+			now = t * 50.0 + 2.0 + frame * (50.0 / 3.0)
+			out = pred.update(now, open_map)
+			if out.position.x < ice_last_x - 0.0001:
+				ice_backwards += 1
+			ice_last_x = out.position.x
+	_check(ice_server.tile.x == 10 and ice_backwards == 0,
+		"predictor: walking on ice matches server 3-tick pace with no backwards steps (tile %s, backwards %d)"
+			% [ice_server.tile, ice_backwards])
+
+	# Mud and quicksand terrain: local prediction matches the server's 5- and 6-tick steps without stepping backwards.
+	for slow_case: Dictionary in [{"terrain": "m", "expected_x": 7, "label": "mud"}, {"terrain": "q", "expected_x": 6, "label": "quicksand"}]:
+		var row_terrain := func(tile: Vector2i) -> String:
+			return slow_case.terrain if tile.y == 5 else "."
+		clock = _fed_clock(10)
+		pred = LocalPredictor.new()
+		pred.reset(20, 5.0, clock, row_terrain)
+		pred.on_snapshot(10, 0, Vector2i(2, 5), "down", 0, false, false, 502.0)
+		pred.on_input("right", 1, 510.0)
+		var slow_server := {"tile": Vector2i(2, 5), "facing": "down", "next_move_tick": 11.0, "speed": 0, "is_ghost": false}
+		var slow_backwards := 0
+		var slow_last_x := 2.0
+		for t in range(11, 35):
+			MovementSim.simulate_tick(slow_server, "right", t, 4.0, open_map, row_terrain)
+			clock.observe(t, t * 50.0 + 2.0)
+			pred.on_snapshot(t, 1, slow_server.tile, slow_server.facing, 0, false, false, t * 50.0 + 2.0)
+			for frame in 3:
+				now = t * 50.0 + 2.0 + frame * (50.0 / 3.0)
+				out = pred.update(now, open_map)
+				if out.position.x < slow_last_x - 0.0001:
+					slow_backwards += 1
+				slow_last_x = out.position.x
+		_check(slow_server.tile.x == int(slow_case.expected_x) and slow_backwards == 0,
+			"predictor: walking on %s matches server pace with no backwards steps (tile %s, backwards %d)"
+				% [slow_case.label, slow_server.tile, slow_backwards])
+
 
 # --- RemoteInterpolator ----------------------------------------------------------------------------------------
 
@@ -625,6 +721,51 @@ func _check_remote_interpolator() -> void:
 		interp.push_snapshot(tick, [_remote(2 + tick / 2, 2, "right", 3, 2)], 1, {})
 	var sample: Dictionary = interp.sample(2, 20 * 50.0 + 2.0)
 	_check(is_equal_approx(sample.speed, 10.0), "interpolator: speed 2 walks 10 tiles a second (got %.1f)" % sample.speed)
+
+	# Ice terrain: steps every 3 ticks slide at 20 / 3 tiles a second.
+	var ice_only := func(_tile: Vector2i) -> String:
+		return "i"
+	clock.reset(20)
+	interp.reset(20, 5.0, clock, ice_only)
+	clock.observe(0, 2.0)
+	interp.push_snapshot(0, [_remote(2, 2, "right", 3, 0)], 1, {})
+	for tick in range(1, 25):
+		clock.observe(tick, tick * 50.0 + 2.0)
+		@warning_ignore("integer_division")
+		interp.push_snapshot(tick, [_remote(2 + tick / 3, 2, "right", 3, 0)], 1, {})
+	var ice_sample: Dictionary = interp.sample(2, 20 * 50.0 + 2.0)
+	_check(is_equal_approx(ice_sample.speed, 20.0 / 3.0),
+		"interpolator: ice walks at 6.67 tiles a second (got %.2f)" % ice_sample.speed)
+
+	# Mud terrain: steps every 5 ticks slide at 20 / 5 = 4.0 tiles a second.
+	var mud_only := func(_tile: Vector2i) -> String:
+		return "m"
+	clock.reset(20)
+	interp.reset(20, 5.0, clock, mud_only)
+	clock.observe(0, 2.0)
+	interp.push_snapshot(0, [_remote(2, 2, "right", 3, 0)], 1, {})
+	for tick in range(1, 25):
+		clock.observe(tick, tick * 50.0 + 2.0)
+		@warning_ignore("integer_division")
+		interp.push_snapshot(tick, [_remote(2 + tick / 5, 2, "right", 3, 0)], 1, {})
+	var mud_sample: Dictionary = interp.sample(2, 20 * 50.0 + 2.0)
+	_check(is_equal_approx(mud_sample.speed, 4.0),
+		"interpolator: mud walks at 4.0 tiles a second (got %.2f)" % mud_sample.speed)
+
+	# Quicksand terrain: steps every 6 ticks slide at 20 / 6 = 3.33 tiles a second.
+	var qs_only := func(_tile: Vector2i) -> String:
+		return "q"
+	clock.reset(20)
+	interp.reset(20, 5.0, clock, qs_only)
+	clock.observe(0, 2.0)
+	interp.push_snapshot(0, [_remote(2, 2, "right", 3, 0)], 1, {})
+	for tick in range(1, 25):
+		clock.observe(tick, tick * 50.0 + 2.0)
+		@warning_ignore("integer_division")
+		interp.push_snapshot(tick, [_remote(2 + tick / 6, 2, "right", 3, 0)], 1, {})
+	var qs_sample: Dictionary = interp.sample(2, 20 * 50.0 + 2.0)
+	_check(is_equal_approx(qs_sample.speed, 20.0 / 6.0),
+		"interpolator: quicksand walks at 3.33 tiles a second (got %.2f)" % qs_sample.speed)
 
 	# A knockout and a jump of more than one tile place the player at once.
 	clock.observe(30, 30 * 50.0 + 2.0)

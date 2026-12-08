@@ -6,10 +6,27 @@ import { finished } from 'node:stream/promises';
 
 export const EVENT_LIMIT = 200;
 
-export class EventLog {
+class RecentEvents {
   #events = new Array(EVENT_LIMIT);
   #next = 0;
   #size = 0;
+
+  record(event) {
+    this.#events[this.#next] = event;
+    this.#next = (this.#next + 1) % EVENT_LIMIT;
+    this.#size = Math.min(this.#size + 1, EVENT_LIMIT);
+  }
+
+  recent(limit) {
+    const count = Math.min(limit, this.#size);
+    const start = this.#next - count + EVENT_LIMIT;
+    return Array.from({ length: count }, (_, index) => this.#events[(start + index) % EVENT_LIMIT]);
+  }
+}
+
+export class EventLog {
+  #events = new RecentEvents();
+  #roomEvents = new WeakMap(); // Released when the room is discarded.
   #stream;
   #done;
   #error;
@@ -29,17 +46,26 @@ export class EventLog {
     });
   }
 
-  record(event) {
-    this.#events[this.#next] = event;
-    this.#next = (this.#next + 1) % EVENT_LIMIT;
-    this.#size = Math.min(this.#size + 1, EVENT_LIMIT);
+  record(event, room) {
+    this.#events.record(event);
+    if (room && event.matchId) {
+      let match = this.#roomEvents.get(room);
+      if (match?.id !== event.matchId) {
+        match = { id: event.matchId, events: new RecentEvents() };
+        this.#roomEvents.set(room, match);
+      }
+      match.events.record(event);
+    }
     if (!this.#stream.destroyed) this.#stream.write(`${JSON.stringify(event)}\n`);
   }
 
   recent(limit) {
-    const count = Math.min(limit, this.#size);
-    const start = this.#next - count + EVENT_LIMIT;
-    return Array.from({ length: count }, (_, index) => this.#events[(start + index) % EVENT_LIMIT]);
+    return this.#events.recent(limit);
+  }
+
+  recentForMatch(room, limit) {
+    const match = this.#roomEvents.get(room);
+    return match && match.id === room.matchId ? match.events.recent(limit) : [];
   }
 
   async flush() {

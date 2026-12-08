@@ -21,6 +21,15 @@ const PALETTE := preload("res://screens/ui/ui_palette.tres")
 	set(value):
 		outline = value
 		emit_changed()
+## A palette colour the face leans towards, by `tint_amount`, as on the How to Play tips. Empty for none.
+@export var tint := "":
+	set(value):
+		tint = value
+		emit_changed()
+@export_range(0.0, 1.0) var tint_amount := 0.0:
+	set(value):
+		tint_amount = value
+		emit_changed()
 ## How solid the face and the side are, from 0 to 1. The outline stays solid.
 @export_range(0.0, 1.0) var opacity := 1.0:
 	set(value):
@@ -68,13 +77,15 @@ func _init() -> void:
 
 ## Lists the palette's colours for fill, edge and outline in the Inspector.
 func _validate_property(property: Dictionary) -> void:
-	if property.name in ["fill", "edge", "outline"]:
+	if property.name in ["fill", "edge", "outline", "tint"]:
 		property.hint = PROPERTY_HINT_ENUM_SUGGESTION
 		property.hint_string = ",".join(PALETTE.names())
 
 
 func _draw(to_canvas_item: RID, rect: Rect2) -> void:
 	var fill_color := PALETTE.pick(fill, opacity)
+	if not tint.is_empty() and tint_amount > 0.0:
+		fill_color = fill_color.lerp(PALETTE.pick(tint, opacity), tint_amount)
 	var edge_color := PALETTE.pick(edge, opacity)
 	var outline_color := PALETTE.pick(outline)
 	var outer := Rect2(rect.position + Vector2(0, sunk), rect.size - Vector2(0, sunk))

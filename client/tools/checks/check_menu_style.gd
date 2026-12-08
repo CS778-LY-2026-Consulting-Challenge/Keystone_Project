@@ -57,8 +57,8 @@ func _check_boxes_name_palette_colors() -> void:
 			var box := _theme.get_stylebox(item, type)
 			if box is PixelBox:
 				var pixel_box := box as PixelBox
-				for color_name in [pixel_box.fill, pixel_box.edge, pixel_box.outline]:
-					if not names.has(color_name):
+				for color_name in [pixel_box.fill, pixel_box.edge, pixel_box.outline, pixel_box.tint]:
+					if not color_name.is_empty() and not names.has(color_name):
 						wrong.append("%s/%s: %s" % [type, item, color_name])
 	_check(wrong.is_empty(), "theme: every pixel box names palette colours %s" % [wrong])
 

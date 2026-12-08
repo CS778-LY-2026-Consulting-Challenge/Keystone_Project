@@ -1,0 +1,538 @@
+[gd_scene format=3]
+
+[ext_resource type="Theme" path="res://screens/ui/ui_theme.tres" id="1_theme"]
+[ext_resource type="Script" path="res://screens/start/game_rules_panel.gd" id="2_game_rules_panel"]
+[ext_resource type="Script" path="res://screens/ui/action_button.gd" id="3_action_button"]
+[ext_resource type="Script" path="res://screens/start/item_guide_demo.gd" id="4_item_demo"]
+[ext_resource type="Texture2D" path="res://assets/sprites/bonihe/heart.png" id="5_heart"]
+[ext_resource type="Texture2D" path="res://assets/bomb/bomb.png" id="6_bomb"]
+[ext_resource type="Texture2D" path="res://assets/map/collapse_stages.png" id="7_collapse"]
+[ext_resource type="Texture2D" path="res://assets/sprites/bonihe/ghost.png" id="8_ghost"]
+[ext_resource type="Texture2D" path="res://assets/power_ups/power_ups.png" id="9_power_ups"]
+
+[sub_resource type="AtlasTexture" id="TipGoldIcon"]
+atlas = ExtResource("5_heart")
+region = Rect2(0, 0, 96, 96)
+
+[sub_resource type="AtlasTexture" id="TipPeachIcon"]
+atlas = ExtResource("6_bomb")
+region = Rect2(0, 0, 96, 96)
+
+[sub_resource type="AtlasTexture" id="TipMintIcon"]
+atlas = ExtResource("7_collapse")
+region = Rect2(96, 0, 96, 96)
+
+[sub_resource type="AtlasTexture" id="TipLavenderIcon"]
+atlas = ExtResource("8_ghost")
+region = Rect2(0, 0, 96, 96)
+
+[sub_resource type="AtlasTexture" id="BombIcon"]
+atlas = ExtResource("9_power_ups")
+region = Rect2(0, 0, 96, 96)
+
+[sub_resource type="AtlasTexture" id="RangeIcon"]
+atlas = ExtResource("9_power_ups")
+region = Rect2(96, 0, 96, 96)
+
+[sub_resource type="AtlasTexture" id="SpeedIcon"]
+atlas = ExtResource("9_power_ups")
+region = Rect2(192, 0, 96, 96)
+
+[sub_resource type="AtlasTexture" id="KickIcon"]
+atlas = ExtResource("9_power_ups")
+region = Rect2(288, 0, 96, 96)
+
+[sub_resource type="AtlasTexture" id="ShieldIcon"]
+atlas = ExtResource("9_power_ups")
+region = Rect2(384, 0, 96, 96)
+
+[sub_resource type="AtlasTexture" id="HealIcon"]
+atlas = ExtResource("9_power_ups")
+region = Rect2(480, 0, 96, 96)
+
+[sub_resource type="AtlasTexture" id="RemoteIcon"]
+atlas = ExtResource("9_power_ups")
+region = Rect2(576, 0, 96, 96)
+
+[sub_resource type="AtlasTexture" id="PierceIcon"]
+atlas = ExtResource("9_power_ups")
+region = Rect2(672, 0, 96, 96)
+
+[sub_resource type="ButtonGroup" id="ItemGroup"]
+
+[node name="GameRulesWindow" type="Control"]
+layout_mode = 3
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+theme = ExtResource("1_theme")
+script = ExtResource("2_game_rules_panel")
+
+[node name="Backdrop" type="ColorRect" parent="."]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+color = Color(0.105882354, 0.09411765, 0.14901961, 0.72)
+
+[node name="Center" type="CenterContainer" parent="."]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+
+[node name="Card" type="PanelContainer" parent="Center"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(1140, 0)
+layout_mode = 2
+theme_type_variation = &"GuideWindow"
+
+[node name="Column" type="VBoxContainer" parent="Center/Card"]
+layout_mode = 2
+theme_override_constants/separation = 22
+
+[node name="Header" type="HBoxContainer" parent="Center/Card/Column"]
+layout_mode = 2
+theme_override_constants/separation = 12
+
+[node name="Title" type="Label" parent="Center/Card/Column/Header"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
+theme_type_variation = &"WindowTitle"
+theme_override_font_sizes/font_size = 48
+text = "How to Play"
+
+[node name="PageButton" type="Button" parent="Center/Card/Column/Header"]
+unique_name_in_owner = true
+layout_mode = 2
+mouse_default_cursor_shape = 2
+theme_type_variation = &"GuideButton"
+text = "Items"
+script = ExtResource("3_action_button")
+
+[node name="Close" type="Button" parent="Center/Card/Column/Header"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(56, 62)
+layout_mode = 2
+tooltip_text = "Close (Esc)"
+mouse_default_cursor_shape = 2
+theme_type_variation = &"IconButton"
+script = ExtResource("3_action_button")
+icon_name = "close"
+icon_pixel = 4.0
+
+[node name="QuickPage" type="VBoxContainer" parent="Center/Card/Column"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_constants/separation = 22
+
+[node name="Controls" type="HBoxContainer" parent="Center/Card/Column/QuickPage"]
+layout_mode = 2
+theme_override_constants/separation = 12
+
+[node name="Move" type="PanelContainer" parent="Center/Card/Column/QuickPage/Controls"]
+layout_mode = 2
+size_flags_horizontal = 3
+theme_type_variation = &"KeyWell"
+
+[node name="Column" type="VBoxContainer" parent="Center/Card/Column/QuickPage/Controls/Move"]
+layout_mode = 2
+theme_override_constants/separation = 6
+
+[node name="Keys" type="HBoxContainer" parent="Center/Card/Column/QuickPage/Controls/Move/Column"]
+layout_mode = 2
+theme_override_constants/separation = 5
+alignment = 1
+
+[node name="W" type="Label" parent="Center/Card/Column/QuickPage/Controls/Move/Column/Keys"]
+custom_minimum_size = Vector2(46, 48)
+layout_mode = 2
+theme_type_variation = &"KeyCap"
+text = "W"
+horizontal_alignment = 1
+vertical_alignment = 1
+
+[node name="A" type="Label" parent="Center/Card/Column/QuickPage/Controls/Move/Column/Keys"]
+custom_minimum_size = Vector2(46, 48)
+layout_mode = 2
+theme_type_variation = &"KeyCap"
+text = "A"
+horizontal_alignment = 1
+vertical_alignment = 1
+
+[node name="S" type="Label" parent="Center/Card/Column/QuickPage/Controls/Move/Column/Keys"]
+custom_minimum_size = Vector2(46, 48)
+layout_mode = 2
+theme_type_variation = &"KeyCap"
+text = "S"
+horizontal_alignment = 1
+vertical_alignment = 1
+
+[node name="D" type="Label" parent="Center/Card/Column/QuickPage/Controls/Move/Column/Keys"]
+custom_minimum_size = Vector2(46, 48)
+layout_mode = 2
+theme_type_variation = &"KeyCap"
+text = "D"
+horizontal_alignment = 1
+vertical_alignment = 1
+
+[node name="Action" type="Label" parent="Center/Card/Column/QuickPage/Controls/Move/Column"]
+layout_mode = 2
+theme_type_variation = &"KeyAction"
+text = "Move (or arrow keys)"
+horizontal_alignment = 1
+
+[node name="Bomb" type="PanelContainer" parent="Center/Card/Column/QuickPage/Controls"]
+layout_mode = 2
+size_flags_horizontal = 3
+theme_type_variation = &"KeyWell"
+
+[node name="Column" type="VBoxContainer" parent="Center/Card/Column/QuickPage/Controls/Bomb"]
+layout_mode = 2
+theme_override_constants/separation = 6
+
+[node name="Keys" type="HBoxContainer" parent="Center/Card/Column/QuickPage/Controls/Bomb/Column"]
+layout_mode = 2
+theme_override_constants/separation = 5
+alignment = 1
+
+[node name="Space" type="Label" parent="Center/Card/Column/QuickPage/Controls/Bomb/Column/Keys"]
+custom_minimum_size = Vector2(46, 48)
+layout_mode = 2
+theme_type_variation = &"KeyCap"
+text = "Space"
+horizontal_alignment = 1
+vertical_alignment = 1
+
+[node name="Action" type="Label" parent="Center/Card/Column/QuickPage/Controls/Bomb/Column"]
+layout_mode = 2
+theme_type_variation = &"KeyAction"
+text = "Drop bomb"
+horizontal_alignment = 1
+
+[node name="Menu" type="PanelContainer" parent="Center/Card/Column/QuickPage/Controls"]
+layout_mode = 2
+size_flags_horizontal = 3
+theme_type_variation = &"KeyWell"
+
+[node name="Column" type="VBoxContainer" parent="Center/Card/Column/QuickPage/Controls/Menu"]
+layout_mode = 2
+theme_override_constants/separation = 6
+
+[node name="Keys" type="HBoxContainer" parent="Center/Card/Column/QuickPage/Controls/Menu/Column"]
+layout_mode = 2
+theme_override_constants/separation = 5
+alignment = 1
+
+[node name="Esc" type="Label" parent="Center/Card/Column/QuickPage/Controls/Menu/Column/Keys"]
+custom_minimum_size = Vector2(46, 48)
+layout_mode = 2
+theme_type_variation = &"KeyCap"
+text = "Esc"
+horizontal_alignment = 1
+vertical_alignment = 1
+
+[node name="Action" type="Label" parent="Center/Card/Column/QuickPage/Controls/Menu/Column"]
+layout_mode = 2
+theme_type_variation = &"KeyAction"
+text = "Match menu"
+horizontal_alignment = 1
+
+[node name="Tips" type="GridContainer" parent="Center/Card/Column/QuickPage"]
+layout_mode = 2
+theme_override_constants/h_separation = 12
+theme_override_constants/v_separation = 12
+columns = 2
+
+[node name="Survive" type="PanelContainer" parent="Center/Card/Column/QuickPage/Tips"]
+layout_mode = 2
+size_flags_horizontal = 3
+theme_type_variation = &"TipGold"
+
+[node name="Row" type="HBoxContainer" parent="Center/Card/Column/QuickPage/Tips/Survive"]
+layout_mode = 2
+theme_override_constants/separation = 13
+
+[node name="Icon" type="TextureRect" parent="Center/Card/Column/QuickPage/Tips/Survive/Row"]
+texture_filter = 1
+custom_minimum_size = Vector2(58, 58)
+layout_mode = 2
+size_flags_vertical = 0
+texture = SubResource("TipGoldIcon")
+expand_mode = 1
+stretch_mode = 5
+
+[node name="Column" type="VBoxContainer" parent="Center/Card/Column/QuickPage/Tips/Survive/Row"]
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_constants/separation = 4
+
+[node name="Title" type="Label" parent="Center/Card/Column/QuickPage/Tips/Survive/Row/Column"]
+layout_mode = 2
+theme_type_variation = &"TipGoldTitle"
+text = "Survive"
+
+[node name="Text" type="Label" parent="Center/Card/Column/QuickPage/Tips/Survive/Row/Column"]
+layout_mode = 2
+theme_type_variation = &"TipText"
+text = "Last squad standing wins. Squads still alive at 0:00 tie for first."
+autowrap_mode = 3
+
+[node name="BombCrates" type="PanelContainer" parent="Center/Card/Column/QuickPage/Tips"]
+layout_mode = 2
+size_flags_horizontal = 3
+theme_type_variation = &"TipPeach"
+
+[node name="Row" type="HBoxContainer" parent="Center/Card/Column/QuickPage/Tips/BombCrates"]
+layout_mode = 2
+theme_override_constants/separation = 13
+
+[node name="Icon" type="TextureRect" parent="Center/Card/Column/QuickPage/Tips/BombCrates/Row"]
+texture_filter = 1
+custom_minimum_size = Vector2(58, 58)
+layout_mode = 2
+size_flags_vertical = 0
+texture = SubResource("TipPeachIcon")
+expand_mode = 1
+stretch_mode = 5
+
+[node name="Column" type="VBoxContainer" parent="Center/Card/Column/QuickPage/Tips/BombCrates/Row"]
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_constants/separation = 4
+
+[node name="Title" type="Label" parent="Center/Card/Column/QuickPage/Tips/BombCrates/Row/Column"]
+layout_mode = 2
+theme_type_variation = &"TipPeachTitle"
+text = "Bomb crates"
+
+[node name="Text" type="Label" parent="Center/Card/Column/QuickPage/Tips/BombCrates/Row/Column"]
+layout_mode = 2
+theme_type_variation = &"TipText"
+text = "Crates can hide items. Move away before the 2-second blast."
+autowrap_mode = 3
+
+[node name="ReadTheIsland" type="PanelContainer" parent="Center/Card/Column/QuickPage/Tips"]
+layout_mode = 2
+size_flags_horizontal = 3
+theme_type_variation = &"TipMint"
+
+[node name="Row" type="HBoxContainer" parent="Center/Card/Column/QuickPage/Tips/ReadTheIsland"]
+layout_mode = 2
+theme_override_constants/separation = 13
+
+[node name="Icon" type="TextureRect" parent="Center/Card/Column/QuickPage/Tips/ReadTheIsland/Row"]
+texture_filter = 1
+custom_minimum_size = Vector2(58, 58)
+layout_mode = 2
+size_flags_vertical = 0
+texture = SubResource("TipMintIcon")
+expand_mode = 1
+stretch_mode = 5
+
+[node name="Column" type="VBoxContainer" parent="Center/Card/Column/QuickPage/Tips/ReadTheIsland/Row"]
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_constants/separation = 4
+
+[node name="Title" type="Label" parent="Center/Card/Column/QuickPage/Tips/ReadTheIsland/Row/Column"]
+layout_mode = 2
+theme_type_variation = &"TipMintTitle"
+text = "Read the island"
+
+[node name="Text" type="Label" parent="Center/Card/Column/QuickPage/Tips/ReadTheIsland/Row/Column"]
+layout_mode = 2
+theme_type_variation = &"TipText"
+text = "Leave flashing tiles. Ice speeds you up. Mud and quicksand slow you down. Cover hides you from distant rivals."
+autowrap_mode = 3
+
+[node name="AfterKnockout" type="PanelContainer" parent="Center/Card/Column/QuickPage/Tips"]
+layout_mode = 2
+size_flags_horizontal = 3
+theme_type_variation = &"TipLavender"
+
+[node name="Row" type="HBoxContainer" parent="Center/Card/Column/QuickPage/Tips/AfterKnockout"]
+layout_mode = 2
+theme_override_constants/separation = 13
+
+[node name="Icon" type="TextureRect" parent="Center/Card/Column/QuickPage/Tips/AfterKnockout/Row"]
+texture_filter = 1
+custom_minimum_size = Vector2(58, 58)
+layout_mode = 2
+size_flags_vertical = 0
+texture = SubResource("TipLavenderIcon")
+expand_mode = 1
+stretch_mode = 5
+
+[node name="Column" type="VBoxContainer" parent="Center/Card/Column/QuickPage/Tips/AfterKnockout/Row"]
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_constants/separation = 4
+
+[node name="Title" type="Label" parent="Center/Card/Column/QuickPage/Tips/AfterKnockout/Row/Column"]
+layout_mode = 2
+theme_type_variation = &"TipLavenderTitle"
+text = "After knockout"
+
+[node name="Text" type="Label" parent="Center/Card/Column/QuickPage/Tips/AfterKnockout/Row/Column"]
+layout_mode = 2
+theme_type_variation = &"TipText"
+text = "Spectate, or become a ghost if ghost play is available."
+autowrap_mode = 3
+
+[node name="ItemsPage" type="HBoxContainer" parent="Center/Card/Column"]
+unique_name_in_owner = true
+visible = false
+layout_mode = 2
+theme_override_constants/separation = 14
+
+[node name="ItemButtons" type="GridContainer" parent="Center/Card/Column/ItemsPage"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_constants/h_separation = 8
+theme_override_constants/v_separation = 8
+columns = 2
+
+[node name="Bomb" type="Button" parent="Center/Card/Column/ItemsPage/ItemButtons"]
+custom_minimum_size = Vector2(210, 72)
+layout_mode = 2
+mouse_default_cursor_shape = 2
+theme_type_variation = &"ItemButton"
+toggle_mode = true
+button_group = SubResource("ItemGroup")
+text = "Bomb"
+icon = SubResource("BombIcon")
+alignment = 0
+expand_icon = true
+script = ExtResource("3_action_button")
+metadata/item = "b"
+
+[node name="Range" type="Button" parent="Center/Card/Column/ItemsPage/ItemButtons"]
+custom_minimum_size = Vector2(210, 72)
+layout_mode = 2
+mouse_default_cursor_shape = 2
+theme_type_variation = &"ItemButton"
+toggle_mode = true
+button_group = SubResource("ItemGroup")
+text = "Range"
+icon = SubResource("RangeIcon")
+alignment = 0
+expand_icon = true
+script = ExtResource("3_action_button")
+metadata/item = "r"
+
+[node name="Speed" type="Button" parent="Center/Card/Column/ItemsPage/ItemButtons"]
+custom_minimum_size = Vector2(210, 72)
+layout_mode = 2
+mouse_default_cursor_shape = 2
+theme_type_variation = &"ItemButton"
+toggle_mode = true
+button_group = SubResource("ItemGroup")
+text = "Speed"
+icon = SubResource("SpeedIcon")
+alignment = 0
+expand_icon = true
+script = ExtResource("3_action_button")
+metadata/item = "s"
+
+[node name="Kick" type="Button" parent="Center/Card/Column/ItemsPage/ItemButtons"]
+custom_minimum_size = Vector2(210, 72)
+layout_mode = 2
+mouse_default_cursor_shape = 2
+theme_type_variation = &"ItemButton"
+toggle_mode = true
+button_group = SubResource("ItemGroup")
+text = "Kick"
+icon = SubResource("KickIcon")
+alignment = 0
+expand_icon = true
+script = ExtResource("3_action_button")
+metadata/item = "k"
+
+[node name="Shield" type="Button" parent="Center/Card/Column/ItemsPage/ItemButtons"]
+custom_minimum_size = Vector2(210, 72)
+layout_mode = 2
+mouse_default_cursor_shape = 2
+theme_type_variation = &"ItemButton"
+toggle_mode = true
+button_group = SubResource("ItemGroup")
+text = "Shield"
+icon = SubResource("ShieldIcon")
+alignment = 0
+expand_icon = true
+script = ExtResource("3_action_button")
+metadata/item = "p"
+
+[node name="Heal" type="Button" parent="Center/Card/Column/ItemsPage/ItemButtons"]
+custom_minimum_size = Vector2(210, 72)
+layout_mode = 2
+mouse_default_cursor_shape = 2
+theme_type_variation = &"ItemButton"
+toggle_mode = true
+button_group = SubResource("ItemGroup")
+text = "Heal"
+icon = SubResource("HealIcon")
+alignment = 0
+expand_icon = true
+script = ExtResource("3_action_button")
+metadata/item = "h"
+
+[node name="Remote" type="Button" parent="Center/Card/Column/ItemsPage/ItemButtons"]
+custom_minimum_size = Vector2(210, 72)
+layout_mode = 2
+mouse_default_cursor_shape = 2
+theme_type_variation = &"ItemButton"
+toggle_mode = true
+button_group = SubResource("ItemGroup")
+text = "Remote"
+icon = SubResource("RemoteIcon")
+alignment = 0
+expand_icon = true
+script = ExtResource("3_action_button")
+metadata/item = "d"
+
+[node name="Pierce" type="Button" parent="Center/Card/Column/ItemsPage/ItemButtons"]
+custom_minimum_size = Vector2(210, 72)
+layout_mode = 2
+mouse_default_cursor_shape = 2
+theme_type_variation = &"ItemButton"
+toggle_mode = true
+button_group = SubResource("ItemGroup")
+text = "Pierce"
+icon = SubResource("PierceIcon")
+alignment = 0
+expand_icon = true
+script = ExtResource("3_action_button")
+metadata/item = "x"
+
+[node name="Preview" type="PanelContainer" parent="Center/Card/Column/ItemsPage"]
+layout_mode = 2
+size_flags_horizontal = 3
+theme_type_variation = &"PreviewCard"
+
+[node name="Column" type="VBoxContainer" parent="Center/Card/Column/ItemsPage/Preview"]
+layout_mode = 2
+
+[node name="ItemTitle" type="Label" parent="Center/Card/Column/ItemsPage/Preview/Column"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_type_variation = &"ItemTitle"
+text = "Bomb"
+horizontal_alignment = 1
+
+[node name="ItemDemo" type="Control" parent="Center/Card/Column/ItemsPage/Preview/Column"]
+unique_name_in_owner = true
+texture_filter = 1
+custom_minimum_size = Vector2(510, 320)
+layout_mode = 2
+mouse_filter = 2
+script = ExtResource("4_item_demo")
+item_code = "b"

@@ -1,8 +1,8 @@
 import { directions } from './protocol.js';
 import { applyPowerUp, isPowerUp, pickPowerUp, SLIDE_TICKS, START } from './power-ups.js';
 
-export const FUSE_MS = 2500;
-const INVULNERABILITY_MS = 1000;
+export const FUSE_MS = 2000;
+export const INVULNERABILITY_MS = 1000;
 const EXPLOSION_DURATION_MS = 650;
 export const MAX_HEARTS = 3;
 export const ISLAND_INSET_SCALE = 87;
@@ -262,19 +262,25 @@ export class Combat {
     return true;
   }
 
-  // Moves sliding bombs one tile. A bomb stops before anything but open floor, and before a player.
+  // Moves sliding bombs one tile through open floor. Living players block the path during a step.
   slideBombs(tick, players) {
     const occupied = new Set();
-    for (const player of players) if (player.hp > 0) occupied.add(player.y * this.width + player.x);
+    for (const player of players) {
+      if (player.hp > 0) {
+        occupied.add(player.y * this.width + player.x);
+        if (player.stepEndsAtTick > tick) occupied.add(player.stepFromTile);
+      }
+    }
     for (const bomb of [...this.bombs.values()].sort((a, b) => a.bombId - b.bombId)) {
       if (!bomb.slide || bomb.slide.nextTick > tick) continue;
+      const fromTile = bomb.y * this.width + bomb.x;
       const x = bomb.x + bomb.slide.dx, y = bomb.y + bomb.slide.dy;
       const tile = y * this.width + x;
-      if (!this.isOpenFloor(x, y) || occupied.has(tile)) {
+      if (occupied.has(fromTile) || occupied.has(tile) || !this.isOpenFloor(x, y)) {
         delete bomb.slide;
         continue;
       }
-      this.bombs.delete(bomb.y * this.width + bomb.x);
+      this.bombs.delete(fromTile);
       Object.assign(bomb, { x, y });
       this.bombs.set(tile, bomb);
       bomb.slide.nextTick = tick + SLIDE_TICKS;

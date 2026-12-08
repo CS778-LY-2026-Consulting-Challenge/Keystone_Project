@@ -1,6 +1,6 @@
 import { randomInt, randomUUID } from 'node:crypto';
 import { BotController, forecastDanger } from './bots.js';
-import { Combat, FUSE_MS, MAX_HEARTS } from './combat.js';
+import { Combat, FUSE_MS, INVULNERABILITY_MS, MAX_HEARTS } from './combat.js';
 import ghostDefaults from './ghost-config.json' with { type: 'json' };
 import { POWER_UP_SHARE, POWER_UP_TILES, START, hasDefaultPowerUps, powerUpState } from './power-ups.js';
 import { directions } from './protocol.js';
@@ -8,6 +8,7 @@ import { fillBots, randomCharacter, shuffle, unusedId } from './roster.js';
 import { encodePlayers, encodeSnapshot, encodeCombat } from './snapshot-codec.js';
 
 export const TICK_RATE = 20;
+export const RECENT_RESULT_LIMIT = 10;
 const TICK_MS = 1000 / TICK_RATE;
 export const MAX_SEATS = 99;
 export const SQUAD_SIZE = 3;
@@ -29,13 +30,33 @@ const ARENA_BLOCK_SIZE = 10;
 const COLLAPSE_WARNING_MS = 5_000;
 const COLLAPSE_START_MS = 60_000;
 const COLLAPSE_INTERVAL_MS = 15_000;
-const MATCH_DURATION_MS = 210_000;
+const MATCH_DURATION_MS = 300_000;
 const COLLAPSE_WAVE_COUNT = 9;
 const COLLAPSE_STEP = ARENA_BLOCK_SIZE / 2;
 // A healing tile ('h' in map.terrain) gives one heart, then rests this long.
 export const HEAL_COOLDOWN_MS = 20_000;
 const MIN_GHOST_BOMB_COOLDOWN_MS = 10_000;
 const GHOST_MOVEMENT_FACTOR = 0.8;
+// Stepping away from an ice tile ('i' in map.terrain) takes two-thirds as many ticks (rounded, minimum 1).
+const ICE_STEP_FACTOR = 2 / 3;
+// Stepping away from mud ('m') or quicksand ('q') increases the step interval (rounded, at least +1 / +2 ticks).
+const MUD_STEP_FACTOR = 4 / 3;
+const QUICKSAND_STEP_FACTOR = 3 / 2;
+// Living players on intact cover ('g' in map.terrain) are hidden from opposing squads beyond this Manhattan distance.
+export const COVER_REVEAL_DISTANCE = 2;
+// Volcanic vents ('v' in map.terrain) cycle deterministically on elapsedMs: calm -> warning -> erupting (#290).
+export const VENT_CALM_MS = 8_000;
+export const VENT_WARNING_MS = 2_000;
+export const VENT_ERUPT_MS = 2_000;
+export const VENT_CYCLE_MS = VENT_CALM_MS + VENT_WARNING_MS + VENT_ERUPT_MS;
+
+export function ventPhaseAt(elapsedMs) {
+  if (elapsedMs < 0) return 'calm';
+  const offset = elapsedMs % VENT_CYCLE_MS;
+  if (offset < VENT_CALM_MS) return 'calm';
+  if (offset < VENT_CALM_MS + VENT_WARNING_MS) return 'warning';
+  return 'erupting';
+}
 // Map coordinates grow to the right and down. Use a fixed order for adjacent landings.
 const GHOST_LANDING_OFFSETS = [directions.up, directions.left, directions.right, directions.down];
 
@@ -58,14 +79,21 @@ function squadHealth(players) {
 }
 
 function finishMatch(room, health, reason) {
-  const standings = Array.from(health, ([squadId, hp]) => ({
-    squadId, hp, tick: Infinity, ...room.squadEliminations.get(squadId)
-  }));
-  standings.sort((a, b) => (a.tick === b.tick ? b.hp - a.hp : b.tick - a.tick));
+  const standings = Array.from(health, ([squadId, hp]) => {
+    const elimination = room.squadEliminations.get(squadId);
+    return {
+      squadId,
+      tick: elimination?.tick ?? Infinity,
+      // At the deadline every surviving squad shares the same rank.
+      // Hearts before elimination still break ties among eliminated squads.
+      rankHearts: elimination?.hp ?? (reason === 'time_limit' ? 0 : hp)
+    };
+  });
+  standings.sort((a, b) => (a.tick === b.tick ? b.rankHearts - a.rankHearts : b.tick - a.tick));
   let rank = 0;
   for (const [index, squad] of standings.entries()) {
     const previous = standings[index - 1];
-    if (!previous || previous.tick !== squad.tick || previous.hp !== squad.hp) rank = index + 1;
+    if (!previous || previous.tick !== squad.tick || previous.rankHearts !== squad.rankHearts) rank = index + 1;
     room.squadRanks.set(squad.squadId, rank);
   }
   room.squadStandings = standings.map(({ squadId }) => ({ squadId, rank: room.squadRanks.get(squadId) }));
@@ -265,12 +293,22 @@ export class Game {
       return neighbors.filter(neighbor => map.tiles[neighbor] === '.').length >= 2 ? [index] : [];
     });
     if (this.spawnTiles.length < MAX_SEATS) throw new Error('Invalid match map');
+    this.ventTiles = [];
+    if (this.map.terrain) {
+      for (let i = 0; i < this.map.terrain.length; i++) {
+        if (this.map.terrain[i] === 'v') this.ventTiles.push(i);
+      }
+    }
     this.rooms = new Map();
+    // The latest match results, newest first, for the admin page (#75). Kept apart from the
+    // event log so a burst of other events cannot push them out.
+    this.recentResults = [];
     this.resumeSeats = new Map();
+    this.reconnects = 0;
   }
   recordEvent(room, type, fields) {
     this.onEvent?.({ type, at: new Date().toISOString(), roomId: room.roomId,
-      matchId: room.matchId ?? null, tick: room.matchId ? room.tick : null, ...fields });
+      matchId: room.matchId ?? null, tick: room.matchId ? room.tick : null, ...fields }, room);
   }
   recordPlayerEvent(room, type, player, fields) {
     const { playerId, squadId, displayName } = player;
@@ -278,7 +316,11 @@ export class Game {
       playerKind: room.botControllers?.has(player) ? 'bot' : 'human', ...fields });
   }
   recordMatchEnd(room, reason, winnerSquadId, counts = playerCounts(room)) {
-    this.recordEvent(room, 'match_end', { reason, winnerSquadId, elapsedMs: room.tick * TICK_MS, ...counts });
+    const fields = { reason, winnerSquadId, elapsedMs: room.tick * TICK_MS, ...counts };
+    this.recordEvent(room, 'match_end', fields);
+    this.recentResults.unshift({ at: new Date().toISOString(), roomId: room.roomId, inviteCode: room.inviteCode,
+      matchId: room.matchId ?? null, ...fields });
+    this.recentResults.length = Math.min(this.recentResults.length, RECENT_RESULT_LIMIT);
   }
   finish(room, health, reason, eventReason = reason) {
     const counts = playerCounts(room);
@@ -296,9 +338,13 @@ export class Game {
       if (room.phase === 'playing') this.recordMatchEnd(room, 'server_shutdown', null);
     }
   }
-  configureGhosts(config) {
+  configureGhosts(config, saveGhostConfig) {
     if (!validGhostConfig(config)) return false;
-    this.settings = Object.freeze({ ...this.settings, ...config });
+    const nextSettings = { ...this.settings, ...config };
+    const { ghostsEnabled, ghostBombCooldownMs } = nextSettings;
+    // Publish only after saving, so a failed write leaves the current settings in place.
+    saveGhostConfig?.({ ghostsEnabled, ghostBombCooldownMs });
+    this.settings = Object.freeze(nextSettings);
     return true;
   }
   connect(send, { binarySnapshots = false, collapseSnapshots = false, rankedSnapshots = false, standingsSnapshots = false,
@@ -684,6 +730,7 @@ export class Game {
     // only release the seat if it still belongs to the connection that left.
     room.members.add(client);
     this.resumeSeats.set(token, client);
+    this.reconnects++;
     this.recordPlayerEvent(room, 'join', player, { resumed: true });
     previous.close?.(MATCH_REPLACED_CLOSE_CODE);
     this.sendMatchStart(client);
@@ -749,7 +796,8 @@ export class Game {
       const { playerId, squadId, x, y, facing, hp, invulnerableUntilMs, knockout } = player;
       return { playerId, squadId, x, y, facing, hp, invulnerableUntilMs,
         // Legacy snapshots use the non-bomb knockout form. ghost_state adds the disconnect reason.
-        ...(knockout && { knockout: knockout.cause === 'disconnect' ? { ...knockout, cause: 'collapse' } : knockout }),
+        ...(knockout && { knockout: knockout.cause === 'disconnect' || knockout.cause === 'vent'
+          ? { ...knockout, cause: 'collapse' } : knockout }),
         ...(!hasDefaultPowerUps(player, { ...START, range: this.startRange }) && { powerUps: powerUpState(player) }) };
     });
     // Clients that did not ask for power-ups see them as floor.
@@ -863,10 +911,88 @@ export class Game {
     if (!terrain || x < 0 || y < 0 || x >= width || y >= height) return '.';
     return terrain[y * width + x] ?? '.';
   }
-  // How long a step away from a tile takes. Ice and mud rules go here, using terrainAt(x, y).
-  // Keep the result a whole number of ticks. Each speed power-up makes steps about a quarter quicker.
-  ticksPerStep(_x, _y, speed = 0) {
-    return Math.max(1, Math.round(this.moveInterval * 3 / (3 + speed)));
+  // Intact cover tile ('g' in map.terrain). Collapsed tiles ('~') no longer provide cover (#289).
+  isInCover(x, y, combat = null) {
+    const collapsed = combat?.inBounds(x, y) && combat.tiles[y * this.map.width + x] === '~';
+    return !collapsed && this.terrainAt(x, y) === 'g';
+  }
+  // Living players on intact cover are hidden from opposing squads unless a living member or active ghost
+  // of the observing squad is within COVER_REVEAL_DISTANCE Manhattan tiles (#289).
+  isConcealedFromSquad(target, observerSquadId, room) {
+    if (!target || target.hp === 0 || target.squadId === observerSquadId) return false;
+    if (!this.isInCover(target.x, target.y, room?.combat)) return false;
+    for (const member of room?.players ?? []) {
+      if (member.squadId !== observerSquadId) continue;
+      if (member.hp === 0 && member.ghostMode !== 'ghost') continue;
+      if (Math.abs(member.x - target.x) + Math.abs(member.y - target.y) <= COVER_REVEAL_DISTANCE) {
+        return false;
+      }
+    }
+    return true;
+  }
+  // Intact volcanic vent tile ('v' in map.terrain). Collapsed tiles ('~') stop erupting (#290).
+  isIntactVent(x, y, combat = null) {
+    const collapsed = combat?.inBounds(x, y) && combat.tiles[y * this.map.width + x] === '~';
+    return !collapsed && this.terrainAt(x, y) === 'v';
+  }
+  ventDangerForBots(room, elapsedMs) {
+    if (!this.ventTiles.length) return null;
+    const phase = ventPhaseAt(elapsedMs);
+    if (phase === 'calm') return null;
+    const cells = new Set();
+    for (const index of this.ventTiles) {
+      if (room.combat.tiles[index] !== '~') cells.add(index);
+    }
+    if (!cells.size) return null;
+    if (phase === 'erupting') return { cells, atTick: room.tick };
+    const offset = elapsedMs % VENT_CYCLE_MS;
+    const msUntilErupt = VENT_CALM_MS + VENT_WARNING_MS - offset;
+    return { cells, atTick: room.tick + Math.ceil(msUntilErupt / TICK_MS) };
+  }
+  // During an eruption, bombs on intact volcanic vents detonate immediately on this tick (#290).
+  triggerVentBombs(room, elapsedMs) {
+    if (!this.ventTiles.length || ventPhaseAt(elapsedMs) !== 'erupting') return;
+    for (const bomb of room.combat.bombs.values()) {
+      if (this.isIntactVent(bomb.x, bomb.y, room.combat)) {
+        bomb.detonateAtMs = Math.min(bomb.detonateAtMs, elapsedMs);
+      }
+    }
+  }
+  // During an eruption, living non-invulnerable players on intact volcanic vents take 1 heart of damage (or lose shield) (#290).
+  applyVentDamage(room, elapsedMs) {
+    if (!this.ventTiles.length || ventPhaseAt(elapsedMs) !== 'erupting') return;
+    for (const player of room.players) {
+      if (player.hp === 0 || player.invulnerableUntilMs > elapsedMs) continue;
+      if (!this.isIntactVent(player.x, player.y, room.combat)) continue;
+      if (player.shield) {
+        player.shield = false;
+        player.invulnerableUntilMs = elapsedMs + INVULNERABILITY_MS;
+        this.recordPlayerEvent(room, 'hit', player, { cause: 'vent', damage: 0, hp: player.hp });
+        continue;
+      }
+      player.hp--;
+      if (player.hp === 0) {
+        player.knockout = { cause: 'vent', tick: room.tick };
+        this.recordPlayerEvent(room, 'hit', player, { cause: 'vent', damage: 1, hp: 0 });
+        this.recordPlayerEvent(room, 'knockout', player, { cause: 'vent' });
+      } else {
+        player.invulnerableUntilMs = elapsedMs + INVULNERABILITY_MS;
+        this.recordPlayerEvent(room, 'hit', player, { cause: 'vent', damage: 1, hp: player.hp });
+      }
+    }
+  }
+  // How long a step away from a tile takes. Stepping away from an intact ice ('i'), mud ('m') or quicksand ('q')
+  // tile adjusts the step interval. Keep the result a whole number of ticks. Each speed power-up makes steps about
+  // a quarter quicker.
+  ticksPerStep(x, y, speed = 0, combat = null) {
+    const base = Math.max(1, Math.round(this.moveInterval * 3 / (3 + speed)));
+    const collapsed = combat?.inBounds(x, y) && combat.tiles[y * this.map.width + x] === '~';
+    if (collapsed) return base;
+    const terrain = this.terrainAt(x, y);
+    if (terrain === 'i') return Math.max(1, Math.round(base * ICE_STEP_FACTOR));
+    if (terrain === 'm') return Math.max(base + 1, Math.round(base * MUD_STEP_FACTOR));
+    if (terrain === 'q') return Math.max(base + 2, Math.round(base * QUICKSAND_STEP_FACTOR));
+    return base;
   }
   // Returns true when the player stepped onto a new tile this tick.
   movePlayer(player, movement, move, room) {
@@ -877,7 +1003,7 @@ export class Game {
     }
     player.facing = move;
     if (room.tick < movement.nextMoveTick) return false;
-    const interval = this.ticksPerStep(player.x, player.y, player.speed);
+    const interval = this.ticksPerStep(player.x, player.y, player.speed, room.combat);
     if (player.ghostMode === 'ghost') {
       // Keep the fractional part when a held direction reaches its next step.
       const stepAt = room.tick - movement.nextMoveTick < 1 ? movement.nextMoveTick : room.tick;
@@ -889,6 +1015,11 @@ export class Game {
     const x = player.x + dx, y = player.y + dy;
     // Check the destination so players already on a bomb tile can leave it.
     if (room.combat.isOpenFloor(x, y)) {
+      if (player.hp > 0) {
+        // The tile a living player is leaving also blocks sliding bombs until the step ends.
+        player.stepFromTile = player.y * room.combat.width + player.x;
+        player.stepEndsAtTick = movement.nextMoveTick;
+      }
       Object.assign(player, { x, y });
       return true;
     }
@@ -975,11 +1106,11 @@ export class Game {
       }
       const nextWave = this.collapseWaves[room.collapseWave];
       const warnedWave = nextWave && elapsedMs >= nextWave.atMs - COLLAPSE_WARNING_MS ? nextWave : null;
-      const dangerAt = forecastDanger(room.combat, warnedWave);
+      const dangerAt = forecastDanger(room.combat, warnedWave, this.ventDangerForBots(room, elapsedMs));
       const activeBots = [];
       for (const [bot, controller] of room.botControllers) {
         if (bot.hp === 0 || room.tick < controller.nextMoveTick) continue;
-        const moveInterval = this.ticksPerStep(bot.x, bot.y, bot.speed);
+        const moveInterval = this.ticksPerStep(bot.x, bot.y, bot.speed, room.combat);
         const move = controller.chooseMove(bot, room, dangerAt, moveInterval);
         if (this.movePlayer(bot, controller, move, room)) arrivals.push(bot);
         activeBots.push([bot, controller]);
@@ -991,8 +1122,9 @@ export class Game {
         if (change) tileChanges.set(change.y * this.map.width + change.x, change);
       }
       for (const [bot, controller] of activeBots) {
-        const moveInterval = this.ticksPerStep(bot.x, bot.y, bot.speed);
-        if (controller.wantsBomb(bot, room, dangerAt, moveInterval)) bombPlacements.push(bot);
+        const moveInterval = this.ticksPerStep(bot.x, bot.y, bot.speed, room.combat);
+        if (controller.wantsBomb(bot, room, dangerAt, moveInterval,
+          opponent => !this.isConcealedFromSquad(opponent, bot.squadId, room))) bombPlacements.push(bot);
       }
       bombPlacements.sort((a, b) => a.playerId - b.playerId);
       // Only a successful placement starts a cooldown, using the match clock shared with the HUD.
@@ -1021,6 +1153,8 @@ export class Game {
       }
       // After the collapse, so a tile that just sank no longer heals; before blasts, so a heart can absorb one.
       this.heal(room, arrivals, elapsedMs);
+      // After collapse and before combat.advance(), so erupting vents detonate bombs on intact vents this tick.
+      this.triggerVentBombs(room, elapsedMs);
       // Hearts each bomb owner took from other players this tick, for bomb_hits (#238). Shields that absorb a hit
       // and a player's own bombs on themselves don't count.
       const hitsByOwner = new Map();
@@ -1045,6 +1179,8 @@ export class Game {
       })) {
         tileChanges.set(change.y * this.map.width + change.x, change);
       }
+      // After bomb blasts, so bomb knockouts keep bomb attribution and at most one heart is lost per tick.
+      this.applyVentDamage(room, elapsedMs);
       for (const index of tileChanges.keys()) room.mapChanges.set(index, room.tick);
       if (tileChanges.size) {
         room.fullTiles = null;

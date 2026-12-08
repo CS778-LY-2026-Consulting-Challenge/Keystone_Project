@@ -14,7 +14,7 @@ npm test --prefix server
 
 Use `npm run smoke --prefix server` for the [automated invite and bot match check](../TESTING.md#automated-smoke-test).
 
-The server listens on `127.0.0.1:3000`: WebSocket at `/ws`, HTTP health check at `/health` and the [admin API](ADMIN.md) under `/admin/api/`. `HOST` and `PORT` configure the listener; an empty `HOST` uses `127.0.0.1`. `ADMIN_TOKEN` turns on the admin API. Caddy handles TLS for the deployed URL `wss://cs778.gaoharry.com/ws`.
+The server listens on `127.0.0.1:3000`: WebSocket at `/ws`, HTTP health check at `/health` and the [admin API](ADMIN.md) under `/admin/api/` with its [admin page](ADMIN.md#the-admin-page-75) at `/admin`. `HOST` and `PORT` configure the listener; an empty `HOST` uses `127.0.0.1`. `ADMIN_TOKEN` turns on the admin API. Caddy handles TLS for the deployed URL `wss://cs778.gaoharry.com/ws`.
 
 `MOVEMENT_SPEED=5` is the **agreed local integration default; the production value still needs team agreement**, in tiles/second (allowed values: 1, 2, 4, 5, 10, 20; each gives a whole-tick movement interval). Snapshot rate remains 20 Hz. Movement uses a cooldown shared by all directions, so changing directions, tapping/releasing keys or sending bursts cannot increase speed. Players can overlap. Each match starts with its own copy of the arena.
 
@@ -25,7 +25,11 @@ The server listens on `127.0.0.1:3000`: WebSocket at `/ws`, HTTP health check at
 - Maps are listed in [`src/maps.js`](src/maps.js). The island's files in `src/maps/` are written by [`make_island.gd`](../client/tools/sprites/make_island.gd), together with the client's picture of it, so change the script and not the files.
 - `match_start.map` carries the map's optional `name` and `terrain`, as [Protocol v0](../shared/protocol-v0.md) describes.
 - **Healing tiles (#144)** are `h` in `terrain`: nine on each map. `Game.heal()` gives a heart to players who stepped onto a ready one this tick and `HEAL_COOLDOWN_MS` (20 s) rests it; `room.healReadyAtMs` keeps the cooldowns and snapshots send them as `healCooldowns`. Binary clients get them in version 6 with `powerUps=1&heal=1` ([binary snapshots](../shared/binary-snapshots.md)).
-- **The other special ground has no rules yet.** `Game.terrainAt(x, y)` gives the ground under a tile, and `Game.ticksPerStep(x, y, speed)` is the one place that decides how long a step takes. Today it is the same everywhere, apart from speed power-ups.
+- **Ice tiles (#274)** are `i` in `terrain` (110 tiles in the island's Snowfield biome). `Game.ticksPerStep(x, y, speed, combat)` reduces the step interval when stepping away from an intact ice tile to `max(1, round(base * 2 / 3))` whole ticks — 3, 2, or 1 tick instead of 4, 3, or 2 at the default speed of 5 tiles/s across speed power-ups 0–2. It applies to living players, bots and ghosts (before `GHOST_MOVEMENT_FACTOR`). Collapsed ice tiles (`~`) are impassable and no longer apply the boost.
+- **Mud and quicksand tiles (#288)** are `m` (227 tiles in Swamp) and `q` (126 tiles in Desert) in `terrain`. `Game.ticksPerStep(x, y, speed, combat)` increases the step interval when stepping away from an intact tile to `max(base + 1, round(base * 4 / 3))` whole ticks on mud and `max(base + 2, round(base * 3 / 2))` whole ticks on quicksand — 5, 4, or 3 ticks on mud and 6, 5, or 4 ticks on quicksand at the default speed of 5 tiles/s across speed power-ups 0–2. It applies to living players, bots and ghosts (before `GHOST_MOVEMENT_FACTOR`). Collapsed mud and quicksand tiles (`~`) are impassable and no longer apply the slowdown.
+- **Cover tiles (#289)** are `g` in `terrain` (234 tiles on the island map). `Game.isInCover(x, y, combat)` and `Game.isConcealedFromSquad(target, observerSquadId, room)` determine whether a living player on an intact cover tile is concealed from an opposing squad beyond Manhattan distance `2` (`COVER_REVEAL_DISTANCE`); bot bomb targeting uses this check, while snapshots still send all players and the client handles visual hiding. Knocked-out players, active ghosts and collapsed cover tiles (`~`) are not concealed.
+- **Volcanic vents (#290)** are `v` in `terrain` (16 tiles in the island's Volcano biome). Vents follow a deterministic 12 s cycle from `elapsedMs` (`8 s` calm → `2 s` warning → `2 s` erupting). While erupting, intact vents immediately detonate bombs resting on them and damage living non-invulnerable players on them (1 heart, or shield break, with 1 s invulnerability). `forecastDanger()` includes warned and erupting vents so bots avoid or escape them. Collapsed vents (`~`) stop erupting.
+- **Terrain helpers.** `Game.terrainAt(x, y)` gives the ground under a tile, and `Game.ticksPerStep(x, y, speed, combat)` is the one place that decides how long a step takes.
 
 ## Deployment
 
@@ -38,11 +42,13 @@ Every merge to `main` that changes `server/` runs the [Deploy server](../.github
 
 What to do when a deploy fails is in the [deployment guide](../DEPLOYMENT.md).
 
-## Admin API (#74)
+## Admin API (#74) and admin page (#75)
 
 The admin API under `/admin/api/` lets the team check the server during playtests and load tests. Every request needs `Authorization: Bearer $ADMIN_TOKEN`. A server started without `ADMIN_TOKEN` answers `503`. [ADMIN.md](ADMIN.md) lists the endpoints, the response fields and where the live token is kept.
 
-The server's HTTP routes use [Express](https://expressjs.com/) 5: [`src/http-app.js`](src/http-app.js) has `/health` and the JSON answers for unknown paths and errors. WebSocket traffic on `/ws` goes to `ws` and does not pass through Express. Add admin endpoints to `adminRouter` in [`src/admin.js`](src/admin.js): its first middleware checks the token and sets `Cache-Control: no-store`, so every route added after it gets both.
+The admin page at `/admin` uses the same API from a browser: paste the token once, then watch the rooms, start, reset or end matches, change the ghost settings and download the log. [ADMIN.md](ADMIN.md#the-admin-page-75) describes it. Its files are in [`src/admin-page/`](src/admin-page/).
+
+The server's HTTP routes use [Express](https://expressjs.com/) 5: [`src/http-app.js`](src/http-app.js) has `/health`, the admin page files and the JSON answers for unknown paths and errors. WebSocket traffic on `/ws` goes to `ws` and does not pass through Express. Add admin endpoints to `adminRouter` in [`src/admin.js`](src/admin.js): its first middleware checks the token and sets `Cache-Control: no-store`, so every route added after it gets both.
 
 ## Invites and countdown (#99)
 
@@ -70,7 +76,7 @@ The match stores totals by human `playerId`, so ownership survives reconnecting,
 
 For a client that requests stats, the server sends one cumulative update before the snapshot on a scoring tick. It also sends the current totals at match start, resume and snapshot sync. Stats from the last tick go out before the final snapshot. See the [wire format](../shared/protocol-v0.md#personal-combat-stats) and [regression tests](test/combat-stats.test.js).
 
-Both maps are 100×100 tiles with solid and breakable walls. Every spawn has at least two adjacent floor tiles. Bombs have a 2.5-second fuse (3 seconds before #145) and reach 1 tile in each cardinal direction. Each player can have one active bomb and gains 1 second of invulnerability after surviving a hit.
+Both maps are 100×100 tiles with solid and breakable walls. Every spawn has at least two adjacent floor tiles. Bombs have a 2-second fuse and reach 1 tile in each cardinal direction. Each player can have one active bomb and gains 1 second of invulnerability after surviving a hit.
 
 - The server applies movement, attempts placements in ascending `playerId` order, then resolves explosions. Successful placements receive increasing `bombId` values. A floor tile can hold one active bomb, so the eligible player with the lowest `playerId` gets the tile when several players request it in the same tick.
 - Any players already on a tile when a bomb is placed can leave. An active bomb blocks entry to that tile, including re-entry. Bumping into a bomb follows the same facing and movement cooldown rules as bumping into a wall. Players can enter the tile starting on the tick after detonation.
@@ -82,9 +88,9 @@ The [v0 protocol](../shared/protocol-v0.md#combat-fields-101) defines the snapsh
 
 ## Power-ups (#145)
 
-About a third of the breakable walls (35%) hide a power-up: an extra bomb, a longer blast, speed, kick, a shield or a heart, or rarely a remote detonator or blasts that pierce crates. Blowing up the wall leaves it on the floor for a player to pick up. [Power-ups](../shared/power-ups.md) has the rules; [`src/power-ups.js`](src/power-ups.js) has the kinds, weights and limits.
+Each breakable wall has an 80% chance to hide a power-up, such as an extra bomb, a longer blast, speed, kick, a shield or a heart. A remote detonator and blasts that pierce crates are rarer. Blowing up the wall leaves the power-up on the floor for an eligible player to pick up. See the [power-up rules](../shared/power-ups.md) and the [drop weights and limits](src/power-ups.js).
 
-- `POWER_UP_SHARE` sets the share of breakable walls that hide one, from `0` to `1` (default `0.35`). `POWER_UP_SHARE=0 npm start --prefix server` plays without them.
+- `POWER_UP_SHARE` sets the chance for a wall to hide a power-up, from `0` to `1` (default `0.8`). `POWER_UP_SHARE=0 npm start --prefix server` plays without them.
 - A client sees power-ups only if it asks with `powerUps=1` in the `/ws` query, as the Godot client does. Other clients, such as the load tool and the browser smoke page, see power-up tiles as floor and no `powerUps` field, but the rules still apply to them.
 
 ## Browser smoke check
@@ -120,11 +126,16 @@ Lobby changes are coalesced to at most one `lobby_state` broadcast per room per 
 
 ## Server metrics (#115)
 
-`createGameServer().metrics` is the in-memory object that [`GET /admin/api/state`](ADMIN.md) reports. CPU and outbound throughput update about once per second using the actual time between samples.
+`createGameServer().metrics` is the in-memory object that [`GET /admin/api/state`](ADMIN.md) reports (#115, #152). CPU, memory and outbound throughput update about once per second using the actual time between samples; memory is also sampled once at server startup.
+
+The [admin Overview](ADMIN.md#the-admin-page-75) charts the last five minutes of tick p95 and outbound throughput (#158). `metrics.history` provides the samples for `metricHistory` in the state response.
 
 | Field | Meaning |
 |---|---|
 | `tickDurationMs` | Time spent inside the most recent game tick across all rooms, including snapshot generation and queuing sends. |
 | `cpuPercent` | CPU use by the Node.js process. A value of 100 represents one logical CPU fully busy during the sampling interval. |
 | `outgoingBytesPerSecond` | Throughput on the server's TCP sockets, including HTTP responses and WebSocket frames. Excludes data still in Node's write buffer. |
+| `memoryRssBytes` | Resident set size (RSS) of the Node.js process in bytes (`process.memoryUsage().rss`). |
+| `memoryHeapUsedBytes` | V8 JavaScript heap currently in use in bytes (`process.memoryUsage().heapUsed`). |
 | `connections` | Current WebSocket connection count. |
+| `reconnects` | Cumulative count of successful match reconnects (`resume_match`) since the server started. |

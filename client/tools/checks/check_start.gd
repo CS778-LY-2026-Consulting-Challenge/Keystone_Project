@@ -1,6 +1,6 @@
 ## Checks the start screen: random and saved names and characters, Create Room and Join Room requests,
 ## the invite code card, the character list, the locked state while connecting, error messages,
-## Settings, and that Find Match stays locked. It needs no server, and it keeps its test profile in its
+## Settings, the How to Play guide, and that Find Match stays locked. It needs no server, and keeps its profile in its
 ## own file.
 ## Run from the repo root. The first command is only needed once on a fresh clone, to import the art:
 ##   godot --headless --path client --import
@@ -227,6 +227,7 @@ func _check_screen() -> void:
 	_check(not screen.join_panel.visible and not screen.status_banner.visible, "%s: leaving a room comes back to a clean screen" % tag)
 
 	await _check_keys(screen, tag)
+	await _check_game_rules(screen, tag)
 	await _check_join_card_keys(screen, tag)
 	await _check_window_fade(screen, tag)
 	await _check_intro(screen, tag)
@@ -319,15 +320,18 @@ func _check_keys(screen: StartScreen, tag: String) -> void:
 	_press(KEY_S)
 	_check(screen.join_button.has_focus(), "%s: S moves down the menu" % tag)
 	_press(KEY_S)
-	_check(screen.settings_button.has_focus(), "%s: S skips the locked Find Match" % tag)
+	_check(screen.game_rules_button.has_focus(), "%s: S skips the locked Find Match to How to Play" % tag)
 	_press(KEY_W)
 	_check(screen.join_button.has_focus(), "%s: W moves up the menu" % tag)
+	_press(KEY_DOWN)
+	_check(screen.game_rules_button.has_focus(), "%s: down reaches How to Play" % tag)
 	_press(KEY_DOWN)
 	_check(screen.settings_button.has_focus(), "%s: the arrow keys still work" % tag)
 	var name_before := screen.name_field.current_name()
 	_press(KEY_D)
 	_press(KEY_RIGHT)
 	_press(KEY_A)
+	_press(KEY_W)
 	_press(KEY_W)
 	_check(screen.join_button.has_focus() and screen.name_field.current_name() == name_before,
 		"%s: A and D stay in the menu and never reach the name" % tag)
@@ -356,6 +360,55 @@ func _check_keys(screen: StartScreen, tag: String) -> void:
 	_check(not screen.create_button.has_focus(), "%s: the keys stay inside the character list" % tag)
 	screen.character_panel.close_button.pressed.emit()
 	await create_timer(0.3).timeout
+
+
+func _check_game_rules(screen: StartScreen, tag: String) -> void:
+	var guide := screen.game_rules_panel
+	screen.game_rules_button.grab_focus()
+	_press(KEY_ENTER)
+	await create_timer(0.3).timeout
+	_check(guide.is_open() and guide.close_button.has_focus(), "%s: How to Play opens and focuses Close" % tag)
+	_check(screen.create_button.get_focus_mode_with_override() == Control.FOCUS_NONE,
+		"%s: the main menu cannot take focus behind the guide" % tag)
+	var controls := guide.find_child("Controls", true, false) as Container
+	var tips := guide.find_child("Tips", true, false) as Container
+	_check(controls.get_child_count() == 3 and tips.get_child_count() == 4, "%s: controls and all four tips open together" % tag)
+	_check(guide.find_children("*", "ScrollContainer", true, false).is_empty()
+		and root.get_visible_rect().encloses(guide.card.get_global_rect()), "%s: the whole quick guide fits on one screen" % tag)
+	_press(KEY_D)
+	_press(KEY_S)
+	_check(guide.close_button.has_focus(), "%s: movement keys keep focus inside the guide" % tag)
+	var items := guide.find_child("ItemsPage", true, false) as Control
+	_check(not items.visible, "%s: the item page stays hidden on opening" % tag)
+
+	_press(KEY_LEFT)
+	_check(guide.page_button.has_focus(), "%s: the Items button is reachable from Close by keyboard" % tag)
+	_press(KEY_ENTER)
+	await process_frame
+	var list := guide.find_child("ItemButtons", true, false) as GridContainer
+	var demo := guide.find_child("ItemDemo", true, false)
+	_check(items.visible and not tips.is_visible_in_tree() and list.get_child_count() == 8,
+		"%s: all eight items open on their own page" % tag)
+	_check(root.get_visible_rect().encloses(guide.card.get_global_rect()),
+		"%s: the item guide also fits on one screen" % tag)
+	_check(demo.item_code == "b" and demo.is_processing(), "%s: the Bomb preview plays first" % tag)
+	await create_timer(0.1).timeout
+	_check(demo._elapsed > 0.0, "%s: the visible item preview animates" % tag)
+	var remote := list.get_child(6) as Button
+	remote.grab_focus()
+	_press(KEY_ENTER)
+	_check(remote.button_pressed and demo.item_code == "d", "%s: selecting Remote switches its animation" % tag)
+	_press(KEY_ESCAPE)
+	_check(not items.visible and not demo.is_processing() and guide.is_open() and guide.page_button.has_focus(),
+		"%s: Esc returns from Items and suspends the animation" % tag)
+	_press(KEY_ESCAPE)
+	await create_timer(0.3).timeout
+	_check(not guide.visible and screen.game_rules_button.has_focus(), "%s: Esc closes the guide and restores focus" % tag)
+	screen.game_rules_button.pressed.emit()
+	_check(not items.visible and guide.close_button.has_focus(), "%s: reopening returns to the quick guide" % tag)
+	screen.hide()
+	_check(not guide.visible, "%s: leaving the start screen dismisses the guide" % tag)
+	screen.show()
 
 
 func _press(keycode: Key) -> void:

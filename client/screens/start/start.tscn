@@ -12,6 +12,7 @@
 [ext_resource type="PackedScene" path="res://screens/start/status_banner.tscn" id="10_status_banner"]
 [ext_resource type="PackedScene" path="res://screens/start/character_panel.tscn" id="11_character_panel"]
 [ext_resource type="PackedScene" path="res://screens/start/settings_panel.tscn" id="12_settings_panel"]
+[ext_resource type="PackedScene" path="res://screens/start/game_rules_panel.tscn" id="13_game_rules_panel"]
 
 [sub_resource type="Gradient" id="LeftShadeGradient"]
 offsets = PackedFloat32Array(0, 0.3, 0.6)
@@ -111,9 +112,9 @@ text = "BOMB BATTLE FOR UP TO 99 PLAYERS"
 unique_name_in_owner = true
 layout_mode = 0
 offset_left = 64.0
-offset_top = 346.0
+offset_top = 320.0
 offset_right = 454.0
-offset_bottom = 866.0
+offset_bottom = 944.0
 theme_override_constants/separation = 0
 
 [node name="CreateRoom" type="Button" parent="Page/Menu" unique_id=252619793]
@@ -155,6 +156,18 @@ alignment = 0
 script = ExtResource("5_menu_item")
 caption = "Jump into a game with players online"
 badge = "SOON"
+
+[node name="HowToPlay" type="Button" parent="Page/Menu"]
+unique_name_in_owner = true
+layout_mode = 2
+focus_neighbor_left = NodePath(".")
+focus_neighbor_right = NodePath(".")
+mouse_default_cursor_shape = 2
+theme_type_variation = &"MenuItem"
+text = "How to Play"
+alignment = 0
+script = ExtResource("5_menu_item")
+caption = "Controls and quick tips"
 
 [node name="Settings" type="Button" parent="Page/Menu" unique_id=1580536251]
 unique_name_in_owner = true
@@ -335,6 +348,11 @@ visible = false
 layout_mode = 1
 
 [node name="SettingsWindow" parent="." unique_id=403105862 instance=ExtResource("12_settings_panel")]
+unique_name_in_owner = true
+visible = false
+layout_mode = 1
+
+[node name="GameRulesWindow" parent="." instance=ExtResource("13_game_rules_panel")]
 unique_name_in_owner = true
 visible = false
 layout_mode = 1

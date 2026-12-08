@@ -24,6 +24,7 @@ const COLLAPSE_WARNING_SCENE := preload("res://match/map/collapse_warning.tscn")
 const CollapseWarningView = preload("res://match/map/collapse_warning.gd")
 const Island = preload("res://match/map/island.gd")
 const HealingTiles = preload("res://match/map/healing_tiles.gd")
+const VolcanicVents = preload("res://match/map/volcanic_vents.gd")
 ## Above players (0 to 2) and below bombs (4), so nobody can hide a bomb behind a tree.
 const OVERHANG_Z_INDEX := 3
 ## How solid an object looks while a player is behind it, and how long it takes to change. Otherwise it is opaque.
@@ -92,6 +93,8 @@ var _collapse_overlay: Node2D
 var _collapse_warning: CollapseWarningView
 ## The healing tiles (#144), over the ground and under holes and players.
 var _healing: HealingTiles
+## The volcanic vent tiles (#290), over the ground and under holes and players.
+var _volcanic_vents: VolcanicVents
 ## The optional match_start.map.name and terrain (#121). "" if the server sends none.
 var _name := ""
 var _terrain := ""
@@ -120,6 +123,8 @@ func _ready() -> void:
 		return
 	_healing = HealingTiles.new()
 	add_child(_healing)
+	_volcanic_vents = VolcanicVents.new()
+	add_child(_volcanic_vents)
 	# Drawn above Tiles so collapsing tiles never need TileMapLayer quadrant rebuilds.
 	_void_overlay = Node2D.new()
 	add_child(_void_overlay)
@@ -228,6 +233,7 @@ func _apply_layout(layout: Dictionary, reset_warning: bool, use_coastline_collap
 	_fill(_tiles, Vector2i(width, height), tiles, reset_warning)
 	_hide_collapsed_overhangs()
 	_place_healing_tiles()
+	_place_volcanic_vents()
 	return true
 
 
@@ -262,6 +268,30 @@ func heal_charge(tile: Vector2i) -> float:
 	if _healing == null or not _healing.cells.has(tile):
 		return 0.0
 	return _healing.charge(tile)
+
+
+func _place_volcanic_vents() -> void:
+	if _volcanic_vents == null:
+		return
+	var cells: Array[Vector2i] = []
+	for i in _terrain.length():
+		if _terrain[i] == "v":
+			@warning_ignore("integer_division")
+			cells.append(Vector2i(i % _size.x, i / _size.x))
+	_volcanic_vents.cell_size = Vector2(tile_size())
+	_volcanic_vents.cell_origin = func(cell: Vector2i) -> Vector2: return tile_center(cell) - Vector2(tile_size()) / 2.0
+	_volcanic_vents.is_open = func(cell: Vector2i) -> bool: return tile_at(cell) != "~"
+	_volcanic_vents.set_cells(cells)
+
+
+## Updates the deterministic volcanic vent visuals from the snapshot's elapsedMs (#290).
+func show_volcanic_vents(elapsed_ms: int) -> void:
+	if _volcanic_vents != null:
+		_volcanic_vents.show_elapsed(elapsed_ms)
+
+
+func vent_phase() -> String:
+	return _volcanic_vents.current_phase() if _volcanic_vents != null else "calm"
 
 
 ## Puts the island's picture under the tiles, or takes it away. It goes first among the children, so the tiles,
@@ -724,7 +754,7 @@ func tile_at(tile: Vector2i) -> String:
 
 
 ## Returns the special ground at tile, as in Protocol v0's map.terrain ("i", "m", "q", "v", "g" or "h"), or "." for
-## plain ground. Only healing ("h") has rules so far.
+## plain ground. Healing ("h"), ice ("i"), mud ("m"), quicksand ("q"), cover ("g") and volcanic vents ("v") have gameplay rules.
 func terrain_at(tile: Vector2i) -> String:
 	if _terrain.is_empty() or not is_in_bounds(tile):
 		return "."
@@ -1004,6 +1034,11 @@ func power_ups() -> Dictionary[Vector2i, String]:
 
 func tile_center(tile: Vector2i) -> Vector2:
 	return _tiles.position + _tiles.map_to_local(tile)
+
+
+## Tile coordinate containing a position in MapView coordinates.
+func tile_at_position(pos: Vector2) -> Vector2i:
+	return _tiles.local_to_map(pos - _tiles.position)
 
 
 ## Size of one tile in the TileSet, in pixels.

@@ -142,6 +142,67 @@ script = ExtResource("1_pixel_box")
 opacity = 0.6
 depth = 8
 
+[sub_resource type="StyleBox" id="GuideButton_disabled"]
+resource_local_to_scene = false
+resource_name = ""
+content_margin_left = 18.0
+content_margin_top = 9.0
+content_margin_right = 18.0
+content_margin_bottom = 14.0
+script = ExtResource("1_pixel_box")
+fill = "locked"
+edge = "hole"
+stripes = Color(1, 1, 1, 0.035)
+depth = 5
+
+[sub_resource type="StyleBoxEmpty" id="GuideButton_focus"]
+
+[sub_resource type="StyleBox" id="GuideButton_hover"]
+resource_local_to_scene = false
+resource_name = ""
+content_margin_left = 18.0
+content_margin_top = 9.0
+content_margin_right = 18.0
+content_margin_bottom = 14.0
+script = ExtResource("1_pixel_box")
+fill = "panel_light"
+shine = Color(1, 1, 1, 0.1)
+depth = 5
+
+[sub_resource type="StyleBox" id="GuideButton_pressed"]
+resource_local_to_scene = false
+resource_name = ""
+content_margin_left = 18.0
+content_margin_top = 12.0
+content_margin_right = 18.0
+content_margin_bottom = 11.0
+script = ExtResource("1_pixel_box")
+fill = "panel_light"
+depth = 5
+sunk = 3
+
+[sub_resource type="StyleBox" id="GuideButton_normal"]
+resource_local_to_scene = false
+resource_name = ""
+content_margin_left = 18.0
+content_margin_top = 9.0
+content_margin_right = 18.0
+content_margin_bottom = 14.0
+script = ExtResource("1_pixel_box")
+shine = Color(1, 1, 1, 0.06)
+depth = 5
+
+[sub_resource type="StyleBox" id="GuideWindow_panel"]
+resource_local_to_scene = false
+resource_name = ""
+content_margin_left = 34.0
+content_margin_top = 34.0
+content_margin_right = 34.0
+content_margin_bottom = 42.0
+script = ExtResource("1_pixel_box")
+shine = Color(1, 1, 1, 0.05)
+depth = 8
+
 [sub_resource type="StyleBoxEmpty" id="HiddenEdit_empty"]
 
 [sub_resource type="FontVariation" id="NameFont"]
@@ -222,6 +283,59 @@ opacity = 0.94
 shine = Color(1, 1, 1, 0.05)
 depth = 8
 
+[sub_resource type="StyleBox" id="ItemButton_disabled"]
+resource_local_to_scene = false
+resource_name = ""
+content_margin_left = 12.0
+content_margin_top = 8.0
+content_margin_right = 12.0
+content_margin_bottom = 13.0
+script = ExtResource("1_pixel_box")
+fill = "locked"
+edge = "hole"
+stripes = Color(1, 1, 1, 0.035)
+depth = 5
+
+[sub_resource type="StyleBoxEmpty" id="ItemButton_focus"]
+
+[sub_resource type="StyleBox" id="ItemButton_hover"]
+resource_local_to_scene = false
+resource_name = ""
+content_margin_left = 12.0
+content_margin_top = 8.0
+content_margin_right = 12.0
+content_margin_bottom = 13.0
+script = ExtResource("1_pixel_box")
+fill = "panel_light"
+shine = Color(1, 1, 1, 0.1)
+depth = 5
+
+[sub_resource type="StyleBox" id="ItemButton_pressed"]
+resource_local_to_scene = false
+resource_name = ""
+content_margin_left = 12.0
+content_margin_top = 11.0
+content_margin_right = 12.0
+content_margin_bottom = 10.0
+script = ExtResource("1_pixel_box")
+fill = "panel_light"
+depth = 5
+sunk = 3
+
+[sub_resource type="StyleBox" id="ItemButton_normal"]
+resource_local_to_scene = false
+resource_name = ""
+content_margin_left = 12.0
+content_margin_top = 8.0
+content_margin_right = 12.0
+content_margin_bottom = 13.0
+script = ExtResource("1_pixel_box")
+shine = Color(1, 1, 1, 0.06)
+depth = 5
+
+[sub_resource type="FontVariation" id="BoldFont"]
+variation_embolden = 0.9
+
 [sub_resource type="StyleBox" id="JoinCard_panel"]
 resource_local_to_scene = false
 resource_name = ""
@@ -233,6 +347,37 @@ script = ExtResource("1_pixel_box")
 opacity = 0.94
 shine = Color(1, 1, 1, 0.05)
 depth = 8
+
+[sub_resource type="FontVariation" id="BlackFont"]
+variation_embolden = 1.0
+
+[sub_resource type="StyleBox" id="KeyCap_normal"]
+resource_local_to_scene = false
+resource_name = ""
+content_margin_left = 9.0
+content_margin_top = 9.0
+content_margin_right = 9.0
+content_margin_bottom = 14.0
+script = ExtResource("1_pixel_box")
+fill = "key"
+edge = "key_dark"
+shine = Color(1, 1, 1, 0.35)
+depth = 6
+outline_width = 2
+notch = 5
+
+[sub_resource type="StyleBox" id="KeyWell_panel"]
+resource_local_to_scene = false
+resource_name = ""
+content_margin_left = 14.0
+content_margin_top = 14.0
+content_margin_right = 14.0
+content_margin_bottom = 14.0
+script = ExtResource("1_pixel_box")
+fill = "panel_dark"
+edge = "ink"
+outline_width = 2
+notch = 5
 
 [sub_resource type="StyleBox" id="LinkEdit_focus"]
 resource_local_to_scene = false
@@ -317,6 +462,17 @@ content_margin_bottom = 28.0
 script = ExtResource("1_pixel_box")
 outline = "yellow"
 opacity = 0.97
+shine = Color(1, 1, 1, 0.05)
+depth = 8
+
+[sub_resource type="StyleBox" id="PreviewCard_panel"]
+resource_local_to_scene = false
+resource_name = ""
+content_margin_left = 16.0
+content_margin_top = 16.0
+content_margin_right = 16.0
+content_margin_bottom = 24.0
+script = ExtResource("1_pixel_box")
 shine = Color(1, 1, 1, 0.05)
 depth = 8
 
@@ -571,6 +727,62 @@ depth = 6
 variation_embolden = 0.7
 spacing_glyph = 4
 
+[sub_resource type="StyleBox" id="TipGold_panel"]
+resource_local_to_scene = false
+resource_name = ""
+content_margin_left = 16.0
+content_margin_top = 16.0
+content_margin_right = 16.0
+content_margin_bottom = 20.0
+script = ExtResource("1_pixel_box")
+fill = "panel_light"
+tint = "gold"
+tint_amount = 0.1
+depth = 4
+outline_width = 2
+
+[sub_resource type="StyleBox" id="TipLavender_panel"]
+resource_local_to_scene = false
+resource_name = ""
+content_margin_left = 16.0
+content_margin_top = 16.0
+content_margin_right = 16.0
+content_margin_bottom = 20.0
+script = ExtResource("1_pixel_box")
+fill = "panel_light"
+tint = "lavender"
+tint_amount = 0.1
+depth = 4
+outline_width = 2
+
+[sub_resource type="StyleBox" id="TipMint_panel"]
+resource_local_to_scene = false
+resource_name = ""
+content_margin_left = 16.0
+content_margin_top = 16.0
+content_margin_right = 16.0
+content_margin_bottom = 20.0
+script = ExtResource("1_pixel_box")
+fill = "panel_light"
+tint = "mint"
+tint_amount = 0.1
+depth = 4
+outline_width = 2
+
+[sub_resource type="StyleBox" id="TipPeach_panel"]
+resource_local_to_scene = false
+resource_name = ""
+content_margin_left = 16.0
+content_margin_top = 16.0
+content_margin_right = 16.0
+content_margin_bottom = 20.0
+script = ExtResource("1_pixel_box")
+fill = "panel_light"
+tint = "peach"
+tint_amount = 0.1
+depth = 4
+outline_width = 2
+
 [sub_resource type="StyleBox" id="TooltipPanel_panel"]
 resource_local_to_scene = false
 resource_name = ""
@@ -681,6 +893,23 @@ FieldLabel/base_type = &"Label"
 FieldLabel/colors/font_color = Color(0.7294118, 0.7058824, 0.8117647, 1)
 FieldLabel/font_sizes/font_size = 18
 FieldLabel/fonts/font = SubResource("SpacedFont")
+GuideButton/base_type = &"Button"
+GuideButton/colors/font_color = Color(0.9647059, 0.9490196, 0.9019608, 1)
+GuideButton/colors/font_disabled_color = Color(0.47843137, 0.45490196, 0.5803922, 1)
+GuideButton/colors/font_focus_color = Color(0.9647059, 0.9490196, 0.9019608, 1)
+GuideButton/colors/font_hover_color = Color(0.9647059, 0.9490196, 0.9019608, 1)
+GuideButton/colors/font_hover_pressed_color = Color(0.9647059, 0.9490196, 0.9019608, 1)
+GuideButton/colors/font_pressed_color = Color(0.9647059, 0.9490196, 0.9019608, 1)
+GuideButton/font_sizes/font_size = 23
+GuideButton/fonts/font = SubResource("ButtonFont")
+GuideButton/styles/disabled = SubResource("GuideButton_disabled")
+GuideButton/styles/focus = SubResource("GuideButton_focus")
+GuideButton/styles/hover = SubResource("GuideButton_hover")
+GuideButton/styles/hover_pressed = SubResource("GuideButton_pressed")
+GuideButton/styles/normal = SubResource("GuideButton_normal")
+GuideButton/styles/pressed = SubResource("GuideButton_pressed")
+GuideWindow/base_type = &"PanelContainer"
+GuideWindow/styles/panel = SubResource("GuideWindow_panel")
 Heading/base_type = &"Label"
 Heading/font_sizes/font_size = 34
 Heading/fonts/font = SubResource("HeavyFont")
@@ -718,8 +947,37 @@ Inset/base_type = &"PanelContainer"
 Inset/styles/panel = SubResource("Inset_panel")
 InviteCard/base_type = &"PanelContainer"
 InviteCard/styles/panel = SubResource("InviteCard_panel")
+ItemButton/base_type = &"Button"
+ItemButton/colors/font_color = Color(0.9647059, 0.9490196, 0.9019608, 1)
+ItemButton/colors/font_disabled_color = Color(0.47843137, 0.45490196, 0.5803922, 1)
+ItemButton/colors/font_focus_color = Color(0.9647059, 0.9490196, 0.9019608, 1)
+ItemButton/colors/font_hover_color = Color(0.9647059, 0.9490196, 0.9019608, 1)
+ItemButton/colors/font_hover_pressed_color = Color(1, 0.9411765, 0.6392157, 1)
+ItemButton/colors/font_pressed_color = Color(1, 0.9411765, 0.6392157, 1)
+ItemButton/constants/icon_max_width = 43
+ItemButton/font_sizes/font_size = 23
+ItemButton/fonts/font = SubResource("ButtonFont")
+ItemButton/styles/disabled = SubResource("ItemButton_disabled")
+ItemButton/styles/focus = SubResource("ItemButton_focus")
+ItemButton/styles/hover = SubResource("ItemButton_hover")
+ItemButton/styles/hover_pressed = SubResource("ItemButton_pressed")
+ItemButton/styles/normal = SubResource("ItemButton_normal")
+ItemButton/styles/pressed = SubResource("ItemButton_pressed")
+ItemTitle/base_type = &"Label"
+ItemTitle/colors/font_color = Color(1, 0.9411765, 0.6392157, 1)
+ItemTitle/font_sizes/font_size = 29
+ItemTitle/fonts/font = SubResource("BoldFont")
 JoinCard/base_type = &"PanelContainer"
 JoinCard/styles/panel = SubResource("JoinCard_panel")
+KeyAction/base_type = &"Label"
+KeyAction/font_sizes/font_size = 23
+KeyCap/base_type = &"Label"
+KeyCap/colors/font_color = Color(0.105882354, 0.09411765, 0.14901961, 1)
+KeyCap/font_sizes/font_size = 23
+KeyCap/fonts/font = SubResource("BlackFont")
+KeyCap/styles/normal = SubResource("KeyCap_normal")
+KeyWell/base_type = &"PanelContainer"
+KeyWell/styles/panel = SubResource("KeyWell_panel")
 Label/colors/font_color = Color(0.9647059, 0.9490196, 0.9019608, 1)
 Label/colors/font_outline_color = Color(0.105882354, 0.09411765, 0.14901961, 1)
 LinkEdit/base_type = &"LineEdit"
@@ -761,6 +1019,8 @@ NameEdit/styles/focus = SubResource("NameEdit_focus")
 NameEdit/styles/normal = SubResource("NameEdit_normal")
 OwnSquadCard/base_type = &"PanelContainer"
 OwnSquadCard/styles/panel = SubResource("OwnSquadCard_panel")
+PreviewCard/base_type = &"PanelContainer"
+PreviewCard/styles/panel = SubResource("PreviewCard_panel")
 PrimaryButton/base_type = &"Button"
 PrimaryButton/colors/font_color = Color(0.105882354, 0.09411765, 0.14901961, 1)
 PrimaryButton/colors/font_disabled_color = Color(0.47843137, 0.45490196, 0.5803922, 1)
@@ -870,6 +1130,33 @@ Tagline/colors/font_color = Color(1, 0.9411765, 0.6392157, 1)
 Tagline/constants/outline_size = 8
 Tagline/font_sizes/font_size = 24
 Tagline/fonts/font = SubResource("TaglineFont")
+TipGold/base_type = &"PanelContainer"
+TipGold/styles/panel = SubResource("TipGold_panel")
+TipGoldTitle/base_type = &"Label"
+TipGoldTitle/colors/font_color = Color(1, 0.8235294, 0.4627451, 1)
+TipGoldTitle/font_sizes/font_size = 28
+TipGoldTitle/fonts/font = SubResource("BoldFont")
+TipLavender/base_type = &"PanelContainer"
+TipLavender/styles/panel = SubResource("TipLavender_panel")
+TipLavenderTitle/base_type = &"Label"
+TipLavenderTitle/colors/font_color = Color(0.8392157, 0.76862746, 1, 1)
+TipLavenderTitle/font_sizes/font_size = 28
+TipLavenderTitle/fonts/font = SubResource("BoldFont")
+TipMint/base_type = &"PanelContainer"
+TipMint/styles/panel = SubResource("TipMint_panel")
+TipMintTitle/base_type = &"Label"
+TipMintTitle/colors/font_color = Color(0.67058825, 0.9098039, 0.7921569, 1)
+TipMintTitle/font_sizes/font_size = 28
+TipMintTitle/fonts/font = SubResource("BoldFont")
+TipPeach/base_type = &"PanelContainer"
+TipPeach/styles/panel = SubResource("TipPeach_panel")
+TipPeachTitle/base_type = &"Label"
+TipPeachTitle/colors/font_color = Color(1, 0.6784314, 0.5294118, 1)
+TipPeachTitle/font_sizes/font_size = 28
+TipPeachTitle/fonts/font = SubResource("BoldFont")
+TipText/base_type = &"Label"
+TipText/constants/line_spacing = 4
+TipText/font_sizes/font_size = 25
 TooltipLabel/colors/font_color = Color(0.9647059, 0.9490196, 0.9019608, 1)
 TooltipLabel/font_sizes/font_size = 22
 TooltipPanel/styles/panel = SubResource("TooltipPanel_panel")
@@ -895,6 +1182,12 @@ colors = Dictionary[String, String]({
 "ChipYellow/font_color": "ink",
 "ErrorText/font_color": "red",
 "FieldLabel/font_color": "muted",
+"GuideButton/font_color": "text",
+"GuideButton/font_disabled_color": "faded",
+"GuideButton/font_focus_color": "text",
+"GuideButton/font_hover_color": "text",
+"GuideButton/font_hover_pressed_color": "text",
+"GuideButton/font_pressed_color": "text",
 "Hint/font_color": "muted",
 "HoveredName/font_color": "yellow",
 "IconButton/font_color": "text",
@@ -903,6 +1196,14 @@ colors = Dictionary[String, String]({
 "IconButton/font_hover_color": "text",
 "IconButton/font_hover_pressed_color": "text",
 "IconButton/font_pressed_color": "text",
+"ItemButton/font_color": "text",
+"ItemButton/font_disabled_color": "faded",
+"ItemButton/font_focus_color": "text",
+"ItemButton/font_hover_color": "text",
+"ItemButton/font_hover_pressed_color": "yellow_light",
+"ItemButton/font_pressed_color": "yellow_light",
+"ItemTitle/font_color": "yellow_light",
+"KeyCap/font_color": "ink",
 "Label/font_color": "text",
 "Label/font_outline_color": "ink",
 "LinkEdit/font_color": "muted",
@@ -953,5 +1254,9 @@ colors = Dictionary[String, String]({
 "TabButton/font_hover_pressed_color": "ink",
 "TabButton/font_pressed_color": "ink",
 "Tagline/font_color": "yellow_light",
+"TipGoldTitle/font_color": "gold",
+"TipLavenderTitle/font_color": "lavender",
+"TipMintTitle/font_color": "mint",
+"TipPeachTitle/font_color": "peach",
 "TooltipLabel/font_color": "text"
 })

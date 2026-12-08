@@ -1,0 +1,917 @@
+// The admin page (#75): watch and control matches during playtests and load tests.
+// Plain JavaScript, no framework and no build step. It polls the admin API every
+// 2 seconds; server/ADMIN.md describes every route and field it uses.
+//
+// The token is pasted once, kept in this browser's localStorage and sent as
+// `Authorization: Bearer <token>`. A 401 asks for it again. Each token starts a new
+// session: signing out clears everything the page has shown and drops answers to
+// requests still on their way, and the dashboard appears only after the first answer.
+//
+// The page has four tabs (overview, rooms, settings, events); the open one is in the
+// URL hash. It shows in English or Chinese: STRINGS holds both, the button in the top
+// bar switches, and the choice is kept in localStorage. Event types, event details and
+// finish reasons stay as the server writes them, so they match the downloaded log.
+
+'use strict';
+
+const POLL_MS = 2000;
+const EVENTS_SHOWN = 50;
+// The server keeps its latest 200 events in memory. The page reads all of them so a filter,
+// such as one event type, can still find 50 to show.
+const EVENTS_READ = 200;
+const TOKEN_KEY = 'keystone-admin-token';
+const LANGUAGE_KEY = 'keystone-admin-language';
+const VIEWS = ['overview', 'rooms', 'settings', 'events'];
+// Tick time and CPU above these show amber, then red. A tick has 50 ms at 20 Hz.
+const TICK_WARN_MS = 10;
+const TICK_BAD_MS = 25;
+const CPU_WARN = 50;
+const CPU_BAD = 80;
+
+// Strings are text or functions of the values they need. Keys used by data-i18n in
+// index.html must be plain text.
+const STRINGS = {
+	en: {
+		title: 'Keystone admin',
+		switchTo: '中文',
+		'tab.overview': 'Overview',
+		'tab.rooms': 'Rooms',
+		'tab.settings': 'Settings',
+		'tab.events': 'Events',
+		signOut: 'Sign out',
+		tokenHeading: 'Admin token',
+		tokenHelp: 'Paste the token once. It stays in this browser and goes in the Authorization header of every request.',
+		connect: 'Connect',
+		players: 'Players',
+		rooms: 'Rooms',
+		room: 'Room',
+		humans: 'Humans',
+		bots: 'Bots',
+		alive: 'Alive',
+		ghosts: 'Ghosts',
+		connected: 'Connected',
+		ready: 'Ready',
+		phaseCounts: (lobby, playing, finished) => `${lobby} lobby · ${playing} playing · ${finished} finished`,
+		server: 'Server',
+		uptime: 'Uptime',
+		connections: 'Connections',
+		tickTime: 'Tick time',
+		tickBudget: 'Budget 50 ms',
+		cpu: 'CPU',
+		outgoing: 'Outgoing',
+		metricHistory: 'Last 5 minutes',
+		tickP95: 'Tick time (p95)',
+		outgoingRate: 'Outgoing traffic rate',
+		waitingForSamples: 'Waiting for metric samples…',
+		fiveMinutesAgo: '5 min ago',
+		now: 'Now',
+		latestSample: (value) => `Latest: ${value}`,
+		memory: 'Memory',
+		heapUsed: (size) => `Heap ${size}`,
+		reconnects: 'Reconnects',
+		sinceStart: 'Since the server started',
+		results: 'Recent results',
+		ended: 'Ended',
+		winner: 'Winner',
+		length: 'Length',
+		reason: 'Reason',
+		roomsHelp: 'Start forces a lobby to start now. Reset starts a fresh match with the connected players. End finishes a running match and ranks the squads. Start and Reset use the next match settings.',
+		'phase.lobby': 'Lobby',
+		'phase.playing': 'Playing',
+		'phase.finished': 'Finished',
+		start: 'Start',
+		reset: 'Reset',
+		end: 'End',
+		timeLeft: (time) => `${time} left`,
+		lasted: (time) => `lasted ${time}`,
+		waiting: 'Waiting for players',
+		starting: 'Starting',
+		startsIn: (time) => `Starts in ${time}`,
+		resultText: (winner, reason) => `Result: ${winner} (${reason})`,
+		noWinner: 'no winner',
+		squad: (id) => `squad ${id}`,
+		noRooms: 'No rooms yet. A room appears here when someone creates one in the game.',
+		nextMatch: 'Next match',
+		currentMatch: 'Current match',
+		settingsHelp: 'These apply to matches that start after you save, including rooms already in the lobby. They last until the server restarts.',
+		ghostCooldownSeconds: 'Ghost bomb cooldown',
+		seconds: 's',
+		save: 'Save',
+		undo: 'Undo',
+		allSettings: 'All settings',
+		pickMatch: 'Match to compare with',
+		setting: 'Setting',
+		noMatch: 'No match is running',
+		roomOption: (invite, phase) => `Room ${invite} · ${phase}`,
+		eventFilter: 'Event filter',
+		'filter.noHits': 'All except hits',
+		'filter.all': 'All events',
+		'filter.type': (type) => `Only ${type}`,
+		eventsHelp: 'Latest 50 matching events, newest first.',
+		viewMatchEvents: 'View events',
+		matchEventsTitle: (invite) => `Room ${invite} · Match events`,
+		matchEventsHelp: 'Latest 200 events for this match, newest first.',
+		matchEventsLoading: 'Loading match events…',
+		matchEventsUnavailable: 'This match is no longer listed. Its events are in the downloadable log.',
+		matchEventsFailed: 'Could not load match events. Retrying…',
+		close: 'Close',
+		downloadLog: 'Download the log',
+		time: 'Time',
+		event: 'Event',
+		details: 'Details',
+		noEvents: 'No events to show.',
+		noResults: 'No match has ended since this server started.',
+		cancel: 'Cancel',
+		notConnected: 'Not connected',
+		tokenRefused: 'The token was refused. Paste it again.',
+		live: (time) => `Live · ${time}`,
+		unreachable: (error) => `Cannot reach the admin API: ${error}`,
+		failed: (error) => `It did not work: ${error}`,
+		matchMoved: 'The room has started another match since you looked. Check the room and try again.',
+		connecting: 'Connecting…',
+		'confirm.resetTitle': (invite) => `Reset room ${invite}?`,
+		'confirm.reset': (players) => `A fresh match starts now for ${players === 1 ? '1 connected player' : `${players} connected players`}, `
+			+ 'with bots in the empty seats and the next match settings. The current match ends without a winner.',
+		'confirm.endTitle': (invite) => `End the match in room ${invite}?`,
+		'confirm.end': 'The match finishes now and squads are ranked as if time ran out.',
+		'done.start': (invite) => `Room ${invite} started.`,
+		'done.reset': (invite) => `Room ${invite} reset.`,
+		'done.end': (invite) => `Match in room ${invite} ended.`,
+		'done.save': 'Saved. The next match uses these settings.',
+		'done.download': 'Log downloaded.',
+		on: 'on',
+		off: 'off',
+		'setting.map': 'Map',
+		'setting.movementSpeed': 'Movement speed (tiles/s)',
+		'setting.countdownMs': 'Lobby countdown',
+		'setting.matchDurationMs': 'Match length',
+		'setting.collapseStartMs': 'First collapse',
+		'setting.collapseIntervalMs': 'Time between collapses',
+		'setting.finalStageAtMs': 'Final stage at',
+		'setting.ghostsEnabled': 'Ghosts',
+		'setting.ghostBombCooldownMs': 'Ghost bomb cooldown',
+	},
+	zh: {
+		title: 'Keystone 管理',
+		switchTo: 'English',
+		'tab.overview': '概览',
+		'tab.rooms': '房间',
+		'tab.settings': '设置',
+		'tab.events': '事件',
+		signOut: '退出',
+		tokenHeading: '管理令牌',
+		tokenHelp: '令牌只需粘贴一次。它保存在这个浏览器里，每个请求都会放进 Authorization 请求头。',
+		connect: '连接',
+		players: '玩家',
+		rooms: '房间',
+		room: '房间',
+		humans: '真人',
+		bots: '机器人',
+		alive: '存活',
+		ghosts: '幽灵',
+		connected: '已连接',
+		ready: '已准备',
+		phaseCounts: (lobby, playing, finished) => `大厅 ${lobby} · 对局中 ${playing} · 已结束 ${finished}`,
+		server: '服务器',
+		uptime: '运行时长',
+		connections: '连接数',
+		tickTime: '每帧耗时',
+		tickBudget: '上限 50 ms',
+		cpu: 'CPU',
+		outgoing: '出站流量',
+		metricHistory: '最近 5 分钟',
+		tickP95: '每帧耗时（p95）',
+		outgoingRate: '出站流量速率',
+		waitingForSamples: '正在等待指标采样…',
+		fiveMinutesAgo: '5 分钟前',
+		now: '现在',
+		latestSample: (value) => `最新采样：${value}`,
+		memory: '内存',
+		heapUsed: (size) => `堆 ${size}`,
+		reconnects: '重连次数',
+		sinceStart: '服务器启动以来',
+		results: '最近结果',
+		ended: '结束时间',
+		winner: '胜者',
+		length: '时长',
+		reason: '原因',
+		roomsHelp: '“开始”让大厅立即开局。“重置”让已连接的玩家马上开一局新的。“结束”结束正在进行的对局并给各小队排名。“开始”和“重置”使用下一局的设置。',
+		'phase.lobby': '大厅',
+		'phase.playing': '对局中',
+		'phase.finished': '已结束',
+		start: '开始',
+		reset: '重置',
+		end: '结束',
+		timeLeft: (time) => `剩余 ${time}`,
+		lasted: (time) => `用时 ${time}`,
+		waiting: '等待玩家',
+		starting: '即将开始',
+		startsIn: (time) => `${time} 后开始`,
+		resultText: (winner, reason) => `结果：${winner}（${reason}）`,
+		noWinner: '无胜者',
+		squad: (id) => `小队 ${id}`,
+		noRooms: '还没有房间。有人在游戏里创建房间后会显示在这里。',
+		nextMatch: '下一局',
+		currentMatch: '当前对局',
+		settingsHelp: '保存后开始的对局会使用这些设置，已经在大厅的房间也一样。服务器重启后恢复默认值。',
+		ghostCooldownSeconds: '幽灵炸弹冷却',
+		seconds: '秒',
+		save: '保存',
+		undo: '撤销',
+		allSettings: '全部设置',
+		pickMatch: '要对比的对局',
+		setting: '设置项',
+		noMatch: '没有进行中的对局',
+		roomOption: (invite, phase) => `房间 ${invite} · ${phase}`,
+		eventFilter: '事件筛选',
+		'filter.noHits': '除 hit 以外的全部',
+		'filter.all': '全部事件',
+		'filter.type': (type) => `只看 ${type}`,
+		eventsHelp: '最近 50 条符合条件的事件，最新的在上面。',
+		viewMatchEvents: '查看事件',
+		matchEventsTitle: (invite) => `房间 ${invite} · 对局事件`,
+		matchEventsHelp: '本局最近 200 条事件，最新的在上面。',
+		matchEventsLoading: '正在加载对局事件…',
+		matchEventsUnavailable: '房间已关闭或已开始新一局。可以下载日志查看本局的事件。',
+		matchEventsFailed: '加载对局事件失败，正在重试…',
+		close: '关闭',
+		downloadLog: '下载日志',
+		time: '时间',
+		event: '事件',
+		details: '详情',
+		noEvents: '没有可显示的事件。',
+		noResults: '服务器启动以来还没有结束的对局。',
+		cancel: '取消',
+		notConnected: '未连接',
+		tokenRefused: '令牌被拒绝，请重新粘贴。',
+		live: (time) => `实时 · ${time}`,
+		unreachable: (error) => `无法连接管理 API：${error}`,
+		failed: (error) => `操作失败：${error}`,
+		matchMoved: '这个房间已经换成了另一局。请先看看房间现在的状态，再重试。',
+		connecting: '正在连接…',
+		'confirm.resetTitle': (invite) => `重置房间 ${invite}？`,
+		'confirm.reset': (players) => `将立即为 ${players} 名已连接的玩家开一局新的，空位由机器人补上，并使用下一局的设置。当前对局直接结束，没有胜者。`,
+		'confirm.endTitle': (invite) => `结束房间 ${invite} 的对局？`,
+		'confirm.end': '对局立即结束，各小队按时间耗尽的规则排名。',
+		'done.start': (invite) => `房间 ${invite} 已开始。`,
+		'done.reset': (invite) => `房间 ${invite} 已重置。`,
+		'done.end': (invite) => `房间 ${invite} 的对局已结束。`,
+		'done.save': '已保存，下一局会使用这些设置。',
+		'done.download': '日志已下载。',
+		on: '开',
+		off: '关',
+		'setting.map': '地图',
+		'setting.movementSpeed': '移动速度（格/秒）',
+		'setting.countdownMs': '大厅倒计时',
+		'setting.matchDurationMs': '对局时长',
+		'setting.collapseStartMs': '第一次塌陷',
+		'setting.collapseIntervalMs': '塌陷间隔',
+		'setting.finalStageAtMs': '决赛阶段开始于',
+		'setting.ghostsEnabled': '幽灵',
+		'setting.ghostBombCooldownMs': '幽灵炸弹冷却',
+	},
+};
+
+const $ = (id) => document.getElementById(id);
+
+let language = localStorage.getItem(LANGUAGE_KEY)
+	?? (navigator.language?.toLowerCase().startsWith('zh') ? 'zh' : 'en');
+let token = localStorage.getItem(TOKEN_KEY);
+let pollTimer = null;
+let lastState = null;
+let lastEvents = null;
+let matchEvents = null;
+let shownSettings = null; // The nextMatchSettings the form was last filled from.
+let settingsRoomId = null; // The room whose settings fill the "Current match" column.
+let eventFilter = 'noHits';
+let status = { key: 'notConnected', values: [], kind: '' }; // Kept as a key so it can be translated.
+let session = 0; // Bumped for each token; answers from an older session are dropped.
+const inviteCodes = new Map(); // roomId -> invite code, kept after a room closes.
+const eventTypes = new Set(); // Every event type seen, for the filter.
+
+// Looks up a string in the current language, falling back to English, and fills in its values.
+function t(key, ...values) {
+	const text = STRINGS[language][key] ?? STRINGS.en[key] ?? key;
+	return typeof text === 'function' ? text(...values) : text;
+}
+
+// --- Talking to the API -------------------------------------------------------
+
+class Unauthorized extends Error {}
+
+async function api(method, path, body) {
+	const response = await fetch(path, {
+		method,
+		cache: 'no-store',
+		headers: {
+			Authorization: `Bearer ${token}`,
+			...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
+		},
+		body: body === undefined ? undefined : JSON.stringify(body),
+	});
+	if (response.status === 401) throw new Unauthorized();
+	if (!response.ok) {
+		const body = await response.json().catch(() => null);
+		const error = new Error(body?.error ? `${body.error} (HTTP ${response.status})` : `HTTP ${response.status}`);
+		error.status = response.status;
+		error.body = body;
+		throw error;
+	}
+	return response;
+}
+
+async function poll() {
+	clearTimeout(pollTimer);
+	const mine = session;
+	try {
+		const [state, { events }] = await Promise.all([
+			api('GET', '/admin/api/state').then((r) => r.json()),
+			api('GET', `/admin/api/events?limit=${EVENTS_READ}`).then((r) => r.json()),
+		]);
+		if (mine !== session) return; // Signed out, or another token, while this was on its way.
+		for (const room of state.rooms) inviteCodes.set(room.roomId, room.inviteCode);
+		lastState = state;
+		lastEvents = events;
+		render();
+		for (const id of ['dashboard', 'tabs']) $(id).hidden = false;
+		setStatus('live', [new Date().toLocaleTimeString(locale())], 'live');
+		loadMatchEvents();
+	} catch (error) {
+		if (mine !== session) return;
+		if (error instanceof Unauthorized) return askForToken(true);
+		setStatus('unreachable', [error.message], 'error');
+	}
+	clearTimeout(pollTimer);
+	pollTimer = setTimeout(poll, POLL_MS);
+}
+
+// Runs a request from a button, shows a message for the result, and polls at once.
+async function act(done, request) {
+	const mine = session;
+	try {
+		await request();
+		if (mine !== session) return;
+		toast(done);
+	} catch (error) {
+		if (mine !== session) return;
+		if (error instanceof Unauthorized) return askForToken(true);
+		if (error.body?.matchId !== undefined && error.status === 409) {
+			toast(t('matchMoved'), true);
+			return poll();
+		}
+		toast(t('failed', error.message), true);
+	}
+	await poll();
+}
+
+// Reset and End name the match the card showed, so a confirmation that outlives that match
+// gets a 409 instead of acting on the match that replaced it.
+async function command(room, name) {
+	const invite = room.inviteCode;
+	const mine = session;
+	if (name === 'reset' && !await ask(t('confirm.resetTitle', invite), t('confirm.reset', room.connected), t('reset'))) return;
+	if (name === 'end' && !await ask(t('confirm.endTitle', invite), t('confirm.end'), t('end'))) return;
+	if (mine !== session) return;
+	const body = { roomId: room.roomId, ...(name !== 'start' && room.matchId && { matchId: room.matchId }) };
+	act(t(`done.${name}`, invite), () => api('POST', `/admin/api/match/${name}`, body));
+}
+
+// --- Drawing ------------------------------------------------------------------
+
+function render() {
+	if (!lastState) return;
+	showOverview(lastState);
+	showRooms(lastState.rooms);
+	showSettings(lastState);
+	showResults(lastState.recentResults ?? []);
+	if (lastEvents) showEvents(lastEvents);
+}
+
+function showOverview(state) {
+	const totals = state.totals ?? {};
+	for (const name of ['rooms', 'humans', 'bots', 'alive', 'ghosts']) $(`total-${name}`).textContent = totals[name] ?? '–';
+	$('total-phases').textContent = t('phaseCounts', totals.lobby ?? 0, totals.playing ?? 0, totals.finished ?? 0);
+	$('rooms-count').textContent = totals.rooms ?? 0;
+	const m = state.metrics ?? {};
+	$('uptime').textContent = formatDuration(state.uptimeSeconds * 1000);
+	$('connections').textContent = m.connections ?? '–';
+	$('tick-time').textContent = m.tickDurationMs == null ? '–' : `${m.tickDurationMs.toFixed(2)} ms`;
+	$('cpu').textContent = m.cpuPercent == null ? '–' : `${m.cpuPercent.toFixed(1)} %`;
+	$('outgoing').textContent = m.outgoingBytesPerSecond == null ? '–' : formatRate(m.outgoingBytesPerSecond);
+	$('memory').textContent = m.memoryRssBytes == null ? '–' : formatBytes(m.memoryRssBytes);
+	$('memory-heap').textContent = m.memoryHeapUsedBytes == null ? '' : t('heapUsed', formatBytes(m.memoryHeapUsedBytes));
+	$('reconnects').textContent = m.reconnects ?? '–';
+	health($('tick-stat'), m.tickDurationMs, TICK_WARN_MS, TICK_BAD_MS);
+	health($('cpu-stat'), m.cpuPercent, CPU_WARN, CPU_BAD);
+	showMetricCharts(state.metricHistory);
+}
+
+function showMetricCharts(history) {
+	const number = new Intl.NumberFormat(locale());
+	showMetricChart($('tick-chart'), history, 1, 0.1, (value) => `${number.format(value)} ms`);
+	showMetricChart($('outgoing-chart'), history, 2, 100, (value, scale) => {
+		if (scale >= 1e6) return `${number.format(value / 1e6)} MB/s`;
+		if (scale >= 1e3) return `${number.format(value / 1e3)} kB/s`;
+		return `${number.format(value)} B/s`;
+	});
+}
+
+function showMetricChart(chart, history, column, minimum, format) {
+	const samples = history?.samples ?? [];
+	const latest = samples.findLast((sample) => sample[column] != null);
+	const grid = chart.querySelector('.chart-grid');
+	const latestLabel = chart.querySelector('.chart-latest');
+	const canvas = chart.querySelector('canvas');
+	const context = canvas.getContext('2d');
+	context.clearRect(0, 0, canvas.width, canvas.height);
+	grid.hidden = latest === undefined;
+	latestLabel.hidden = grid.hidden;
+	latestLabel.textContent = '';
+	chart.querySelector('.chart-empty').hidden = !grid.hidden;
+	if (!latest) return;
+
+	const peak = Math.max(minimum, ...samples.map((sample) => sample[column] ?? 0));
+	const step = 10 ** Math.floor(Math.log10(peak / 2));
+	const ceiling = Math.ceil(peak / (2 * step)) * 2 * step;
+	const labels = grid.querySelectorAll('.chart-scale span');
+	for (const [index, value] of [ceiling, ceiling / 2, 0].entries()) {
+		labels[index].textContent = format(value, ceiling);
+	}
+	latestLabel.textContent = t('latestSample', format(latest[column], latest[column]));
+
+	const startMs = history.endMs - history.windowMs;
+	const inset = 5;
+	const x = (atMs) => inset + (canvas.width - 2 * inset) * (atMs - startMs) / history.windowMs;
+	const y = (value) => canvas.height - inset - (canvas.height - 2 * inset) * value / ceiling;
+	const color = getComputedStyle(canvas).color;
+	context.strokeStyle = color;
+	context.lineWidth = 3;
+	context.lineJoin = 'round';
+	context.beginPath();
+	let connected = false;
+	for (const sample of samples) {
+		const value = sample[column];
+		if (value == null) {
+			connected = false;
+			continue;
+		}
+		if (connected) context.lineTo(x(sample[0]), y(value));
+		else context.moveTo(x(sample[0]), y(value));
+		connected = true;
+	}
+	context.stroke();
+	context.fillStyle = color;
+	context.beginPath();
+	context.arc(x(latest[0]), y(latest[column]), 4, 0, 2 * Math.PI);
+	context.fill();
+}
+
+function health(element, value, warn, bad) {
+	element.classList.remove('ok', 'warn', 'bad');
+	if (value != null) element.classList.add(value >= bad ? 'bad' : value >= warn ? 'warn' : 'ok');
+}
+
+function showRooms(rooms) {
+	const cards = $('room-cards');
+	const focused = document.activeElement?.closest('.view-match-events')?.id;
+	cards.replaceChildren();
+	for (const room of rooms) cards.append(roomCard(room));
+	if (rooms.length === 0) cards.append(element('div', 'empty-state', t('noRooms')));
+	if (focused) $(focused)?.focus({ preventScroll: true });
+}
+
+function roomCard(room) {
+	const lobby = room.phase === 'lobby';
+	const card = element('article', 'panel room');
+
+	const head = element('div', 'room-head');
+	head.append(element('span', 'room-code', room.inviteCode), element('span', `badge ${room.phase}`, t(`phase.${room.phase}`)));
+	let time;
+	if (lobby) time = formatCountdown(room.countdownMs);
+	else if (room.phase === 'playing') time = t('timeLeft', formatDuration(room.remainingMs));
+	else time = t('lasted', formatDuration(room.elapsedMs));
+	head.append(element('span', 'room-time', time));
+	card.append(head);
+
+	const counts = lobby
+		? [['humans', room.humans], ['connected', room.connected], ['ready', room.ready]]
+		: [['humans', room.humans], ['connected', room.connected], ['bots', room.bots], ['alive', room.alive], ['ghosts', room.ghosts]];
+	const list = element('dl', 'room-counts');
+	for (const [key, value] of counts) {
+		const item = document.createElement('div');
+		item.append(element('dt', '', t(key)), element('dd', '', value));
+		list.append(item);
+	}
+	card.append(list);
+
+	if (room.result) card.append(element('p', 'room-result', t('resultText', formatWinner(room.result.winnerSquadId), room.result.reason)));
+
+	const buttons = element('div', 'buttons');
+	if (room.matchId) {
+		const view = button(t('viewMatchEvents'), false, () => openMatchEvents(room), 'view-match-events');
+		view.id = `view-match-events-${room.roomId}`;
+		view.setAttribute('aria-haspopup', 'dialog');
+		view.setAttribute('aria-label', t('matchEventsTitle', room.inviteCode));
+		buttons.append(view);
+		card.classList.add('has-match');
+		card.addEventListener('click', (event) => {
+			if (!event.target.closest('button')) openMatchEvents(room);
+		});
+	}
+	buttons.append(
+		button(t('start'), !lobby, () => command(room, 'start'), 'primary'),
+		button(t('reset'), lobby || room.connected === 0, () => command(room, 'reset'), 'danger'),
+		button(t('end'), room.phase !== 'playing', () => command(room, 'end'), 'danger'),
+	);
+	card.append(buttons);
+	return card;
+}
+
+// The form edits the two ghost settings, the only ones POST /admin/api/config takes. It is
+// refilled only when the server's next match settings change, so a poll never throws away
+// what someone is typing. The table beside it compares one match's settings with the next.
+function showSettings(state) {
+	const next = state.nextMatchSettings;
+	if (JSON.stringify(next) !== JSON.stringify(shownSettings)) fillSettingsForm(next);
+
+	const matches = state.rooms.filter((room) => room.settings);
+	if (!matches.some((room) => room.roomId === settingsRoomId)) {
+		settingsRoomId = (matches.find((room) => room.phase === 'playing') ?? matches[0])?.roomId ?? null;
+	}
+	const select = $('settings-room');
+	const options = matches.map((room) => [t('roomOption', room.inviteCode, t(`phase.${room.phase}`)), room.roomId]);
+	if (options.length === 0) options.push([t('noMatch'), '']);
+	setOptions(select, options, settingsRoomId ?? '');
+	select.disabled = matches.length === 0;
+	const current = matches.find((room) => room.roomId === settingsRoomId)?.settings;
+
+	const rows = $('settings-rows');
+	rows.replaceChildren();
+	for (const [name, value] of Object.entries(next)) {
+		const differs = Boolean(current) && JSON.stringify(current[name]) !== JSON.stringify(value);
+		const tr = row([t(`setting.${name}`), current ? formatSetting(name, current[name]) : '–', formatSetting(name, value)]);
+		if (differs) tr.cells[1].className = 'differs';
+		rows.append(tr);
+	}
+}
+
+function fillSettingsForm(next) {
+	shownSettings = next;
+	$('ghosts-enabled').checked = next.ghostsEnabled;
+	$('ghost-cooldown').value = next.ghostBombCooldownMs / 1000;
+	markChanged();
+}
+
+function settingsFormValues() {
+	return {
+		ghostsEnabled: $('ghosts-enabled').checked,
+		ghostBombCooldownMs: Math.round(Number($('ghost-cooldown').value) * 1000),
+	};
+}
+
+function markChanged() {
+	if (!shownSettings) return;
+	const values = settingsFormValues();
+	$('ghosts-enabled').classList.toggle('changed', values.ghostsEnabled !== shownSettings.ghostsEnabled);
+	$('ghost-cooldown').classList.toggle('changed', values.ghostBombCooldownMs !== shownSettings.ghostBombCooldownMs);
+}
+
+function saveSettings(event) {
+	event.preventDefault();
+	const changed = {};
+	for (const [name, value] of Object.entries(settingsFormValues())) {
+		if (value !== shownSettings[name]) changed[name] = value;
+	}
+	if (Object.keys(changed).length === 0) return;
+	act(t('done.save'), async () => {
+		await api('POST', '/admin/api/config', changed);
+		shownSettings = null; // Refill the form from the server's answer.
+	});
+}
+
+function showEvents(events) {
+	for (const event of events) eventTypes.add(event.type);
+	const options = [['noHits', t('filter.noHits')], ['all', t('filter.all')],
+		...[...eventTypes].sort().map((type) => [`type:${type}`, t('filter.type', type)])].map(([value, text]) => [text, value]);
+	setOptions($('event-filter'), options, eventFilter);
+
+	const shown = events.filter((event) => {
+		if (eventFilter === 'all') return true;
+		if (eventFilter === 'noHits') return event.type !== 'hit';
+		return `type:${event.type}` === eventFilter;
+	}).slice(-EVENTS_SHOWN).reverse();
+	showEventRows($('event-rows'), shown, { showRoom: true });
+}
+
+function showEventRows(rows, events, { showRoom = false, empty = 'noEvents' } = {}) {
+	rows.replaceChildren();
+	for (const event of events) {
+		const { type, at, roomId, matchId, tick, ...details } = event;
+		const text = Object.entries(details)
+			.map(([key, value]) => `${key}=${value !== null && typeof value === 'object' ? JSON.stringify(value) : value}`)
+			.join('  ');
+		const cells = [formatTime(at)];
+		if (showRoom) cells.push(inviteCodes.get(roomId) ?? roomId?.slice(0, 8) ?? '–');
+		const tr = row([...cells, '', text]);
+		tr.cells[cells.length].append(element('span', `type ${type}`, type));
+		tr.lastElementChild.className = 'details';
+		rows.append(tr);
+	}
+	if (events.length === 0) rows.append(emptyRow(showRoom ? 4 : 3, t(empty)));
+}
+
+function openMatchEvents(room) {
+	matchEvents = { room, events: [], empty: 'matchEventsLoading', loading: false };
+	showMatchEvents();
+	const dialog = $('match-events-dialog');
+	dialog.showModal();
+	dialog.querySelector('.scroll').scrollTop = 0;
+	loadMatchEvents();
+}
+
+async function loadMatchEvents() {
+	const selected = matchEvents;
+	const dialog = $('match-events-dialog');
+	if (!dialog.open || !selected || selected.loading || selected.empty === 'matchEventsUnavailable') return;
+	selected.loading = true;
+	try {
+		const matchId = encodeURIComponent(selected.room.matchId);
+		const response = await api('GET', `/admin/api/events?matchId=${matchId}&limit=${EVENTS_READ}`);
+		const { events } = await response.json();
+		selected.events = events.reverse();
+		selected.empty = 'noEvents';
+	} catch (error) {
+		if (matchEvents !== selected || !dialog.open) return;
+		if (error instanceof Unauthorized) return askForToken(true);
+		selected.events = [];
+		selected.empty = error.status === 404 ? 'matchEventsUnavailable' : 'matchEventsFailed';
+	} finally {
+		selected.loading = false;
+	}
+	if (matchEvents === selected && dialog.open) showMatchEvents();
+}
+
+function showMatchEvents() {
+	if (!matchEvents) return;
+	const { room, events, empty } = matchEvents;
+	$('match-events-title').textContent = t('matchEventsTitle', room.inviteCode);
+	showEventRows($('match-event-rows'), events, { empty });
+}
+
+function restoreMatchEventsFocus() {
+	if ($('match-events-dialog').open || !matchEvents) return;
+	const { room } = matchEvents;
+	matchEvents = null;
+	($(`view-match-events-${room.roomId}`) ?? document.querySelector('#tabs [data-view="rooms"]')).focus();
+}
+
+// The server keeps the latest results apart from the event log, newest first.
+function showResults(latest) {
+	const rows = $('result-rows');
+	rows.replaceChildren();
+	for (const e of latest) {
+		const tr = row([formatTime(e.at), e.inviteCode ?? '–', formatWinner(e.winnerSquadId),
+			formatDuration(e.elapsedMs), e.reason, e.humans ?? '–', e.bots ?? '–', e.alive ?? '–', e.ghosts ?? '–']);
+		for (const cell of [...tr.cells].slice(5)) cell.className = 'num';
+		rows.append(tr);
+	}
+	if (latest.length === 0) rows.append(emptyRow(9, t('noResults')));
+}
+
+function downloadLog() {
+	const mine = session;
+	act(t('done.download'), async () => {
+		const blob = await (await api('GET', '/admin/api/log')).blob();
+		if (mine !== session) return; // The body may finish after sign-out or a token change.
+		const link = document.createElement('a');
+		link.href = URL.createObjectURL(blob);
+		link.download = `keystone-events-${new Date().toISOString().replaceAll(':', '-').slice(0, 19)}.jsonl`;
+		document.body.append(link);
+		link.click();
+		link.remove();
+		setTimeout(() => URL.revokeObjectURL(link.href), 60000);
+	});
+}
+
+// --- Tabs, dialog and messages -------------------------------------------------
+
+function showView() {
+	const view = VIEWS.includes(location.hash.slice(1)) ? location.hash.slice(1) : VIEWS[0];
+	for (const tab of document.querySelectorAll('#tabs [data-view]')) tab.setAttribute('aria-selected', String(tab.dataset.view === view));
+	for (const panel of document.querySelectorAll('main [data-view]')) panel.hidden = panel.dataset.view !== view;
+}
+
+// Asks in a dialog on the page and resolves to true when the person confirms.
+function ask(title, text, okLabel) {
+	const dialog = $('confirm-dialog');
+	$('confirm-title').textContent = title;
+	$('confirm-text').textContent = text;
+	$('confirm-ok').textContent = okLabel;
+	return new Promise((resolve) => {
+		const finish = (answer) => {
+			$('confirm-ok').onclick = $('confirm-cancel').onclick = dialog.oncancel = null;
+			dialog.close();
+			resolve(answer);
+		};
+		$('confirm-ok').onclick = () => finish(true);
+		$('confirm-cancel').onclick = () => finish(false);
+		dialog.oncancel = (event) => { event.preventDefault(); finish(false); };
+		dialog.showModal();
+		$('confirm-cancel').focus();
+	});
+}
+
+function toast(text, isError = false) {
+	const item = element('div', `toast${isError ? ' error' : ''}`, text);
+	item.setAttribute('role', isError ? 'alert' : 'status');
+	$('toasts').append(item);
+	setTimeout(() => item.remove(), isError ? 8000 : 3500);
+}
+
+function setStatus(key, values = [], kind = '') {
+	status = { key, values, kind };
+	$('status-text').textContent = t(key, ...values);
+	$('status').className = `status ${kind}`.trim();
+}
+
+// --- Language -----------------------------------------------------------------
+
+function locale() {
+	return language === 'zh' ? 'zh-CN' : 'en';
+}
+
+function applyLanguage() {
+	document.documentElement.lang = locale();
+	document.title = t('title');
+	for (const item of document.querySelectorAll('[data-i18n]')) item.textContent = t(item.dataset.i18n);
+	for (const item of document.querySelectorAll('[data-i18n-placeholder]')) {
+		item.placeholder = t(item.dataset.i18nPlaceholder);
+		item.setAttribute('aria-label', item.placeholder);
+	}
+	for (const item of document.querySelectorAll('[data-i18n-label]')) item.setAttribute('aria-label', t(item.dataset.i18nLabel));
+	$('language').textContent = t('switchTo');
+	$('language').lang = language === 'zh' ? 'en' : 'zh-CN';
+	setStatus(status.key, status.values, status.kind);
+	render();
+	showMatchEvents();
+}
+
+// --- Small helpers ------------------------------------------------------------
+
+function element(tag, className, text) {
+	const item = document.createElement(tag);
+	if (className) item.className = className;
+	if (text !== undefined) item.textContent = text;
+	return item;
+}
+
+function row(cells) {
+	const tr = document.createElement('tr');
+	for (const text of cells) tr.append(element('td', '', text));
+	return tr;
+}
+
+function emptyRow(columns, text) {
+	const tr = row([text]);
+	tr.firstChild.colSpan = columns;
+	tr.firstChild.className = 'empty';
+	return tr;
+}
+
+function button(text, disabled, onClick, className) {
+	const item = element('button', className, text);
+	item.type = 'button';
+	item.disabled = disabled;
+	item.addEventListener('click', onClick);
+	return item;
+}
+
+// Replacing the options of an open list closes it, so only replace them when they change.
+function setOptions(select, options, value) {
+	const key = JSON.stringify(options);
+	if (select.dataset.options !== key) {
+		select.dataset.options = key;
+		select.replaceChildren(...options.map(([text, optionValue]) => new Option(text, optionValue)));
+	}
+	select.value = value;
+}
+
+function formatDuration(ms) {
+	if (ms == null) return '–';
+	const s = Math.max(0, Math.round(ms / 1000));
+	const h = Math.floor(s / 3600);
+	const rest = `${Math.floor(s / 60) % 60}:${String(s % 60).padStart(2, '0')}`;
+	return h > 0 ? `${h}:${rest.padStart(5, '0')}` : rest;
+}
+
+function formatCountdown(ms) {
+	if (ms === null) return t('waiting');
+	return ms === 0 ? t('starting') : t('startsIn', formatDuration(ms));
+}
+
+function formatWinner(squadId) {
+	return squadId == null ? t('noWinner') : t('squad', squadId);
+}
+
+function formatTime(iso) {
+	return iso ? new Date(iso).toLocaleTimeString(locale()) : '–';
+}
+
+function formatRate(bytesPerSecond) {
+	if (bytesPerSecond >= 1e6) return `${(bytesPerSecond / 1e6).toFixed(2)} MB/s`;
+	return `${(bytesPerSecond / 1e3).toFixed(1)} kB/s`;
+}
+
+function formatBytes(bytes) {
+	return `${(bytes / 1024 / 1024).toFixed(bytes >= 100 * 1024 * 1024 ? 0 : 1)} MB`;
+}
+
+function formatSetting(name, value) {
+	if (value === undefined) return '–';
+	if (name === 'map') return `${value.name ?? 'arena'} (${value.width} × ${value.height})`;
+	if (typeof value === 'boolean') return value ? t('on') : t('off');
+	if (name === 'ghostBombCooldownMs') return `${value / 1000} ${t('seconds')}`;
+	if (name.endsWith('Ms')) return formatDuration(value);
+	return String(value);
+}
+
+// --- The token ----------------------------------------------------------------
+
+function askForToken(refused = false) {
+	clearSession();
+	localStorage.removeItem(TOKEN_KEY);
+	token = null;
+	$('token-panel').hidden = false;
+	setStatus(refused ? 'tokenRefused' : 'notConnected', [], refused ? 'error' : '');
+	$('token-input').focus();
+}
+
+// The dashboard stays hidden until the first poll with this token succeeds.
+function useToken(value) {
+	clearSession();
+	token = value;
+	$('token-panel').hidden = true;
+	$('forget-token').hidden = false;
+	setStatus('connecting');
+	poll();
+}
+
+// Forgets everything the last session showed and drops its requests still on their way.
+function clearSession() {
+	session++;
+	clearTimeout(pollTimer);
+	if ($('confirm-dialog').open) $('confirm-cancel').click();
+	matchEvents = null;
+	$('match-events-dialog').close();
+	for (const id of ['dashboard', 'tabs', 'forget-token']) $(id).hidden = true;
+	lastState = null;
+	lastEvents = null;
+	shownSettings = null;
+	settingsRoomId = null;
+	inviteCodes.clear();
+	eventTypes.clear();
+	for (const id of ['room-cards', 'result-rows', 'event-rows', 'match-event-rows', 'settings-rows', 'settings-room', 'event-filter']) {
+		$(id).replaceChildren();
+		delete $(id).dataset.options;
+	}
+	for (const value of document.querySelectorAll('.stat .value')) value.textContent = '–';
+	showMetricCharts();
+	for (const id of ['total-phases', 'memory-heap']) $(id).textContent = '';
+	for (const stat of document.querySelectorAll('.stat')) stat.classList.remove('ok', 'warn', 'bad');
+	$('rooms-count').textContent = '0';
+	$('settings-form').reset();
+}
+
+// --- Start --------------------------------------------------------------------
+
+$('token-form').addEventListener('submit', (event) => {
+	event.preventDefault();
+	const value = $('token-input').value.trim();
+	if (!value) return;
+	localStorage.setItem(TOKEN_KEY, value);
+	$('token-input').value = '';
+	useToken(value);
+});
+$('forget-token').addEventListener('click', () => askForToken());
+$('language').addEventListener('click', () => {
+	language = language === 'zh' ? 'en' : 'zh';
+	localStorage.setItem(LANGUAGE_KEY, language);
+	applyLanguage();
+});
+for (const tab of document.querySelectorAll('#tabs [data-view]')) {
+	tab.addEventListener('click', () => { location.hash = tab.dataset.view; });
+}
+window.addEventListener('hashchange', showView);
+$('settings-form').addEventListener('submit', saveSettings);
+$('settings-form').addEventListener('input', markChanged);
+$('settings-revert').addEventListener('click', () => { if (shownSettings) fillSettingsForm(shownSettings); });
+$('settings-room').addEventListener('change', (event) => { settingsRoomId = event.target.value; render(); });
+$('event-filter').addEventListener('change', (event) => { eventFilter = event.target.value; render(); });
+$('download-log').addEventListener('click', downloadLog);
+$('match-events-close').addEventListener('click', () => $('match-events-dialog').close());
+$('match-events-dialog').addEventListener('close', restoreMatchEventsFocus);
+
+showView();
+applyLanguage();
+if (token) useToken(token);
+else askForToken();
