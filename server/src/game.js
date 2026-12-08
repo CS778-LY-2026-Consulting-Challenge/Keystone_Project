@@ -2,7 +2,7 @@ import { randomInt, randomUUID } from 'node:crypto';
 import { BOT_DIFFICULTIES, BotController, forecastDanger } from './bots.js';
 import { Combat, FUSE_MS, INVULNERABILITY_MS, MAX_HEARTS } from './combat.js';
 import ghostDefaults from './ghost-config.json' with { type: 'json' };
-import { POWER_UP_SHARE, POWER_UP_TILES, START, hasDefaultPowerUps, powerUpState } from './power-ups.js';
+import { POWER_UP_SHARE, POWER_UP_TILES, START, droppedPowerUps, hasDefaultPowerUps, powerUpState } from './power-ups.js';
 import { directions } from './protocol.js';
 import { fillBots, randomCharacter, shuffle, unusedId } from './roster.js';
 import { encodePlayers, encodeSnapshot, encodeCombat } from './snapshot-codec.js';
@@ -748,7 +748,7 @@ export class Game {
       Object.assign(player, { x: tile % this.map.width, y: Math.floor(tile / this.map.width), facing: 'down',
         hp: MAX_HEARTS, invulnerableUntilMs: 0, character: player.chosenCharacter ?? randomCharacter(), maxBombs: START.bombs,
         blastRange: this.startRange, speed: START.speed, kick: START.kick, shield: START.shield, remote: START.remote,
-        pierce: START.pierce });
+        pierce: START.pierce, droppedPowerUps: false });
     });
     // Keep participant IDs and wire order independent of human or bot status.
     room.players = shuffle(players);
@@ -1270,6 +1270,8 @@ export class Game {
       }
       // After bomb blasts, so bomb knockouts keep bomb attribution and at most one heart is lost per tick.
       this.applyVentDamage(room, elapsedMs);
+      // After every kind of knockout this tick, so drops avoid this tick's blasts and collapsed tiles (#270).
+      for (const change of this.dropPowerUps(room)) tileChanges.set(change.y * this.map.width + change.x, change);
       for (const index of tileChanges.keys()) room.mapChanges.set(index, room.tick);
       if (tileChanges.size) {
         room.fullTiles = null;
@@ -1295,6 +1297,20 @@ export class Game {
       for (const client of room.members) this.updateGhostAfterCombat(client);
       this.snapshot(room, room.members, { tileChanges: [...tileChanges.values()], hitsByOwner });
     }
+  }
+  // Knocked-out players drop the power-ups they picked up, once, in playerId order (#270). This covers bomb,
+  // collapse, vent and disconnect knockouts, including a leave between ticks. The player, and so their ghost,
+  // goes back to the start. Bombs already placed keep the range and pierce they had.
+  dropPowerUps(room) {
+    const changes = [];
+    const fallen = room.players.filter(player => player.hp === 0 && !player.droppedPowerUps);
+    for (const player of fallen.sort((a, b) => a.playerId - b.playerId)) {
+      player.droppedPowerUps = true;
+      changes.push(...room.combat.drop(player.x, player.y, droppedPowerUps(player, { ...START, range: this.startRange })));
+      Object.assign(player, { maxBombs: START.bombs, blastRange: this.startRange, speed: START.speed, kick: START.kick,
+        shield: START.shield, remote: START.remote, pierce: START.pierce });
+    }
+    return changes;
   }
   settleDisconnectedPlayer(client) {
     client.disconnectKnockoutAt = null;

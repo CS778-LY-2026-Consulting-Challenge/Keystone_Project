@@ -27,6 +27,16 @@ A player starts with 1 bomb, range 1, speed 0, and no kick, shield, remote or pi
 - A tile that collapses takes its power-up, hidden or not, with it.
 - A power-up tile is floor in every other way: players walk on it, bombs can be placed and slide on it, and blasts pass over it.
 
+## Dropping on knockout (#270)
+
+A player knocked out by a bomb, a collapse, a vent or a disconnect drops every power-up they had above the start, bots included. Each pick-up becomes one power-up tile: a player with 3 bombs drops two `b`, one with range 3 drops two `r`, and kick, shield, remote and pierce drop one tile each. Heal is never held, so it never drops.
+
+- The server places the drops at the end of the knockout tick, after collapse, blasts and vents, in ascending `playerId` order when several players fall together. Each tile is sent in that tick's `tileChanges` like any other power-up tile.
+- The drops go in the order `b`, `r`, `s`, `k`, `p`, `d`, `x`, first onto the tile where the player fell, then onto the tiles within 2 steps (Manhattan distance): nearest first, and among tiles at the same distance, top to bottom and then left to right. Walls are not in the way of a drop.
+- A drop only lands on plain floor: never on a wall, a crate, a collapsed tile, a tile that already holds a power-up, a bomb, or a tile in an explosion that is still showing. A bomb knockout therefore usually puts the drops just outside the blast. Drops that find no room within 2 steps are lost.
+- A player drops once per match. Afterwards they are back to the start values, so a ghost has no power-ups, as the [ghost rules](ghost-rules.md#movement-power-ups-and-bombs) say. Bombs placed before the knockout keep the range and pierce they were placed with.
+- Dropped power-ups are ordinary power-up tiles: anyone alive can pick them up with the usual limits, blasts burn them and collapses take them.
+
 ## Picking up
 
 After movement and sliding bombs each tick, every living player standing on a power-up can pick it up subject to the limits above. A successful pickup changes the tile to floor in that tick's tile changes.
@@ -45,3 +55,4 @@ These steps join the [bomb rules](bomb-rules.md#server-tick-and-snapshots) order
 2. Move sliding bombs.
 3. Pick up power-ups.
 4. Process placement requests, then detonate-key presses from players with the remote, then timed detonations, wall changes and damage as before.
+5. After damage, drop the power-ups of players knocked out this tick or between ticks.
