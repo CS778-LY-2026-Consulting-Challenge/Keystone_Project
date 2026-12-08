@@ -125,10 +125,11 @@ test('collapse warns five seconds early, applies tile deltas and preserves the f
   assert.deepEqual(finalWarning.collapseWarning, { currentInset: 40, nextInset: 45 });
   assert.equal(stepAt(180_000).tileChanges.length, 300);
   assert.equal(room.combat.tiles.filter(tile => tile !== '~').length, 100);
-  assert.deepEqual(stepAt(210_000).result, { winnerSquadId: null, reason: 'time_limit' });
+  assert.equal(stepAt(299_950).result, null);
+  assert.deepEqual(stepAt(300_000).result, { winnerSquadId: null, reason: 'time_limit' });
 });
 
-test('time limit ranks survivors by total hearts and gives equal totals the same rank', () => {
+test('all surviving squads share first place at the time limit regardless of hearts', () => {
   const s = setup();
   s.start();
   const { client, messages } = s.clients[0];
@@ -142,14 +143,14 @@ test('time limit ranks survivors by total hearts and gives equal totals the same
   for (const player of room.players) {
     Object.assign(player, { x: 49, y: 49, hp: health.get(player.squadId)?.shift() ?? 0 });
   }
-  room.tick = 4199;
+  room.tick = 5999;
   s.game.tick();
-  assert.deepEqual(messages.at(-1).result, { winnerSquadId: homeSquad, reason: 'time_limit' });
-  assert.equal(messages.at(-1).squadRank, 1);
-  assert.equal(messages.at(-1).standings.length, 33);
-  assert.deepEqual(messages.at(-1).standings[0], { squadId: homeSquad, rank: 1 });
-  assert.equal(room.squadRanks.get(second), 2);
-  assert.equal(room.squadRanks.get(third), 2);
+  const final = messages.at(-1);
+  assert.deepEqual(final.result, { winnerSquadId: null, reason: 'time_limit' });
+  assert.equal(final.squadRank, 1);
+  assert.equal(final.standings.length, 33);
+  assert.deepEqual(new Set(final.standings.filter(entry => entry.rank === 1).map(entry => entry.squadId)),
+    new Set([homeSquad, second, third]));
   assert.equal([...room.squadRanks.values()].filter(rank => rank === 4).length, 30);
 });
 

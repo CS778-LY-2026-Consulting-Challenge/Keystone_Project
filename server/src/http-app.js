@@ -22,14 +22,14 @@ const ADMIN_PAGE_HEADERS = {
 };
 
 // The server's HTTP routes. WebSocket upgrades on /ws go to ws, not through here.
-export function createHttpApp({ game, metrics, adminToken, eventLog, onError }) {
+export function createHttpApp({ game, metrics, adminToken, eventLog, saveGhostConfig, onError }) {
   const app = express();
   // Express adds these headers by default. The server does not need them.
   app.disable('x-powered-by');
   app.disable('etag');
 
   app.get('/health', (req, res) => { res.json({ status: 'ok' }); });
-  app.use('/admin/api', adminRouter({ game, metrics, eventLog, token: adminToken }));
+  app.use('/admin/api', adminRouter({ game, metrics, eventLog, saveGhostConfig, token: adminToken }));
   // Express matches /admin/ to the /admin route too.
   for (const [path, { type, body }] of Object.entries(ADMIN_PAGE)) {
     app.get(path, (req, res) => { res.set(ADMIN_PAGE_HEADERS).type(type).send(body); });

@@ -47,9 +47,9 @@ const EDITOR_PREVIEW_PLAYERS: Array[Dictionary] = [
 ]
 ## A bomb and an explosion shown in the editor only, like EDITOR_PREVIEW_PLAYERS. Each blast reaches range tiles and
 ## stops at the preview map's walls, as the server's does. The bomb's countdown stays at fuse_ms of fuse_duration_ms
-## (2500 ms in shared/protocol-v0.md).
+## (2000 ms in shared/protocol-v0.md).
 const EDITOR_PREVIEW_BOMBS: Array[Dictionary] = [
-	{"tile": Vector2i(10, 6), "range": 2, "fuse_ms": 1500.0, "fuse_duration_ms": 2500.0},
+	{"tile": Vector2i(10, 6), "range": 2, "fuse_ms": 1500.0, "fuse_duration_ms": 2000.0},
 ]
 const EDITOR_PREVIEW_EXPLOSIONS: Array[Dictionary] = [
 	{"tile": Vector2i(3, 2), "range": 2},
@@ -486,8 +486,8 @@ func start_match(match_start: Dictionary, local_player_id: int) -> void:
 	var raw_speed: Variant = match_start.get("movementSpeed", MovementSim.DEFAULT_MOVEMENT_SPEED)
 	var movement_speed := float(raw_speed) if _is_positive_number(raw_speed) else MovementSim.DEFAULT_MOVEMENT_SPEED
 	_clock.reset(tick_rate_hz)
-	_local_predictor.reset(tick_rate_hz, movement_speed, _clock)
-	_remote_interpolator.reset(tick_rate_hz, movement_speed, _clock)
+	_local_predictor.reset(tick_rate_hz, movement_speed, _clock, _terrain_at)
+	_remote_interpolator.reset(tick_rate_hz, movement_speed, _clock, _terrain_at)
 	_followers.clear()
 	_combat_stats = {}
 	var final_at_ms := _optional_ms(match_start, "finalStageAtMs", 0)
@@ -918,6 +918,12 @@ func _can_enter_tile(tile: Vector2i) -> bool:
 	return _map.is_floor_tile(tile) and not _bomb_cells.has(tile)
 
 
+func _terrain_at(tile: Vector2i) -> String:
+	if _map.tile_at(tile) == "~":
+		return "."
+	return _map.terrain_at(tile)
+
+
 func _refresh_bomb_cells(bombs: Variant) -> void:
 	_bomb_cells.clear()
 	if not (bombs is Array):
@@ -1014,7 +1020,7 @@ func _show_match_result(snapshot: Dictionary, result: Dictionary, was_ghost: boo
 		heading,
 		int(snapshot.get("squadRank", 0)),
 		cause,
-		_describe_result_reason(str(result.get("reason", ""))),
+		_describe_result_reason(str(result.get("reason", "")), winner == null),
 		local_members,
 		standings_rows,
 		_combat_stats
@@ -1073,12 +1079,12 @@ func _build_standings_rows(
 	return rows
 
 
-func _describe_result_reason(reason: String) -> String:
+func _describe_result_reason(reason: String, is_draw: bool) -> String:
 	match reason:
 		"last_squad":
 			return "Last squad standing."
 		"time_limit":
-			return "Time limit reached."
+			return "Time limit reached. First place is shared." if is_draw else "Time limit reached."
 		"all_eliminated":
 			return "All squads eliminated."
 	return ""

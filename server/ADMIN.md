@@ -103,7 +103,7 @@ curl -fsS -H "Authorization: Bearer $ADMIN_TOKEN" -H 'Content-Type: application/
 
 - `start` starts a lobby immediately, regardless of readiness or countdown.
 - `reset` starts a fresh match in a playing or finished room with at least one connected player. It keeps connected players in their squads, fills vacant seats with bots and issues fresh resume tokens. If the previous match was running, the log closes it with `admin_reset` and a null winner.
-- `end` finishes a playing match and ranks squads under the existing time-limit rules. It advances one tick to deliver the final result snapshot to clients. The event log uses `admin_end` to identify the manual finish.
+- `end` finishes a playing match under the time-limit rules. Multiple surviving squads share first place and produce a draw. The server advances one tick to deliver the final result snapshot. The event log uses `admin_end` to identify the manual finish.
 - Both `start` and `reset` apply `nextMatchSettings` through the same initialization as a normal lobby start.
 
 ## Playtest events (#116)
@@ -146,7 +146,7 @@ The server runs many rooms at once: each invite link has its own room of up to 2
   },
   "nextMatchSettings": {
     "map": { "name": "island", "width": 100, "height": 100 },
-    "movementSpeed": 5, "countdownMs": 10000, "matchDurationMs": 210000,
+    "movementSpeed": 5, "countdownMs": 10000, "matchDurationMs": 300000,
     "collapseStartMs": 60000, "collapseIntervalMs": 15000, "finalStageAtMs": 175000,
     "ghostsEnabled": false, "ghostBombCooldownMs": 10000
   },
@@ -156,11 +156,11 @@ The server runs many rooms at once: each invite link has its own room of up to 2
       "humans": 1, "connected": 1, "ready": 0, "bots": 0, "alive": 0, "ghosts": 0, "countdownMs": null },
     { "roomId": "2697…", "inviteCode": "KLQY01", "phase": "playing", "matchId": "c737…",
       "humans": 1, "connected": 1, "bots": 98, "alive": 99, "ghosts": 0,
-      "elapsedMs": 1600, "remainingMs": 208400, "result": null, "settings": { "…": "same fields as nextMatchSettings" } }
+      "elapsedMs": 1600, "remainingMs": 298400, "result": null, "settings": { "…": "same fields as nextMatchSettings" } }
   ],
   "recentResults": [
     { "at": "2026-12-08T01:02:03.456Z", "roomId": "2697…", "inviteCode": "KLQY01", "matchId": "a1b2…",
-      "reason": "time_limit", "winnerSquadId": 7, "elapsedMs": 210000,
+      "reason": "time_limit", "winnerSquadId": 7, "elapsedMs": 300000,
       "humans": 1, "bots": 98, "connected": 1, "alive": 12, "ghosts": 0 }
   ]
 }
@@ -218,4 +218,6 @@ Send either field or both. `ghostsEnabled` is a boolean and `ghostBombCooldownMs
 
 For the live server, use `https://cs778.gaoharry.com/admin/api/config` in the same command. Collapse timing uses separate settings for the first wave and time between waves, so this endpoint accepts only the two ghost fields.
 
-Updates last until the process restarts. The startup defaults are in [ghost-config.json](src/ghost-config.json).
+The server saves both ghost settings before returning success and reloads them on restart. The runtime file is `server/data/ghost-config.json` locally and `/app/data/ghost-config.json` in Docker. Docker keeps it in the same named volume as the event log, including when a deploy replaces the container. `GHOST_CONFIG_PATH` overrides the runtime file path.
+
+If the file is missing, the server uses the defaults in [ghost-config.json](src/ghost-config.json). If the runtime file is unreadable or invalid, the server logs the error, leaves the file in place, and starts with those defaults. The next successful admin update replaces the file. If a save fails, the API returns `500` and keeps the previous settings.

@@ -92,8 +92,8 @@ disconnects and combat.
 
 - A ghost appears translucent and moves at 80% of that player's living
   movement speed, including any speed upgrades. Walls, holes and active bombs
-  still block entry. If the current floor collapses, the server uses the same
-  nearest-floor search as for a fallback landing.
+  still block entry. Sliding bombs pass through active ghosts. If the current
+  floor collapses, the server uses the same nearest-floor search as for a fallback landing.
 - Ghosts have zero hearts and take no damage from their own or other players’
   bombs. They keep power-ups collected
   while alive and can use abilities such as kick or remote detonation. Only

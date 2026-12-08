@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
-import { mkdtemp, rm, rmdir } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, rmdir, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { WebSocket } from 'ws';
@@ -111,11 +111,13 @@ test('admin commands isolate rooms, reload settings, restart clients and publish
   await guest.wait(m => m.type === 'snapshot' && m.matchId === restarted.matchId && m.tick === 0);
   assert.equal((await stateUntil(({ rooms }) => rooms.find(room => room.roomId === otherId))).phase, 'lobby');
 
-  // Leave one squad ahead on hearts, but keep the match running until the command.
+  // Leave one squad ahead on hearts. All squads are still alive when the admin ends the match.
   for (const player of room.players) if (player.squadId !== squadId) player.hp = 1;
   const ended = await assertNoStore(await command('end'), 200);
-  assert.deepEqual(ended.result, { winnerSquadId: squadId, reason: 'time_limit' });
-  await host.wait(m => m.type === 'snapshot' && m.matchId === restarted.matchId && m.result?.winnerSquadId === squadId);
+  assert.deepEqual(ended.result, { winnerSquadId: null, reason: 'time_limit' });
+  const final = await host.wait(m => m.type === 'snapshot' && m.matchId === restarted.matchId && m.result?.reason === 'time_limit');
+  assert.deepEqual(final.result, ended.result);
+  assert.equal(final.squadRank, 1);
   await assertNoStore(await command('end'), 409);
 
   // Resetting a finished room starts a new match without emitting a second match_end for the finished match.
@@ -134,7 +136,7 @@ test('admin commands isolate rooms, reload settings, restart clients and publish
   ]);
   assert.equal(matchEvents[0].settings.ghostsEnabled, true);
   assert.equal(matchEvents[2].settings.ghostsEnabled, false);
-  assert.equal(matchEvents[3].winnerSquadId, squadId);
+  assert.equal(matchEvents[3].winnerSquadId, null);
   assert.equal(matchEvents[3].elapsedMs, ended.elapsedMs);
   assert.equal(matchEvents[3].humans + matchEvents[3].bots, 99);
 });
@@ -401,6 +403,79 @@ test('admin ghost settings validate updates and stay fixed once a match starts',
   assert.equal(metrics.reconnects, 1);
   assert.deepEqual(rooms.find(room => room.matchId === first.matchId).settings, defaults);
   assert.deepEqual(rooms.find(room => room.matchId === second.matchId).settings, nextMatchSettings);
+});
+
+test('admin ghost settings are restored by a fresh server', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'keystone-ghost-config-'));
+  const ghostConfigPath = join(directory, 'ghost-config.json');
+  t.after(async () => {
+    await rm(ghostConfigPath, { force: true });
+    await rmdir(directory);
+  });
+  const saved = { ghostsEnabled: true, ghostBombCooldownMs: 15_000 };
+
+  await t.test('save each field independently', async t => {
+    const { admin } = await fixture(t, { ghostConfigPath });
+    await assertNoStore(await admin('/admin/api/config', post({ ghostsEnabled: true })), 200);
+    await assertNoStore(await admin('/admin/api/config', post({ ghostBombCooldownMs: 15_000 })), 200);
+    await assertNoStore(await admin('/admin/api/config', post({ ghostBombCooldownMs: 1 })), 400);
+    assert.deepEqual(JSON.parse(await readFile(ghostConfigPath, 'utf8')), saved);
+  });
+
+  await t.test('load both fields after closing the first server', async t => {
+    const { state } = await fixture(t, { ghostConfigPath });
+    const { ghostsEnabled, ghostBombCooldownMs } = (await state()).nextMatchSettings;
+    assert.deepEqual({ ghostsEnabled, ghostBombCooldownMs }, saved);
+  });
+});
+
+test('a failed ghost settings save leaves the previous settings active', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'keystone-ghost-config-'));
+  const ghostConfigPath = join(directory, 'ghost-config.json');
+  const errors = [];
+  const { admin, state } = await fixture(t, { ghostConfigPath, onError: error => errors.push(error) });
+  // A directory at the destination makes the atomic replacement fail.
+  await mkdir(ghostConfigPath);
+  t.after(async () => {
+    await rmdir(ghostConfigPath);
+    await rmdir(directory);
+  });
+  const before = (await state()).nextMatchSettings;
+  await assertNoStore(await admin('/admin/api/config', post({ ghostsEnabled: true })), 500);
+  assert.deepEqual((await state()).nextMatchSettings, before);
+  assert.equal(errors.length, 1);
+});
+
+test('invalid saved ghost settings leave the server available with defaults', async t => {
+  const cases = [
+    ['truncated JSON', '{"ghostsEnabled":'],
+    ['invalid cooldown', '{"ghostsEnabled":true,"ghostBombCooldownMs":1}']
+  ];
+  for (const [name, contents] of cases) {
+    await t.test(name, async t => {
+      const directory = await mkdtemp(join(tmpdir(), 'keystone-ghost-config-'));
+      const ghostConfigPath = join(directory, 'ghost-config.json');
+      t.after(async () => {
+        await rm(ghostConfigPath, { force: true });
+        await rmdir(directory);
+      });
+      await writeFile(ghostConfigPath, contents);
+      const errors = [];
+      const { admin, state } = await fixture(t, { ghostConfigPath, onError: error => errors.push(error) });
+      assert.equal((await admin('/health', { token: null })).status, 200);
+      const { ghostsEnabled, ghostBombCooldownMs } = (await state()).nextMatchSettings;
+      assert.deepEqual({ ghostsEnabled, ghostBombCooldownMs }, { ghostsEnabled: false, ghostBombCooldownMs: 10_000 });
+      assert.equal(await readFile(ghostConfigPath, 'utf8'), contents);
+      assert.equal(errors.length, 1);
+      assert.ok(errors[0].message.includes(ghostConfigPath));
+
+      await assertNoStore(await admin('/admin/api/config', post({ ghostBombCooldownMs: 1 })), 400);
+      assert.equal(await readFile(ghostConfigPath, 'utf8'), contents);
+      await assertNoStore(await admin('/admin/api/config', post({ ghostsEnabled: true })), 200);
+      assert.deepEqual(JSON.parse(await readFile(ghostConfigPath, 'utf8')),
+        { ghostsEnabled: true, ghostBombCooldownMs: 10_000 });
+    });
+  }
 });
 
 test('admin state shows the lobby countdown', async t => {

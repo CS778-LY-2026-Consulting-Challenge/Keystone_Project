@@ -51,6 +51,7 @@ test('scripted players join by invite and receive the result of a bot match', { 
   assert.ok(['last_squad', 'all_eliminated', 'time_limit'].includes(clientFinal.result.reason));
   const { winnerSquadId } = clientFinal.result;
   assert.ok(winnerSquadId === null || start.roster.some(p => p.squadId === winnerSquadId));
+  if (clientFinal.result.reason === 'time_limit') assert.equal(winnerSquadId, null);
 
   const botMoved = client.messages.some(m => m.type === 'snapshot' && m.matchId === start.matchId
     && !m.result && m.players.some(p => {
