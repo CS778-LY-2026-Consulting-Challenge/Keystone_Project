@@ -4,14 +4,14 @@ extends Control
 ## name on the right. Create Room makes a room for 27 players in 9 squads, Join Room asks for an invite
 ## code, Find Match is not ready yet, and Quit closes the desktop build (the web build has no Quit).
 ## The character picked here is the one you play in every match (#236).
-## Everything on it is laid out in start.tscn and styled by start_theme.tres; this script wires it up.
+## Everything on it is laid out in start.tscn and styled by ui_theme.tres; this script wires it up.
 
 signal create_requested(display_name: String, character: String)
 signal join_requested(invite_code: String, display_name: String, character: String)
 signal cancel_requested
 
-const StartArt = preload("res://screens/start/start_art.gd")
-const StartBackground = preload("res://screens/start/start_background.gd")
+const UiArt = preload("res://screens/ui/ui_art.gd")
+const IslandBackground = preload("res://screens/ui/island_background.gd")
 const Logo = preload("res://screens/start/logo.gd")
 const MenuItem = preload("res://screens/start/menu_item.gd")
 const NameField = preload("res://screens/start/name_field.gd")
@@ -22,7 +22,7 @@ const StatusBanner = preload("res://screens/start/status_banner.gd")
 const Hero = preload("res://screens/start/hero.gd")
 const Profile = preload("res://screens/start/profile.gd")
 
-@onready var background: StartBackground = %Background
+@onready var background: IslandBackground = %Background
 @onready var name_field: NameField = %NameField
 @onready var join_panel: JoinPanel = %JoinPanel
 @onready var settings_panel: SettingsPanel = %SettingsWindow
@@ -95,7 +95,7 @@ func _ready() -> void:
 	previous_character_button.pressed.connect(step_character.bind(-1))
 	next_character_button.pressed.connect(step_character.bind(1))
 
-	set_character(Profile.load_character(_rng, StartArt.character_names()), false)
+	set_character(Profile.load_character(_rng, UiArt.character_names()), false)
 	set_connection_status(false, "")
 	visibility_changed.connect(_on_visibility_changed)
 	_play_intro.call_deferred()
@@ -132,21 +132,21 @@ func current_character() -> String:
 ## Shows this character and, unless `save` is false, saves it. It is sent with the next Create Room or
 ## Join Room.
 func set_character(character: String, save := true) -> void:
-	if character.is_empty() or not StartArt.character_names().has(character):
+	if character.is_empty() or not UiArt.character_names().has(character):
 		return
 	_character = character
 	if save:
 		hero.set_character(character)
 	else:
 		hero.character = character
-	_character_title.text = StartArt.character_title(character)
+	_character_title.text = UiArt.character_title(character)
 	if save:
 		Profile.save_character(character)
 
 
 ## The next (1) or previous (-1) character in the list.
 func step_character(step: int) -> void:
-	var characters := StartArt.character_names()
+	var characters := UiArt.character_names()
 	if characters.is_empty():
 		return
 	set_character(characters[posmod(characters.find(_character) + step, characters.size())])

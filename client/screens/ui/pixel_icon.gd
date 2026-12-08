@@ -1,8 +1,8 @@
 @tool
 extends Control
-## One of StartArt.ICONS on its own, as big as it draws.
+## One of UiArt.ICONS on its own, as big as it draws.
 
-const StartArt = preload("res://screens/start/start_art.gd")
+const UiArt = preload("res://screens/ui/ui_art.gd")
 
 @export var icon_name := "":
 	set(value):
@@ -20,12 +20,16 @@ const StartArt = preload("res://screens/start/start_art.gd")
 		queue_redraw()
 
 
+func _ready() -> void:
+	UiArt.follow_palette(self)
+
+
 func _resize() -> void:
-	if StartArt.ICONS.has(icon_name):
-		custom_minimum_size = StartArt.icon_size(icon_name, pixel)
+	if UiArt.ICONS.has(icon_name):
+		custom_minimum_size = UiArt.icon_size(icon_name, pixel)
 	queue_redraw()
 
 
 func _draw() -> void:
-	if StartArt.ICONS.has(icon_name):
-		StartArt.draw_icon(self, icon_name, Vector2.ZERO, pixel, tint)
+	if UiArt.ICONS.has(icon_name):
+		UiArt.draw_icon(self, icon_name, Vector2.ZERO, pixel, tint)

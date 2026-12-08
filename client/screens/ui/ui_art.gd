@@ -1,28 +1,16 @@
 @tool
-## Colours, fonts and small pixel-art icons for the start screen, for the parts it draws in code. The
-## styles of its labels, buttons and cards are in start_theme.tres. The screen needs no image files apart
-## from the island and the characters it already has.
+## Fonts, small pixel-art icons and drawing helpers for the menu screens, for the parts they draw in code.
+## Colours come from `palette` (ui_palette.tres), the same one the theme (ui_theme.tres) uses. The
+## screens need no image files apart from the island and the characters the game already has.
 
-const PixelBox = preload("res://screens/start/pixel_box.gd")
+const PixelBox = preload("res://screens/ui/pixel_box.gd")
+const UiPalette = preload("res://screens/ui/ui_palette.gd")
 const PlayerScript = preload("res://match/player/player.gd")
 
-const INK := Color("1b1826")
-const TEXT := Color("f6f2e6")
-const MUTED := Color("bab4cf")
-const DISABLED_TEXT := Color("7a7494")
-const YELLOW := Color("ffd84a")
-const YELLOW_LIGHT := Color("fff0a3")
-const YELLOW_EDGE := Color("c9781e")
-const ORANGE := Color("e46d3a")
-const RED := Color("f0426b")
-const PANEL := Color("2b2644")
-const PANEL_LIGHT := Color("3a3459")
-const PANEL_EDGE := Color("17142a")
-const FIELD := Color(0.106, 0.094, 0.149, 0.55)
 
-
-## Pixel icons, drawn with draw_bitmap(). Each letter is a colour from ICON_COLORS. draw_bitmap() adds
-## the ink outline, so the pictures list only what is inside it.
+## Pixel icons, drawn with draw_bitmap(). Each letter is a colour: w text, k ink and y yellow from the
+## palette, and the rest from ICON_COLORS. draw_bitmap() adds the ink outline, so the pictures list only
+## what is inside it.
 const ICONS: Dictionary[String, Array] = {
 	"dice": [
 		"wwwwwww",
@@ -98,14 +86,14 @@ const ICONS: Dictionary[String, Array] = {
 		"wwwwwwwwwwwwwwwwwww",
 	],
 }
+## The icon colours that are part of a picture rather than the palette: the pencil's eraser and wood.
 const ICON_COLORS: Dictionary[String, Color] = {
-	"w": Color("f6f2e6"),
-	"k": Color("1b1826"),
-	"y": Color("ffd84a"),
 	"p": Color("f28aa6"),
 	"t": Color("e8b878"),
 }
 
+## The colours of every menu screen. Read them here, as in palette.yellow, rather than copying them.
+static var palette: UiPalette = preload("res://screens/ui/ui_palette.tres")
 static var _fonts: Dictionary[String, FontVariation] = {}
 static var _character_names: Array[String] = []
 
@@ -122,11 +110,12 @@ static func font(weight := 0.6, spacing := 0) -> FontVariation:
 	return _fonts[key]
 
 
-static func box(face: Color, side: Color, depth: int, outline_width := 3, notch := 6) -> PixelBox:
+## A PixelBox to draw from code. `face` and `side` are palette colour names.
+static func box(face: String, side: String, depth: int, outline_width := 3, notch := 6) -> PixelBox:
 	var style := PixelBox.new()
 	style.fill = face
 	style.edge = side
-	style.outline = INK
+	style.outline = "ink"
 	style.depth = depth
 	style.outline_width = outline_width
 	style.notch = notch
@@ -137,10 +126,11 @@ static func box(face: Color, side: Color, depth: int, outline_width := 3, notch 
 ## one-cell ink outline around it. `tint` replaces the white cells.
 static func draw_icon(canvas: CanvasItem, icon: String, origin: Vector2, pixel: float, tint := Color(0, 0, 0, 0)) -> void:
 	var rows: Array = ICONS[icon]
-	var colors := ICON_COLORS.duplicate()
-	if tint.a > 0.0:
-		colors["w"] = tint
-	draw_bitmap(canvas, rows, colors, origin + Vector2.ONE * pixel, pixel, INK)
+	var colors: Dictionary = ICON_COLORS.duplicate()
+	colors["w"] = tint if tint.a > 0.0 else palette.text
+	colors["k"] = palette.ink
+	colors["y"] = palette.yellow
+	draw_bitmap(canvas, rows, colors, origin + Vector2.ONE * pixel, pixel, palette.ink)
 
 
 ## The size draw_icon() covers, outline included.
@@ -162,7 +152,14 @@ static func draw_bitmap(canvas: CanvasItem, rows: Array, colors: Dictionary, ori
 				if not filled.has(cell + offset):
 					canvas.draw_rect(Rect2(origin + Vector2(cell + offset) * pixel, Vector2.ONE * pixel), outline)
 	for cell: Vector2i in filled:
-		canvas.draw_rect(Rect2(origin + Vector2(cell) * pixel, Vector2.ONE * pixel), colors.get(filled[cell], TEXT))
+		canvas.draw_rect(Rect2(origin + Vector2(cell) * pixel, Vector2.ONE * pixel), colors.get(filled[cell], palette.text))
+
+
+## Redraws `canvas` when a palette colour changes, so a control drawn in code follows the palette in the
+## editor as the theme does. Call it from the control's _ready().
+static func follow_palette(canvas: CanvasItem) -> void:
+	if Engine.is_editor_hint() and not palette.changed.is_connected(canvas.queue_redraw):
+		palette.changed.connect(canvas.queue_redraw)
 
 
 ## Every character the build has a sheet for, by name.

@@ -1,8 +1,8 @@
 [gd_scene format=3]
 
-[ext_resource type="Theme" path="res://screens/start/start_theme.tres" id="1_theme"]
+[ext_resource type="Theme" path="res://screens/ui/ui_theme.tres" id="1_theme"]
 [ext_resource type="Script" path="res://screens/start/join_panel.gd" id="2_join_panel"]
-[ext_resource type="Script" path="res://screens/start/action_button.gd" id="3_action_button"]
+[ext_resource type="Script" path="res://screens/ui/action_button.gd" id="3_action_button"]
 [ext_resource type="Script" path="res://screens/start/code_input.gd" id="4_code_input"]
 
 [node name="JoinPanel" type="PanelContainer"]

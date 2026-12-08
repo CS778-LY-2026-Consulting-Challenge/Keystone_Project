@@ -10,7 +10,7 @@ extends SceneTree
 
 const START_SCENE := preload("res://screens/start/start.tscn")
 const Profile = preload("res://screens/start/profile.gd")
-const StartArt = preload("res://screens/start/start_art.gd")
+const UiArt = preload("res://screens/ui/ui_art.gd")
 
 const TEST_PROFILE := "user://check_start_profile.cfg"
 
@@ -61,7 +61,7 @@ func _check_saved_name() -> void:
 
 func _check_saved_character() -> void:
 	var rng := RandomNumberGenerator.new()
-	var characters := StartArt.character_names()
+	var characters := UiArt.character_names()
 	_check(characters.size() >= 4 and characters.has("knight"), "profile: the build lists its characters")
 	var first := Profile.load_character(rng, characters)
 	_check(characters.has(first), "profile: the first visit gets a random character")
@@ -70,7 +70,7 @@ func _check_saved_character() -> void:
 	_check(characters.has(Profile.load_character(rng, characters)), "profile: an unknown saved character is replaced")
 	Profile.save_character("knight")
 	_check(Profile.load_character(rng, characters) == "knight", "profile: a chosen character is kept")
-	_check(StartArt.character_title("ninja_blue_2") == "Ninja Blue 2", "characters: names read like titles")
+	_check(UiArt.character_title("ninja_blue_2") == "Ninja Blue 2", "characters: names read like titles")
 
 
 func _check_screen() -> void:
@@ -109,7 +109,7 @@ func _check_screen() -> void:
 	_check(screen.quit_button != null and screen.quit_button.visible, "%s: Quit shows outside the web build" % tag)
 
 	_check(screen.current_character() == "knight" and screen.hero.character == "knight", "%s: shows the saved character" % tag)
-	var characters := StartArt.character_names()
+	var characters := UiArt.character_names()
 	var knight := characters.find("knight")
 	screen.next_character_button.pressed.emit()
 	var next := characters[(knight + 1) % characters.size()]
@@ -267,7 +267,7 @@ func _check_window_fade(screen: StartScreen, tag: String) -> void:
 	_check(closes[0] == 1 and not screen.settings_panel.visible, "%s: Settings closes once" % tag)
 	screen.settings_panel.closed.disconnect(count)
 
-	var characters := StartArt.character_names()
+	var characters := UiArt.character_names()
 	var picks: Array[String] = []
 	var note := func(character: String) -> void: picks.append(character)
 	screen.character_panel.picked.connect(note)
@@ -301,7 +301,7 @@ func _check_intro(screen: StartScreen, tag: String) -> void:
 
 ## Before its first layout the background has no width; the clouds must not move to NaN.
 func _check_background_without_width() -> void:
-	var background := StartScreen.StartBackground.new()
+	var background := StartScreen.IslandBackground.new()
 	root.add_child(background)
 	background.size = Vector2.ZERO
 	background._process(0.0)
@@ -347,7 +347,7 @@ func _check_keys(screen: StartScreen, tag: String) -> void:
 	_check(screen.create_button.has_focus(), "%s: with nothing chosen, a key starts at Create Room" % tag)
 
 	screen.characters_button.pressed.emit()
-	var characters := StartArt.character_names()
+	var characters := UiArt.character_names()
 	var current := characters.find(screen.current_character())
 	_press(KEY_D)
 	_check(screen.character_panel.cell_for(characters[current + 1]).has_focus(), "%s: D moves right in the character list" % tag)

@@ -15,6 +15,7 @@ Each part of the game has its own folder. The folder holds the part's scenes (`.
 |---|---|
 | `main/` | The first scene that runs when the game starts. Its script switches between the screens and shows the match connection notices (#114, #148). |
 | `screens/start/` | The start screen: the game's name over a living island, the player's name and character, and Create Room, Join Room, Find Match, Settings and Quit. See [Start screen](#start-screen-266). |
+| `screens/ui/` | What every menu screen shares: the palette, the theme, pixel boxes, buttons, icons and the living island. See [Menu style](#menu-style). |
 | `network/` | The connection to the server (#96) and reading its messages (#103). Scripts only, no scenes. They run as autoloads, so they keep running when the screen changes. |
 | `audio/` | Sound effects player (#143). Scripts only, no scenes; runs as an autoload so any screen or match part can trigger sounds. |
 | `screens/lobby/` | The lobby (#100) |
@@ -44,7 +45,8 @@ Git cannot merge Godot scene files (`.tscn`) well. So each scene has one owner, 
 | `screens/start/status_banner.tscn` | #266 | HuiyuGao26 |
 | `screens/start/character_panel.tscn` | #266 | HuiyuGao26 |
 | `screens/start/settings_panel.tscn` | #266 | HuiyuGao26 |
-| `screens/start/start_theme.tres` | #266 | HuiyuGao26 |
+| `screens/ui/ui_theme.tres` | #266 | HuiyuGao26 |
+| `screens/ui/ui_palette.tres` | #266 | HuiyuGao26 |
 | `screens/lobby/lobby.tscn` | #100 | chenjunxi424 |
 | `screens/squad_theme.tres` | #100 | chenjunxi424 |
 | `screens/results/results.tscn` | #109 | chenjunxi424 |
@@ -210,6 +212,16 @@ When several direction keys are held, the last one pressed that is still held wi
 
 `InputHandler` is created as a child of `MatchView` in `match.gd`, and `MatchView.start_match()` calls its `start()`, so other code does not need to. Call `suspend()` to immediately send `"none"` and pause input while an overlay such as the in-match menu (#241) is open, then call `start()` to resume. Call `stop()` when the match ends but `MatchView` stays on screen, for example behind the results screen (#109). If `MatchView` is freed, the handler is freed with it.
 
+## Menu style
+
+The menu screens share one look, kept in [`screens/ui/`](screens/ui) so that one change reaches every screen.
+
+- **Colours.** [`ui_palette.tres`](screens/ui/ui_palette.tres) holds every colour by name: `ink`, `text`, `yellow`, `panel` and so on. Open it in the Inspector and change one, and every screen follows at once, in the editor too. Pictures keep their own colours: the logo, the island and the characters.
+- **Styles.** [`ui_theme.tres`](screens/ui/ui_theme.tres) holds the fonts, text sizes and the styles of buttons, cards and fields, as types such as `PrimaryButton`, `IconButton`, `MenuItem` and `NameCard`. A node picks one with **Theme Type Variation** in the Inspector, and a change to a type changes every node that uses it. Change sizes, margins and fonts in the theme editor, but not colours: the theme takes them from the palette. Its `colors` list says which palette colour each text colour uses.
+- **Boxes.** The chunky cards and buttons are [`pixel_box.gd`](screens/ui/pixel_box.gd), a StyleBox with an outline, cut corners and a raised side. Its `fill`, `edge` and `outline` are palette names, picked from a list, and `opacity` makes a card see-through.
+- **Drawn in code.** Icons, arrows and the like come from [`ui_art.gd`](screens/ui/ui_art.gd), which reads the palette too, as in `UiArt.palette.yellow`. Read colours there rather than writing a colour into a script.
+- **Shared parts.** [`action_button.gd`](screens/ui/action_button.gd) is a button that can show a pixel icon, [`pixel_icon.gd`](screens/ui/pixel_icon.gd) one icon on its own, and [`island_background.gd`](screens/ui/island_background.gd) the living island behind the menus.
+
 ## Start screen (#266)
 
 [`screens/start/start.tscn`](screens/start/start.tscn) is the first screen. [`main.gd`](main/main.gd) shows it when the game opens and whenever the player leaves a lobby or a match. The menu runs down the left, and your character and name are on the right. The old home form it replaced is in `sandbox/chenjunxi424/old_home/`, for reference only.
@@ -221,8 +233,8 @@ When several direction keys are held, the last one pressed that is still held wi
 - **Find Match** is locked and says it is coming soon. **Settings** opens a window with one tab, Controls, which is a placeholder for key bindings. **Quit** closes the desktop build. The web build has no Quit, because a page cannot close its own tab.
 - **Keys.** W A S D move between buttons like the arrow keys, as in the match menu (#241), in the menu, the invite code card, Settings and the character list. Enter or Space presses the chosen button and Esc shuts a card or window. Left and right do nothing in the menu, so A or D cannot jump into the name field. While the name or the invite code is being typed, the keys are letters.
 - **Connecting.** While the client connects, the buttons, the name and the character lock, and a strip at the bottom says **Connecting…** with a Cancel button. If it fails, the strip says why.
-- **The background.** [`start_background.gd`](screens/start/start_background.gd) drifts slowly over the island map. Random characters walk its paths, drop bombs and set them off, and pixel clouds float over it. It uses the match art, and the logo, the icons and the clouds are drawn in code. Nothing in it talks to the server.
-- **Where things are.** [`start.tscn`](screens/start/start.tscn) lays out the screen. The invite code card, the status strip and the two windows are scenes of their own next to it, `join_panel.tscn`, `status_banner.tscn`, `character_panel.tscn` and `settings_panel.tscn`, and `start.tscn` keeps them hidden until they open. The colours, fonts and button and card styles are theme types in [`start_theme.tres`](screens/start/start_theme.tres), such as `PrimaryButton`, `IconButton`, `MenuItem` and `NameCard`. A node picks one with **Theme Type Variation** in the Inspector. The chunky boxes are [`pixel_box.gd`](screens/start/pixel_box.gd), a StyleBox whose colours, outline and depth you can change in the theme editor. The logo, your character, the island, the invite code boxes and the icons draw themselves in `@tool` scripts, so the editor shows them standing still. The character list fills itself the first time it opens, so its grid is empty in the editor.
+- **The background.** [`island_background.gd`](screens/ui/island_background.gd) drifts slowly over the island map. Random characters walk its paths, drop bombs and set them off, and pixel clouds float over it. It uses the match art, and the logo, the icons and the clouds are drawn in code. Nothing in it talks to the server.
+- **Where things are.** [`start.tscn`](screens/start/start.tscn) lays out the screen. The invite code card, the status strip and the two windows are scenes of their own next to it, `join_panel.tscn`, `status_banner.tscn`, `character_panel.tscn` and `settings_panel.tscn`, and `start.tscn` keeps them hidden until they open. Its look comes from the shared [menu style](#menu-style). The logo, your character, the island, the invite code boxes and the icons draw themselves in `@tool` scripts, so the editor shows them standing still. The character list fills itself the first time it opens, so its grid is empty in the editor.
 
 To check it without a server, run [`check_start.gd`](tools/checks/check_start.gd) as its first lines explain. To look at it, open `start.tscn` or one of its cards and windows in the editor, and press **F6** to see it move.
 

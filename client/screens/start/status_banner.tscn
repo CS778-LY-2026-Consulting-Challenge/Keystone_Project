@@ -1,9 +1,9 @@
 [gd_scene format=3]
 
-[ext_resource type="Theme" path="res://screens/start/start_theme.tres" id="1_theme"]
+[ext_resource type="Theme" path="res://screens/ui/ui_theme.tres" id="1_theme"]
 [ext_resource type="Script" path="res://screens/start/status_banner.gd" id="2_status_banner"]
 [ext_resource type="Script" path="res://screens/start/status_icon.gd" id="3_status_icon"]
-[ext_resource type="Script" path="res://screens/start/action_button.gd" id="4_action_button"]
+[ext_resource type="Script" path="res://screens/ui/action_button.gd" id="4_action_button"]
 
 [node name="Status" type="PanelContainer"]
 custom_minimum_size = Vector2(760, 0)

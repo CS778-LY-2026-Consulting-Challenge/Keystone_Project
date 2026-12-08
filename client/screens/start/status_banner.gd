@@ -4,7 +4,7 @@ extends PanelContainer
 
 signal cancel_pressed
 
-const StartArt = preload("res://screens/start/start_art.gd")
+const UiArt = preload("res://screens/ui/ui_art.gd")
 const StatusIcon = preload("res://screens/start/status_icon.gd")
 
 @onready var label: Label = %Message
@@ -19,7 +19,7 @@ func _ready() -> void:
 func show_busy(message: String) -> void:
 	_icon.busy = true
 	label.text = message
-	label.add_theme_color_override("font_color", StartArt.TEXT)
+	label.add_theme_color_override("font_color", UiArt.palette.text)
 	cancel_button.show()
 	_appear()
 
@@ -27,7 +27,7 @@ func show_busy(message: String) -> void:
 func show_error(message: String) -> void:
 	_icon.busy = false
 	label.text = message
-	label.add_theme_color_override("font_color", Color("ffb3c4"))
+	label.add_theme_color_override("font_color", UiArt.palette.pink)
 	cancel_button.hide()
 	_appear()
 

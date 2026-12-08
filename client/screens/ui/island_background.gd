@@ -1,10 +1,10 @@
 @tool
 extends Control
-## The living island behind the start screen: the match map drifts slowly past while bombers wander
-## its paths, drop bombs and set them off, and pixel clouds float over it all. Nothing here talks to the
+## The living island behind the menu screens: the match map drifts slowly past while bombers wander its
+## paths, drop bombs and set them off, and pixel clouds float over it all. Nothing here talks to the
 ## server, and the bombs hurt no one. The editor shows it standing still.
 
-const StartArt = preload("res://screens/start/start_art.gd")
+const UiArt = preload("res://screens/ui/ui_art.gd")
 const Island = preload("res://match/map/island.gd")
 const BOMB_TEXTURE := preload("res://assets/bomb/bomb.png")
 const EXPLOSION_TEXTURE := preload("res://assets/bomb/explosion.png")
@@ -85,6 +85,7 @@ func _ready() -> void:
 	_sky = Node2D.new()
 	_sky.name = "Sky"
 	_sky.draw.connect(_draw_sky)
+	UiArt.follow_palette(_sky)
 	add_child(_sky)
 
 	for i in WANDERERS:
@@ -130,7 +131,7 @@ func _draw_sky() -> void:
 	for cloud in _clouds:
 		var pixel: float = cloud.scale
 		var at := Vector2(cloud.x, cloud.y) * size
-		_draw_cloud(at + Vector2(pixel * 10.0, pixel * 16.0), pixel, Color(StartArt.INK, 0.16), Color(StartArt.INK, 0.16))
+		_draw_cloud(at + Vector2(pixel * 10.0, pixel * 16.0), pixel, Color(UiArt.palette.ink, 0.16), Color(UiArt.palette.ink, 0.16))
 	for cloud in _clouds:
 		var pixel: float = cloud.scale
 		_draw_cloud(Vector2(cloud.x, cloud.y) * size, pixel, Color(1, 1, 1, 0.82), Color("c9d6f2", 0.82))
@@ -180,7 +181,7 @@ func _spawn_wanderer() -> void:
 	if not _open(tile):
 		return
 	var sprite := AnimatedSprite2D.new()
-	sprite.sprite_frames = StartArt.character_frames(StartArt.random_character(_rng))
+	sprite.sprite_frames = UiArt.character_frames(UiArt.random_character(_rng))
 	if sprite.sprite_frames == null:
 		return
 	sprite.scale = Vector2.ONE * ART_SCALE

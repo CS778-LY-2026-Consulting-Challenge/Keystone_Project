@@ -6,8 +6,8 @@ extends "res://screens/start/modal_window.gd"
 
 signal picked(character: String)
 
-const ActionButton = preload("res://screens/start/action_button.gd")
-const StartArt = preload("res://screens/start/start_art.gd")
+const ActionButton = preload("res://screens/ui/action_button.gd")
+const UiArt = preload("res://screens/ui/ui_art.gd")
 
 const CELL := Vector2(84, 84)
 const CELL_DEPTH := 4
@@ -32,13 +32,13 @@ func _ready() -> void:
 	_rng.randomize()
 	# As many rows as there are characters, up to MAX_VISIBLE_ROWS; the rest scroll.
 	var columns := _grid.columns
-	var rows := mini(ceili(StartArt.character_names().size() / float(columns)), MAX_VISIBLE_ROWS)
+	var rows := mini(ceili(UiArt.character_names().size() / float(columns)), MAX_VISIBLE_ROWS)
 	_scroll.custom_minimum_size = Vector2(
 		columns * (CELL.x + GAP) - GAP,
 		rows * (CELL.y + CELL_DEPTH + GAP) - GAP)
 	close_button.pressed.connect(close)
 	dice_button.pressed.connect(func() -> void:
-		var characters := StartArt.character_names()
+		var characters := UiArt.character_names()
 		var character := selected
 		while characters.size() > 1 and character == selected:
 			character = characters[_rng.randi_range(0, characters.size() - 1)]
@@ -47,11 +47,11 @@ func _ready() -> void:
 
 func open(current: String) -> void:
 	if _cells.is_empty():
-		for character in StartArt.character_names():
+		for character in UiArt.character_names():
 			_grid.add_child(_make_cell(character))
 	_select(current)
 	_pop_in()
-	_hovered_name.text = StartArt.character_title(current)
+	_hovered_name.text = UiArt.character_title(current)
 	focus_default()
 
 
@@ -73,16 +73,16 @@ func _make_cell(character: String) -> ActionButton:
 	cell.mouse_default_cursor_shape = CURSOR_POINTING_HAND
 	cell.name = character
 	cell.custom_minimum_size = CELL + Vector2(0, CELL_DEPTH)
-	cell.tooltip_text = StartArt.character_title(character)
+	cell.tooltip_text = UiArt.character_title(character)
 	var sprite := AnimatedSprite2D.new()
-	sprite.sprite_frames = StartArt.character_frames(character)
+	sprite.sprite_frames = UiArt.character_frames(character)
 	sprite.scale = Vector2.ONE * SPRITE_SCALE
 	sprite.position = Vector2(CELL.x / 2.0, CELL.y / 2.0 - 2.0)
 	sprite.play("idle_down")
 	cell.add_child(sprite)
 	var walk := func() -> void:
 		sprite.play("walk_down")
-		_hovered_name.text = StartArt.character_title(character)
+		_hovered_name.text = UiArt.character_title(character)
 	var stand := func() -> void:
 		if not cell.has_focus() and not cell.is_hovered():
 			sprite.play("idle_down")

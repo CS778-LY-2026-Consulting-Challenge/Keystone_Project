@@ -1,6 +1,7 @@
 [gd_resource type="Theme" format=3 uid="uid://d207tt1cviryw"]
 
-[ext_resource type="Script" uid="uid://bylef0b3nel24" path="res://screens/start/pixel_box.gd" id="1_pixel_box"]
+[ext_resource type="Script" path="res://screens/ui/pixel_box.gd" id="1_pixel_box"]
+[ext_resource type="Script" path="res://screens/ui/ui_theme.gd" id="2_ui_theme"]
 
 [sub_resource type="FontVariation" id="HeavyFont"]
 variation_embolden = 0.9
@@ -18,9 +19,8 @@ content_margin_top = 0.0
 content_margin_right = 0.0
 content_margin_bottom = 4.0
 script = ExtResource("1_pixel_box")
-fill = Color(0.16078432, 0.14509805, 0.23137255, 1)
-edge = Color(0.08235294, 0.07058824, 0.12156863, 1)
-outline = Color(0.105882354, 0.09411765, 0.14901961, 1)
+fill = "locked"
+edge = "hole"
 stripes = Color(1, 1, 1, 0.035)
 depth = 4
 
@@ -34,9 +34,7 @@ content_margin_top = 0.0
 content_margin_right = 0.0
 content_margin_bottom = 4.0
 script = ExtResource("1_pixel_box")
-fill = Color(0.22745098, 0.20392157, 0.34901962, 1)
-edge = Color(0.09019608, 0.078431375, 0.16470589, 1)
-outline = Color(0.105882354, 0.09411765, 0.14901961, 1)
+fill = "panel_light"
 shine = Color(1, 1, 1, 0.1)
 depth = 4
 
@@ -48,9 +46,7 @@ content_margin_top = 2.0
 content_margin_right = 0.0
 content_margin_bottom = 2.0
 script = ExtResource("1_pixel_box")
-fill = Color(0.22745098, 0.20392157, 0.34901962, 1)
-edge = Color(0.09019608, 0.078431375, 0.16470589, 1)
-outline = Color(0.105882354, 0.09411765, 0.14901961, 1)
+fill = "panel_light"
 depth = 4
 sunk = 2
 
@@ -62,9 +58,6 @@ content_margin_top = 0.0
 content_margin_right = 0.0
 content_margin_bottom = 4.0
 script = ExtResource("1_pixel_box")
-fill = Color(0.16862746, 0.14901961, 0.26666668, 1)
-edge = Color(0.09019608, 0.078431375, 0.16470589, 1)
-outline = Color(0.105882354, 0.09411765, 0.14901961, 1)
 shine = Color(1, 1, 1, 0.06)
 depth = 4
 
@@ -76,9 +69,6 @@ content_margin_top = 32.0
 content_margin_right = 32.0
 content_margin_bottom = 40.0
 script = ExtResource("1_pixel_box")
-fill = Color(0.16862746, 0.14901961, 0.26666668, 1)
-edge = Color(0.09019608, 0.078431375, 0.16470589, 1)
-outline = Color(0.105882354, 0.09411765, 0.14901961, 1)
 shine = Color(1, 1, 1, 0.05)
 depth = 8
 
@@ -100,9 +90,8 @@ content_margin_top = 0.0
 content_margin_right = 0.0
 content_margin_bottom = 6.0
 script = ExtResource("1_pixel_box")
-fill = Color(0.16078432, 0.14509805, 0.23137255, 1)
-edge = Color(0.08235294, 0.07058824, 0.12156863, 1)
-outline = Color(0.105882354, 0.09411765, 0.14901961, 1)
+fill = "locked"
+edge = "hole"
 stripes = Color(1, 1, 1, 0.035)
 depth = 6
 
@@ -116,9 +105,7 @@ content_margin_top = 0.0
 content_margin_right = 0.0
 content_margin_bottom = 6.0
 script = ExtResource("1_pixel_box")
-fill = Color(0.22745098, 0.20392157, 0.34901962, 1)
-edge = Color(0.09019608, 0.078431375, 0.16470589, 1)
-outline = Color(0.105882354, 0.09411765, 0.14901961, 1)
+fill = "panel_light"
 shine = Color(1, 1, 1, 0.1)
 depth = 6
 
@@ -130,9 +117,7 @@ content_margin_top = 4.0
 content_margin_right = 0.0
 content_margin_bottom = 2.0
 script = ExtResource("1_pixel_box")
-fill = Color(0.22745098, 0.20392157, 0.34901962, 1)
-edge = Color(0.09019608, 0.078431375, 0.16470589, 1)
-outline = Color(0.105882354, 0.09411765, 0.14901961, 1)
+fill = "panel_light"
 depth = 6
 sunk = 4
 
@@ -144,9 +129,6 @@ content_margin_top = 0.0
 content_margin_right = 0.0
 content_margin_bottom = 6.0
 script = ExtResource("1_pixel_box")
-fill = Color(0.16862746, 0.14901961, 0.26666668, 1)
-edge = Color(0.09019608, 0.078431375, 0.16470589, 1)
-outline = Color(0.105882354, 0.09411765, 0.14901961, 1)
 shine = Color(1, 1, 1, 0.06)
 depth = 6
 
@@ -158,9 +140,9 @@ content_margin_top = -1.0
 content_margin_right = -1.0
 content_margin_bottom = -1.0
 script = ExtResource("1_pixel_box")
-fill = Color(0.11372549, 0.09803922, 0.1882353, 1)
-edge = Color(0.11372549, 0.09803922, 0.1882353, 1)
-outline = Color(0.09019608, 0.078431375, 0.16470589, 1)
+fill = "inset"
+edge = "inset"
+outline = "panel_dark"
 
 [sub_resource type="StyleBox" id="JoinCard_panel"]
 resource_local_to_scene = false
@@ -170,9 +152,7 @@ content_margin_top = 30.0
 content_margin_right = 30.0
 content_margin_bottom = 38.0
 script = ExtResource("1_pixel_box")
-fill = Color(0.16862746, 0.14901961, 0.26666668, 0.94)
-edge = Color(0.09019608, 0.078431375, 0.16470589, 0.94)
-outline = Color(0.105882354, 0.09411765, 0.14901961, 1)
+opacity = 0.94
 shine = Color(1, 1, 1, 0.05)
 depth = 8
 
@@ -189,9 +169,7 @@ content_margin_top = 24.0
 content_margin_right = 24.0
 content_margin_bottom = 32.0
 script = ExtResource("1_pixel_box")
-fill = Color(0.16862746, 0.14901961, 0.26666668, 0.94)
-edge = Color(0.09019608, 0.078431375, 0.16470589, 0.94)
-outline = Color(0.105882354, 0.09411765, 0.14901961, 1)
+opacity = 0.94
 shine = Color(1, 1, 1, 0.05)
 depth = 8
 
@@ -203,9 +181,9 @@ content_margin_top = -1.0
 content_margin_right = -1.0
 content_margin_bottom = -1.0
 script = ExtResource("1_pixel_box")
-fill = Color(0, 0, 0, 0)
-edge = Color(0, 0, 0, 0)
-outline = Color(1, 0.84705883, 0.2901961, 1)
+fill = "ink"
+edge = "ink"
+outline = "yellow"
 notch = 4
 hollow = true
 
@@ -217,9 +195,9 @@ content_margin_top = 4.0
 content_margin_right = 14.0
 content_margin_bottom = 4.0
 script = ExtResource("1_pixel_box")
-fill = Color(0.106, 0.094, 0.149, 0.55)
-edge = Color(0.106, 0.094, 0.149, 0.55)
-outline = Color(0.105882354, 0.09411765, 0.14901961, 1)
+fill = "ink"
+edge = "ink"
+opacity = 0.55
 outline_width = 0
 notch = 4
 
@@ -231,9 +209,8 @@ content_margin_top = 12.0
 content_margin_right = 28.0
 content_margin_bottom = 20.0
 script = ExtResource("1_pixel_box")
-fill = Color(0.16078432, 0.14509805, 0.23137255, 1)
-edge = Color(0.08235294, 0.07058824, 0.12156863, 1)
-outline = Color(0.105882354, 0.09411765, 0.14901961, 1)
+fill = "locked"
+edge = "hole"
 stripes = Color(1, 1, 1, 0.035)
 depth = 8
 
@@ -247,9 +224,8 @@ content_margin_top = 12.0
 content_margin_right = 28.0
 content_margin_bottom = 20.0
 script = ExtResource("1_pixel_box")
-fill = Color(1, 0.9411765, 0.6392157, 1)
-edge = Color(0.7882353, 0.47058824, 0.11764706, 1)
-outline = Color(0.105882354, 0.09411765, 0.14901961, 1)
+fill = "yellow_light"
+edge = "yellow_dark"
 shine = Color(1, 1, 1, 0.3)
 depth = 8
 
@@ -261,9 +237,8 @@ content_margin_top = 18.0
 content_margin_right = 28.0
 content_margin_bottom = 14.0
 script = ExtResource("1_pixel_box")
-fill = Color(1, 0.9411765, 0.6392157, 1)
-edge = Color(0.7882353, 0.47058824, 0.11764706, 1)
-outline = Color(0.105882354, 0.09411765, 0.14901961, 1)
+fill = "yellow_light"
+edge = "yellow_dark"
 depth = 8
 sunk = 6
 
@@ -275,9 +250,8 @@ content_margin_top = 12.0
 content_margin_right = 28.0
 content_margin_bottom = 20.0
 script = ExtResource("1_pixel_box")
-fill = Color(1, 0.84705883, 0.2901961, 1)
-edge = Color(0.7882353, 0.47058824, 0.11764706, 1)
-outline = Color(0.105882354, 0.09411765, 0.14901961, 1)
+fill = "yellow"
+edge = "yellow_dark"
 shine = Color(1, 1, 1, 0.22)
 depth = 8
 
@@ -289,9 +263,6 @@ content_margin_top = 36.0
 content_margin_right = 36.0
 content_margin_bottom = 44.0
 script = ExtResource("1_pixel_box")
-fill = Color(0.16862746, 0.14901961, 0.26666668, 1)
-edge = Color(0.09019608, 0.078431375, 0.16470589, 1)
-outline = Color(0.105882354, 0.09411765, 0.14901961, 1)
 shine = Color(1, 1, 1, 0.05)
 depth = 8
 
@@ -303,9 +274,8 @@ content_margin_top = 8.0
 content_margin_right = 18.0
 content_margin_bottom = 14.0
 script = ExtResource("1_pixel_box")
-fill = Color(0.16078432, 0.14509805, 0.23137255, 1)
-edge = Color(0.08235294, 0.07058824, 0.12156863, 1)
-outline = Color(0.105882354, 0.09411765, 0.14901961, 1)
+fill = "locked"
+edge = "hole"
 stripes = Color(1, 1, 1, 0.035)
 depth = 6
 
@@ -319,9 +289,7 @@ content_margin_top = 8.0
 content_margin_right = 18.0
 content_margin_bottom = 14.0
 script = ExtResource("1_pixel_box")
-fill = Color(0.22745098, 0.20392157, 0.34901962, 1)
-edge = Color(0.09019608, 0.078431375, 0.16470589, 1)
-outline = Color(0.105882354, 0.09411765, 0.14901961, 1)
+fill = "panel_light"
 shine = Color(1, 1, 1, 0.1)
 depth = 6
 
@@ -333,9 +301,7 @@ content_margin_top = 12.0
 content_margin_right = 18.0
 content_margin_bottom = 10.0
 script = ExtResource("1_pixel_box")
-fill = Color(0.22745098, 0.20392157, 0.34901962, 1)
-edge = Color(0.09019608, 0.078431375, 0.16470589, 1)
-outline = Color(0.105882354, 0.09411765, 0.14901961, 1)
+fill = "panel_light"
 depth = 6
 sunk = 4
 
@@ -347,9 +313,6 @@ content_margin_top = 8.0
 content_margin_right = 18.0
 content_margin_bottom = 14.0
 script = ExtResource("1_pixel_box")
-fill = Color(0.16862746, 0.14901961, 0.26666668, 1)
-edge = Color(0.09019608, 0.078431375, 0.16470589, 1)
-outline = Color(0.105882354, 0.09411765, 0.14901961, 1)
 shine = Color(1, 1, 1, 0.06)
 depth = 6
 
@@ -361,9 +324,7 @@ content_margin_top = 16.0
 content_margin_right = 16.0
 content_margin_bottom = 24.0
 script = ExtResource("1_pixel_box")
-fill = Color(0.16862746, 0.14901961, 0.26666668, 0.94)
-edge = Color(0.09019608, 0.078431375, 0.16470589, 0.94)
-outline = Color(0.105882354, 0.09411765, 0.14901961, 1)
+opacity = 0.94
 shine = Color(1, 1, 1, 0.05)
 depth = 8
 
@@ -375,9 +336,8 @@ content_margin_top = 10.0
 content_margin_right = 22.0
 content_margin_bottom = 16.0
 script = ExtResource("1_pixel_box")
-fill = Color(0.16078432, 0.14509805, 0.23137255, 1)
-edge = Color(0.08235294, 0.07058824, 0.12156863, 1)
-outline = Color(0.105882354, 0.09411765, 0.14901961, 1)
+fill = "locked"
+edge = "hole"
 stripes = Color(1, 1, 1, 0.035)
 depth = 6
 
@@ -391,9 +351,8 @@ content_margin_top = 10.0
 content_margin_right = 22.0
 content_margin_bottom = 16.0
 script = ExtResource("1_pixel_box")
-fill = Color(1, 0.9411765, 0.6392157, 1)
-edge = Color(0.7882353, 0.47058824, 0.11764706, 1)
-outline = Color(0.105882354, 0.09411765, 0.14901961, 1)
+fill = "yellow_light"
+edge = "yellow_dark"
 shine = Color(1, 1, 1, 0.3)
 depth = 6
 
@@ -405,9 +364,8 @@ content_margin_top = 14.0
 content_margin_right = 22.0
 content_margin_bottom = 12.0
 script = ExtResource("1_pixel_box")
-fill = Color(1, 0.9411765, 0.6392157, 1)
-edge = Color(0.7882353, 0.47058824, 0.11764706, 1)
-outline = Color(0.105882354, 0.09411765, 0.14901961, 1)
+fill = "yellow_light"
+edge = "yellow_dark"
 depth = 6
 sunk = 4
 
@@ -419,9 +377,8 @@ content_margin_top = 10.0
 content_margin_right = 22.0
 content_margin_bottom = 16.0
 script = ExtResource("1_pixel_box")
-fill = Color(1, 0.84705883, 0.2901961, 1)
-edge = Color(0.7882353, 0.47058824, 0.11764706, 1)
-outline = Color(0.105882354, 0.09411765, 0.14901961, 1)
+fill = "yellow"
+edge = "yellow_dark"
 shine = Color(1, 1, 1, 0.22)
 depth = 6
 
@@ -437,9 +394,6 @@ content_margin_top = 12.0
 content_margin_right = 12.0
 content_margin_bottom = 12.0
 script = ExtResource("1_pixel_box")
-fill = Color(0.16862746, 0.14901961, 0.26666668, 1)
-edge = Color(0.09019608, 0.078431375, 0.16470589, 1)
-outline = Color(0.105882354, 0.09411765, 0.14901961, 1)
 notch = 4
 
 [sub_resource type="FontVariation" id="WindowTitleFont"]
@@ -613,3 +567,56 @@ TooltipPanel/styles/panel = SubResource("TooltipPanel_panel")
 WindowTitle/base_type = &"Label"
 WindowTitle/font_sizes/font_size = 52
 WindowTitle/fonts/font = SubResource("WindowTitleFont")
+script = ExtResource("2_ui_theme")
+colors = Dictionary[String, String]({
+"CharacterCell/font_color": "text",
+"CharacterCell/font_disabled_color": "faded",
+"CharacterCell/font_focus_color": "text",
+"CharacterCell/font_hover_color": "text",
+"CharacterCell/font_hover_pressed_color": "text",
+"CharacterCell/font_pressed_color": "text",
+"CharacterTitle/font_color": "yellow",
+"ErrorText/font_color": "red",
+"FieldLabel/font_color": "muted",
+"Hint/font_color": "muted",
+"HoveredName/font_color": "yellow",
+"IconButton/font_color": "text",
+"IconButton/font_disabled_color": "faded",
+"IconButton/font_focus_color": "text",
+"IconButton/font_hover_color": "text",
+"IconButton/font_hover_pressed_color": "text",
+"IconButton/font_pressed_color": "text",
+"Label/font_color": "text",
+"Label/font_outline_color": "ink",
+"MenuItem/font_color": "text",
+"MenuItem/font_disabled_color": "faded",
+"MenuItem/font_focus_color": "yellow",
+"MenuItem/font_hover_color": "yellow",
+"MenuItem/font_hover_pressed_color": "yellow",
+"MenuItem/font_outline_color": "ink",
+"MenuItem/font_pressed_color": "yellow",
+"NameEdit/caret_color": "yellow",
+"NameEdit/font_color": "text",
+"NameEdit/font_placeholder_color": "faded",
+"NameEdit/selection_color": "yellow 0.35",
+"PrimaryButton/font_color": "ink",
+"PrimaryButton/font_disabled_color": "faded",
+"PrimaryButton/font_focus_color": "ink",
+"PrimaryButton/font_hover_color": "ink",
+"PrimaryButton/font_hover_pressed_color": "ink",
+"PrimaryButton/font_pressed_color": "ink",
+"SmallButton/font_color": "text",
+"SmallButton/font_disabled_color": "faded",
+"SmallButton/font_focus_color": "text",
+"SmallButton/font_hover_color": "text",
+"SmallButton/font_hover_pressed_color": "text",
+"SmallButton/font_pressed_color": "text",
+"TabButton/font_color": "ink",
+"TabButton/font_disabled_color": "faded",
+"TabButton/font_focus_color": "ink",
+"TabButton/font_hover_color": "ink",
+"TabButton/font_hover_pressed_color": "ink",
+"TabButton/font_pressed_color": "ink",
+"Tagline/font_color": "yellow_light",
+"TooltipLabel/font_color": "text"
+})

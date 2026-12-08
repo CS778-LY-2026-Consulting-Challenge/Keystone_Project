@@ -1,15 +1,15 @@
 @tool
 extends Button
 ## A raised pixel-art button that can show a pixel icon in place of text. Its look comes from a theme
-## type in start_theme.tres: PrimaryButton, TabButton, SmallButton, IconButton or CharacterCell.
+## type in ui_theme.tres: PrimaryButton, TabButton, SmallButton, IconButton or CharacterCell.
 ## Keyboard focus shows the hover face, so the mouse and the keys pick buttons the same way.
 
-const StartArt = preload("res://screens/start/start_art.gd")
-const PixelBox = preload("res://screens/start/pixel_box.gd")
+const UiArt = preload("res://screens/ui/ui_art.gd")
+const PixelBox = preload("res://screens/ui/pixel_box.gd")
 
 const STATES: Array[String] = ["normal", "hover", "pressed", "hover_pressed", "disabled"]
 
-## One of StartArt.ICONS, drawn in the middle of the face. Empty for a button with text.
+## One of UiArt.ICONS, drawn in the middle of the face. Empty for a button with text.
 @export var icon_name := "":
 	set(value):
 		icon_name = value
@@ -27,6 +27,7 @@ var marked := false:
 
 
 func _ready() -> void:
+	UiArt.follow_palette(self)
 	if Engine.is_editor_hint():
 		return
 	focus_entered.connect(_restyle)
@@ -43,7 +44,7 @@ func _restyle() -> void:
 		var style := get_theme_stylebox("hover" if state == "normal" and has_focus() else state)
 		if marked and style is PixelBox:
 			style = style.duplicate()
-			(style as PixelBox).outline = StartArt.YELLOW
+			(style as PixelBox).outline = "yellow"
 		add_theme_stylebox_override(state, style)
 
 
@@ -62,9 +63,9 @@ func _depth() -> float:
 
 
 func _draw() -> void:
-	if icon_name.is_empty() or not StartArt.ICONS.has(icon_name):
+	if icon_name.is_empty() or not UiArt.ICONS.has(icon_name):
 		return
 	var face := Rect2(Vector2(0, _sunk()), Vector2(size.x, size.y - _depth()))
-	var icon_size := StartArt.icon_size(icon_name, icon_pixel)
-	var tint := StartArt.DISABLED_TEXT if disabled else Color(0, 0, 0, 0)
-	StartArt.draw_icon(self, icon_name, (face.get_center() - icon_size / 2.0).round(), icon_pixel, tint)
+	var icon_size := UiArt.icon_size(icon_name, icon_pixel)
+	var tint := UiArt.palette.faded if disabled else Color(0, 0, 0, 0)
+	UiArt.draw_icon(self, icon_name, (face.get_center() - icon_size / 2.0).round(), icon_pixel, tint)

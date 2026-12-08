@@ -6,7 +6,7 @@ extends Control
 
 signal clicked
 
-const StartArt = preload("res://screens/start/start_art.gd")
+const UiArt = preload("res://screens/ui/ui_art.gd")
 
 const ARROW_ROWS: Array[String] = ["yyyyyyy", ".yyyyy.", "..yyy..", "...y..."]
 const MOODS: Array[String] = ["look", "look", "jog", "hop"]
@@ -24,7 +24,7 @@ const HOP_TIME := 0.45
 ## does not hop; set_character() does.
 @export var character := "":
 	set(value):
-		var frames := StartArt.character_frames(value)
+		var frames := UiArt.character_frames(value)
 		if frames == null:
 			return
 		character = value
@@ -53,6 +53,8 @@ func _init() -> void:
 
 
 func _ready() -> void:
+	UiArt.follow_palette(self)
+	UiArt.follow_palette(_overlay)
 	resized.connect(_place_sprite)
 	_place_sprite()
 	set_process(not Engine.is_editor_hint())
@@ -132,10 +134,10 @@ func _draw() -> void:
 	var feet := _feet()
 	var pixel := 6.0 * art_scale / 3.0
 	var squash := 1.0 - _lift() * 0.35
-	_pixel_ellipse(feet + Vector2(0, 6), 62.0 * art_scale * squash, 20.0 * art_scale * squash, pixel, Color(StartArt.INK, 0.35))
-	_pixel_ellipse(feet, 50.0 * art_scale, 18.0 * art_scale, pixel, StartArt.INK)
-	_pixel_ellipse(feet, 46.0 * art_scale, 15.0 * art_scale, pixel, StartArt.YELLOW)
-	_pixel_ellipse(feet, 39.0 * art_scale, 11.5 * art_scale, pixel, StartArt.INK)
+	_pixel_ellipse(feet + Vector2(0, 6), 62.0 * art_scale * squash, 20.0 * art_scale * squash, pixel, Color(UiArt.palette.ink, 0.35))
+	_pixel_ellipse(feet, 50.0 * art_scale, 18.0 * art_scale, pixel, UiArt.palette.ink)
+	_pixel_ellipse(feet, 46.0 * art_scale, 15.0 * art_scale, pixel, UiArt.palette.yellow)
+	_pixel_ellipse(feet, 39.0 * art_scale, 11.5 * art_scale, pixel, UiArt.palette.ink)
 
 
 func _pixel_ellipse(center: Vector2, radius_x: float, radius_y: float, pixel: float, color: Color) -> void:
@@ -154,4 +156,4 @@ func _draw_overlay() -> void:
 	var bob := roundf(sin(_time * 4.0) * 3.0 * art_scale / 3.0)
 	var arrow_width := ARROW_ROWS[0].length() * pixel
 	var arrow_at := Vector2(size.x / 2.0 - arrow_width / 2.0, top - ARROW_ROWS.size() * pixel - 10.0 + bob)
-	StartArt.draw_bitmap(_overlay, ARROW_ROWS, {"y": StartArt.YELLOW}, arrow_at.round(), pixel, StartArt.INK)
+	UiArt.draw_bitmap(_overlay, ARROW_ROWS, {"y": UiArt.palette.yellow}, arrow_at.round(), pixel, UiArt.palette.ink)
