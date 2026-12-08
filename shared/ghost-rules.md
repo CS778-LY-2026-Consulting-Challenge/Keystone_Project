@@ -1,5 +1,7 @@
 # Ghost rules after knockout (#111)
 
+For a walkthrough of the player choices, bomb timer and final warning, see [Ghosts and spectating](game-rules.md#ghosts-and-spectating).
+
 ## Knockout and state changes
 
 A knockout leaves the player at zero hearts and stops their movement and bomb

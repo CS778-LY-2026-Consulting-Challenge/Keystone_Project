@@ -1,0 +1,105 @@
+# How to play Keystone
+
+Stay on the island until your squad is the last one standing. Use **WASD** or the **arrow keys** to move and **Space** to place a bomb. **Esc** opens the match menu. You start with three hearts, one bomb slot and a blast that reaches one tile in each direction.
+
+Bombs explode **2 seconds** after you plant them. A chain reaction or Remote can set them off sooner.
+
+In a smooth movement match, hold a direction to move and release to settle at the nearer tile centre. Reach halfway to enter the next tile. Bomb placement, pickups and damage all use that same tile. You can reverse along a corridor and turn at tile centres.
+
+- [Winning and ranking](#winning-and-ranking)
+- [Finding and picking up items](#finding-and-picking-up-items)
+- [What each item does](#what-each-item-does)
+- [Ghosts and spectating](#ghosts-and-spectating)
+- [Bot difficulty](#bot-difficulty)
+
+## Winning and ranking
+
+Your squad is alive while any member has at least one heart. A living bot on your squad counts the same as a human. A ghost can still help with bombs while ghost play is available. Ghosts and spectators have no hearts and do not keep a squad in contention. The kills and damage on the HUD and results are personal combat stats. Squad placement follows the survival rules below.
+
+| How the match ends | What you see in the results |
+|---|---|
+| **Exactly one squad is still alive** | The match ends immediately with that squad in first place. One survivor on one heart is enough. |
+| **Two or more squads survive to the five-minute limit** | Every surviving squad shares first place and the result is a draw. The survivors' remaining hearts and player counts do not break this tie. |
+| **The last squads all go out at once** | Rank those squads by the total hearts they had immediately before they went out. The squad with the most hearts wins if it ranks first alone. A tie for first is a draw. |
+
+The game settles all eliminations at the same instant before judging the winner. For example, if a bomb and the collapse take the last survivor from each of the two remaining squads at the same instant, both squads count as eliminated.
+
+Surviving squads always place ahead of eliminated squads. Among eliminated squads, the one that lasted longer places higher. If two squads go out at the same instant, compare their total hearts just before the eliminations. If those totals are equal, the squads share the place. The next rank skips the spots taken by the tie.
+
+- **Draw at the timer.** When the timer reaches 0:00 after five minutes, squad A has one survivor with one heart and squad B has two survivors with three hearts between them. Both finish first. The most recent squad to go out finishes third.
+- **Two squads go out together.** The same collapse wave takes the last members of squads A and B. A had three hearts across its members just before the wave and B had two. A places above B. If those were the last two squads, A wins.
+- **Different elimination times.** A squad knocked out with three hearts left at 2:10 places below a squad knocked out with one heart left at 2:11. The earlier hearts only matter when the elimination times match.
+
+On the default schedule, the first collapse removes tiles one minute after the match starts. Each warning highlights the area that will fall five seconds later. The final warning comes 2 minutes 55 seconds after the start, and the last collapse follows at 3 minutes. Survivors continue playing on the remaining island until the match ends. [Exact timing and standings rules](protocol-v0.md#collapse-and-results-107)
+
+## Finding and picking up items
+
+1. **Bomb a breakable wall.** When the match starts, each breakable wall has an 80% chance to hide one item. It is invisible until the wall breaks. The item appears exactly where the wall stood. An empty wall leaves ordinary floor.
+2. **Walk onto the item.** A living player collects it automatically. Most items are used up even when their effect is already at the cap. A full-health player leaves Heal on the ground. A bot that already has one Speed upgrade also leaves any additional Speed items.
+3. **Watch for the next blast.** An explosion burns exposed items it reaches. An item survives the explosions happening at the instant it is revealed, including a chain of bombs that go off together. A later blast can destroy it. If the ground collapses, any item there is lost, even if it was still hidden in a wall.
+
+An exposed item sits on ordinary floor. Players and sliding bombs can pass over it, and you can place a bomb on that tile. Ghosts keep upgrades they picked up while alive, including Kick and Remote. Picking up a new item or using a healing tile requires a living player. [Full item rules](power-ups.md)
+
+## What each item does
+
+The game's **Item effects** tab shows the same icons you see on the island. A coloured outline identifies Remote and Pierce. Together those two account for about one hidden item in fourteen. The 80% chance applies to finding any item in a wall.
+
+| Item | What happens | Limit or example |
+|---|---|---|
+| **Bomb** | Adds one slot for a bomb you can have active at the same time. A bomb frees the slot when it goes off or is removed. | Start with one slot and build up to four. With two slots, you can place a second bomb while the first fuse is still running. |
+| **Range** | Adds one tile to the reach of later bombs in each of the four directions. The blast also covers the tile where the bomb sits. | Start with one tile of reach and build up to four. With two tiles of reach and nothing in the way, the blast covers nine tiles altogether. |
+| **Speed** | Shortens the time to move one tile. At default settings, a human takes about 0.20 seconds per tile at the start, 0.15 seconds after one upgrade and 0.10 seconds after two. | Humans can gain two Speed upgrades. Bots can gain one. |
+| **Kick** | Try to walk into an active bomb to send it sliding in that direction. You stay on your tile. The bomb stops before a living player, another bomb, a wall or a gap. It slides past ghosts. | One pickup unlocks Kick. If the person in front is taking a step, both tiles of their step block the bomb until it finishes. If the bomb is already under a living player, it stays put. The fuse, owner and blast reach stay the same. A blast can set off a sliding bomb. |
+| **Shield** | Absorbs the next damaging blast, saves your heart and gives one second of blast protection. The shield is used up. | You can hold one shield. A collapsing tile can still knock you out. |
+| **Heal** | Restores one heart on pickup. | At two hearts, it brings you to three. At three hearts, it stays on the ground for someone else. |
+| **Remote** | Press **E** to trigger all the active bombs you placed. Normal fuses and chain reactions still apply. | One pickup unlocks Remote. A bomb can still explode before you press **E**. |
+| **Pierce** | Your later bombs blast through breakable walls and break every one they can reach. Solid walls and collapsed ground stop the blast. | One pickup unlocks Pierce. A bomb you placed earlier retains its original reach and pierce setting. |
+
+## Ghosts and spectating
+
+### After you are knocked out
+
+If ghost play is enabled and the final warning has yet to begin, the knockout panel gives you four choices.
+
+| Choose | What happens |
+|---|---|
+| **Become a ghost** | Return to the island with zero hearts. You can move and use bombs to help your squad. |
+| **Spectate** | Watch the rest of the match through another player's camera. You can return as a ghost while ghost play is available. |
+| **Play again** | Go to a new lobby without waiting for the current match to end. |
+| **Leave match** | Confirm to leave this match and return to the start screen. |
+
+When ghost play is disabled or the final warning is already underway, you can spectate, play again, or leave. If the connection drops, your living character stays on the map for up to ten seconds and can still take damage. Reconnecting in time while alive lets you keep playing. If you are knocked out while disconnected, a recoverable seat becomes a ghost automatically while ghost play is available. The server keeps a disconnected seat available to resume for up to thirty seconds.
+
+### Playing as a ghost
+
+- Move with **WASD** or the arrow keys at 80% of your living speed. Walls and holes still block you. If the ground under you collapses before the final warning, the game moves you to the nearest available floor. If there is no space to land, you spectate. Explosions cannot damage ghosts.
+- Use **Space** to plant a bomb. Ghost bombs can damage enemies, break walls and trigger other bombs. Your blasts spare squadmates, and your bomb slots and upgrades carry over from when you were alive. Damage to enemies and enemy knockouts count toward your personal combat stats.
+- Ghost bombs have a **5-second cooldown** by default.
+
+### Watching another player and returning
+
+Select **Show players** to open the list. You can watch any living player, including rivals and bots. Green names are squadmates. The rival who knocked you out is marked red while they are still alive. If the person you are watching goes out, the camera follows another survivor.
+
+While the dock says **Possessing**, your camera follows the selected player. They still control their own character. Choose **Return as a ghost** to land beside them if an adjacent floor tile is free of bombs. If the target has been knocked out or their adjacent tiles are blocked, the game tries your last position and then the nearest open floor. You keep the same bomb cooldown.
+
+### When ghosts disappear
+
+On the default island, ghost play ends **2 minutes 55 seconds after the match starts**, when the final collapse warning appears. A five-minute match has **2:05 left on the HUD** at that point. Every ghost immediately disappears from the arena and minimap. Players who were ghosts or still choosing switch to spectating, and **Return as a ghost** goes away. The last warning gives living players five seconds to move before the marked ground falls.
+
+Bombs already on the island follow their normal fuse, chain reaction and collapse rules. They can still hit players after a ghost has disappeared. If the match finishes earlier, the results end ghost play right away.
+
+[Detailed ghost rules](ghost-rules.md)
+
+## Bot difficulty
+
+The server fills empty squad places with bots and makes additional bot squads to fill the 99-player match. For example, with two humans in the same squad, a bot fills their third place. The server randomly assigns 5 to 10 bots to Advanced and divides the other bots between Beginner and Regular. A particular match can have zero bots in either of those two tiers. A bot keeps its assigned difficulty for the whole match.
+
+| Difficulty | Movement and danger | Bombs | Items |
+|---|---|---|---|
+| **Beginner** | Roams without planning an escape from upcoming blasts. | Places bombs at random intervals, including on empty tiles. | Collects items it happens to walk over. |
+| **Regular** | Reacts to nearby blasts and collapses in the last quarter-second. Looks for an escape up to two steps away. | Looks for opportunities near an enemy or breakable wall. | Collects items it happens to walk over. |
+| **Advanced** | Predicts bomb chains and warned collapse tiles. Plans an escape before committing to a bomb. | Attacks enemies or breaks walls when it can find a safe way out. | Goes out of its way to collect useful items up to five safe steps away. |
+
+For example, if two bombs can trigger each other, an Advanced bot can avoid the second bomb's blast before its fuse would normally expire. A Regular bot may wait until danger is closer, and a Beginner may keep walking into it. All tiers can gain one Speed upgrade. A knocked-out bot stops playing.
+
+[Server bot reference](../server/README.md#bot-difficulty) · [Bomb and damage rules](bomb-rules.md)
