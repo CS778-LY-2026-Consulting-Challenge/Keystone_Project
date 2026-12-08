@@ -1,7 +1,7 @@
 extends Control
-## A window over the start screen: a dark backdrop that closes it when clicked, and a card in the middle
+## A window over a menu screen: a dark backdrop that closes it when clicked, and a card in the middle
 ## that pops in. Settings and the character list are scenes with this layout: Backdrop, and Center/Card
-## with their contents. start.tscn keeps them hidden until they open.
+## with their contents. start.tscn, and lobby.tscn for Settings, keep them hidden until they open.
 ##
 ## While it fades out it takes no clicks, focus or keys, and is_open() is already false, so a second
 ## click, a second Esc or a click on a cell during the fade does nothing.

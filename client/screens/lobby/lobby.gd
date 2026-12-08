@@ -1,8 +1,9 @@
 class_name LobbyScreen
 extends Control
 ## The room before a match: the invite code and link, a card for each squad with its seats, the player
-## count and countdown, and Leave room and Start Match. It is laid out in lobby.tscn over the living island,
-## in the shared menu style. The squad cards come from squad_card.tscn, one per squad in lobby_state.
+## count and countdown, and Leave room and Start Match. The gear opens the same Settings window as the start
+## screen, with the volume. It is laid out in lobby.tscn over the living island, in the shared menu style.
+## The squad cards come from squad_card.tscn, one per squad in lobby_state.
 
 signal leave_requested
 signal start_requested
@@ -10,6 +11,7 @@ signal switch_requested(squad_id: int)
 
 const SQUAD_CARD := preload("res://screens/lobby/squad_card.tscn")
 const CodeBoxes = preload("res://screens/ui/code_boxes.gd")
+const SettingsPanel = preload("res://screens/start/settings_panel.gd")
 const START_ERROR_TEXT := "Could not start the match. Try again."
 const SWITCH_ERROR_TEXT := "That squad just filled up. Pick another one."
 
@@ -33,6 +35,10 @@ var _invite_url := ""
 @onready var _status_label: Label = %Status
 @onready var _leave_button: Button = %Leave
 @onready var _start_button: Button = %StartMatch
+@onready var _settings_button: Button = %Settings
+@onready var _settings_panel: SettingsPanel = %SettingsWindow
+## Everything but the Settings window. Its controls give up focus while the window is open.
+@onready var _page: Control = $Margin
 
 
 func _ready() -> void:
@@ -42,14 +48,19 @@ func _ready() -> void:
 	_copy_link_button.pressed.connect(_copy_text.bind("link"))
 	_leave_button.pressed.connect(leave_requested.emit)
 	_start_button.pressed.connect(_request_start)
+	_settings_button.pressed.connect(_open_settings)
+	_settings_panel.closed.connect(_on_settings_closed)
 	if OS.has_feature("web"):
 		_clipboard_callback = JavaScriptBridge.create_callback(_on_web_copy_finished)
 	set_process(false)
 
 
-## While the lobby is hidden, as during a match, nothing in it runs, the island included.
+## While the lobby is hidden, as during a match, nothing in it runs, the island included, and Settings is shut.
 func _on_visibility_changed() -> void:
 	process_mode = PROCESS_MODE_INHERIT if visible else PROCESS_MODE_DISABLED
+	if not visible:
+		_settings_panel.dismiss()
+		_page.focus_behavior_recursive = FOCUS_BEHAVIOR_INHERITED
 
 
 func open(invite_code: String, invite_url: String = "") -> void:
@@ -63,7 +74,7 @@ func open(invite_code: String, invite_url: String = "") -> void:
 	_copy_link_button.disabled = invite_url.is_empty()
 	_status_label.text = ""
 	show()
-	_copy_button.grab_focus()
+	_focus(_copy_button)
 
 
 func close() -> void:
@@ -76,7 +87,7 @@ func show_reconnecting() -> void:
 	_copy_button.disabled = true
 	_copy_link_button.disabled = true
 	_status_label.text = "Connection lost. Reconnecting…"
-	_leave_button.grab_focus()
+	_focus(_leave_button)
 
 
 func apply_state(message: Dictionary, local_player_id: int) -> void:
@@ -120,6 +131,22 @@ func handle_start_rejected() -> void:
 	_start_pending = false
 	_start_button.disabled = not _can_start
 	_status_label.text = START_ERROR_TEXT
+
+
+func _open_settings() -> void:
+	_page.focus_behavior_recursive = FOCUS_BEHAVIOR_DISABLED
+	_settings_panel.open()
+
+
+func _on_settings_closed() -> void:
+	_page.focus_behavior_recursive = FOCUS_BEHAVIOR_INHERITED
+	_focus(_settings_button)
+
+
+## Leaves the focus with the Settings window while it is open.
+func _focus(button: Button) -> void:
+	if is_visible_in_tree() and not _settings_panel.is_open():
+		button.grab_focus()
 
 
 func _show_squads(squads: Array, own_squad_id: int, host_id: int, local_id: int, can_join: bool) -> void:

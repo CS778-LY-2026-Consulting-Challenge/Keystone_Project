@@ -1,7 +1,7 @@
 extends Node
 ## Plays open-source bomb and danger warning sound effects (#143), the power-up, heal, hit and knockout sounds and
-## the lobby and match music. Adds the sound button and volume slider (audio_controls.gd) and remembers their
-## settings between visits.
+## the lobby and match music. Remembers the volume and mute between visits. The volume control in Settings and in the
+## match menu (screens/ui/volume_control.tscn) changes them, and M mutes and unmutes on every screen.
 ##
 ## Runs as the autoload `SoundEffects` so any match or screen script can play
 ## audio without modifying another owner's scene. Uses a fixed pool of
@@ -9,6 +9,8 @@ extends Node
 ## explosions or tile warnings overlap cleanly without clipping in Web builds.
 
 signal muted_changed(is_muted: bool)
+## The volume as set_volume() takes it, from 0 to 1.
+signal volume_changed(volume: float)
 
 enum Sound {
 	BOMB_PLACE,
@@ -45,8 +47,7 @@ const _MUSIC_TRIM_DB: Dictionary[Music, float] = {
 	Music.FINAL_STAGE: 0.0,
 	Music.LOBBY: 2.0,
 }
-const AudioControls = preload("res://audio/audio_controls.gd")
-## Where the sound button and slider settings are kept (IndexedDB in the web build).
+## Where the volume and mute are kept (IndexedDB in the web build).
 const SETTINGS_PATH := "user://audio.cfg"
 const MUSIC_FADE_SECONDS := 1.5
 ## How long the match track takes to fade out before the final-stage track starts.
@@ -109,10 +110,20 @@ func _ready() -> void:
 	_ensure_sfx_bus()
 	_ensure_streams()
 	_ensure_pool()
-	# Checks run headless: they start from the defaults, keep no settings and have no controls on screen.
+	# Checks run headless: they start from the defaults and keep no settings.
 	if DisplayServer.get_name() != "headless":
 		_load_settings()
-		add_child(AudioControls.new(self))
+
+
+## M mutes and unmutes on every screen, unless something took the key first, such as a name being typed.
+func _unhandled_input(event: InputEvent) -> void:
+	var key := event as InputEventKey
+	# Leave Cmd+M, Ctrl+M and the like to the system.
+	if key == null or key.ctrl_pressed or key.alt_pressed or key.meta_pressed:
+		return
+	if key.pressed and not key.echo and key.keycode == KEY_M:
+		toggle_mute()
+		get_viewport().set_input_as_handled()
 
 
 func _exit_tree() -> void:
@@ -323,6 +334,7 @@ func get_volume() -> float:
 func set_volume(linear: float) -> void:
 	set_volume_db(MIN_VOLUME_DB if linear <= 0.0 else linear_to_db(clampf(linear, 0.0, 1.0)))
 	_save_settings()
+	volume_changed.emit(get_volume())
 
 
 func _load_settings() -> void:

@@ -88,6 +88,21 @@ export function powerUpState({
   return { bombs: maxBombs, range: blastRange, speed, kick, shield, remote, pierce, throwGlove };
 }
 
+// The power-ups a knocked-out player drops (#270): one tile for each pick-up above the start, in a fixed order.
+// Heal is never held, so it never drops.
+export function droppedPowerUps(player, start = START) {
+  const tiles = [];
+  for (let i = start.bombs; i < player.maxBombs; i++) tiles.push('b');
+  for (let i = start.range; i < player.blastRange; i++) tiles.push('r');
+  for (let i = start.speed; i < player.speed; i++) tiles.push('s');
+  if (player.kick) tiles.push('k');
+  if (player.shield) tiles.push('p');
+  if (player.remote) tiles.push('d');
+  if (player.pierce) tiles.push('x');
+  if (player.throwGlove) tiles.push('t');
+  return tiles;
+}
+
 export function hasDefaultPowerUps(player, start = START) {
   return player.maxBombs === start.bombs && player.blastRange === start.range && player.speed === start.speed &&
     !player.kick && !player.shield && !player.remote && !player.pierce && !player.throwGlove;

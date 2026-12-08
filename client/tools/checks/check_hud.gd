@@ -8,6 +8,7 @@
 extends SceneTree
 
 const HudView = preload("res://match/hud/hud.gd")
+const UiArt = preload("res://screens/ui/ui_art.gd")
 const ProtocolV0 = preload("res://network/protocol_v0.gd")
 ## Loaded when the checks start, not preloaded: match.gd uses the Connection autoload, which does not exist yet
 ## while Godot compiles this script.
@@ -89,6 +90,9 @@ func _check_player_count_and_controls() -> void:
 	var hud := _hud(view)
 	_check(hud._player_count.text == "Alive 2 / 2", "players: starts from the roster")
 	_check(hud._controls_hint.visible, "controls: visible while playing")
+	var hint_box: StyleBox = hud._controls_hint.get_theme_stylebox("panel")
+	_check(hint_box.get("see_through") == true and hint_box.get("opacity") < 1.0,
+		"controls: the hint lets the map show through")
 	_apply(view, "counts", 1, [_player(YOU, 3), _player(2, 0)])
 	_check(hud._player_count.text == "Alive 1 / 2", "players: knockout reduces alive count, not total")
 	_check(hud._controls_hint.visible, "controls: another player's knockout keeps your hints")
@@ -125,8 +129,8 @@ func _check_combat_stats() -> void:
 		"squadRank": 2,
 		"combatStats": {"kills": 2, "damage": 3},
 	})
-	var results: Control = view._results._combat_stats
-	_check(results.is_visible_in_tree() and results._kills_value.text == "2" and results._damage_value.text == "3",
+	var results: Control = view._results._screen
+	_check(results.is_visible_in_tree() and results.get_node("%KillsValue").text == "2" and results.get_node("%DamageValue").text == "3",
 		"combat stats: results include changes from the final tick")
 	_restart(view, "stats-2", {})
 	_check(not live.visible and not results.is_visible_in_tree(), "combat stats: reset when a new match starts")
@@ -145,10 +149,10 @@ func _check_countdown_and_final_stage() -> void:
 	_check(timer.text == "0:29", "countdown: 28.95 s left shows 0:29")
 
 	_apply(view, "final", _tick_at(FINAL_STAGE_AT_MS) - 1, [_player(YOU, 3)])
-	_check(not notice.visible and _timer_color(timer) == HudView.TIMER_COLOR, "final stage: nothing before it starts")
+	_check(not notice.visible and _timer_color(timer) == UiArt.palette.text, "final stage: nothing before it starts")
 	_apply(view, "final", _tick_at(FINAL_STAGE_AT_MS), [_player(YOU, 3)])
 	_check(notice.visible, "final stage: the notice shows when it starts")
-	_check(timer.text == "0:10" and _timer_color(timer) == HudView.FINAL_STAGE_COLOR, "final stage: the timer turns red")
+	_check(timer.text == "0:10" and _timer_color(timer) == UiArt.palette.red, "final stage: the timer turns red")
 	hud._notice_tween.custom_step(HudView.FINAL_STAGE_NOTICE_TIME - 0.1)
 	_check(notice.visible, "final stage: the notice stays for FINAL_STAGE_NOTICE_TIME")
 	hud._notice_tween.custom_step(0.2)
@@ -159,7 +163,7 @@ func _check_countdown_and_final_stage() -> void:
 
 	# A new match starts the HUD again.
 	_restart(view, "final-2", {"matchDurationMs": MATCH_DURATION_MS})
-	_check(timer.text == "0:30" and _timer_color(timer) == HudView.TIMER_COLOR, "new match: timer reset")
+	_check(timer.text == "0:30" and _timer_color(timer) == UiArt.palette.text, "new match: timer reset")
 	_check(not notice.visible and hud._hearts.hearts == 3, "new match: no notice, 3 hearts")
 	view.free()
 
@@ -171,7 +175,7 @@ func _check_without_timer_fields() -> void:
 	_check(hud._timer.text == "0:00", "no timer fields: starts at 0:00")
 	_apply(view, "plain", 1300, [_player(YOU, 3)])
 	_check(hud._timer.text == "1:05", "no timer fields: counts up")
-	_check(not hud._final_stage.visible and _timer_color(hud._timer) == HudView.TIMER_COLOR,
+	_check(not hud._final_stage.visible and _timer_color(hud._timer) == UiArt.palette.text,
 		"no timer fields: no final stage")
 	view.free()
 
@@ -187,7 +191,7 @@ func _check_late_arrival() -> void:
 	_restart(view, "late-2", fields)
 	_apply(view, "late-2", _tick_at(FINAL_STAGE_AT_MS + 8000), [_player(YOU, 3)])
 	_check(not hud._final_stage.visible, "late by 8 s: no notice")
-	_check(_timer_color(hud._timer) == HudView.FINAL_STAGE_COLOR, "late by 8 s: the timer is red")
+	_check(_timer_color(hud._timer) == UiArt.palette.red, "late by 8 s: the timer is red")
 	view.free()
 
 

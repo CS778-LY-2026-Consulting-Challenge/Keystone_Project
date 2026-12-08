@@ -18,14 +18,14 @@ Your squad is alive while any member has at least one heart. A living bot on you
 | How the match ends | What you see in the results |
 |---|---|
 | **Exactly one squad is still alive** | The match ends immediately with that squad in first place. One survivor on one heart is enough. |
-| **Two or more squads survive to the five-minute limit** | Every surviving squad shares first place and the result is a draw. The survivors' remaining hearts and player counts do not break this tie. |
+| **Two or more squads survive to the five-minute limit** | Every surviving squad earns first place. Your results banner shows your squad's placement. If your squad survived, the banner reads **First place** and your squad appears at #1. The other surviving squads are listed alphabetically by member names, with consecutive list numbers. They also earn first place. |
 | **The last squads all go out at once** | Rank those squads by the total hearts they had immediately before they went out. The squad with the most hearts wins if it ranks first alone. A tie for first is a draw. |
 
 The game settles all eliminations at the same instant before judging the winner. For example, if a bomb and the collapse take the last survivor from each of the two remaining squads at the same instant, both squads count as eliminated.
 
 Surviving squads always place ahead of eliminated squads. Among eliminated squads, the one that lasted longer places higher. If two squads go out at the same instant, compare their total hearts just before the eliminations. If those totals are equal, the squads share the place. The next rank skips the spots taken by the tie.
 
-- **Draw at the timer.** When the timer reaches 0:00 after five minutes, squad A has one survivor with one heart and squad B has two survivors with three hearts between them. Both finish first. The most recent squad to go out finishes third.
+- **Multiple squads survive the timer.** When the timer reaches 0:00 after five minutes, squad A has one survivor with one heart and squad B has two survivors with three hearts between them. Both finish first. The most recent squad to go out finishes third.
 - **Two squads go out together.** The same collapse wave takes the last members of squads A and B. A had three hearts across its members just before the wave and B had two. A places above B. If those were the last two squads, A wins.
 - **Different elimination times.** A squad knocked out with three hearts left at 2:10 places below a squad knocked out with one heart left at 2:11. The earlier hearts only matter when the elimination times match.
 
@@ -46,9 +46,10 @@ On the default schedule, the first collapse removes tiles one minute after the m
 
 1. **Bomb a breakable wall.** When the match starts, each breakable wall has an 80% chance to hide one item. It is invisible until the wall breaks. The item appears exactly where the wall stood. An empty wall leaves ordinary floor.
 2. **Walk onto the item.** A living player collects it automatically. Most items are used up even when their effect is already at the cap. A full-health player leaves Heal on the ground. A bot that already has one Speed upgrade also leaves any additional Speed items.
-3. **Watch for the next blast.** An explosion burns exposed items it reaches. An item survives the explosions happening at the instant it is revealed, including a chain of bombs that go off together. A later blast can destroy it. If the ground collapses, any item there is lost, even if it was still hidden in a wall.
+3. **Knock out a rival.** A knocked-out player, bot or human, drops every item they picked up onto the floor where they fell and the nearest empty floor up to two tiles away. Three bombs drop two Bomb items. Drops never land in a blast that is still showing, so they usually appear just outside it. Items that find no room are lost.
+4. **Watch for the next blast.** An explosion burns exposed items it reaches. An item survives the explosions happening at the instant it is revealed, including a chain of bombs that go off together. A later blast can destroy it. If the ground collapses, any item there is lost, even if it was still hidden in a wall.
 
-An exposed item sits on ordinary floor. Players and sliding bombs can pass over it, and you can place a bomb on that tile. Ghosts keep upgrades they picked up while alive, including Kick and Remote. Picking up a new item or using a healing tile requires a living player. [Full item rules](power-ups.md)
+An exposed item sits on ordinary floor. Players and sliding bombs can pass over it, and you can place a bomb on that tile. Ghosts have no upgrades: everything a player picked up drops on the floor at the knockout. Picking up a new item or using a healing tile requires a living player. [Full item rules](power-ups.md)
 
 ## What each item does
 
@@ -85,8 +86,8 @@ When ghost play is disabled or the final warning is already underway, you can sp
 
 ### Playing as a ghost
 
-- Move with **WASD** or the arrow keys at 80% of your living speed. Walls and holes still block you. If the ground under you collapses before the final warning, the game moves you to the nearest available floor. If there is no space to land, you spectate. Explosions cannot damage ghosts.
-- Use **Space** to plant a bomb. Ghost bombs can damage enemies, break walls and trigger other bombs. Your blasts spare squadmates, and your bomb slots and upgrades carry over from when you were alive. Damage to enemies and enemy knockouts count toward your personal combat stats.
+- Move with **WASD** or the arrow keys at 80% of the starting speed. Walls and holes still block you. If the ground under you collapses before the final warning, the game moves you to the nearest available floor. If there is no space to land, you spectate. Explosions cannot damage ghosts.
+- Use **Space** to plant a bomb. Ghost bombs can damage enemies, break walls and trigger other bombs. Your blasts spare squadmates. A ghost has one bomb slot and range 1, because your upgrades dropped when you were knocked out. Bombs you placed while alive still use the range they had. Damage to enemies and enemy knockouts count toward your personal combat stats.
 - Ghost bombs have a **5-second cooldown** by default. A room with an older client uses at least **10 seconds**. The ghost panel shows the countdown for your match.
 
 ### Watching another player and returning

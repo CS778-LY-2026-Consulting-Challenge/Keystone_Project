@@ -9,6 +9,16 @@ export const ISLAND_INSET_SCALE = 87;
 const ISLAND_MAP_SIZE = 100;
 
 const blastDirections = [directions.up, directions.down, directions.left, directions.right];
+// How far from a knocked-out player their power-ups can land (#270).
+export const DROP_RADIUS = 2;
+// Offsets within DROP_RADIUS steps (Manhattan distance), nearest first, then top to bottom, left to right.
+const DROP_OFFSETS = [];
+for (let dy = -DROP_RADIUS; dy <= DROP_RADIUS; dy++) {
+  for (let dx = -DROP_RADIUS; dx <= DROP_RADIUS; dx++) {
+    if (Math.abs(dx) + Math.abs(dy) <= DROP_RADIUS) DROP_OFFSETS.push([dx, dy]);
+  }
+}
+DROP_OFFSETS.sort(([ax, ay], [bx, by]) => Math.abs(ax) + Math.abs(ay) - Math.abs(bx) - Math.abs(by) || ay - by || ax - bx);
 
 // Exact integer squared Euclidean distance from exterior ocean ('#' connected to map borders).
 // Matches CollapseWarningView.build_island_dist_sq() bit-for-bit using pure integer arithmetic.
@@ -364,6 +374,28 @@ export class Combat {
     if (!isPowerUp(powerUp) || !applyPowerUp(player, powerUp, maxHearts, isBot)) return null;
     this.tiles[tile] = '.';
     return { x: player.x, y: player.y, tile: '.' };
+  }
+
+  // Lays power-up tiles on the empty floor nearest (x, y) (#270): plain floor with no power-up, no bomb and no
+  // active blast. Tiles that find no room within DROP_RADIUS are lost. Returns the tile changes.
+  drop(x, y, powerUps) {
+    if (!powerUps.length) return [];
+    const burning = new Set();
+    for (const explosion of this.explosions) {
+      for (const cell of explosion.cells) burning.add(cell.y * this.width + cell.x);
+    }
+    const changes = [];
+    let next = 0;
+    for (const [dx, dy] of DROP_OFFSETS) {
+      if (next === powerUps.length) break;
+      const tileX = x + dx, tileY = y + dy;
+      if (!this.inBounds(tileX, tileY)) continue;
+      const tile = tileY * this.width + tileX;
+      if (this.tiles[tile] !== '.' || this.bombs.has(tile) || burning.has(tile)) continue;
+      this.tiles[tile] = powerUps[next++];
+      changes.push({ x: tileX, y: tileY, tile: this.tiles[tile] });
+    }
+    return changes;
   }
 
   // The tiles a bomb's blast covers. A player stands in for a bomb they might place.

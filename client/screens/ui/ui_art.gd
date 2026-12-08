@@ -8,9 +8,9 @@ const UiPalette = preload("res://screens/ui/ui_palette.gd")
 const PlayerScript = preload("res://match/player/player.gd")
 
 
-## Pixel icons, drawn with draw_bitmap(). Each letter is a colour: w text, k ink and y yellow from the
-## palette, and the rest from ICON_COLORS. draw_bitmap() adds the ink outline, so the pictures list only
-## what is inside it.
+## Pixel icons, drawn with draw_bitmap(). Each letter is a colour: w text, k ink, y yellow and o orange
+## from the palette, and the rest from ICON_COLORS. draw_bitmap() adds the ink outline, so the pictures
+## list only what is inside it.
 const ICONS: Dictionary[String, Array] = {
 	"dice": [
 		"wwwwwww",
@@ -96,6 +96,50 @@ const ICONS: Dictionary[String, Array] = {
 		"wkkkwkkkkkkkkkwkkkw",
 		"wwwwwwwwwwwwwwwwwww",
 	],
+	# The sound button: loud, quiet and muted.
+	"speaker": [
+		"....w.....",
+		"...ww...w.",
+		"wwwww.w..w",
+		"wwwww..w.w",
+		"wwwww..w.w",
+		"wwwww.w..w",
+		"...ww...w.",
+		"....w.....",
+	],
+	"speaker_low": [
+		"....w.....",
+		"...ww.....",
+		"wwwww.w...",
+		"wwwww..w..",
+		"wwwww..w..",
+		"wwwww.w...",
+		"...ww.....",
+		"....w.....",
+	],
+	"speaker_off": [
+		"....w.....",
+		"...ww.....",
+		"wwwww.o..o",
+		"wwwww..oo.",
+		"wwwww..oo.",
+		"wwwww.o..o",
+		"...ww.....",
+		"....w.....",
+	],
+	"gear": [
+		"....www....",
+		".ww.www.ww.",
+		".wwwwwwwww.",
+		"..wwwwwww..",
+		"wwwwkkkwwww",
+		"wwwwkkkwwww",
+		"wwwwkkkwwww",
+		"..wwwwwww..",
+		".wwwwwwwww.",
+		".ww.www.ww.",
+		"....www....",
+	],
 }
 ## The icon colours that are part of a picture rather than the palette: the pencil's eraser and wood.
 const ICON_COLORS: Dictionary[String, Color] = {
@@ -141,6 +185,7 @@ static func draw_icon(canvas: CanvasItem, icon: String, origin: Vector2, pixel: 
 	colors["w"] = tint if tint.a > 0.0 else palette.text
 	colors["k"] = palette.ink
 	colors["y"] = palette.yellow
+	colors["o"] = palette.orange
 	draw_bitmap(canvas, rows, colors, origin + Vector2.ONE * pixel, pixel, palette.ink)
 
 
