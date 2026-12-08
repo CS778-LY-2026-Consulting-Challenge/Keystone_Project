@@ -1,12 +1,11 @@
 extends HBoxContainer
 ## Displays the personal totals in the live HUD.
 ## MatchView supplies the server's totals. This control only formats them.
+## The badges use the KillsChip and DamageChip types from the shared menu theme.
 
-const TEXT_COLOR := Color("f4f1e8")
-const PANEL_BACKGROUND := Color("13252d")
-const PANEL_BORDER := Color("36535c")
-const KILLS_COLOR := Color("ffd47b")
-const DAMAGE_COLOR := Color("a8dcf2")
+const UI_THEME := preload("res://screens/ui/ui_theme.tres")
+## The results card shows the totals bigger than the HUD.
+const CARD_VALUE_SIZE := 38
 ## In the HUD, the kills badge bumps from KILLS_BUMP_SCALE when the count goes up (#238).
 const KILLS_BUMP_SCALE := 1.4
 const KILLS_BUMP_TIME := 0.3
@@ -25,10 +24,11 @@ func _init(compact: bool) -> void:
 
 func _ready() -> void:
 	name = "CombatStats"
+	theme = UI_THEME
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_theme_constant_override("separation", 8 if _compact else 14)
-	_kills_value = _add_counter("Kills", KILLS_COLOR)
-	_damage_value = _add_counter("Damage" if _compact else "Damage (hearts)", DAMAGE_COLOR)
+	_kills_value = _add_counter("KILLS", &"KillsChip", &"HudKills")
+	_damage_value = _add_counter("DAMAGE" if _compact else "DAMAGE (HEARTS)", &"DamageChip", &"HudDamage")
 	hide()
 
 
@@ -61,48 +61,38 @@ func _bump_kills() -> void:
 			.set_ease(Tween.EASE_OUT)
 
 
-func _add_counter(caption: String, accent: Color) -> Label:
+func _add_counter(caption: String, chip_type: StringName, value_type: StringName) -> Label:
 	var panel := PanelContainer.new()
+	panel.theme_type_variation = chip_type
 	panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	# Keep the HUD to one line. The results cards share the width of their parent.
 	panel.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	if not _compact:
 		panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	var background := StyleBoxFlat.new()
-	background.bg_color = PANEL_BACKGROUND
-	background.border_color = PANEL_BORDER
-	background.set_border_width_all(1)
-	background.set_corner_radius_all(6 if _compact else 8)
-	background.set_content_margin_all(10 if _compact else 14)
-	if _compact:
-		background.content_margin_top = 5
-		background.content_margin_bottom = 5
-	panel.add_theme_stylebox_override("panel", background)
 	add_child(panel)
 
 	var content: BoxContainer = HBoxContainer.new() if _compact else VBoxContainer.new()
 	content.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	content.add_theme_constant_override("separation", 8 if _compact else 2)
+	content.add_theme_constant_override("separation", 10 if _compact else 2)
 	panel.add_child(content)
 
 	var title := Label.new()
 	title.text = caption
+	title.theme_type_variation = &"FieldLabel"
 	title.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	title.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	title.add_theme_font_size_override("font_size", 20)
-	title.add_theme_color_override("font_color", TEXT_COLOR)
 
 	var value := Label.new()
+	value.theme_type_variation = value_type
 	value.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	value.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	value.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	value.add_theme_font_size_override("font_size", 24 if _compact else 38)
-	value.add_theme_color_override("font_color", accent)
 	if _compact:
 		content.add_child(title)
 		content.add_child(value)
 	else:
+		value.add_theme_font_size_override("font_size", CARD_VALUE_SIZE)
 		content.add_child(value)
 		content.add_child(title)
 	return value

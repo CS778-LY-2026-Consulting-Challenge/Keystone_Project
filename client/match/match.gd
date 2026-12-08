@@ -19,9 +19,14 @@ const SpectatorFocus = preload("res://match/spectator_focus.gd")
 const HudView = preload("res://match/hud/hud.gd")
 const HealEffect = preload("res://match/player/heal_effect.gd")
 const KnockoutEffect = preload("res://match/knockout/knockout_effect.gd")
+const PowerUpDropEffect = preload("res://match/knockout/power_up_drop_effect.gd")
 const MatchMenu = preload("res://match/match_menu.gd")
+const MATCH_MENU_SCENE := preload("res://match/match_menu.tscn")
+const UI_THEME := preload("res://screens/ui/ui_theme.tres")
 const ResultsView = preload("res://screens/results/results.gd")
 const PLAYER_SCENE := preload("res://match/player/player.tscn")
+## A knocked-out player drops power-ups on tiles up to this many steps away (#270, server DROP_RADIUS).
+const DROP_RADIUS := 2
 ## Your knockouts punch the camera in by this much for this long (#238).
 const CAMERA_PUNCH_ZOOM := 1.08
 const CAMERA_PUNCH_TIME := 0.3
@@ -95,6 +100,9 @@ var _spectator_target_id := 0
 var _spectator_focus: SpectatorFocus
 var _spectator_candidates: Array[int] = []
 var _knockout_attacker_id := 0
+## Players knocked out in the snapshot being applied, for the power-ups they drop (#270): "tile", "view" and
+## "sound" (true when you or your bomb knocked them out).
+var _fallen: Array[Dictionary] = []
 ## Someone was sliding or blinking last frame, so overlaps still need updating this frame.
 var _was_animating := false
 var _last_warning_inset := 0
@@ -174,15 +182,14 @@ func _ready() -> void:
 	var top_center := CenterContainer.new()
 	hud.add_child(top_center)
 	top_center.set_anchors_and_offsets_preset(Control.PRESET_TOP_WIDE)
-	# Sits below the HUD timer (20..84) and the area name (100..150), and above the final stage notice (200..330).
+	# Sits below the HUD timer (20..87) and the area name (100..150), and above the final stage notice (200..330).
 	top_center.offset_top = 156
 	top_center.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_match_status = Label.new()
 	_match_status.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_match_status.add_theme_font_size_override("font_size", 30)
-	_match_status.add_theme_color_override("font_color", Color("ffd84a"))
-	_match_status.add_theme_color_override("font_outline_color", Color("111822"))
-	_match_status.add_theme_constant_override("outline_size", 8)
+	# The menu style's MatchStatus text, as in the HUD (#106).
+	_match_status.theme = UI_THEME
+	_match_status.theme_type_variation = &"MatchStatus"
 	top_center.add_child(_match_status)
 	_results = RESULTS_SCENE.instantiate() as ResultsView
 	add_child(_results)
@@ -193,7 +200,7 @@ func _ready() -> void:
 	_results.spectate_next_requested.connect(_cycle_spectator.bind(1))
 	_results.spectate_player_requested.connect(_select_spectator_target)
 	_results.ghost_notice_visibility_changed.connect(_map_overlay.set_area_notice_suppressed)
-	_match_menu = MatchMenu.new()
+	_match_menu = MATCH_MENU_SCENE.instantiate()
 	add_child(_match_menu)
 	_match_menu.opened.connect(_on_match_menu_opened)
 	_match_menu.closed.connect(_on_match_menu_closed)
@@ -514,7 +521,7 @@ func start_match(match_start: Dictionary, local_player_id: int) -> void:
 			tween.kill()
 	_camera.offset = Vector2.ZERO
 	for child in get_children():
-		if child.get_script() == KnockoutEffect:
+		if child.get_script() == KnockoutEffect or child.get_script() == PowerUpDropEffect:
 			remove_child(child)
 			child.queue_free()
 	_camera.zoom = Vector2.ONE * _camera_zoom()
@@ -624,6 +631,7 @@ func apply_snapshot(snapshot: Dictionary, full_map_loaded: bool = false) -> bool
 	_map.show_heal_cooldowns(snapshot.get("healCooldowns", []))
 	_map.show_volcanic_vents(elapsed_ms)
 	_apply_entities(snapshot, ghost_play_ended)
+	_show_power_up_drops()
 	var final_stage_started := _update_hud(snapshot)
 	# Switch on the snapshot's finalStage, not the 3-second notice, so a player who joins or returns late still
 	# gets the final-stage track. play_final_stage_music() does nothing once that track is playing.
@@ -746,6 +754,49 @@ func _punch_camera() -> void:
 	_shake_camera(14.0)
 
 
+## Power-ups that knocked-out players dropped in this snapshot spill out of them (#270). Each drop goes with the
+## nearest player knocked out in the same snapshot within DROP_RADIUS steps. A drop with nobody to come from, such as
+## one from a player out of view, just lands where it is.
+func _show_power_up_drops() -> void:
+	var dropped := _map.take_dropped_power_ups()
+	if dropped.is_empty():
+		return
+	var groups: Dictionary[int, Array] = {}
+	for tile in dropped:
+		var from := -1
+		var nearest := DROP_RADIUS + 1
+		for i in _fallen.size():
+			var fallen_tile: Vector2i = _fallen[i].tile
+			var steps := absi(tile.x - fallen_tile.x) + absi(tile.y - fallen_tile.y)
+			if steps < nearest:
+				nearest = steps
+				from = i
+		if not groups.has(from):
+			groups[from] = []
+		groups[from].append(tile)
+	var tile_height := float(_map.tile_size().y)
+	var sound := false
+	for from: int in groups:
+		var tiles: Array = groups[from]
+		var drops: Array[Dictionary] = []
+		for tile: Vector2i in tiles:
+			var icon := _map.power_up_icon(tile)
+			if icon != null:
+				drops.append({"to": to_local(_map.to_global(_map.tile_center(tile))), "map_icon": icon})
+		if drops.is_empty():
+			continue
+		if from < 0:
+			# Nothing to fly from: each one pops up on its own tile.
+			for drop in drops:
+				PowerUpDropEffect.play(self, drop.to, [drop], tile_height)
+			continue
+		var view: Node2D = _fallen[from].view
+		PowerUpDropEffect.play(self, to_local(view.global_position), drops, tile_height)
+		sound = sound or _fallen[from].sound
+	if sound:
+		_play_sfx(&"play_power_up")
+
+
 ## `bomb_hits` (#238): a notice for each player you are credited with hurting without knocking them out. Knockouts
 ## come from the snapshot that follows, which celebrates them with _celebrate_knockout().
 func apply_bomb_hits(message: Dictionary) -> void:
@@ -779,7 +830,8 @@ func _react_to_local_changes(hp: int, power_ups: Dictionary) -> void:
 		words.append("+1 Heart")
 		_play_heal_effect()
 		_play_sfx(&"play_heal")
-	var shield_broke: bool = before.get("shield", false) and not power_ups.get("shield", false)
+	# A knockout drops an intact shield on the floor (#270): only a living player can have one broken.
+	var shield_broke: bool = hp > 0 and before.get("shield", false) and not power_ups.get("shield", false)
 	if shield_broke:
 		words.append("Shield broke")
 	if hp < _local_hp or shield_broke:
@@ -892,6 +944,7 @@ func _optional_ms(match_start: Dictionary, key: String, minimum: int) -> int:
 
 
 func _apply_entities(snapshot: Dictionary, ghost_play_ended: bool) -> void:
+	_fallen.clear()
 	_refresh_bomb_cells(snapshot.get("bombs", []))
 	var local_state: Dictionary = {}
 	var present_players: Dictionary[int, bool] = {}
@@ -941,6 +994,8 @@ func _apply_entities(snapshot: Dictionary, ghost_play_ended: bool) -> void:
 			# Before the celebration: set_knocked_out snaps the player onto their tile, so the burst is where they
 			# fell, not where they were still sliding from.
 			player.set_knocked_out(knocked_out)
+			if knocked_out and not is_new:
+				_fallen.append({"tile": tile, "view": player, "sound": by_you or player_id == _local_player_id})
 			if by_you and not _results.is_spectating():
 				_play_sfx(&"play_knockout")
 				_celebrate_knockout(player_id, player)

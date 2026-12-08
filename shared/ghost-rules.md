@@ -92,14 +92,14 @@ disconnects and combat.
 
 ## Movement, power-ups and bombs
 
-- A ghost appears translucent and moves at 80% of that player's living
-  movement speed, including any speed upgrades. Walls, holes and active bombs
+- A ghost appears translucent and moves at 80% of the starting movement
+  speed: speed upgrades dropped with the rest at the knockout. Walls, holes and active bombs
   still block entry. Sliding bombs pass through active ghosts. If the current
   floor collapses, the server uses the same nearest-floor search as for a fallback landing.
 - Ghosts have zero hearts and take no damage from their own or other players’
-  bombs. They keep power-ups collected
-  while alive, including Remote. Ghosts can kick bombs by walking into them,
-  even if they never collected Kick. Only
+  bombs. A knockout [drops every power-up on the floor](power-ups.md#dropping-on-knockout-270).
+  Ghosts have the starting bomb capacity and range, and can kick bombs by walking
+  into them without the Kick pickup. Only
   living players can collect a power-up or use a healing tile. A ghost can
   walk or land on a healing tile without putting it on cooldown.
 - Use **WASD** or the arrow keys to move and **Space** to place a bomb. The

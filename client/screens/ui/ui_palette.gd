@@ -50,10 +50,15 @@ extends Resource
 	set(value):
 		orange_dark = value
 		emit_changed()
-## Errors on a card.
+## Errors on a card, and buttons that cannot be undone, such as Leave match.
 @export var red := Color("f0426b"):
 	set(value):
 		red = value
+		emit_changed()
+## The side under a red face.
+@export var red_dark := Color("a3203f"):
+	set(value):
+		red_dark = value
 		emit_changed()
 ## Errors on a dark strip, where red is hard to read.
 @export var pink := Color("ffb3c4"):

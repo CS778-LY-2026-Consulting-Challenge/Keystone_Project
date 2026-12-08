@@ -128,7 +128,7 @@ test('returning beside a watched player uses their latest position and skips blo
   const { game, room, first, second, knockOut } = match();
   knockOut(first);
   choose(first, 'ghost');
-  first.client.player.speed = 1; // A power-up acquired before knockout stays with the ghost.
+  first.client.player.speed = 1; // Set by hand: the knockout dropped the ghost's own power-ups (#270).
   input(first, 1, 'none', true);
   game.tick();
   const { lastGhostBombAtMs } = first.client.player;

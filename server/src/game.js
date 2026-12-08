@@ -2,7 +2,7 @@ import { randomInt, randomUUID } from 'node:crypto';
 import { BOT_DIFFICULTIES, BotController, forecastDanger } from './bots.js';
 import { Combat, FUSE_MS, INVULNERABILITY_MS, MAX_HEARTS } from './combat.js';
 import ghostDefaults from './ghost-config.json' with { type: 'json' };
-import { POWER_UP_SHARE, POWER_UP_TILES, START, hasDefaultPowerUps, powerUpState } from './power-ups.js';
+import { POWER_UP_SHARE, POWER_UP_TILES, START, droppedPowerUps, hasDefaultPowerUps, powerUpState } from './power-ups.js';
 import { directions } from './protocol.js';
 import { fillBots, randomCharacter, shuffle, unusedId } from './roster.js';
 import { encodePlayers, encodeSnapshot, encodeCombat } from './snapshot-codec.js';
@@ -11,6 +11,7 @@ export const TICK_RATE = 20;
 export const RECENT_RESULT_LIMIT = 10;
 const TICK_MS = 1000 / TICK_RATE;
 export const MAX_SEATS = 99;
+export const MAX_BOTS = MAX_SEATS - 1;
 export const SQUAD_SIZE = 3;
 // Human seats in one room. The room has ROOM_CAPACITY / SQUAD_SIZE squads (rounded up). Joiners fill them
 // in order, players can switch to a squad with a free seat, and bots fill the rest of the 99 seats.
@@ -80,13 +81,16 @@ export function validBotMix(mix, total) {
     && Number.isSafeInteger(mix[tier]) && mix[tier] >= 0) && BOT_DIFFICULTIES.reduce((sum, tier) => sum + mix[tier], 0) === total;
 }
 
-// The next match settings the admin API may change (#111, bot controls). botMix is null for the
+// The next match settings the admin API may change (#111, #159, #285). botMix is null for the
 // usual split between bot tiers (#269), or the percentage of bots in each tier, adding up to 100.
 function validMatchConfig(config) {
   if (!config || typeof config !== 'object' || Array.isArray(config)) return false;
-  const { botMix, ...ghostConfig } = config;
+  const { botMix, botFillEnabled, maxBots, ...ghostConfig } = config;
   if (botMix !== undefined && botMix !== null && !validBotMix(botMix, 100)) return false;
-  return Object.keys(ghostConfig).length === 0 ? botMix !== undefined : validGhostConfig(ghostConfig);
+  if (botFillEnabled !== undefined && typeof botFillEnabled !== 'boolean') return false;
+  if (maxBots !== undefined && (!Number.isSafeInteger(maxBots) || maxBots < 0 || maxBots > MAX_BOTS)) return false;
+  const hasBotFields = botMix !== undefined || botFillEnabled !== undefined || maxBots !== undefined;
+  return Object.keys(ghostConfig).length === 0 ? hasBotFields : validGhostConfig(ghostConfig);
 }
 
 function squadHealth(players) {
@@ -126,7 +130,8 @@ function finishMatch(room, health, reason) {
   }
   room.squadStandings = standings.map(({ squadId }) => ({ squadId, rank: room.squadRanks.get(squadId) }));
   const [first, second] = standings;
-  const winnerSquadId = room.squadRanks.get(second?.squadId) === 1 ? null : first.squadId;
+  const winnerSquadId = (standings.length === 1 && reason === 'all_eliminated')
+    || room.squadRanks.get(second?.squadId) === 1 ? null : first.squadId;
   room.result = { winnerSquadId, reason };
   room.phase = 'finished';
 }
@@ -162,9 +167,10 @@ const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
 const POWER_UP_PATTERN = new RegExp(`^[${POWER_UP_TILES}]$`);
 const POWER_UP_PATTERN_ALL = new RegExp(`[${POWER_UP_TILES}]`, 'g');
 
-// 5 to 10 advanced bots, and the rest split at random between beginner and regular (#269).
+// 5 to 10 advanced bots (capped to count), and the rest split at random between beginner and regular (#269).
 function mixedBotDifficulties(count, random) {
-  const advancedCount = 5 + Math.floor(random() * 6);
+  if (count <= 0) return [];
+  const advancedCount = Math.min(count, 5 + Math.floor(random() * 6));
   const remainingCount = count - advancedCount;
   const beginnerCount = Math.floor(random() * (remainingCount + 1));
   return shuffle([
@@ -344,7 +350,7 @@ export class Game {
       map: Object.freeze({ name: this.map.name ?? null, width: map.width, height: map.height }),
       movementSpeed, countdownMs, matchDurationMs, collapseStartMs, collapseIntervalMs, finalStageAtMs: this.finalStageMs,
       ghostPlayEndsAtMs: Math.max(0, matchDurationMs - GHOST_FREE_FINAL_MS),
-      ...ghostDefaults, botMix: null
+      ...ghostDefaults, botFillEnabled: true, maxBots: MAX_BOTS, botMix: null
     });
     this.spawnTiles = Array.from(map.tiles).flatMap((tile, index) => {
       if (tile !== '.') return [];
@@ -404,8 +410,8 @@ export class Game {
     if (!validGhostConfig(config)) return false;
     return this.configure(config, saveGhostConfig);
   }
-  // Updates next-match settings, persisting ghost fields before publishing either change.
-  // botMix stays in memory and starts as null after a restart.
+  // Updates next-match settings, persisting ghost fields before publishing any change.
+  // Bot settings (botFillEnabled, maxBots, botMix) stay in memory and reset on restart.
   configure(config, saveGhostConfig) {
     if (!validMatchConfig(config)) return false;
     const botMix = config.botMix ? Object.freeze(Object.fromEntries(BOT_DIFFICULTIES.map(tier => [tier, config.botMix[tier]]))) : config.botMix;
@@ -745,6 +751,8 @@ export class Game {
     room.collapseShape = room.combat.islandDistSq ? 'coastline' : 'rectangle';
     room.fullTiles = this.map.tiles;
     room.pendingTiles = new Map();
+    // Power-ups taken from knocked-out players, placed on the map at the end of the next tick (#270).
+    room.pendingDrops = [];
     room.mapChanges = new Map();
     room.lastMapChangeTick = -1;
     room.collapseWave = 0;
@@ -759,7 +767,8 @@ export class Game {
       client.player = { playerId, squadId, displayName, ...chosen(chosenCharacter) };
       return client.player;
     });
-    room.bots = fillBots(humans, room.playerIds, MAX_SEATS, SQUAD_SIZE);
+    const botLimit = room.settings.botFillEnabled ? room.settings.maxBots : 0;
+    room.bots = fillBots(humans, room.playerIds, MAX_SEATS, SQUAD_SIZE, botLimit);
     const difficulties = room.settings.botMix
       ? botDifficultiesFromMix(room.bots.length, room.settings.botMix)
       : mixedBotDifficulties(room.bots.length, this.botRandom);
@@ -777,7 +786,7 @@ export class Game {
       Object.assign(player, { x: tile % this.map.width, y: Math.floor(tile / this.map.width), facing: 'down',
         hp: MAX_HEARTS, invulnerableUntilMs: 0, character: player.chosenCharacter ?? randomCharacter(), maxBombs: START.bombs,
         blastRange: this.startRange, speed: START.speed, kick: START.kick, shield: START.shield, remote: START.remote,
-        pierce: START.pierce });
+        pierce: START.pierce, droppedPowerUps: false });
     });
     // Keep participant IDs and wire order independent of human or bot status.
     room.players = shuffle(players);
@@ -1334,6 +1343,8 @@ export class Game {
       }
       // After bomb blasts, so bomb knockouts keep bomb attribution and at most one heart is lost per tick.
       this.applyVentDamage(room, elapsedMs);
+      // After every kind of knockout this tick, so drops avoid this tick's blasts and collapsed tiles (#270).
+      for (const change of this.dropPowerUps(room)) tileChanges.set(change.y * this.map.width + change.x, change);
       for (const index of tileChanges.keys()) room.mapChanges.set(index, room.tick);
       if (tileChanges.size) {
         room.fullTiles = null;
@@ -1351,14 +1362,37 @@ export class Game {
           room.squadEliminations.set(squadId, { tick: room.tick, hp: healthBefore.get(squadId) });
         }
       }
-      if (survivingSquads <= 1 || elapsedMs >= room.settings.matchDurationMs) {
-        this.finish(room, health, survivingSquads === 1 ? 'last_squad'
+      const lastSquad = health.size > 1 && survivingSquads === 1;
+      if (lastSquad || survivingSquads === 0 || elapsedMs >= room.settings.matchDurationMs) {
+        this.finish(room, health, lastSquad ? 'last_squad'
           : survivingSquads === 0 ? 'all_eliminated' : 'time_limit');
       }
       // Landing uses settled combat tiles and only runs while the match is still playing.
       for (const client of room.members) this.updateGhostAfterCombat(client);
       this.snapshot(room, room.members, { tileChanges: [...tileChanges.values()], hitsByAttacker });
     }
+  }
+  // Takes a knocked-out player's power-ups once per match (#270), where they fell, and puts the player, and so
+  // their ghost, back to the start. Bombs already placed keep the range and pierce they had. A disconnect knockout
+  // calls this at once, even between ticks, so a ghost resumed before the next tick never uses them.
+  takePowerUps(room, player) {
+    if (player.droppedPowerUps) return;
+    player.droppedPowerUps = true;
+    const tiles = droppedPowerUps(player, { ...START, range: this.startRange });
+    Object.assign(player, { maxBombs: START.bombs, blastRange: this.startRange, speed: START.speed, kick: START.kick,
+      shield: START.shield, remote: START.remote, pierce: START.pierce });
+    if (tiles.length) room.pendingDrops.push({ playerId: player.playerId, x: player.x, y: player.y, tiles });
+  }
+  // At the end of each tick: knocked-out players drop the power-ups they picked up, in playerId order (#270). This
+  // covers bomb, collapse, vent and disconnect knockouts, including a leave or a timed-out grace between ticks.
+  dropPowerUps(room) {
+    for (const player of room.players) if (player.hp === 0) this.takePowerUps(room, player);
+    const changes = [];
+    for (const { x, y, tiles } of room.pendingDrops.sort((a, b) => a.playerId - b.playerId)) {
+      changes.push(...room.combat.drop(x, y, tiles));
+    }
+    room.pendingDrops = [];
+    return changes;
   }
   settleDisconnectedPlayer(client) {
     client.disconnectKnockoutAt = null;
@@ -1370,6 +1404,7 @@ export class Game {
       player.hp = 0;
       player.knockout = { cause: 'disconnect', tick: room.tick };
       this.recordPlayerEvent(room, 'knockout', player, { cause: 'disconnect' });
+      this.takePowerUps(room, player);
     }
     // An explicit spectator choice survives a drop.
     if (player.ghostMode === 'spectating') return;
