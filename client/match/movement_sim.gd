@@ -7,6 +7,8 @@ const DEFAULT_TICK_RATE_HZ := 20
 const DEFAULT_MOVEMENT_SPEED := 5.0
 const GHOST_MOVEMENT_FACTOR := 0.8
 const ICE_STEP_FACTOR := 2.0 / 3.0
+const MUD_STEP_FACTOR := 4.0 / 3.0
+const QUICKSAND_STEP_FACTOR := 3.0 / 2.0
 
 
 static func direction_vector(move: String) -> Vector2i:
@@ -23,12 +25,17 @@ static func direction_vector(move: String) -> Vector2i:
 
 
 ## Ticks a step takes, as server/src/game.js ticksPerStep():
-## base = max(1, round(moveInterval * 3 / (3 + speed))), and on ice ("i") max(1, round(base * 2 / 3)).
+## base = max(1, round(moveInterval * 3 / (3 + speed))), on ice ("i") max(1, round(base * 2 / 3)),
+## on mud ("m") max(base + 1, round(base * 4 / 3)), and on quicksand ("q") max(base + 2, round(base * 3 / 2)).
 ## move_interval is the server's tick rate divided by match_start.movementSpeed.
 static func ticks_per_step(move_interval: float, speed: int = 0, terrain: String = ".") -> int:
 	var base := maxi(1, roundi(maxf(move_interval, 1.0) * 3.0 / float(3 + maxi(0, speed))))
 	if terrain == "i":
 		return maxi(1, roundi(float(base) * ICE_STEP_FACTOR))
+	if terrain == "m":
+		return maxi(base + 1, roundi(float(base) * MUD_STEP_FACTOR))
+	if terrain == "q":
+		return maxi(base + 2, roundi(float(base) * QUICKSAND_STEP_FACTOR))
 	return base
 
 
@@ -45,7 +52,7 @@ static func step_interval_ticks(
 
 ## Runs one server tick of movement on state {tile: Vector2i, facing: String, next_move_tick: float, speed: int,
 ## is_ghost: bool}, as movePlayer() in server/src/game.js. can_enter(tile) says whether a tile is open floor;
-## optional terrain_at(tile) gives the ground under a tile ("i" for intact ice, "." otherwise).
+## optional terrain_at(tile) gives the ground under a tile ("i", "m", "q" for intact movement terrain, "." otherwise).
 ## Returns true if the player stepped onto a new tile.
 static func simulate_tick(
 		state: Dictionary,

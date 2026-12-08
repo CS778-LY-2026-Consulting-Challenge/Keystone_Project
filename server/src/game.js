@@ -8,6 +8,7 @@ import { fillBots, randomCharacter, shuffle, unusedId } from './roster.js';
 import { encodePlayers, encodeSnapshot, encodeCombat } from './snapshot-codec.js';
 
 export const TICK_RATE = 20;
+export const RECENT_RESULT_LIMIT = 10;
 const TICK_MS = 1000 / TICK_RATE;
 export const MAX_SEATS = 99;
 export const SQUAD_SIZE = 3;
@@ -38,6 +39,9 @@ const MIN_GHOST_BOMB_COOLDOWN_MS = 10_000;
 const GHOST_MOVEMENT_FACTOR = 0.8;
 // Stepping away from an ice tile ('i' in map.terrain) takes two-thirds as many ticks (rounded, minimum 1).
 const ICE_STEP_FACTOR = 2 / 3;
+// Stepping away from mud ('m') or quicksand ('q') increases the step interval (rounded, at least +1 / +2 ticks).
+const MUD_STEP_FACTOR = 4 / 3;
+const QUICKSAND_STEP_FACTOR = 3 / 2;
 // Volcanic vents ('v' in map.terrain) cycle deterministically on elapsedMs: calm -> warning -> erupting (#290).
 export const VENT_CALM_MS = 8_000;
 export const VENT_WARNING_MS = 2_000;
@@ -294,6 +298,9 @@ export class Game {
       }
     }
     this.rooms = new Map();
+    // The latest match results, newest first, for the admin page (#75). Kept apart from the
+    // event log so a burst of other events cannot push them out.
+    this.recentResults = [];
     this.resumeSeats = new Map();
     this.reconnects = 0;
   }
@@ -307,7 +314,11 @@ export class Game {
       playerKind: room.botControllers?.has(player) ? 'bot' : 'human', ...fields });
   }
   recordMatchEnd(room, reason, winnerSquadId, counts = playerCounts(room)) {
-    this.recordEvent(room, 'match_end', { reason, winnerSquadId, elapsedMs: room.tick * TICK_MS, ...counts });
+    const fields = { reason, winnerSquadId, elapsedMs: room.tick * TICK_MS, ...counts };
+    this.recordEvent(room, 'match_end', fields);
+    this.recentResults.unshift({ at: new Date().toISOString(), roomId: room.roomId, inviteCode: room.inviteCode,
+      matchId: room.matchId ?? null, ...fields });
+    this.recentResults.length = Math.min(this.recentResults.length, RECENT_RESULT_LIMIT);
   }
   finish(room, health, reason, eventReason = reason) {
     const counts = playerCounts(room);
@@ -325,9 +336,13 @@ export class Game {
       if (room.phase === 'playing') this.recordMatchEnd(room, 'server_shutdown', null);
     }
   }
-  configureGhosts(config) {
+  configureGhosts(config, saveGhostConfig) {
     if (!validGhostConfig(config)) return false;
-    this.settings = Object.freeze({ ...this.settings, ...config });
+    const nextSettings = { ...this.settings, ...config };
+    const { ghostsEnabled, ghostBombCooldownMs } = nextSettings;
+    // Publish only after saving, so a failed write leaves the current settings in place.
+    saveGhostConfig?.({ ghostsEnabled, ghostBombCooldownMs });
+    this.settings = Object.freeze(nextSettings);
     return true;
   }
   connect(send, { binarySnapshots = false, collapseSnapshots = false, rankedSnapshots = false, standingsSnapshots = false,
@@ -943,13 +958,18 @@ export class Game {
       }
     }
   }
-  // How long a step away from a tile takes. Stepping away from an intact ice tile ('i') shortens the step.
-  // Keep the result a whole number of ticks. Each speed power-up makes steps about a quarter quicker.
+  // How long a step away from a tile takes. Stepping away from an intact ice ('i'), mud ('m') or quicksand ('q')
+  // tile adjusts the step interval. Keep the result a whole number of ticks. Each speed power-up makes steps about
+  // a quarter quicker.
   ticksPerStep(x, y, speed = 0, combat = null) {
     const base = Math.max(1, Math.round(this.moveInterval * 3 / (3 + speed)));
     const collapsed = combat?.inBounds(x, y) && combat.tiles[y * this.map.width + x] === '~';
-    if (collapsed || this.terrainAt(x, y) !== 'i') return base;
-    return Math.max(1, Math.round(base * ICE_STEP_FACTOR));
+    if (collapsed) return base;
+    const terrain = this.terrainAt(x, y);
+    if (terrain === 'i') return Math.max(1, Math.round(base * ICE_STEP_FACTOR));
+    if (terrain === 'm') return Math.max(base + 1, Math.round(base * MUD_STEP_FACTOR));
+    if (terrain === 'q') return Math.max(base + 2, Math.round(base * QUICKSAND_STEP_FACTOR));
+    return base;
   }
   // Returns true when the player stepped onto a new tile this tick.
   movePlayer(player, movement, move, room) {

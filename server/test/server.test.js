@@ -2,6 +2,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { spawn } from 'node:child_process';
+import { mkdtemp, rm, rmdir } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { WebSocket, WebSocketServer } from 'ws';
 import { createGameServer } from '../src/server.js';
 import { fixture, joinPair, startPair } from '../test-support/websocket.js';
@@ -506,15 +509,20 @@ test('empty HOST binds the entry point to loopback', async t => {
   const probe = createGameServer();
   const { port } = await probe.listen(0);
   await probe.close();
+  const directory = await mkdtemp(join(tmpdir(), 'keystone-loopback-test-'));
+  const eventLogPath = join(directory, 'events.jsonl');
   const child = spawn(process.execPath, ['src/index.js'], {
     cwd: new URL('..', import.meta.url),
-    env: { ...process.env, HOST: '', PORT: String(port), MOVEMENT_SPEED: '5' },
+    env: { ...process.env, HOST: '', PORT: String(port), MOVEMENT_SPEED: '5',
+      EVENT_LOG_PATH: eventLogPath, GHOST_CONFIG_PATH: join(directory, 'ghost-config.json') },
     stdio: ['ignore', 'pipe', 'pipe']
   });
   t.after(async () => {
     if (child.exitCode === null && child.signalCode === null) {
       const exited = once(child, 'exit'); child.kill('SIGTERM'); await exited;
     }
+    await rm(eventLogPath, { force: true });
+    await rmdir(directory);
   });
   const [output] = await once(child.stdout, 'data', { signal: AbortSignal.timeout(10000) });
   assert.match(output.toString(), new RegExp(`listening on 127\\.0\\.0\\.1:${port}`));
