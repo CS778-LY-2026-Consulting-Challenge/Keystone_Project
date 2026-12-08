@@ -4,6 +4,7 @@ extends RefCounted
 const MAX_SAFE_INT := 9007199254740991
 const MAX_MAP_DIMENSION := 0x7fffffff # Vector2i stores signed 32-bit coordinates.
 const MAX_HEARTS := 3
+const MIN_GHOST_BOMB_COOLDOWN_MS := 5000
 const FACINGS := ["up", "down", "left", "right"]
 ## Power-up tiles a JSON snapshot can show after a wall breaks (#145), the same as SnapshotCodec.POWER_UP_TILES.
 const POWER_UP_TILES := "brskphdx"
@@ -129,7 +130,7 @@ static func _read_match_start(message: Dictionary) -> bool:
 	for key: String in ["ghostControls", "ghostsEnabled"]:
 		if message.has(key) and not message[key] is bool:
 			return false
-	if message.has("ghostBombCooldownMs") and not _read_ints(message, ["ghostBombCooldownMs"], 10000):
+	if message.has("ghostBombCooldownMs") and not _read_ints(message, ["ghostBombCooldownMs"], MIN_GHOST_BOMB_COOLDOWN_MS):
 		return false
 	if message.has("healCooldownMs") and not _read_ints(message, ["healCooldownMs"], 1):
 		return false

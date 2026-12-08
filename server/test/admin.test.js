@@ -309,7 +309,7 @@ test('admin state reports settings, metrics, lobbies and matches', async t => {
   assert.deepEqual(empty.nextMatchSettings, {
     map: { name: null, width: 100, height: 100 }, movementSpeed: 5, countdownMs: 150, matchDurationMs: 210_000,
     collapseStartMs: 60_000, collapseIntervalMs: 15_000, finalStageAtMs: server.game.finalStageMs,
-    ghostsEnabled: false, ghostBombCooldownMs: 10_000
+    ghostsEnabled: false, ghostBombCooldownMs: 5_000
   });
 
   // One room stays in the lobby, the other starts a match.
@@ -357,14 +357,14 @@ test('admin ghost settings validate updates and stay fixed once a match starts',
   const getConfig = await admin('/admin/api/config');
   await assertNoStore(getConfig, 405);
   assert.equal(getConfig.headers.get('allow'), 'POST');
-  for (const config of [{}, [], { ghostsEnabled: 'true' }, { ghostBombCooldownMs: 9999 },
-    { ghostBombCooldownMs: 10000.5 }, { ghostsEnabled: true, movementSpeed: 20 },
+  for (const config of [{}, [], { ghostsEnabled: 'true' }, { ghostBombCooldownMs: 4999 },
+    { ghostBombCooldownMs: 5000.5 }, { ghostsEnabled: true, movementSpeed: 20 },
     { collapseStartMs: 5000 }, { collapseIntervalMs: 5000 }]) {
     await assertNoStore(await configure(config), 400);
   }
   const defaults = (await state()).nextMatchSettings;
   assert.equal(defaults.ghostsEnabled, false);
-  assert.equal(defaults.ghostBombCooldownMs, 10_000);
+  assert.equal(defaults.ghostBombCooldownMs, 5_000);
 
   const makeLobby = async displayName => {
     const host = await connect({ binary: true });
@@ -381,14 +381,14 @@ test('admin ghost settings validate updates and stay fixed once a match starts',
   const firstHost = await makeLobby('First');
   const secondHost = await makeLobby('Second');
   const first = await startMatch(firstHost);
-  const toggle = await assertNoStore(await configure({ ghostsEnabled: true }), 200);
-  assert.equal(toggle.nextMatchSettings.ghostBombCooldownMs, 10_000);
+  const toggle = await assertNoStore(await configure({ ghostsEnabled: true, ghostBombCooldownMs: 5_000 }), 200);
+  assert.equal(toggle.nextMatchSettings.ghostBombCooldownMs, 5_000);
   const { nextMatchSettings } = await assertNoStore(await configure({ ghostBombCooldownMs: 15_000 }), 200);
   assert.equal(nextMatchSettings.ghostsEnabled, true);
   assert.equal(nextMatchSettings.ghostBombCooldownMs, 15_000);
   const second = await startMatch(secondHost);
   assert.equal(first.ghostsEnabled, false);
-  assert.equal(first.ghostBombCooldownMs, 10_000);
+  assert.equal(first.ghostBombCooldownMs, 5_000);
   assert.equal(second.ghostsEnabled, true);
   assert.equal(second.ghostBombCooldownMs, 15_000);
 
@@ -397,7 +397,7 @@ test('admin ghost settings validate updates and stay fixed once a match starts',
   const resumedStart = await resumed.wait(m => m.type === 'match_start');
   assert.equal(resumedStart.matchId, first.matchId);
   assert.equal(resumedStart.ghostsEnabled, false);
-  assert.equal(resumedStart.ghostBombCooldownMs, 10_000);
+  assert.equal(resumedStart.ghostBombCooldownMs, 5_000);
   const { rooms, metrics } = await state();
   assert.equal(metrics.reconnects, 1);
   assert.deepEqual(rooms.find(room => room.matchId === first.matchId).settings, defaults);

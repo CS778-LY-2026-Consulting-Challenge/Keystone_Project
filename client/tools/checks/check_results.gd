@@ -398,12 +398,14 @@ func _check_ghost_protocol() -> void:
 		"roster": [{"playerId": 1, "squadId": 1, "displayName": "Me"}],
 	}
 	_check(ProtocolV0.decode_fields(_round_trip(start), MAP_SIZE), "ghost protocol: accepts legacy match_start")
-	var settings := {"ghostControls": true, "ghostsEnabled": false, "ghostBombCooldownMs": 10000}
+	var settings := {"ghostControls": true, "ghostsEnabled": false, "ghostBombCooldownMs": 5000}
 	_check(ProtocolV0.decode_fields(_round_trip(start.merged(settings)), MAP_SIZE),
 		"ghost protocol: accepts boolean settings and the minimum cooldown")
+	_check(ProtocolV0.decode_fields(_round_trip(start.merged({"ghostBombCooldownMs": 10000})), MAP_SIZE),
+		"ghost protocol: accepts the previous ten-second default")
 	for invalid: Dictionary in [
-		{"ghostControls": 1}, {"ghostsEnabled": "false"}, {"ghostBombCooldownMs": 9999},
-		{"ghostBombCooldownMs": 10000.5}, {"ghostBombCooldownMs": "10000"},
+		{"ghostControls": 1}, {"ghostsEnabled": "false"}, {"ghostBombCooldownMs": 4999},
+		{"ghostBombCooldownMs": 5000.5}, {"ghostBombCooldownMs": "5000"},
 	]:
 		_check(not ProtocolV0.decode_fields(_round_trip(start.merged(invalid)), MAP_SIZE),
 			"ghost protocol: rejects invalid match_start settings %s" % str(invalid))

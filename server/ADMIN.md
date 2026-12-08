@@ -131,7 +131,7 @@ The server runs many rooms at once: each invite link has its own room of up to 2
     "map": { "name": "island", "width": 100, "height": 100 },
     "movementSpeed": 5, "countdownMs": 10000, "matchDurationMs": 300000,
     "collapseStartMs": 60000, "collapseIntervalMs": 15000, "finalStageAtMs": 175000,
-    "ghostsEnabled": false, "ghostBombCooldownMs": 10000
+    "ghostsEnabled": false, "ghostBombCooldownMs": 5000
   },
   "totals": { "rooms": 2, "lobby": 1, "playing": 1, "finished": 0, "humans": 2, "bots": 98, "alive": 99, "ghosts": 0 },
   "rooms": [
@@ -187,11 +187,11 @@ Each room:
 ```sh
 curl -fsS -H "Authorization: Bearer $ADMIN_TOKEN" \
   -H 'Content-Type: application/json' \
-  --data '{"ghostsEnabled":true,"ghostBombCooldownMs":10000}' \
+  --data '{"ghostsEnabled":true,"ghostBombCooldownMs":5000}' \
   http://127.0.0.1:3000/admin/api/config
 ```
 
-Send either field or both. `ghostsEnabled` is a boolean and `ghostBombCooldownMs` is an integer of at least `10000`. Unknown fields and empty objects are rejected. The response contains the updated `nextMatchSettings`. Settings take effect when a room starts a match, including rooms already in the lobby. A running match keeps its original settings, including on reconnect.
+Send either field or both. `ghostsEnabled` is a boolean and `ghostBombCooldownMs` is an integer of at least `5000`. Unknown fields and empty objects are rejected. The response contains the updated `nextMatchSettings`. Settings take effect when a room starts a match, including rooms already in the lobby. A running match keeps its original settings, including on reconnect.
 
 For the live server, use `https://cs778.gaoharry.com/admin/api/config` in the same command. Collapse timing uses separate settings for the first wave and time between waves, so this endpoint accepts only the two ghost fields.
 
