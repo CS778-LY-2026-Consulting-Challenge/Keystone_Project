@@ -61,7 +61,7 @@ Send movement changes and key releases (`move: "none"`). On browser focus loss o
 | `type` | Required fields | Meaning |
 |---|---|---|
 | `joined` | `requestId: integer >= 1`, `roomId: string`, `inviteCode: string`, `inviteUrl: string`, `playerId: integer >= 1`, `squadId: integer >= 1`, `tickRateHz: integer >= 1` | Confirms identity and gives the shareable room/squad URL. |
-| `lobby_state` | `roomId: string`, `phase: "lobby"`, `seatCount: integer >= 0`, `maxSeats: integer >= 1`, `countdownMs: integer >= 0 or null`, `hostPlayerId: integer >= 1`, `squadId: integer >= 1`, `squadMembers: {playerId: integer >= 1, displayName: string, ready: boolean}[]`, optional `squads: {squadId: integer >= 1, members: {playerId: integer >= 1, displayName: string, ready: boolean}[]}[]` | Replaces the visible lobby state whenever it changes. |
+| `lobby_state` | `roomId: string`, `phase: "lobby"`, `seatCount: integer >= 0`, `maxSeats: integer >= 1`, `countdownMs: integer >= 0 or null`, `hostPlayerId: integer >= 1`, `squadId: integer >= 1`, `squadMembers: {playerId: integer >= 1, displayName: string, ready: boolean, character?: string}[]`, optional `squads: {squadId: integer >= 1, members: {playerId: integer >= 1, displayName: string, ready: boolean, character?: string}[]}[]` | Replaces the visible lobby state whenever it changes. A member's `character` is the one they picked (see [Player characters](#player-characters-236)). |
 | `match_start` | `matchId: string`, `tick: integer >= 0`, `map: {width: integer >= 1, height: integer >= 1, tiles: string, name?: string, terrain?: string}`, `roster: {playerId: integer >= 1, squadId: integer >= 1, displayName: string, character?: string}[]`, `movementSpeed?: number > 0`, `healCooldownMs?: integer >= 1` | Initial map, speed and names/squads. |
 | `snapshot` | `matchId: string`, `tick: integer >= 0`, `ackSeq: integer >= 0`, `elapsedMs: integer >= 0`, `players: Player[]` | Full current player state, sent to each client. Servers with #101 also send the combat fields below. |
 | `ghost_state` | `matchId: string`, `tick: integer >= 0`, `players: GhostState[]` | Full post-knockout state for human players, sent to clients that opt in. |
@@ -176,7 +176,7 @@ match. If the server sends no stats, the UI omits the counters.
 
 ### Ghost play (#111)
 
-`match_start` can carry `ghostsEnabled: boolean` and `ghostBombCooldownMs: integer >= 10000`. The server takes these settings when the match starts and sends the same values again on resume. Older servers may omit these fields, in which case clients should treat ghosts as disabled.
+`match_start` can carry `ghostsEnabled: boolean` and `ghostBombCooldownMs: integer >= 5000`. The server freezes the match settings at the start. Clients that accept values below 10,000 ms advertise `ghostCooldown5s=1` on `/ws`. A lobby with any client that has not advertised it starts with at least 10,000 ms. A client resuming a short-cooldown match without the capability receives 10,000 ms in `match_start`. The server keeps the original placement rule for that match. Older servers may omit the ghost settings, in which case clients should treat ghosts as disabled.
 
 Clients advertise ghost controls with `ghosts=1` on `/ws` alongside JSON or `snapshot=binary-v2` (including its rank and standings options). The server replies with `ghostControls: true` in `match_start` when it recognizes the capability. Clients without it get the usual knockout appearance and go straight to spectating.
 
@@ -214,7 +214,7 @@ it when a later snapshot arrives without another `ghost_state`. This message
 confirms the player's mode. Use the snapshot for positions, health and bombs.
 The mode list omits living players and bots.
 
-- `wasGhost?: true` marks players who entered ghost mode during this match. Fade their sprite when they switch from `ghost` to `spectating`. If a client first sees an already faded ghost on resume, it can hide it immediately.
+- `wasGhost?: true` marks players who entered ghost mode during this match. Fade their sprite when they choose to spectate before the final warning. At the warning, hide the sprite and remove its minimap marker on the same snapshot. Hide former ghosts immediately when a resumed client first sees them spectating.
 - `lastBombAtMs?: integer >= 0` records the elapsed time of the last successful ghost placement and stays fixed when the player switches modes. For a ghost with this field, the remaining cooldown is `max(0, ghostBombCooldownMs - (elapsedMs - lastBombAtMs))`. Without it, the ghost has no cooldown from a previous placement.
 - `disconnected?: true` identifies a knockout caused by a disconnect timeout or an intentional exit. Base snapshots use the existing non-bomb knockout encoding for compatibility. An opted-in client uses this flag to display the disconnect reason.
 
@@ -239,6 +239,8 @@ A client opts into [power-ups](power-ups.md) with `powerUps=1` in the `/ws` quer
 ### Player characters (#236)
 
 Each `match_start.roster` entry can carry an optional `character: string`, the look of that player for the whole match. A player can pick one on the start screen: the client sends it as `character` in `create_room` or `join_room`, and the server keeps it on the player's seat, through `play_again`, for every match they play from there. At match start the server uses each player's pick and chooses one at random for everyone else, bots included, then sends the same roster to every client, so everyone sees the same character for the same player. A `character` that is not a string returns `INVALID_MESSAGE`; a name the server does not know is ignored, and that player gets a random one. A resumed client gets the same roster again. The names are lowercase snake_case, such as `knight` or `ninja_blue_2`. The full list, 88 names, is [`server/src/characters.json`](../server/src/characters.json), which `client/tools/sprites/make_sprites.gd` writes along with the sprites. New names may be added at any time. The character says nothing about side: several players, on any squads, can share one, and clients show who is you, your squad or an enemy with the ring, arrow and name colour as before. A client draws its default player sprites for a missing or unknown name, and older clients ignore the field. Snapshots carry nothing new: binary snapshots name players by roster index, and the roster comes from `match_start`.
+
+In the lobby, each `lobby_state` member who picked a character carries it as `character`, in `squads` and in `squadMembers`, so clients can show every player's pick on their seat. A player who picked none has no `character` there, because the server draws theirs only when a match starts. Older clients ignore the field.
 
 ### Match timer and final stage (#106, #107)
 

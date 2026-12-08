@@ -35,7 +35,8 @@ const COLLAPSE_WAVE_COUNT = 9;
 const COLLAPSE_STEP = ARENA_BLOCK_SIZE / 2;
 // A healing tile ('h' in map.terrain) gives one heart, then rests this long.
 export const HEAL_COOLDOWN_MS = 20_000;
-const MIN_GHOST_BOMB_COOLDOWN_MS = 10_000;
+export const MIN_GHOST_BOMB_COOLDOWN_MS = 5_000;
+const LEGACY_GHOST_BOMB_COOLDOWN_MS = 10_000;
 const GHOST_MOVEMENT_FACTOR = 0.8;
 // Stepping away from an ice tile ('i' in map.terrain) takes two-thirds as many ticks (rounded, minimum 1).
 const ICE_STEP_FACTOR = 2 / 3;
@@ -430,9 +431,9 @@ export class Game {
   }
   connect(send, { binarySnapshots = false, collapseSnapshots = false, rankedSnapshots = false, standingsSnapshots = false,
     powerUpSnapshots = false, healSnapshots = false, coastlineCollapse = false, ghostControls = false,
-    hitFeedback = false, combatStats = false, close } = {}) {
+    shortGhostCooldown = false, hitFeedback = false, combatStats = false, close } = {}) {
     return { send, close, binarySnapshots, collapseSnapshots, rankedSnapshots, standingsSnapshots, powerUpSnapshots, healSnapshots, coastlineCollapse,
-      ghostControls, hitFeedback, lastGhostRevision: -1, combatStats, lastCombatDamage: -1,
+      ghostControls, shortGhostCooldown, hitFeedback, lastGhostRevision: -1, combatStats, lastCombatDamage: -1,
       room: null, player: null, ready: false, startPending: false, highestSeq: 0, ackSeq: 0,
       pending: null, pendingGhostReturnTargetId: undefined, move: 'none', lastInput: 0, nextMoveTick: 1,
       connected: true, disconnectKnockoutAt: null, resumeToken: null, resumeUntil: 0,
@@ -623,8 +624,10 @@ export class Game {
     });
   }
   lobby(room, countdownMs) {
+    // Each member's picked character, if any, so the lobby can show it on their seat.
     const squads = Array.from(room.squads, ([squadId, members]) => ({ squadId,
-      members: Array.from(members, ({ player: { playerId, displayName }, ready }) => ({ playerId, displayName, ready })) }));
+      members: Array.from(members, ({ player: { playerId, displayName, chosenCharacter }, ready }) => ({
+        playerId, displayName, ready, ...(chosenCharacter ? { character: chosenCharacter } : {}) })) }));
     const state = { roomId: room.roomId, phase: 'lobby', seatCount: room.members.size, maxSeats: this.roomCapacity,
       countdownMs, hostPlayerId: lobbyHost(room).player.playerId };
     for (const client of room.members) {
@@ -698,12 +701,19 @@ export class Game {
     room.startRequested = false;
     room.countdownEndsAt = null;
     room.matchId = randomUUID();
-    room.settings = this.settings; // Admin updates replace the frozen defaults for future matches.
+    // Before #275, Godot rejected match_start below 10 seconds even with ghosts disabled.
+    // Freeze a compatible ruleset for every seat when an older client is still in the lobby.
+    const members = [...room.members];
+    const needsLegacyCooldown = this.settings.ghostBombCooldownMs < LEGACY_GHOST_BOMB_COOLDOWN_MS &&
+      members.some(member => !member.shortGhostCooldown);
+    room.settings = needsLegacyCooldown
+      ? Object.freeze({ ...this.settings, ghostBombCooldownMs: LEGACY_GHOST_BOMB_COOLDOWN_MS })
+      : this.settings;
     room.ghostRevision = 0;
     room.disconnectHealth = new Map();
     const useCoastline = this.map.name === 'island'
-      && room.members.size > 0
-      && [...room.members].every(member => member.coastlineCollapse);
+      && members.length > 0
+      && members.every(member => member.coastlineCollapse);
     room.combat = new Combat(this.map, TICK_MS, { coastlineCollapse: useCoastline,
       powerUpShare: this.powerUpShare, random: this.powerUpRandom, fuseMs: this.fuseMs, defaultRange: this.startRange });
     room.collapseShape = room.combat.islandDistSq ? 'coastline' : 'rectangle';
@@ -718,7 +728,7 @@ export class Game {
     room.squadStandings = [];
     // Tile index -> elapsedMs when that healing tile works again.
     room.healReadyAtMs = new Map();
-    const humans = [...room.members].map(client => {
+    const humans = members.map(client => {
       const { playerId, squadId, displayName, chosenCharacter } = client.player;
       client.player = { playerId, squadId, displayName, ...chosen(chosenCharacter) };
       return client.player;
@@ -766,7 +776,12 @@ export class Game {
     const { room } = client;
     const { tiles, ...withoutTiles } = this.map;
     const map = client.binarySnapshots ? withoutTiles : this.map;
-    const { movementSpeed, matchDurationMs, finalStageAtMs, ghostsEnabled, ghostBombCooldownMs } = room.settings;
+    const { movementSpeed, matchDurationMs, finalStageAtMs, ghostsEnabled } = room.settings;
+    // A resume can use an older build than the one that originally joined this match.
+    // Keep the room's rules frozen and give that build a value it can decode.
+    const ghostBombCooldownMs = client.shortGhostCooldown
+      ? room.settings.ghostBombCooldownMs
+      : Math.max(room.settings.ghostBombCooldownMs, LEGACY_GHOST_BOMB_COOLDOWN_MS);
     client.send('match_start', { matchId: room.matchId, tick: room.tick, map, roster: room.roster,
       movementSpeed, matchDurationMs, finalStageAtMs, ghostsEnabled, ghostBombCooldownMs, healCooldownMs: HEAL_COOLDOWN_MS,
       ...(client.ghostControls && { ghostControls: true }),

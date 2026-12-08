@@ -2,7 +2,7 @@ extends Node
 ## Local smoke-test preview for client ghosts (#112).
 ## Press F6 in Godot to test knockout -> Become a ghost (80% speed, semi-transparent blue),
 ## Space to place a ghost bomb with server-configured cooldown, Spectate / Return as a ghost,
-## and the final-stage fade-out into spectating without needing a server.
+## and immediate disappearance into spectating at the final warning without needing a server.
 
 const MAP_WIDTH := 15
 const MAP_HEIGHT := 11
@@ -13,7 +13,7 @@ const FUSE_MS := 2000
 const EXPLOSION_MS := 650
 const FINAL_STAGE_AT_MS := 45000
 const MATCH_DURATION_MS := 60000
-const COOLDOWN_OPTIONS_MS: Array[int] = [10000, 12000, 15000]
+const COOLDOWN_OPTIONS_MS: Array[int] = [5000, 10000, 15000]
 
 const LOCAL_ID := 1
 const MATE_ID := 2
@@ -44,8 +44,8 @@ const RIVAL_LOOP: Array[Vector2i] = [
 
 var _run_id := 0
 var _match_id := ""
-var _cooldown_option_index := 1 # Starts at 12 s to prove cooldown comes from match_start, not hardcoded 10 s.
-var _cooldown_ms := COOLDOWN_OPTIONS_MS[1]
+var _cooldown_option_index := 0
+var _cooldown_ms := COOLDOWN_OPTIONS_MS[0]
 var _tick := 0
 var _elapsed_ms := 0
 var _tiles: PackedStringArray = PackedStringArray()

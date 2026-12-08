@@ -1,9 +1,10 @@
+@tool
 extends Control
-## The living island behind the start screen: the match map drifts slowly past while bombers wander
-## its paths, drop bombs and set them off, and pixel clouds float over it all. Nothing here talks to the
-## server, and the bombs hurt no one.
+## The living island behind the menu screens: the match map drifts slowly past while bombers wander its
+## paths, drop bombs and set them off, and pixel clouds float over it all. Nothing here talks to the
+## server, and the bombs hurt no one. The editor shows it standing still.
 
-const StartArt = preload("res://screens/start/start_art.gd")
+const UiArt = preload("res://screens/ui/ui_art.gd")
 const Island = preload("res://match/map/island.gd")
 const BOMB_TEXTURE := preload("res://assets/bomb/bomb.png")
 const EXPLOSION_TEXTURE := preload("res://assets/bomb/explosion.png")
@@ -36,7 +37,11 @@ const CLOUD_ROWS: Array[String] = [
 static var _runs: Array[Vector3i] = []
 
 ## Where the middle of the island sits on screen, as a fraction of the screen size.
-var focus := Vector2(0.5, 0.5)
+@export var focus := Vector2(0.5, 0.5):
+	set(value):
+		focus = value
+		if _world != null:
+			_place_camera()
 
 var _rng := RandomNumberGenerator.new()
 var _time := 0.0
@@ -53,8 +58,6 @@ var _clouds: Array[Dictionary] = []
 
 
 func _ready() -> void:
-	mouse_filter = MOUSE_FILTER_IGNORE
-	clip_contents = true
 	_rng.randomize()
 	_time = _rng.randf_range(0.0, 200.0)
 
@@ -82,6 +85,7 @@ func _ready() -> void:
 	_sky = Node2D.new()
 	_sky.name = "Sky"
 	_sky.draw.connect(_draw_sky)
+	UiArt.follow_palette(_sky)
 	add_child(_sky)
 
 	for i in WANDERERS:
@@ -94,6 +98,8 @@ func _ready() -> void:
 			"scale": _rng.randf_range(5.0, 8.0),
 		})
 	_place_camera()
+	resized.connect(_place_camera)
+	set_process(not Engine.is_editor_hint())
 
 
 func _process(delta: float) -> void:
@@ -117,6 +123,7 @@ func _place_camera() -> void:
 	var middle := Vector2(Island.size()) * TILE / 2.0
 	var drift := Vector2(sin(_time * DRIFT_SPEED.x), sin(_time * DRIFT_SPEED.y + 1.3)) * DRIFT * TILE
 	_world.position = (size * focus - (middle + drift) * ZOOM).round()
+	_sky.queue_redraw()
 
 
 func _draw_sky() -> void:
@@ -124,7 +131,7 @@ func _draw_sky() -> void:
 	for cloud in _clouds:
 		var pixel: float = cloud.scale
 		var at := Vector2(cloud.x, cloud.y) * size
-		_draw_cloud(at + Vector2(pixel * 10.0, pixel * 16.0), pixel, Color(StartArt.INK, 0.16), Color(StartArt.INK, 0.16))
+		_draw_cloud(at + Vector2(pixel * 10.0, pixel * 16.0), pixel, Color(UiArt.palette.ink, 0.16), Color(UiArt.palette.ink, 0.16))
 	for cloud in _clouds:
 		var pixel: float = cloud.scale
 		_draw_cloud(Vector2(cloud.x, cloud.y) * size, pixel, Color(1, 1, 1, 0.82), Color("c9d6f2", 0.82))
@@ -174,13 +181,16 @@ func _spawn_wanderer() -> void:
 	if not _open(tile):
 		return
 	var sprite := AnimatedSprite2D.new()
-	sprite.sprite_frames = StartArt.character_frames(StartArt.random_character(_rng))
+	sprite.sprite_frames = UiArt.character_frames(UiArt.random_character(_rng))
 	if sprite.sprite_frames == null:
 		return
 	sprite.scale = Vector2.ONE * ART_SCALE
 	sprite.offset = Vector2(0, -12)
 	sprite.position = _tile_center(tile)
-	sprite.play("idle_down")
+	if Engine.is_editor_hint():
+		sprite.animation = &"idle_down"
+	else:
+		sprite.play("idle_down")
 	_actors.add_child(sprite)
 	_wanderers.append({
 		"sprite": sprite, "tile": tile, "from": tile, "direction": Vector2i.DOWN, "step": 1.0,

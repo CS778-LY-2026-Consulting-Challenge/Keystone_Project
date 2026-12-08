@@ -13,7 +13,7 @@ function match({ enabled = true, movementSpeed = 5, ghostControls = true, oppone
     const messages = [];
     const client = game.connect((type, fields) => {
       if (!Buffer.isBuffer(fields)) messages.push({ type, ...fields });
-    }, options);
+    }, { shortGhostCooldown: true, ...options });
     return {
       client, messages,
       send: message => game.handle(client, message),
@@ -462,14 +462,15 @@ test('a ghost moves at 80% speed and its bomb cooldown survives a switch to spec
   assert.equal(second.last('snapshot').bombs.length, 0);
 
   choose(first, 'ghost');
-  room.tick = placedAt + 198;
+  // At 20 Hz the default five-second cooldown spans 100 ticks.
+  room.tick = placedAt + 98;
   input(first, 4, 'none', true);
   game.tick();
   assert.equal(second.last('snapshot').bombs.length, 0, 'reject a bomb one tick before the deadline');
   assert.equal(second.last('ghost_state').players[0].lastBombAtMs, placedAt * 50);
   input(first, 5, 'none', true);
   game.tick();
-  assert.equal(second.last('snapshot').bombs.length, 1, 'accept a bomb at the cooldown deadline');
+  assert.equal(second.last('snapshot').bombs.length, 1, 'accept a bomb exactly five seconds after the first');
 });
 
 test('an active ghost can stand in its own and a rival blast without losing control', () => {

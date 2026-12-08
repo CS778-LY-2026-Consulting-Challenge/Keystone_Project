@@ -321,6 +321,42 @@ test('absolute session expiry and bounded stores fail closed without extending a
   assert.equal(session.csrfToken, null);
 });
 
+test('starting GitHub login replaces a single legacy or malformed flow cookie and completes normally', async t => {
+  const { calls, request, begin, callback } = await fixture(t);
+  for (const value of ['A'.repeat(43), '%broken']) {
+    const stale = `keystone_admin_dev_oauth=${value}`;
+    const flow = await begin(stale);
+    assert.match(flow.cookie, /^keystone_admin_dev_oauth=[A-Za-z0-9_-]{64,2048}$/);
+    assert.notEqual(flow.cookie, stale);
+    // The exception applies only to starting a new flow, never to using the old credential.
+    const rejected = await callback(flow, undefined, { Cookie: stale });
+    assert.equal(rejected.headers.get('location'), '/admin?login_error=invalid_state');
+    const response = await callback(flow);
+    assert.equal(response.status, 303);
+    assert.equal(response.headers.get('location'), '/admin');
+    const cookie = cookiePair(response.headers.getSetCookie().find(value => cookieName(value).endsWith('session')));
+    await expectJson(await request('/admin/api/state', { headers: { Cookie: cookie } }), 200, { ok: true });
+    await expectJson(await request('/admin/api/state', { headers: { Cookie: `${cookie}; ${stale}` } }),
+      401, { error: 'unauthorized' });
+  }
+  assert.equal(calls.length, 4);
+});
+
+test('starting GitHub login still rejects duplicate auth cookies and malformed session cookies', async t => {
+  const { calls, request, begin, login } = await fixture(t);
+  const { cookie } = await login();
+  const flow = await begin();
+  const badFlow = 'keystone_admin_dev_oauth=%broken';
+  for (const invalid of [`${flow.cookie}; ${flow.cookie}`, `${flow.cookie}; ${badFlow}`,
+    `${badFlow}; ${flow.cookie}`, `${badFlow}; ${badFlow}`, `${cookie}; ${cookie}`,
+    'keystone_admin_dev_session=%broken', 'keystone_admin_dev_session', `${cookie}=`]) {
+    const response = await request('/admin/auth/github', { headers: { Cookie: invalid } });
+    assert.equal(response.headers.get('set-cookie'), null);
+    await expectJson(response, 401, { error: 'unauthorized' });
+  }
+  assert.equal(calls.length, 2);
+});
+
 test('duplicate and invalid browser cookies deny API access and callbacks safely', async t => {
   const { request, login, begin, callback } = await fixture(t);
   const { cookie } = await login();

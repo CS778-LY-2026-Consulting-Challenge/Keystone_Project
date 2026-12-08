@@ -1,11 +1,15 @@
 class_name LobbyScreen
 extends Control
+## The room before a match: the invite code and link, a card for each squad with its seats, the player
+## count and countdown, and Leave room and Start Match. It is laid out in lobby.tscn over the living island,
+## in the shared menu style. The squad cards come from squad_card.tscn, one per squad in lobby_state.
 
 signal leave_requested
 signal start_requested
 signal switch_requested(squad_id: int)
 
-const AudioControls = preload("res://audio/audio_controls.gd")
+const SQUAD_CARD := preload("res://screens/lobby/squad_card.tscn")
+const CodeBoxes = preload("res://screens/ui/code_boxes.gd")
 const START_ERROR_TEXT := "Could not start the match. Try again."
 const SWITCH_ERROR_TEXT := "That squad just filled up. Pick another one."
 
@@ -18,9 +22,9 @@ var _copy_target := ""
 var _invite_code := ""
 var _invite_url := ""
 
-@onready var _invite_label: Label = %InviteCode
+@onready var _invite_code_view: CodeBoxes = %InviteCode
 @onready var _copy_button: Button = %Copy
-@onready var _invite_link_row: HBoxContainer = %InviteLinkRow
+@onready var _invite_link_row: Control = %InviteLinkRow
 @onready var _invite_link_edit: LineEdit = %InviteLink
 @onready var _copy_link_button: Button = %CopyLink
 @onready var _seats_label: Label = %SeatCount
@@ -32,7 +36,8 @@ var _invite_url := ""
 
 
 func _ready() -> void:
-	_keep_clear_of_audio_controls()
+	visibility_changed.connect(_on_visibility_changed)
+	_on_visibility_changed()
 	_copy_button.pressed.connect(_copy_text.bind("code"))
 	_copy_link_button.pressed.connect(_copy_text.bind("link"))
 	_leave_button.pressed.connect(leave_requested.emit)
@@ -42,25 +47,16 @@ func _ready() -> void:
 	set_process(false)
 
 
-## The sound controls sit in the top-right corner over every screen. A spacer at the end of the header moves the
-## invite panel left of them, so they don't cover its Copy buttons. lobby.tscn is not edited.
-func _keep_clear_of_audio_controls() -> void:
-	var margin: MarginContainer = $Margin
-	var header: HBoxContainer = $Margin/Layout/Header
-	var spacer := Control.new()
-	spacer.name = "AudioControlsSpace"
-	spacer.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	var gap := 24.0
-	spacer.custom_minimum_size.x = maxf(0.0, AudioControls.RESERVED_WIDTH + gap
-			- margin.get_theme_constant("margin_right") - header.get_theme_constant("separation"))
-	header.add_child(spacer)
+## While the lobby is hidden, as during a match, nothing in it runs, the island included.
+func _on_visibility_changed() -> void:
+	process_mode = PROCESS_MODE_INHERIT if visible else PROCESS_MODE_DISABLED
 
 
 func open(invite_code: String, invite_url: String = "") -> void:
 	_reset_state()
 	_invite_code = invite_code
 	_invite_url = invite_url
-	_invite_label.text = invite_code
+	_invite_code_view.code = invite_code
 	_invite_link_edit.text = invite_url
 	_invite_link_row.visible = not invite_url.is_empty()
 	_copy_button.disabled = invite_code.is_empty()
@@ -133,7 +129,7 @@ func _show_squads(squads: Array, own_squad_id: int, host_id: int, local_id: int,
 		_squad_grid.remove_child(extra)
 		extra.queue_free()
 	while _squad_grid.get_child_count() < squads.size():
-		var card := SquadCard.new()
+		var card: SquadCard = SQUAD_CARD.instantiate()
 		card.join_pressed.connect(_request_switch)
 		_squad_grid.add_child(card)
 	for index: int in squads.size():
@@ -162,6 +158,7 @@ func _process(_delta: float) -> void:
 
 func _update_countdown() -> void:
 	var remaining_msec := maxi(0, _countdown_end_msec - Time.get_ticks_msec())
+	_countdown_label.theme_type_variation = &"StatValueLive"
 	_countdown_label.text = "%d s" % ceili(remaining_msec / 1000.0) if remaining_msec > 0 else "Starting…"
 	set_process(remaining_msec > 0)
 
@@ -179,6 +176,7 @@ func _reset_state() -> void:
 
 func _clear_countdown() -> void:
 	_countdown_end_msec = -1
+	_countdown_label.theme_type_variation = &"StatValue"
 	_countdown_label.text = "Waiting"
 	set_process(false)
 

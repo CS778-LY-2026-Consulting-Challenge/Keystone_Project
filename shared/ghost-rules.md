@@ -110,9 +110,7 @@ disconnects and combat.
   The HUD rounds the remaining cooldown up to whole seconds. A placement
   blocked by capacity, an occupied tile, or the cooldown leaves the timer
   unchanged. Switching to spectator, returning beside a target and
-  reconnecting preserve the last placement time. For example, with a
-  10-second cooldown, a placement at 35.0 seconds allows the next placement
-  at 45.0 seconds if the normal placement checks pass.
+  reconnecting preserve the last placement time.
 - **Esc** opens the match menu and suspends ghost controls. Closing it
   restores controls if the player is still an active ghost. The cooldown
   continues in match time while the menu is open or the player spectates.
@@ -123,7 +121,10 @@ See [Bomb rules](bomb-rules.md) and [Power-ups](power-ups.md) for combat details
 
 At `finalStageAtMs`, the start of the final collapse warning, active ghosts
 and players still choosing switch to spectating before the server processes
-movement, bomb placement or remote detonation for that tick. The dock explains
+movement, bomb placement or remote detonation for that tick. Ghosts disappear
+from the arena and minimap on the warning snapshot or on an earlier result.
+Grey knockout markers disappear when their tile collapses, at the final warning,
+or when the match ends early. The dock explains
 that ghost play has ended for players who were still choosing, playing as a
 ghost, or able to return while spectating. With the default
 schedule on a 100 × 100 map, the warning starts at 175 seconds and the final
@@ -134,11 +135,13 @@ Bombs left by ghosts follow the normal fuse, chain reaction and collapse rules
 while the match is still running.
 
 The [startup config](../server/src/ghost-config.json) disables ghosts by
-default and sets a 10-second cooldown. [POST /admin/api/config](../server/ADMIN.md#post-adminapiconfig)
+default and sets a 5-second cooldown. [POST /admin/api/config](../server/ADMIN.md#post-adminapiconfig)
 accepts `ghostsEnabled` and `ghostBombCooldownMs`. The server rejects a cooldown
-below 10,000 milliseconds. Rooms take the current settings at the transition
+below 5,000 milliseconds. Rooms take the current settings at the transition
 from lobby to playing, then keep them through the result and any reconnect.
-The `match_start` message sends both settings to clients.
+The `match_start` message sends both settings to clients. A room with an older client that
+requires a 10-second cooldown uses at least 10 seconds for everyone in that match.
+This does not change the configured defaults for later rooms.
 
 See [Protocol v0](protocol-v0.md#ghost-play-111) for the messages and
 [the client guide](../client/README.md#ghosts-112) for the Godot controls.

@@ -111,6 +111,46 @@ test('a token-only server can restore the legacy token and sends it only as bear
   assert.equal(h.element('github-login').hidden, true);
 });
 
+for (const outage of ['offline', 'HTTP 503']) {
+  test(`token sign-out forgets the token locally when the server is ${outage} and allows a new login`, async () => {
+    let unavailable = false;
+    const h = harness({ session: signedOut({ githubEnabled: false }), savedToken: 'legacy-token', fetch: () => {
+      if (!unavailable) return;
+      if (outage === 'offline') throw new Error('offline');
+      return reply({}, 503);
+    } });
+    await h.start();
+    assert.equal(h.element('dashboard').hidden, false);
+    h.element('token-input').value = 'unsubmitted-token';
+    unavailable = true;
+    const before = h.calls.length;
+    await h.element('forget-token').click();
+    assert.equal(h.calls.length, before, 'forgetting a browser token needs no server request');
+    assert.equal(h.run('token'), null);
+    assert.equal(h.run('authMethod'), null);
+    assert.equal(h.run('logoutCredentials'), null);
+    assert.equal(h.run('logoutPending'), false);
+    assert.equal(h.stored.has('keystone-admin-token'), false);
+    assert.equal(h.element('token-input').value, '');
+    assert.equal(h.run('lastState'), null);
+    assert.equal(h.run('lastEvents'), null);
+    assert.equal(h.element('dashboard').hidden, true);
+    assert.equal(h.run('authMessage'), 'signedOut');
+    assert.equal(h.element('logout-retry').hidden, true);
+    assert.equal(h.element('token-panel').hidden, false);
+
+    unavailable = false;
+    h.element('token-input').value = 'replacement-token';
+    h.element('token-form').listeners.submit({ preventDefault() {} });
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(h.run('authMethod'), 'token');
+    assert.equal(h.stored.get('keystone-admin-token'), 'replacement-token');
+    assert.equal(h.element('dashboard').hidden, false);
+    assert.equal(h.calls.filter(call => call.path === '/admin/auth/logout').length, 0);
+    assert.ok(h.calls.slice(before).every(call => call.options.headers.Authorization === 'Bearer replacement-token'));
+  });
+}
+
 for (const error of ['invalid_state', 'denied', 'not_allowed', 'failed', '<script>unknown</script>']) {
   test(`callback error ${error} has a fixed message and is removed from the URL`, async () => {
     const h = harness({ session: signedOut(), search: `?keep=yes&login_error=${encodeURIComponent(error)}` });

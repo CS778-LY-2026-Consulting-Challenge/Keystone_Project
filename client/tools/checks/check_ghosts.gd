@@ -1,6 +1,6 @@
 ## Checks client ghost behaviour (#112): semi-transparent rendering and hover, 80% movement speed,
 ## Space ghost bomb placement, server-driven cooldown bar and text from match_start, dock action
-## guards, minimap dots, and final-stage fade-out into spectating.
+## guards, minimap dots, and immediate disappearance into spectating at the final warning.
 ## Run from the repo root. The first command is only needed once on a fresh clone, to import the art:
 ##   godot --headless --path client --import
 ##   godot --headless --path client --script res://tools/checks/check_ghosts.gd
@@ -24,9 +24,11 @@ func _initialize() -> void:
 	root.get_node("SoundEffects").set_muted(true)
 	await _check_ghost_visuals_and_speed()
 	await _check_cooldown_from_match_start_and_space_bomb()
-	await _check_final_stage_fadeout_and_spectate()
-	await _check_faded_ghost_overhangs_and_minimap()
-	await _check_solo_ghost_minimap_clears_on_fade()
+	await _check_final_stage_removes_ghost_and_spectates()
+	await _check_final_stage_removes_stale_ghosts_from_island()
+	await _check_final_stage_skips_an_ongoing_fade()
+	await _check_early_result_clears_arena()
+	await _check_deferred_input_after_leaving()
 	if _failures == 0:
 		print("All %d ghost checks passed." % _checks)
 	quit(1 if _failures > 0 else 0)
@@ -101,38 +103,48 @@ func _check_ghost_visuals_and_speed() -> void:
 
 
 func _check_cooldown_from_match_start_and_space_bomb() -> void:
-	# Match 1: server configures a 12-second cooldown (not hard-coded 10s).
-	var view := await _start_match("ghost-cd-12", 1, [
+	# Match 1 uses the default five-second cooldown sent by the server.
+	var view := await _start_match("ghost-cd-5", 1, [
 		{"playerId": 1, "squadId": 1, "displayName": "Me"},
 		{"playerId": 2, "squadId": 2, "displayName": "Rival"},
-	], {"ghostControls": true, "ghostsEnabled": true, "ghostBombCooldownMs": 12000, "finalStageAtMs": 60000})
+	], {"ghostControls": true, "ghostsEnabled": true, "ghostBombCooldownMs": 5000, "finalStageAtMs": 60000})
 	var results: ResultsView = view._results
-	var cause: Label = results.get_node("%Cause")
-	var content: Node = cause.get_parent()
+	var dock: Control = results.get_node("GhostDock")
+	var content: Node = results.get_node("%Cause").get_parent()
+	var status: Label = dock.get_node("%BombStatus")
 	var hint: Label = content.get_node("GhostHint")
-	var bar: ProgressBar = content.get_node("GhostCooldownBar")
+	var bar: ProgressBar = dock.get_node("%Cooldown")
 	var play_again: Button = results.get_node("%PlayAgain")
 
 	# Choosing state shows ghost explanation, hides cooldown bar and keeps Play again available.
 	_check(view.apply_snapshot({
-		"matchId": "ghost-cd-12", "tick": 1, "elapsedMs": 1000, "tileChanges": [],
+		"matchId": "ghost-cd-5", "tick": 1, "elapsedMs": 1000, "tileChanges": [],
 		"players": [_player(1, 1, 2, 2, 0, {"cause": "collapse", "tick": 1}), _player(2, 2, 8, 8, 3)],
 		"ghostStates": {1: {"mode": "choosing"}},
 	}), "cooldown: choosing snapshot applies")
 	_check(hint.is_visible_in_tree() and hint.text == ResultsView.GHOST_HINT_CHOOSING, "choosing: explains ghost abilities")
-	_check(not bar.visible and play_again.visible, "choosing: hides cooldown bar and keeps Play again available")
+	_check(not dock.visible and play_again.visible, "choosing: hides cooldown bar and keeps Play again available")
 
 	# Becoming a ghost starts ready immediately (no prior bomb).
 	_check(view.apply_snapshot({
-		"matchId": "ghost-cd-12", "tick": 2, "elapsedMs": 1050, "tileChanges": [],
+		"matchId": "ghost-cd-5", "tick": 2, "elapsedMs": 1050, "tileChanges": [],
 		"players": [_player(1, 1, 2, 2, 0, {"cause": "collapse", "tick": 1}), _player(2, 2, 8, 8, 3)],
 		"ghostStates": {1: {"mode": "ghost", "wasGhost": true}},
 	}), "cooldown: active ghost snapshot applies")
 	await process_frame
-	_check(cause.text == "Bomb ready — Space", "ghost ready: shows Space bomb prompt")
-	_check(hint.is_visible_in_tree() and hint.text == ResultsView.GHOST_HINT_ACTIVE, "ghost ready: shows ghost capability hint")
-	_check(bar.is_visible_in_tree() and is_equal_approx(bar.max_value, 12000.0) and is_equal_approx(bar.value, 12000.0),
-		"ghost ready: cooldown bar is full at 12000 ms")
+	await process_frame
+	var card: Control = dock.get_node("Stack/Card")
+	var card_rect := card.get_global_rect()
+	var screen := card.get_viewport_rect()
+	_check(status.text == "Bomb ready" and card.get_node("Row/BombKey").text == "Space",
+		"ghost ready: shows readiness and the Space bomb prompt")
+	_check(not hint.is_visible_in_tree() and not results.get_node("%Dock").visible
+		and not dock.get_node("%Notice").visible, "ghost ready: uses the small bar without the persistent explanation")
+	_check(screen.encloses(card_rect) and card_rect.size.x <= 660.0 and card_rect.size.y <= 70.0
+		and is_equal_approx(card_rect.end.y, screen.end.y - 24.0),
+		"ghost ready: the bar is a single row at the bottom of the screen")
+	_check(bar.is_visible_in_tree() and is_equal_approx(bar.max_value, 5000.0) and is_equal_approx(bar.value, 5000.0),
+		"ghost ready: cooldown bar is full at 5000 ms")
 
 	# Pressing Space sends place_bomb=true through InputHandler.
 	var bomb_presses := [0]
@@ -144,41 +156,41 @@ func _check_cooldown_from_match_start_and_space_bomb() -> void:
 	root.push_input(_key_event(KEY_SPACE, false))
 	_check(bomb_presses[0] == 1, "ghost: Space places a ghost bomb")
 
-	# Bomb placed at 2000 ms: cooldown starts at 12 s, bar resets to 0.
+	# A bomb placed at 2000 ms starts a five-second countdown and resets the bar to zero.
 	_check(view.apply_snapshot({
-		"matchId": "ghost-cd-12", "tick": 40, "elapsedMs": 2000, "tileChanges": [],
+		"matchId": "ghost-cd-5", "tick": 40, "elapsedMs": 2000, "tileChanges": [],
 		"players": [_player(1, 1, 2, 2, 0, {"cause": "collapse", "tick": 1}), _player(2, 2, 8, 8, 3)],
 		"ghostStates": {1: {"mode": "ghost", "wasGhost": true, "lastBombAtMs": 2000}},
 	}), "cooldown: bomb placement snapshot applies")
-	_check(cause.text == "Bomb ready in 12 s", "cooldown 12s: displays full 12 s from match_start")
-	_check(is_equal_approx(bar.max_value, 12000.0) and is_equal_approx(bar.value, 0.0),
-		"cooldown 12s: progress bar starts at 0")
+	_check(status.text == "Bomb in 5 s", "cooldown: displays full five seconds from match_start")
+	_check(is_equal_approx(bar.max_value, 5000.0) and is_equal_approx(bar.value, 0.0),
+		"cooldown: progress bar starts at zero")
 
-	# Mid-cooldown at 8500 ms (6500 ms elapsed -> 5500 ms left -> rounds up to 6 s).
+	# After 2.5 seconds, the remaining 2.5 seconds round up to three.
 	_check(view.apply_snapshot({
-		"matchId": "ghost-cd-12", "tick": 170, "elapsedMs": 8500, "tileChanges": [],
+		"matchId": "ghost-cd-5", "tick": 90, "elapsedMs": 4500, "tileChanges": [],
 		"players": [_player(1, 1, 2, 2, 0, {"cause": "collapse", "tick": 1}), _player(2, 2, 8, 8, 3)],
 		"ghostStates": {1: {"mode": "ghost", "wasGhost": true, "lastBombAtMs": 2000}},
 	}), "cooldown: mid-cooldown snapshot applies")
-	_check(cause.text == "Bomb ready in 6 s", "cooldown 12s: rounds 5.5 s remaining up to 6 s")
-	_check(is_equal_approx(bar.value, 6500.0), "cooldown 12s: progress bar tracks exact elapsed milliseconds")
+	_check(status.text == "Bomb in 3 s", "cooldown: rounds 2.5 seconds up to three")
+	_check(is_equal_approx(bar.value, 2500.0), "cooldown: progress bar tracks exact elapsed milliseconds")
 
-	# Cooldown complete at 14000 ms (12000 ms elapsed).
+	# Cooldown completes at exactly five seconds.
 	_check(view.apply_snapshot({
-		"matchId": "ghost-cd-12", "tick": 280, "elapsedMs": 14000, "tileChanges": [],
+		"matchId": "ghost-cd-5", "tick": 140, "elapsedMs": 7000, "tileChanges": [],
 		"players": [_player(1, 1, 2, 2, 0, {"cause": "collapse", "tick": 1}), _player(2, 2, 8, 8, 3)],
 		"ghostStates": {1: {"mode": "ghost", "wasGhost": true, "lastBombAtMs": 2000}},
 	}), "cooldown: ready snapshot applies")
-	_check(cause.text == "Bomb ready — Space" and is_equal_approx(bar.value, 12000.0),
-		"cooldown 12s: returns to ready after 12 seconds")
+	_check(status.text == "Bomb ready" and is_equal_approx(bar.value, 5000.0),
+		"cooldown: returns to ready after exactly five seconds")
 
 	# Guard: snapshot omitting elapsedMs must not inflate cooldown above ghostBombCooldownMs.
 	_check(view.apply_snapshot({
-		"matchId": "ghost-cd-12", "tick": 281, "tileChanges": [],
+		"matchId": "ghost-cd-5", "tick": 141, "tileChanges": [],
 		"players": [_player(1, 1, 2, 2, 0, {"cause": "collapse", "tick": 1}), _player(2, 2, 8, 8, 3)],
 		"ghostStates": {1: {"mode": "ghost", "wasGhost": true, "lastBombAtMs": 2000}},
 	}), "cooldown: snapshot without elapsedMs applies safely")
-	_check(cause.text == "Bomb ready — Space", "cooldown guard: missing elapsedMs does not produce inflated countdown")
+	_check(status.text == "Bomb ready", "cooldown guard: missing elapsedMs does not produce inflated countdown")
 
 	# Match 2: server configures an 18-second cooldown — client updates dynamically without hardcoding.
 	view.start_match({
@@ -195,14 +207,14 @@ func _check_cooldown_from_match_start_and_space_bomb() -> void:
 		"players": [_player(1, 1, 2, 2, 0, {"cause": "collapse", "tick": 1}), _player(2, 2, 8, 8, 3)],
 		"ghostStates": {1: {"mode": "ghost", "wasGhost": true, "lastBombAtMs": 1000}},
 	}), "cooldown 18s: bomb placement snapshot applies")
-	_check(cause.text == "Bomb ready in 18 s" and is_equal_approx(bar.max_value, 18000.0),
+	_check(status.text == "Bomb in 18 s" and is_equal_approx(bar.max_value, 18000.0),
 		"cooldown 18s: reads 18000 ms from match_start")
 
 	view.queue_free()
 	await process_frame
 
 
-func _check_final_stage_fadeout_and_spectate() -> void:
+func _check_final_stage_removes_ghost_and_spectates() -> void:
 	var view := await _start_match("ghost-final", 1, [
 		{"playerId": 1, "squadId": 1, "displayName": "Me"},
 		{"playerId": 2, "squadId": 1, "displayName": "Mate"},
@@ -212,7 +224,7 @@ func _check_final_stage_fadeout_and_spectate() -> void:
 	var cause: Label = results.get_node("%Cause")
 	var content: Node = cause.get_parent()
 	var hint: Label = content.get_node("GhostHint")
-	var bar: ProgressBar = content.get_node("GhostCooldownBar")
+	var dock: Control = results.get_node("GhostDock")
 	var play_again: Button = results.get_node("%PlayAgain")
 	var become_ghost: Button = content.get_node("BecomeGhost")
 
@@ -258,6 +270,7 @@ func _check_final_stage_fadeout_and_spectate() -> void:
 		"players": [_player(1, 1, 4, 5, 0, {"cause": "collapse", "tick": 1}), _player(2, 1, 5, 5, 3), _player(3, 2, 8, 8, 3)],
 		"ghostStates": {1: {"mode": "spectating", "wasGhost": true}},
 	}), "final stage: cutoff snapshot applies")
+	_check(not me.is_visible_in_tree(), "final stage: hides the ghost on the cutoff snapshot")
 	view.clock_override_ms = 5016.0
 	view._process(0.016)
 	view.clock_override_ms = -1.0
@@ -266,12 +279,11 @@ func _check_final_stage_fadeout_and_spectate() -> void:
 		"final stage: ghost stops walking and resets animation speed")
 	_check(results.is_spectating() and view._camera_player_id == 2,
 		"final stage: view switches to spectating a living squadmate")
-	_check(not become_ghost.visible and play_again.visible and not bar.visible and not hint.visible,
+	_check(not become_ghost.visible and play_again.visible and not dock.visible and not hint.visible,
 		"final stage: hides Return, cooldown bar and ghost hint while keeping Play again")
 	_check(cause.text.begins_with(ResultsView.GHOST_PLAY_ENDED_NOTICE),
-		"final stage: tells player ghosts faded out")
-	await create_timer(PlayerView.GHOST_FADE_SEC + 0.1).timeout
-	_check(is_zero_approx(me.modulate.a), "final stage: ghost sprite fades out completely")
+		"final stage: tells the player why ghost play ended")
+	_check(is_zero_approx(me.modulate.a), "final stage: clears the sprite without a fade")
 
 	# When match finishes, Play again becomes available again on the results screen / post-match dock.
 	_check(view.apply_snapshot({
@@ -288,7 +300,7 @@ func _check_final_stage_fadeout_and_spectate() -> void:
 	await process_frame
 
 
-func _check_faded_ghost_overhangs_and_minimap() -> void:
+func _check_final_stage_removes_stale_ghosts_from_island() -> void:
 	var tiles := _server_file("island.txt")
 	var terrain := _server_file("island_terrain.txt")
 	var size := Island.size()
@@ -333,9 +345,9 @@ func _check_faded_ghost_overhangs_and_minimap() -> void:
 	_check(dots[0].color == ArtStyle.GHOST_TINT and dots[1].color == ArtStyle.SQUAD_COLOR and dots[2].color == ArtStyle.GHOST_TINT,
 		"minimap: uses GHOST_TINT for active ghosts and SQUAD_COLOR for living squadmates")
 
-	# After final stage fades ghosts out, invisible ghost stops fading the overhang and leaves the minimap.
+	# The cutoff time is enough to retire active modes from an older ghost_state.
 	_check(view.apply_snapshot({
-		"matchId": "ghost-island", "tick": 100, "elapsedMs": 5000, "finalStage": true, "tileChanges": [],
+		"matchId": "ghost-island", "tick": 100, "elapsedMs": 5000, "tileChanges": [],
 		"players": [
 			_player(1, 1, behind.x, behind.y, 0, {"cause": "collapse", "tick": 1}),
 			_player(2, 1, 50, 50, 3),
@@ -343,21 +355,25 @@ func _check_faded_ghost_overhangs_and_minimap() -> void:
 			_player(4, 2, 52, 50, 3),
 		],
 		"ghostStates": {
-			1: {"mode": "spectating", "wasGhost": true},
-			3: {"mode": "spectating", "wasGhost": true},
+			1: {"mode": "ghost", "wasGhost": true},
+			3: {"mode": "ghost", "wasGhost": true},
 		},
-	}), "island ghost: final stage fade snapshot applies")
+	}), "island ghost: cutoff snapshot with stale ghost modes applies")
+	_check(not view._player_views[1].is_visible_in_tree() and not view._player_views[3].is_visible_in_tree(),
+		"island ghost: both local and remote ghosts vanish on the cutoff snapshot")
+	_check(view._results.is_spectating() and view._player_views[2].is_visible_in_tree(),
+		"island ghost: the camera can still follow the living squadmate")
+	_check(view._map_overlay._dots.size() == 1 and view._map_overlay._dots[0].color == ArtStyle.SQUAD_COLOR,
+		"minimap: immediately removes ghost markers and keeps the living squadmate")
 	await create_timer(0.35).timeout
 	_check(is_equal_approx(overhang.modulate.a, 1.0),
-		"island ghost: faded-out ghost does not keep overhang transparent")
-	_check(view._map_overlay._dots.size() == 1 and view._map_overlay._dots[0].color == ArtStyle.SQUAD_COLOR,
-		"minimap: removes faded-out ghosts while keeping living squadmates")
+		"island ghost: tree overhang restores its opacity")
 
 	view.queue_free()
 	await process_frame
 
 
-func _check_solo_ghost_minimap_clears_on_fade() -> void:
+func _check_final_stage_skips_an_ongoing_fade() -> void:
 	var view := await _start_match("ghost-solo-minimap", 1, [
 		{"playerId": 1, "squadId": 1, "displayName": "Me"},
 		{"playerId": 2, "squadId": 2, "displayName": "Rival"},
@@ -374,19 +390,83 @@ func _check_solo_ghost_minimap_clears_on_fade() -> void:
 	_check(view._map_overlay._dots.size() == 1 and view._map_overlay._dots[0].color == ArtStyle.GHOST_TINT,
 		"solo minimap: active local ghost shows GHOST_TINT dot")
 
+	var players := [
+		_player(1, 1, 3, 3, 0, {"cause": "collapse", "tick": 1}),
+		_player(2, 2, 8, 8, 3),
+	]
+	_check(view.apply_snapshot({
+		"matchId": "ghost-solo-minimap", "tick": 99, "elapsedMs": 4950, "tileChanges": [],
+		"players": players,
+		"ghostStates": {1: {"mode": "spectating", "wasGhost": true}},
+	}), "solo ghost: voluntary spectating before the warning applies")
+	var ghost: PlayerView = view._player_views[1]
+	_check(ghost.is_visible_in_tree() and ghost.modulate.a > 0.0, "solo ghost: ordinary spectating still fades")
 	_check(view.apply_snapshot({
 		"matchId": "ghost-solo-minimap", "tick": 100, "elapsedMs": 5000, "finalStage": true, "tileChanges": [],
-		"players": [
-			_player(1, 1, 3, 3, 0, {"cause": "collapse", "tick": 1}),
-			_player(2, 2, 8, 8, 3),
-		],
-		"ghostStates": {1: {"mode": "spectating", "wasGhost": true}},
-	}), "solo minimap: final stage fade snapshot applies")
+		"players": players,
+	}), "solo ghost: the final warning applies without a fresh ghost state")
+	_check(not ghost.is_visible_in_tree(), "solo ghost: the warning ends a fade already in progress")
 	_check(view._map_overlay._dots.is_empty(),
-		"solo minimap: clears faded-out local ghost dot when no squadmates remain")
+		"solo minimap: leaves no ghost dot when no squadmates remain")
+	_check(view.apply_snapshot({
+		"matchId": "ghost-solo-minimap", "tick": 101, "players": players,
+		"ghostStates": {1: {"mode": "ghost", "wasGhost": true}},
+	}), "solo ghost: a later snapshot with stale mode applies")
+	_check(not ghost.is_visible_in_tree() and view._results.is_spectating(),
+		"solo ghost: stale mode cannot redraw a ghost or reactivate ghost controls after the cutoff")
 
 	view.queue_free()
 	await process_frame
+
+
+func _check_early_result_clears_arena() -> void:
+	var view := await _start_match("ghost-early-result", 1, [
+		{"playerId": 1, "squadId": 1, "displayName": "Me"},
+		{"playerId": 2, "squadId": 2, "displayName": "Survivor"},
+		{"playerId": 3, "squadId": 3, "displayName": "Eliminated"},
+	], {"ghostControls": true, "ghostsEnabled": true, "finalStageAtMs": 5000})
+	var players := [
+		_player(1, 1, 3, 3, 0, {"cause": "collapse", "tick": 1}),
+		_player(2, 2, 8, 8, 3),
+		_player(3, 3, 5, 5, 0, {"cause": "collapse", "tick": 1}),
+	]
+	_check(view.apply_snapshot({
+		"matchId": "ghost-early-result", "tick": 10, "elapsedMs": 500, "players": players,
+		"ghostStates": {1: {"mode": "ghost", "wasGhost": true}},
+	}), "early result: an active ghost and a knocked-out player are shown before the result")
+	_check(view._player_views[1].is_visible_in_tree() and view._player_views[3].is_visible_in_tree(),
+		"early result: the sprite and marker are visible while the match is running")
+
+	_check(view.apply_snapshot({
+		"matchId": "ghost-early-result", "tick": 10, "elapsedMs": 500, "players": players,
+		"result": {"winnerSquadId": 2, "reason": "last_squad"},
+	}), "early result: a result without a fresh ghost state applies")
+	_check(view._match_finished and not view._player_views[1].is_visible_in_tree()
+		and not view._player_views[3].is_visible_in_tree() and view._player_views[2].is_visible_in_tree(),
+		"early result: removes ghost sprites and knockout markers while keeping the surviving player")
+	_check(view._map_overlay._dots.is_empty(), "early result: removes the active ghost from the minimap")
+	view.queue_free()
+	await process_frame
+
+
+func _check_deferred_input_after_leaving() -> void:
+	var input: Node = load("res://match/input_handler.gd").new()
+	root.add_child(input)
+	var sent := [0]
+	input.input_sent.connect(func(_direction: String, _place: bool, _detonate: bool) -> void: sent[0] += 1)
+	input.start()
+	input.start(false)
+	await process_frame
+	_check(input._in_match and sent[0] == 1 and not input._sample_held_on_start,
+		"ghost input: a return uses the latest start request and sends one initial input")
+
+	input.stop()
+	input.start()
+	root.remove_child(input)
+	await process_frame
+	_check(not input._in_match and not input._pending_start and sent[0] == 1,
+		"ghost input: a detached handler drops its queued restart without sending input")
+	input.free()
 
 
 func _start_match(match_id: String, you_id: int, roster: Array[Dictionary], settings: Dictionary = {}) -> Node2D:

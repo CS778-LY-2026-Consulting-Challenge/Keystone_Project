@@ -1384,16 +1384,10 @@ function useToken(value) {
 	return poll();
 }
 
-function logoutHeaders(credentials) {
-	return credentials.method === 'github' ? { 'X-CSRF-Token': credentials.csrfToken }
-		: { Authorization: `Bearer ${credentials.token}` };
-}
-
 async function signOut() {
 	if (logoutPending) return;
-	if (!logoutCredentials && hasAuthentication()) {
-		logoutCredentials = authMethod === 'github' ? { method: 'github', csrfToken }
-			: { method: 'token', token };
+	if (!logoutCredentials && authMethod === 'github') {
+		logoutCredentials = { csrfToken };
 	}
 	clearSession();
 	clearAuthentication();
@@ -1411,11 +1405,11 @@ async function signOut() {
 	setStatus('signingOut');
 	try {
 		const revoke = () => fetch('/admin/auth/logout', {
-			method: 'POST', cache: 'no-store', credentials: 'same-origin', headers: logoutHeaders(logoutCredentials),
+			method: 'POST', cache: 'no-store', credentials: 'same-origin', headers: { 'X-CSRF-Token': logoutCredentials.csrfToken },
 		});
 		let response = await revoke();
 		if (mine !== session) return;
-		if (response.status === 403 && logoutCredentials.method === 'github') {
+		if (response.status === 403) {
 			// A rotated CSRF value must never restore the dashboard during sign-out.
 			const data = await readAuthSession();
 			if (mine !== session) return;

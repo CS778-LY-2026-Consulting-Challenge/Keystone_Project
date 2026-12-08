@@ -39,16 +39,18 @@ function githubConfig(value) {
   };
 }
 
-// Read only our cookies, each in its expected format. Ambiguous or malformed credentials never select a session.
-function cookies(req, formats) {
+// Only a new sign-in may discard a malformed flow cookie. Retain its key so duplicates still fail.
+// All other malformed credentials and ambiguous cookies are rejected.
+function cookies(req, formats, discardMalformed) {
   const result = {};
   for (const part of (req.get('Cookie') ?? '').split(';')) {
     const separator = part.indexOf('=');
     const name = (separator < 0 ? part : part.slice(0, separator)).trim();
     if (!Object.hasOwn(formats, name)) continue;
     const value = separator < 0 ? '' : part.slice(separator + 1).trim();
-    if (Object.hasOwn(result, name) || !formats[name].test(value)) return null;
-    result[name] = value;
+    const valid = formats[name].test(value);
+    if (Object.hasOwn(result, name) || (!valid && name !== discardMalformed)) return null;
+    result[name] = valid ? value : null;
   }
   return result;
 }
@@ -155,7 +157,7 @@ export function createAdminAuth({ token, github, githubFetch = fetch, now = Date
   });
   router.get('/github', (req, res) => {
     if (!config) return res.status(503).json({ error: 'GitHub admin login is not configured' });
-    const values = cookies(req, formats);
+    const values = cookies(req, formats, flowCookie);
     if (!values) return unauthorized(res);
     const previous = values[flowCookie] && unseal(values[flowCookie]);
     if (previous) closeFlow(previous);

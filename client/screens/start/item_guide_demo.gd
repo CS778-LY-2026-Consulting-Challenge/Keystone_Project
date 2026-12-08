@@ -1,5 +1,7 @@
+@tool
 extends Control
 ## Loop one selected item example with the same sprites as the match. This is a visual preview.
+## The editor shows the first frame of `item_code`.
 
 const MapView = preload("res://match/map/map.gd")
 const ExplosionArt = preload("res://match/bomb/explosion.gd")
@@ -14,18 +16,20 @@ const FRAME := 96.0
 const TRACK := Color("33304c")
 const ACCENT := Color("abe8ca")
 
-var item_code := ""
+@export var item_code := "":
+	set(value):
+		item_code = value
+		queue_redraw()
 var _elapsed := 0.0
 
 
 func _init() -> void:
 	custom_minimum_size = Vector2(510.0, 320.0)
-	mouse_filter = MOUSE_FILTER_IGNORE
-	texture_filter = TEXTURE_FILTER_NEAREST
-	visibility_changed.connect(_update_animation)
 
 
 func _ready() -> void:
+	if not Engine.is_editor_hint():
+		visibility_changed.connect(_update_animation)
 	_update_animation()
 
 
@@ -37,7 +41,7 @@ func play(code: String) -> void:
 
 
 func _update_animation() -> void:
-	set_process(is_visible_in_tree() and not item_code.is_empty())
+	set_process(not Engine.is_editor_hint() and is_visible_in_tree() and not item_code.is_empty())
 
 
 func _process(delta: float) -> void:

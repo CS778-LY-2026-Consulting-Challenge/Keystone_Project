@@ -56,7 +56,9 @@ function connect(create){
 function openSocket(request){
  seq=0;ackAt=-Infinity;
  let awaitingResume=request.type==='resume_match';
- socket=new WebSocket($('url').value);
+ const url=new URL($('url').value,location.href);
+ if(!url.searchParams.has('ghostCooldown5s'))url.searchParams.set('ghostCooldown5s','1');
+ socket=new WebSocket(url);
  socket.binaryType='arraybuffer';
  socket.onopen=()=>send(request);
  socket.onmessage=event=>{

@@ -398,12 +398,14 @@ func _check_ghost_protocol() -> void:
 		"roster": [{"playerId": 1, "squadId": 1, "displayName": "Me"}],
 	}
 	_check(ProtocolV0.decode_fields(_round_trip(start), MAP_SIZE), "ghost protocol: accepts legacy match_start")
-	var settings := {"ghostControls": true, "ghostsEnabled": false, "ghostBombCooldownMs": 10000}
+	var settings := {"ghostControls": true, "ghostsEnabled": false, "ghostBombCooldownMs": 5000}
 	_check(ProtocolV0.decode_fields(_round_trip(start.merged(settings)), MAP_SIZE),
 		"ghost protocol: accepts boolean settings and the minimum cooldown")
+	_check(ProtocolV0.decode_fields(_round_trip(start.merged({"ghostBombCooldownMs": 10000})), MAP_SIZE),
+		"ghost protocol: accepts the previous ten-second default")
 	for invalid: Dictionary in [
-		{"ghostControls": 1}, {"ghostsEnabled": "false"}, {"ghostBombCooldownMs": 9999},
-		{"ghostBombCooldownMs": 10000.5}, {"ghostBombCooldownMs": "10000"},
+		{"ghostControls": 1}, {"ghostsEnabled": "false"}, {"ghostBombCooldownMs": 4999},
+		{"ghostBombCooldownMs": 5000.5}, {"ghostBombCooldownMs": "5000"},
 	]:
 		_check(not ProtocolV0.decode_fields(_round_trip(start.merged(invalid)), MAP_SIZE),
 			"ghost protocol: rejects invalid match_start settings %s" % str(invalid))
@@ -521,6 +523,11 @@ func _check_ghost_actions() -> void:
 	var results: CanvasLayer = view._results
 	var spectate: Button = results.get_node("%Spectate")
 	var play_again: Button = results.get_node("%PlayAgain")
+	var ghost_dock: Control = results.get_node("GhostDock")
+	var ghost_play_again: Button = ghost_dock.get_node("%PlayAgain")
+	var ghost_spectate: Button = ghost_dock.get_node("%Spectate")
+	var ghost_leave: Button = ghost_dock.get_node("%LeaveMatch")
+	var ghost_bomb_status: Label = ghost_dock.get_node("%BombStatus")
 	var become_ghost: Button = results.find_child("BecomeGhost", true, false)
 	var leave_match: Button = spectate.get_parent().get_node("LeaveMatch")
 	var player_list: ItemList = results.get_node("%Cause").get_parent().get_node("SpectatorPlayers")
@@ -548,9 +555,10 @@ func _check_ghost_actions() -> void:
 	await process_frame
 	_check(view._input_handler._in_match and view._input_handler._held_keys.is_empty(), "ghost: input starts without stale keys")
 	_check(view._player_views[1].modulate.a < 1.0 and view._player_views[1].modulate.b == 1.0, "ghost: blue and translucent")
-	_check(not become_ghost.visible and spectate.is_visible_in_tree() and leave_match.is_visible_in_tree(),
+	_check(not become_ghost.visible and ghost_spectate.is_visible_in_tree() and ghost_leave.is_visible_in_tree()
+		and ghost_play_again.is_visible_in_tree() and not spectate.is_visible_in_tree(),
 		"ghost: spectate and leave remain available after becoming a ghost")
-	_check(results.get_node("%Cause").text == "Bomb ready in 15 s", "ghost: uses the server's cooldown")
+	_check(ghost_bomb_status.text == "Bomb in 15 s", "ghost: uses the server's cooldown")
 	var bomb_requests := [0]
 	var leave_requests := [0]
 	var play_again_requests := [0]
@@ -560,15 +568,15 @@ func _check_ghost_actions() -> void:
 	)
 	results.leave_requested.connect(func() -> void: leave_requests[0] += 1)
 	results.play_again_requested.connect(func() -> void: play_again_requests[0] += 1)
-	_check(leave_match.focus_mode == Control.FOCUS_NONE and spectate.focus_mode == Control.FOCUS_NONE
-		and play_again.focus_mode == Control.FOCUS_NONE, "ghost: dock buttons cannot steal gameplay key presses")
+	_check(ghost_leave.focus_mode == Control.FOCUS_NONE and ghost_spectate.focus_mode == Control.FOCUS_NONE
+		and ghost_play_again.focus_mode == Control.FOCUS_NONE, "ghost: dock buttons cannot steal gameplay key presses")
 	root.push_input(_key_event(KEY_SPACE, true))
 	root.push_input(_key_event(KEY_SPACE, false))
 	_check(bomb_requests[0] == 1, "ghost: Space still requests a bomb with the dock visible")
 	_check(leave_requests[0] == 0 and play_again_requests[0] == 0 and actions == ["ghost"] and not view._match_menu.is_open(),
 		"ghost: Space cannot activate Leave match, Spectate or Play again")
 
-	leave_match.pressed.emit()
+	ghost_leave.pressed.emit()
 	_check(view._match_menu.is_confirming_leave() and view._match_menu._cancel_button.has_focus(),
 		"ghost: clicking Leave match opens confirmation with Cancel focused")
 	_check(not view._input_handler._in_match, "ghost: leave confirmation suspends gameplay")
@@ -577,14 +585,15 @@ func _check_ghost_actions() -> void:
 	await process_frame
 	_check(view._input_handler._in_match and not view._match_menu.is_open(),
 		"ghost: cancelling the leave lets the ghost keep playing")
-	spectate.button_pressed = true
+	ghost_spectate.pressed.emit()
 	_check(actions == ["ghost", "spectate"] and not results.is_spectating(), "ghost: spectate waits for server confirmation")
 
 	snapshot["tick"] = 2
 	snapshot["elapsedMs"] = 100
 	snapshot["ghostStates"] = {1: {"mode": "spectating", "wasGhost": true}}
 	_check(view.apply_snapshot(snapshot), "ghost: spectate snapshot applies")
-	_check(results.is_spectating() and not view._input_handler._in_match, "ghost: spectating stops controls")
+	_check(results.is_spectating() and not view._input_handler._in_match and not ghost_dock.visible,
+		"ghost: spectating stops controls and hides the active ghost bar")
 	_check(become_ghost.is_visible_in_tree() and become_ghost.text == "Return as a ghost", "ghost: Return is offered while spectating")
 	_check(results.get_node("%Cause").text.begins_with("You can return as a ghost before the final warning."),
 		"ghost: entering spectator mode explains the return deadline")
@@ -629,9 +638,9 @@ func _check_ghost_actions() -> void:
 	_check(view._input_handler._in_match and view._player_views[1].modulate.a > 0.0,
 		"ghost: returning before a fade ends restores input and the visible sprite")
 	_check(not player_list.visible and not players_toggle.button_pressed, "ghost: returning collapses the spectator list")
-	var return_details: String = results.get_node("%Cause").text
-	_check(return_details.begins_with("Bomb ready in 15 s"), "ghost: returning preserves the cooldown")
-	_check(return_details.ends_with("You are back in control of your ghost."),
+	_check(ghost_bomb_status.text == "Bomb in 15 s", "ghost: returning preserves the cooldown")
+	var notice: Label = ghost_dock.get_node("%NoticeText")
+	_check(notice.is_visible_in_tree() and notice.text == "You are back in control of your ghost.",
 		"ghost: returning confirms that ghost controls are ready")
 	view._input(_key_event(KEY_ESCAPE))
 	_check(view._match_menu.is_open() and not view._input_handler._in_match, "ghost: Esc opens the menu and suspends controls")
@@ -853,7 +862,7 @@ func _check_play_again_connection_reuse() -> void:
 		"play again: resets match state, resume token and input seq on joined")
 	_check(conn.invite_code == "NEW222" and conn.player_id == 7 and conn.squad_id == 2,
 		"play again: updates room identity from new joined")
-	_check(main._match_view == null and main._lobby.visible and main._lobby.get_node("%InviteCode").text == "NEW222",
+	_check(main._match_view == null and main._lobby.visible and main._lobby.get_node("%InviteCode").code == "NEW222",
 		"play again: Main closes MatchView and opens the new lobby straight away")
 
 	conn.room_joined.disconnect(on_joined)

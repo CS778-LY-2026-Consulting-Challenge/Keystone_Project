@@ -1,45 +1,39 @@
+@tool
 extends Button
-## One line of the lobby layout's menu: a big title with a caption under it. The chosen line, by mouse
-## or keys, slides right behind a yellow arrow. A line that is not ready yet shows a SOON badge.
+## One line of the start screen's menu: a big title with a caption under it. The chosen line, by mouse
+## or keys, slides right behind a yellow arrow. A line that is not ready yet shows a badge such as SOON.
+## Its fonts, colours and indent come from the MenuItem type in ui_theme.tres.
 
-const StartArt = preload("res://screens/start/start_art.gd")
+const UiArt = preload("res://screens/ui/ui_art.gd")
 
-const TITLE_SIZE := 46
 const CAPTION_SIZE := 22
-const INDENT := 64.0
 const SLIDE := 18.0
 const ARROW_ROWS: Array[String] = ["y...", "yy..", "yyy.", "yyyy", "yyy.", "yy..", "y..."]
 
-var caption := ""
-var badge := ""
+@export var caption := "":
+	set(value):
+		caption = value
+		queue_redraw()
+@export var badge := "":
+	set(value):
+		badge = value
+		queue_redraw()
 
 var _chosen := 0.0
-var _style := StyleBoxEmpty.new()
+## While the game runs, this line's own copy of the theme's style, so it can slide on its own.
+var _style: StyleBox
+var _indent := 0.0
 var _tween: Tween
 
 
-func _init(title: String, caption_text: String, badge_text := "") -> void:
-	text = title
-	caption = caption_text
-	badge = badge_text
-	alignment = HORIZONTAL_ALIGNMENT_LEFT
-	mouse_default_cursor_shape = CURSOR_POINTING_HAND
-	_style.content_margin_left = INDENT
-	_style.content_margin_top = 4
-	_style.content_margin_bottom = 36
+func _ready() -> void:
+	UiArt.follow_palette(self)
+	if Engine.is_editor_hint():
+		return
+	_style = get_theme_stylebox("normal").duplicate()
+	_indent = _style.content_margin_left
 	for state in ["normal", "hover", "pressed", "hover_pressed", "disabled", "focus"]:
 		add_theme_stylebox_override(state, _style)
-	add_theme_font_override("font", StartArt.font(0.9, 1))
-	add_theme_font_size_override("font_size", TITLE_SIZE)
-	add_theme_constant_override("outline_size", 10)
-	add_theme_color_override("font_outline_color", StartArt.INK)
-	add_theme_color_override("font_color", StartArt.TEXT)
-	for state in ["font_hover_color", "font_focus_color", "font_pressed_color", "font_hover_pressed_color"]:
-		add_theme_color_override(state, StartArt.YELLOW)
-	add_theme_color_override("font_disabled_color", StartArt.DISABLED_TEXT)
-
-
-func _ready() -> void:
 	focus_entered.connect(_set_chosen.bind(true))
 	focus_exited.connect(_set_chosen.bind(false))
 	mouse_entered.connect(func() -> void:
@@ -63,28 +57,28 @@ func _set_chosen(chosen: bool) -> void:
 
 func _apply_chosen(value: float) -> void:
 	_chosen = value
-	_style.content_margin_left = INDENT + SLIDE * value
+	_style.content_margin_left = _indent + SLIDE * value
 	queue_redraw()
 
 
 func _draw() -> void:
-	var font := StartArt.font(0.4)
-	var title_font := get_theme_font("font")
-	var title_width := title_font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, TITLE_SIZE).x
+	var font := UiArt.font(0.4)
+	var title_size := get_theme_font_size("font_size")
+	var title_width := get_theme_font("font").get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, title_size).x
 	var title_middle := 4.0 + (size.y - 40.0) / 2.0
-	var left := _style.content_margin_left
+	var left := get_theme_stylebox("normal").content_margin_left
 	if _chosen > 0.01:
 		var pixel := 5.0
 		var arrow_at := Vector2(left - 46.0 + 10.0 * _chosen - 10.0, title_middle - ARROW_ROWS.size() * pixel / 2.0)
-		var color := Color(StartArt.YELLOW, clampf(_chosen, 0.0, 1.0))
-		StartArt.draw_bitmap(self, ARROW_ROWS, {"y": color}, arrow_at.round(), pixel, Color(StartArt.INK, color.a))
-	var caption_color := StartArt.DISABLED_TEXT if disabled else StartArt.MUTED.lerp(StartArt.TEXT, clampf(_chosen, 0.0, 1.0))
-	draw_string_outline(font, Vector2(left + 2.0, size.y - 10.0), caption, HORIZONTAL_ALIGNMENT_LEFT, -1, CAPTION_SIZE, 6, StartArt.INK)
+		var color := Color(UiArt.palette.yellow, clampf(_chosen, 0.0, 1.0))
+		UiArt.draw_bitmap(self, ARROW_ROWS, {"y": color}, arrow_at.round(), pixel, Color(UiArt.palette.ink, color.a))
+	var caption_color := UiArt.palette.faded if disabled else UiArt.palette.muted.lerp(UiArt.palette.text, clampf(_chosen, 0.0, 1.0))
+	draw_string_outline(font, Vector2(left + 2.0, size.y - 10.0), caption, HORIZONTAL_ALIGNMENT_LEFT, -1, CAPTION_SIZE, 6, UiArt.palette.ink)
 	draw_string(font, Vector2(left + 2.0, size.y - 10.0), caption, HORIZONTAL_ALIGNMENT_LEFT, -1, CAPTION_SIZE, caption_color)
 	if not badge.is_empty():
-		var badge_font := StartArt.font(0.9, 2)
+		var badge_font := UiArt.font(0.9, 2)
 		var badge_size := badge_font.get_string_size(badge, HORIZONTAL_ALIGNMENT_LEFT, -1, 18)
 		var rect := Rect2(Vector2(left + title_width + 18.0, title_middle - 16.0), Vector2(badge_size.x + 20.0, 32.0))
-		var style := StartArt.box(StartArt.ORANGE, Color("9c3a1d"), 4, 3, 4)
+		var style := UiArt.box("orange", "orange_dark", 4, 3, 4)
 		draw_style_box(style, rect)
-		draw_string(badge_font, Vector2(rect.position.x + 10.0, rect.position.y + 21.0), badge, HORIZONTAL_ALIGNMENT_LEFT, -1, 18, StartArt.INK)
+		draw_string(badge_font, Vector2(rect.position.x + 10.0, rect.position.y + 21.0), badge, HORIZONTAL_ALIGNMENT_LEFT, -1, 18, UiArt.palette.ink)
