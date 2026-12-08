@@ -833,7 +833,7 @@ func _check_play_again_connection_reuse() -> void:
 		"play again: resets match state, resume token and input seq on joined")
 	_check(conn.invite_code == "NEW222" and conn.player_id == 7 and conn.squad_id == 2,
 		"play again: updates room identity from new joined")
-	_check(main._match_view == null and main._lobby.visible and main._lobby.get_node("%InviteCode").text == "NEW222",
+	_check(main._match_view == null and main._lobby.visible and main._lobby.get_node("%InviteCode").code == "NEW222",
 		"play again: Main closes MatchView and opens the new lobby straight away")
 
 	conn.room_joined.disconnect(on_joined)

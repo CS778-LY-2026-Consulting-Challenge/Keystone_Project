@@ -1,5 +1,6 @@
 ## Checks the lobby's squad board: lobby_state.squads validation, one card per squad, Join buttons and switch_squad
-## requests, room-wide readiness for Start Match, and the fallback for servers that send no squads.
+## requests, the characters on the seats, room-wide readiness for Start Match, room for the sound controls, and the
+## fallback for servers that send no squads.
 ## It needs no server: it feeds lobby_state messages to the lobby screen by hand.
 ## Run from the repo root. The first command is only needed once on a fresh clone, to import the art:
 ##   godot --headless --path client --import
@@ -8,6 +9,7 @@
 extends SceneTree
 
 const ProtocolV0 = preload("res://network/protocol_v0.gd")
+const AudioControls = preload("res://audio/audio_controls.gd")
 const LOBBY_SCENE := preload("res://screens/lobby/lobby.tscn")
 
 const HOST := 11
@@ -21,6 +23,7 @@ var _failures := 0
 func _initialize() -> void:
 	_check_protocol()
 	await _check_board()
+	await _check_layout()
 	if _failures == 0:
 		print("All %d lobby checks passed." % _checks)
 	quit(1 if _failures > 0 else 0)
@@ -71,7 +74,16 @@ func _check_board() -> void:
 	_check(cards[5]._join.visible and cards[5]._tag.text == "EMPTY", "board: Join on an empty squad")
 	_check(cards[0]._seats[0].host.visible and not cards[0]._seats[1].host.visible, "board: host is marked")
 	_check(cards[1]._seats[0].you.visible, "board: you are marked")
-	_check(cards[2]._seats[1].name.text == "Open seat", "board: free seats say so")
+	_check(cards[2]._seats[1].name_label.text == "Open seat" and cards[2]._seats[1].avatar.open,
+		"board: free seats say so")
+	_check(cards[0]._seats[1].avatar.character == "ninja_blue" and not cards[0]._seats[1].avatar.open,
+		"board: a player's character stands on their seat")
+	_check(cards[0]._seats[0].avatar.character.is_empty(), "board: a player without a character shows an empty ring")
+	_check(cards[1].theme_type_variation == &"OwnSquadCard" and cards[1]._seats[0].avatar.ring == "yellow",
+		"board: your squad and your ring are yellow")
+	var invite: Control = lobby.get_node("%Invite")
+	_check(invite.get_global_rect().end.x <= lobby.size.x - AudioControls.RESERVED_WIDTH,
+		"board: the invite card keeps clear of the sound controls")
 	_check(not start.visible, "board: a guest has no Start Match")
 
 	cards[2]._join.pressed.emit()
@@ -103,8 +115,34 @@ func _check_board() -> void:
 	old.erase("squads")
 	lobby.apply_state(old, ME)
 	_check(grid.get_child_count() == 1, "older server: the board shows the own squad only")
-	_check((grid.get_child(0) as SquadCard)._seats[0].name.text == "Me", "older server: own squad members are shown")
+	_check((grid.get_child(0) as SquadCard)._seats[0].name_label.text == "Me", "older server: own squad members are shown")
 	lobby.free()
+
+
+## The board fits nine squads at 1920×1080 without scrolling, and a host who is also you and ready, with
+## the longest name, does not widen their seat past the others.
+func _check_layout() -> void:
+	var viewport := SubViewport.new()
+	viewport.size = Vector2i(1920, 1080)
+	root.add_child(viewport)
+	var lobby: LobbyScreen = LOBBY_SCENE.instantiate()
+	viewport.add_child(lobby)
+	await process_frame
+	lobby.open("ABC123", "https://example.test/?invite=ABC123")
+	var squads := _five_players()
+	squads[1].members[0] = _member(ME, "W".repeat(24), "knight")
+	var state := _state(squads, SQUAD_IDS[1])
+	state.hostPlayerId = ME
+	lobby.apply_state(state, ME)
+	for i in 3:
+		await process_frame
+	var scroll: ScrollContainer = lobby.get_node("Margin/Layout/Squads")
+	_check(not scroll.get_v_scroll_bar().visible, "layout: nine squads fit without scrolling")
+	var card: SquadCard = lobby.get_node("%SquadGrid").get_child(1)
+	var widths: Array = card._seats.map(func(seat: Control) -> float: return seat.size.x)
+	_check(card._seats[0].host.visible and card._seats[0].you.visible, "layout: the host who is you shows both badges")
+	_check(widths.max() - widths.min() <= 1.0, "layout: the seats on a card stay the same width (%s)" % [widths])
+	viewport.free()
 
 
 ## Squads 1 and 2 hold the five players: the host's squad is full and mine has two. The other seven are empty.
@@ -112,13 +150,16 @@ func _five_players() -> Array:
 	var squads := []
 	for squad_id: int in SQUAD_IDS:
 		squads.append({"squadId": squad_id, "members": []})
-	squads[0].members = [_member(HOST, "Host"), _member(12, "Gabi"), _member(13, "Junxi")]
+	squads[0].members = [_member(HOST, "Host"), _member(12, "Gabi", "ninja_blue"), _member(13, "Junxi")]
 	squads[1].members = [_member(ME, "Me"), _member(22, "Wanwan")]
 	return squads
 
 
-func _member(player_id: int, display_name: String) -> Dictionary:
-	return {"playerId": player_id, "displayName": display_name, "ready": true}
+func _member(player_id: int, display_name: String, character := "") -> Dictionary:
+	var member := {"playerId": player_id, "displayName": display_name, "ready": true}
+	if not character.is_empty():
+		member.character = character
+	return member
 
 
 func _state(squads: Array, own_squad_id: int, countdown_ms: Variant = null) -> Dictionary:

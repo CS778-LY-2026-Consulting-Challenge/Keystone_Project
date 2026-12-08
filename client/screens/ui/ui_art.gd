@@ -76,6 +76,17 @@ const ICONS: Dictionary[String, Array] = {
 		"......",
 		"..yy..",
 	],
+	"check": [
+		"......w",
+		".....ww",
+		"w...ww.",
+		"ww.ww..",
+		".www...",
+		"..w....",
+	],
+	"dots": [
+		"w.w.w",
+	],
 	"keyboard": [
 		"wwwwwwwwwwwwwwwwwww",
 		"wkkkwkkkwkkkwkkkwkw",
@@ -153,6 +164,16 @@ static func draw_bitmap(canvas: CanvasItem, rows: Array, colors: Dictionary, ori
 					canvas.draw_rect(Rect2(origin + Vector2(cell + offset) * pixel, Vector2.ONE * pixel), outline)
 	for cell: Vector2i in filled:
 		canvas.draw_rect(Rect2(origin + Vector2(cell) * pixel, Vector2.ONE * pixel), colors.get(filled[cell], palette.text))
+
+
+## A filled ellipse made of `pixel`-high rows, as the rings under the characters are drawn.
+static func draw_pixel_ellipse(canvas: CanvasItem, center: Vector2, radius_x: float, radius_y: float, pixel: float, color: Color) -> void:
+	var rows := int(radius_y / pixel)
+	for row in range(-rows, rows):
+		var y := (row + 0.5) * pixel
+		var half := snappedf(radius_x * sqrt(maxf(0.0, 1.0 - y * y / (radius_y * radius_y))), pixel)
+		if half > 0.0:
+			canvas.draw_rect(Rect2((center + Vector2(-half, row * pixel)).round(), Vector2(half * 2.0, pixel)), color)
 
 
 ## Redraws `canvas` when a palette colour changes, so a control drawn in code follows the palette in the

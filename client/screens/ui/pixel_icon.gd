@@ -13,8 +13,8 @@ const UiArt = preload("res://screens/ui/ui_art.gd")
 	set(value):
 		pixel = value
 		_resize()
-## Replaces the icon's white. Leave it see-through to keep the white.
-@export var tint := Color(0, 0, 0, 0):
+## The palette colour that replaces the icon's white. Empty keeps the white.
+@export var tint := "":
 	set(value):
 		tint = value
 		queue_redraw()
@@ -22,6 +22,12 @@ const UiArt = preload("res://screens/ui/ui_art.gd")
 
 func _ready() -> void:
 	UiArt.follow_palette(self)
+
+
+func _validate_property(property: Dictionary) -> void:
+	if property.name == "tint":
+		property.hint = PROPERTY_HINT_ENUM_SUGGESTION
+		property.hint_string = ",".join(UiArt.palette.names())
 
 
 func _resize() -> void:
@@ -32,4 +38,4 @@ func _resize() -> void:
 
 func _draw() -> void:
 	if UiArt.ICONS.has(icon_name):
-		UiArt.draw_icon(self, icon_name, Vector2.ZERO, pixel, tint)
+		UiArt.draw_icon(self, icon_name, Vector2.ZERO, pixel, UiArt.palette.pick(tint) if not tint.is_empty() else Color(0, 0, 0, 0))

@@ -1,7 +1,8 @@
 @tool
 extends Button
 ## A raised pixel-art button that can show a pixel icon in place of text. Its look comes from a theme
-## type in ui_theme.tres: PrimaryButton, TabButton, SmallButton, IconButton or CharacterCell.
+## type in ui_theme.tres: PrimaryButton, SecondaryButton, TabButton, SmallButton, IconButton or
+## CharacterCell.
 ## Keyboard focus shows the hover face, so the mouse and the keys pick buttons the same way.
 
 const UiArt = preload("res://screens/ui/ui_art.gd")

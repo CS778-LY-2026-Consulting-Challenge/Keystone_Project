@@ -134,19 +134,10 @@ func _draw() -> void:
 	var feet := _feet()
 	var pixel := 6.0 * art_scale / 3.0
 	var squash := 1.0 - _lift() * 0.35
-	_pixel_ellipse(feet + Vector2(0, 6), 62.0 * art_scale * squash, 20.0 * art_scale * squash, pixel, Color(UiArt.palette.ink, 0.35))
-	_pixel_ellipse(feet, 50.0 * art_scale, 18.0 * art_scale, pixel, UiArt.palette.ink)
-	_pixel_ellipse(feet, 46.0 * art_scale, 15.0 * art_scale, pixel, UiArt.palette.yellow)
-	_pixel_ellipse(feet, 39.0 * art_scale, 11.5 * art_scale, pixel, UiArt.palette.ink)
-
-
-func _pixel_ellipse(center: Vector2, radius_x: float, radius_y: float, pixel: float, color: Color) -> void:
-	var rows := int(radius_y / pixel)
-	for row in range(-rows, rows):
-		var y := (row + 0.5) * pixel
-		var half := snappedf(radius_x * sqrt(maxf(0.0, 1.0 - y * y / (radius_y * radius_y))), pixel)
-		if half > 0.0:
-			draw_rect(Rect2((center + Vector2(-half, row * pixel)).round(), Vector2(half * 2.0, pixel)), color)
+	UiArt.draw_pixel_ellipse(self, feet + Vector2(0, 6), 62.0 * art_scale * squash, 20.0 * art_scale * squash, pixel, Color(UiArt.palette.ink, 0.35))
+	UiArt.draw_pixel_ellipse(self, feet, 50.0 * art_scale, 18.0 * art_scale, pixel, UiArt.palette.ink)
+	UiArt.draw_pixel_ellipse(self, feet, 46.0 * art_scale, 15.0 * art_scale, pixel, UiArt.palette.yellow)
+	UiArt.draw_pixel_ellipse(self, feet, 39.0 * art_scale, 11.5 * art_scale, pixel, UiArt.palette.ink)
 
 
 ## The arrow over the character's head.

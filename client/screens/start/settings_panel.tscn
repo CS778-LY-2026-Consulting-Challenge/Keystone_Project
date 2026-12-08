@@ -103,7 +103,7 @@ size_flags_horizontal = 4
 script = ExtResource("4_pixel_icon")
 icon_name = "keyboard"
 pixel = 10.0
-tint = Color(0.7294118, 0.7058824, 0.8117647, 1)
+tint = "muted"
 
 [node name="Heading" type="Label" parent="Center/Card/Column/Body/ControlsPage/Middle/Column"]
 layout_mode = 2

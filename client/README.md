@@ -18,7 +18,7 @@ Each part of the game has its own folder. The folder holds the part's scenes (`.
 | `screens/ui/` | What every menu screen shares: the palette, the theme, pixel boxes, buttons, icons and the living island. See [Menu style](#menu-style). |
 | `network/` | The connection to the server (#96) and reading its messages (#103). Scripts only, no scenes. They run as autoloads, so they keep running when the screen changes. |
 | `audio/` | Sound effects player (#143). Scripts only, no scenes; runs as an autoload so any screen or match part can trigger sounds. |
-| `screens/lobby/` | The lobby (#100) |
+| `screens/lobby/` | The lobby (#100): the invite code, a card for each squad with the players' characters, the countdown and Start Match. See [Lobby](#lobby-100). |
 | `screens/results/` | Knockout notice, spectating controls and squad results (#109) |
 | `match/` | The match view, which holds the parts below (#97), the keyboard controls (#98) and the art style values (#117) |
 | `match/map/` | The tiles (#97), and the flash before a tile collapses (#108) |
@@ -48,6 +48,8 @@ Git cannot merge Godot scene files (`.tscn`) well. So each scene has one owner, 
 | `screens/ui/ui_theme.tres` | #266 | HuiyuGao26 |
 | `screens/ui/ui_palette.tres` | #266 | HuiyuGao26 |
 | `screens/lobby/lobby.tscn` | #100 | chenjunxi424 |
+| `screens/lobby/squad_card.tscn` | #100 | HuiyuGao26 |
+| `screens/lobby/seat.tscn` | #100 | HuiyuGao26 |
 | `screens/squad_theme.tres` | #100 | chenjunxi424 |
 | `screens/results/results.tscn` | #109 | chenjunxi424 |
 | `match/match.tscn` | #97 | chenjunxi424 |
@@ -214,13 +216,13 @@ When several direction keys are held, the last one pressed that is still held wi
 
 ## Menu style
 
-The menu screens share one look, kept in [`screens/ui/`](screens/ui) so that one change reaches every screen.
+The menu screens, the start screen and the lobby, share one look, kept in [`screens/ui/`](screens/ui) so that one change reaches every screen.
 
 - **Colours.** [`ui_palette.tres`](screens/ui/ui_palette.tres) holds every colour by name: `ink`, `text`, `yellow`, `panel` and so on. Open it in the Inspector and change one, and every screen follows at once, in the editor too. Pictures keep their own colours: the logo, the island and the characters.
 - **Styles.** [`ui_theme.tres`](screens/ui/ui_theme.tres) holds the fonts, text sizes and the styles of buttons, cards and fields, as types such as `PrimaryButton`, `IconButton`, `MenuItem` and `NameCard`. A node picks one with **Theme Type Variation** in the Inspector, and a change to a type changes every node that uses it. Change sizes, margins and fonts in the theme editor, but not colours: the theme takes them from the palette. Its `colors` list says which palette colour each text colour uses.
 - **Boxes.** The chunky cards and buttons are [`pixel_box.gd`](screens/ui/pixel_box.gd), a StyleBox with an outline, cut corners and a raised side. Its `fill`, `edge` and `outline` are palette names, picked from a list, and `opacity` makes a card see-through.
 - **Drawn in code.** Icons, arrows and the like come from [`ui_art.gd`](screens/ui/ui_art.gd), which reads the palette too, as in `UiArt.palette.yellow`. Read colours there rather than writing a colour into a script.
-- **Shared parts.** [`action_button.gd`](screens/ui/action_button.gd) is a button that can show a pixel icon, [`pixel_icon.gd`](screens/ui/pixel_icon.gd) one icon on its own, and [`island_background.gd`](screens/ui/island_background.gd) the living island behind the menus.
+- **Shared parts.** [`action_button.gd`](screens/ui/action_button.gd) is a button that can show a pixel icon, [`pixel_icon.gd`](screens/ui/pixel_icon.gd) one icon on its own, [`code_boxes.gd`](screens/ui/code_boxes.gd) an invite code in letter boxes, and [`island_background.gd`](screens/ui/island_background.gd) the living island behind the menus.
 
 To check that every colour in the theme comes from the palette, run [`check_menu_style.gd`](tools/checks/check_menu_style.gd) as its first lines explain.
 
@@ -244,7 +246,9 @@ To check it without a server, run [`check_start.gd`](tools/checks/check_start.gd
 
 The [start screen](#start-screen-266) creates and joins rooms; this section is about the lobby they lead to.
 
-The lobby fills the screen. The header shows the invite code and the shareable invite link. Below it, a 3×3 board shows the room's nine squads from `lobby_state.squads`, one [`SquadCard`](screens/lobby/squad_card.gd) each, with three seats per card: your squad has a blue border, your name is yellow, and the host is marked. Every other squad with a free seat has a **Join** button, which sends `switch_squad`; if the squad filled up first, the server answers `SQUAD_FULL` and the lobby says so. Join is disabled once the match is starting. Older servers send no `squads`, so the board shows only your own squad from `squadMembers`. The footer shows the room-wide seat count out of the room capacity and the countdown. To check the board without a server, run [`check_lobby.gd`](tools/checks/check_lobby.gd) as its first lines explain. Players can copy either the code or the link, with automatic fallback for manual copying if clipboard access is unavailable.
+The lobby fills the screen over the living island, in the shared [menu style](#menu-style). The header shows the invite code in letter boxes and the shareable invite link, and keeps clear of the sound controls in the top-right corner. Below it, a 3×3 board shows the room's nine squads from `lobby_state.squads`, one [`SquadCard`](screens/lobby/squad_card.gd) each. Each card stands its three seats side by side: a player's character on a ring, with their name, HOST and YOU badges and a tick once they are ready, or an empty spot for an open seat. Your squad's card has a yellow outline, and your ring and name are yellow. A player whose `lobby_state` member has no `character` shows an empty ring. Every other squad with a free seat has a **Join** button, which sends `switch_squad`; if the squad filled up first, the server answers `SQUAD_FULL` and the lobby says so. Join is disabled once the match is starting. Older servers send no `squads`, so the board shows only your own squad from `squadMembers`. The footer shows the room-wide seat count out of the room capacity and the countdown. To check the board without a server, run [`check_lobby.gd`](tools/checks/check_lobby.gd) as its first lines explain. Players can copy either the code or the link, with automatic fallback for manual copying if clipboard access is unavailable.
+
+[`lobby.tscn`](screens/lobby/lobby.tscn) lays out the screen, [`squad_card.tscn`](screens/lobby/squad_card.tscn) one squad and [`seat.tscn`](screens/lobby/seat.tscn) one seat; open them in the editor to see and change them. The board itself is empty in the editor, because the cards come from the server's squads. While the lobby is hidden, as during a match, nothing in it runs.
 
 The room's host (`lobby_state.hostPlayerId`) sees **Start Match**, which is enabled once everyone in the room is ready, however many people there are. Clicking it sends `start_match` to start immediately; if the server rejects it with `INVALID_ACTION` (for example, because another player joined or unreadied before the start tick), the button unlocks so the host can retry once everyone is ready. When the room is full and everyone is ready, the server starts its 10-second countdown automatically.
 
