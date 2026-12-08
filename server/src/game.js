@@ -2,7 +2,7 @@ import { randomInt, randomUUID } from 'node:crypto';
 import { BOT_DIFFICULTIES, BotController, forecastDanger } from './bots.js';
 import { Combat, FUSE_MS, INVULNERABILITY_MS, MAX_HEARTS } from './combat.js';
 import ghostDefaults from './ghost-config.json' with { type: 'json' };
-import { POWER_UP_SHARE, POWER_UP_TILES, START, hasDefaultPowerUps, powerUpState } from './power-ups.js';
+import { POWER_UP_SHARE, POWER_UP_TILES, START, droppedPowerUps, hasDefaultPowerUps, powerUpState } from './power-ups.js';
 import { directions } from './protocol.js';
 import { fillBots, randomCharacter, shuffle, unusedId } from './roster.js';
 import { encodePlayers, encodeSnapshot, encodeCombat } from './snapshot-codec.js';
@@ -728,6 +728,8 @@ export class Game {
     room.collapseShape = room.combat.islandDistSq ? 'coastline' : 'rectangle';
     room.fullTiles = this.map.tiles;
     room.pendingTiles = new Map();
+    // Power-ups taken from knocked-out players, placed on the map at the end of the next tick (#270).
+    room.pendingDrops = [];
     room.mapChanges = new Map();
     room.lastMapChangeTick = -1;
     room.collapseWave = 0;
@@ -758,7 +760,7 @@ export class Game {
       Object.assign(player, { x: tile % this.map.width, y: Math.floor(tile / this.map.width), facing: 'down',
         hp: MAX_HEARTS, invulnerableUntilMs: 0, character: player.chosenCharacter ?? randomCharacter(), maxBombs: START.bombs,
         blastRange: this.startRange, speed: START.speed, kick: START.kick, shield: START.shield, remote: START.remote,
-        pierce: START.pierce });
+        pierce: START.pierce, droppedPowerUps: false });
     });
     // Keep participant IDs and wire order independent of human or bot status.
     room.players = shuffle(players);
@@ -1290,6 +1292,8 @@ export class Game {
       }
       // After bomb blasts, so bomb knockouts keep bomb attribution and at most one heart is lost per tick.
       this.applyVentDamage(room, elapsedMs);
+      // After every kind of knockout this tick, so drops avoid this tick's blasts and collapsed tiles (#270).
+      for (const change of this.dropPowerUps(room)) tileChanges.set(change.y * this.map.width + change.x, change);
       for (const index of tileChanges.keys()) room.mapChanges.set(index, room.tick);
       if (tileChanges.size) {
         room.fullTiles = null;
@@ -1316,6 +1320,28 @@ export class Game {
       this.snapshot(room, room.members, { tileChanges: [...tileChanges.values()], hitsByOwner });
     }
   }
+  // Takes a knocked-out player's power-ups once per match (#270), where they fell, and puts the player, and so
+  // their ghost, back to the start. Bombs already placed keep the range and pierce they had. A disconnect knockout
+  // calls this at once, even between ticks, so a ghost resumed before the next tick never uses them.
+  takePowerUps(room, player) {
+    if (player.droppedPowerUps) return;
+    player.droppedPowerUps = true;
+    const tiles = droppedPowerUps(player, { ...START, range: this.startRange });
+    Object.assign(player, { maxBombs: START.bombs, blastRange: this.startRange, speed: START.speed, kick: START.kick,
+      shield: START.shield, remote: START.remote, pierce: START.pierce });
+    if (tiles.length) room.pendingDrops.push({ playerId: player.playerId, x: player.x, y: player.y, tiles });
+  }
+  // At the end of each tick: knocked-out players drop the power-ups they picked up, in playerId order (#270). This
+  // covers bomb, collapse, vent and disconnect knockouts, including a leave or a timed-out grace between ticks.
+  dropPowerUps(room) {
+    for (const player of room.players) if (player.hp === 0) this.takePowerUps(room, player);
+    const changes = [];
+    for (const { x, y, tiles } of room.pendingDrops.sort((a, b) => a.playerId - b.playerId)) {
+      changes.push(...room.combat.drop(x, y, tiles));
+    }
+    room.pendingDrops = [];
+    return changes;
+  }
   settleDisconnectedPlayer(client) {
     client.disconnectKnockoutAt = null;
     const { room, player } = client;
@@ -1326,6 +1352,7 @@ export class Game {
       player.hp = 0;
       player.knockout = { cause: 'disconnect', tick: room.tick };
       this.recordPlayerEvent(room, 'knockout', player, { cause: 'disconnect' });
+      this.takePowerUps(room, player);
     }
     // An explicit spectator choice survives a drop.
     if (player.ghostMode === 'spectating') return;
