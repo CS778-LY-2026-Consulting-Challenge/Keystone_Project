@@ -44,7 +44,7 @@ const STRINGS = {
 		botsButton: 'Bots',
 		noBotMatch: 'Bots join when a match starts. Start a match to see its bots here.',
 		setAllBots: 'Set every bot in this match to',
-		botsHelp: 'Bots switch on the next tick. A reset or a new match uses the bot difficulty in Settings again.',
+		botsHelp: 'Bots switch on the next tick. A reset or a new match uses the next-match settings in Bot mix again.',
 		matchOver: 'This match has finished, so its bots can no longer change.',
 		difficultyFilter: 'Difficulty filter',
 		allTiers: 'All difficulties',
@@ -200,7 +200,7 @@ const STRINGS = {
 		botsButton: '机器人',
 		noBotMatch: '机器人在对局开始时加入。开始一局后，这里会显示它的机器人。',
 		setAllBots: '把这局的所有机器人设为',
-		botsHelp: '下一帧生效。重置或开新局时，会重新按“设置”里的机器人难度分配。',
+		botsHelp: '下一帧生效。重置或开新局时，会重新按“机器人比例”里的下一局设置分配。',
 		matchOver: '这局已经结束，机器人不能再修改。',
 		difficultyFilter: '难度筛选',
 		allTiers: '全部难度',
@@ -409,17 +409,17 @@ async function poll() {
 			api('GET', '/admin/api/state').then((r) => r.json()),
 			api('GET', `/admin/api/events?limit=${EVENTS_READ}`).then((r) => r.json()),
 		]);
-		if (mine !== session) return; // Signed out, or another token, while this was on its way.
+		if (mine !== session || id !== pollId) return; // A newer poll or session superseded this answer.
 		for (const room of state.rooms) inviteCodes.set(room.roomId, room.inviteCode);
 		lastState = state;
 		lastEvents = events;
-		await loadBots();
-		if (mine !== session) return;
+		await loadBots(id, mine);
+		if (mine !== session || id !== pollId) return;
 		render();
 		for (const panel of ['dashboard', 'tabs']) $(panel).hidden = false;
 		setStatus('live', [new Date().toLocaleTimeString(locale())], 'live');
 	} catch (error) {
-		if (mine !== session) return;
+		if (mine !== session || id !== pollId) return;
 		if (error instanceof Unauthorized) return askForToken(true);
 		setStatus('unreachable', [error.message], 'error');
 	}
@@ -428,8 +428,8 @@ async function poll() {
 	pollTimer = setTimeout(poll, POLL_MS);
 }
 
-// Reads the bots of the match on the bots tab, only while that tab is open.
-async function loadBots() {
+// Reads bots on either bot tab; only the latest poll for this session and room may apply them.
+async function loadBots(id = pollId, mine = session) {
 	const matches = lastState.rooms.filter((room) => room.phase !== 'lobby');
 	if (!matches.some((room) => room.roomId === botsRoomId)) {
 		botsRoomId = (matches.find((room) => room.phase === 'playing') ?? matches[0])?.roomId ?? null;
@@ -438,19 +438,26 @@ async function loadBots() {
 		if (!botsRoomId) botsData = null;
 		return;
 	}
+	const roomId = botsRoomId;
+	const current = () => mine === session && id === pollId && roomId === botsRoomId
+		&& ['bots', 'mix'].includes(currentView());
 	try {
-		botsData = await api('GET', `/admin/api/bots?roomId=${encodeURIComponent(botsRoomId)}`).then((r) => r.json());
+		const data = await api('GET', `/admin/api/bots?roomId=${encodeURIComponent(roomId)}`).then((r) => r.json());
+		if (!current()) return;
+		botsData = data;
 	} catch (error) {
+		if (!current()) return;
 		if (error instanceof Unauthorized) throw error;
 		botsData = null; // The room went back to the lobby or closed between the two requests.
 	}
 }
 
-function setBotDifficulty(difficulty, bot) {
-	const roomId = botsRoomId;
+function setBotDifficulty(difficulty, bot, data = botsData) {
+	if (!data) return;
+	const { roomId, matchId } = data;
 	const tier = t(`tier.${difficulty}`);
-	act(bot ? t('done.oneBot', bot.displayName, tier) : t('done.allBots', tier, botsData?.bots.length ?? 0),
-		() => api('POST', '/admin/api/bots/difficulty', { roomId, difficulty, ...(bot && { playerId: bot.playerId }) }));
+	act(bot ? t('done.oneBot', bot.displayName, tier) : t('done.allBots', tier, data.bots.length),
+		() => api('POST', '/admin/api/bots/difficulty', { roomId, matchId, difficulty, ...(bot && { playerId: bot.playerId }) }));
 }
 
 // Runs a request from a button, shows a message for the result, and polls at once.
@@ -587,7 +594,7 @@ function showBots(state) {
 	$('bots-summary').textContent = t('botsSummary', alive, data.bots.length,
 		counts.map(([tier, count]) => `${t(`tier.${tier}`)} ${count}`).join(' · '));
 	const allSame = counts.find(([, count]) => count === data.bots.length)?.[0];
-	$('bulk-buttons').replaceChildren(...segmented(allSame, !playing, (tier) => setBotDifficulty(tier)).children);
+	$('bulk-buttons').replaceChildren(...segmented(allSame, !playing, (tier) => setBotDifficulty(tier, undefined, data)).children);
 	$('bulk-buttons').previousElementSibling.querySelector('p').textContent = playing ? t('botsHelp') : t('matchOver');
 
 	setOptions($('bots-filter'), [[t('allTiers'), 'all'], ...BOT_TIERS.map((tier) => [t(`tier.${tier}`), tier])], botTierFilter);
@@ -603,7 +610,7 @@ function showBots(state) {
 			bot.maxBombs, bot.blastRange, bot.speed]);
 		if (!bot.alive) tr.className = 'down';
 		tr.cells[1].title = bot.squadId;
-		const control = segmented(bot.difficulty, !playing || !bot.alive, (tier) => setBotDifficulty(tier, bot), 'small');
+		const control = segmented(bot.difficulty, !playing || !bot.alive, (tier) => setBotDifficulty(tier, bot, data), 'small');
 		tr.cells[2].append(control);
 		for (const cell of [tr.cells[3], ...[...tr.cells].slice(5)]) cell.className = 'num';
 		rows.append(tr);
@@ -699,7 +706,7 @@ function showMix(state) {
 		const total = data.bots.length;
 		const current = tallyBots(data.bots);
 		const rows = $('mix-now-rows');
-		const matchId = state.rooms.find((room) => room.roomId === data.roomId)?.matchId;
+		const matchId = data.matchId;
 		const key = `${matchId} ${total}`;
 		if (rows.dataset.key !== key || rows.dataset.language !== language) {
 			const typed = rows.dataset.key === key ? readMix(rows) : null;
@@ -763,10 +770,13 @@ function applyMixNow(event) {
 	const mix = readMix($('mix-now-rows'));
 	const needed = botsData?.bots.length ?? 0;
 	if (mixTotal(mix) !== needed) return toast(t('mixNeedTotal', needed), true);
-	const roomId = botsRoomId;
+	if (!botsData || botsData.roomId !== botsRoomId || !mixNowFilledFor) return;
+	const { roomId } = botsData;
+	const matchId = mixNowFilledFor; // The match these form values were filled for.
+	const mine = session;
 	act(t('done.mix', mixText(mix)), async () => {
-		await api('POST', '/admin/api/bots/mix', { roomId, ...mix });
-		mixNowFilledFor = null; // Show the counts the server now has.
+		await api('POST', '/admin/api/bots/mix', { roomId, matchId, ...mix });
+		if (mine === session && mixNowFilledFor === matchId) mixNowFilledFor = null;
 	});
 }
 
@@ -880,8 +890,10 @@ function showResults(latest) {
 }
 
 function downloadLog() {
+	const mine = session;
 	act(t('done.download'), async () => {
 		const blob = await (await api('GET', '/admin/api/log')).blob();
+		if (mine !== session) return; // The body may finish after sign-out or a token change.
 		const link = document.createElement('a');
 		link.href = URL.createObjectURL(blob);
 		link.download = `keystone-events-${new Date().toISOString().replaceAll(':', '-').slice(0, 19)}.jsonl`;

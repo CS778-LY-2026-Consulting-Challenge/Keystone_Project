@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
-import { mkdtemp, rm, rmdir } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, rmdir, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { WebSocket } from 'ws';
@@ -111,11 +111,13 @@ test('admin commands isolate rooms, reload settings, restart clients and publish
   await guest.wait(m => m.type === 'snapshot' && m.matchId === restarted.matchId && m.tick === 0);
   assert.equal((await stateUntil(({ rooms }) => rooms.find(room => room.roomId === otherId))).phase, 'lobby');
 
-  // Leave one squad ahead on hearts, but keep the match running until the command.
+  // Leave one squad ahead on hearts. All squads are still alive when the admin ends the match.
   for (const player of room.players) if (player.squadId !== squadId) player.hp = 1;
   const ended = await assertNoStore(await command('end'), 200);
-  assert.deepEqual(ended.result, { winnerSquadId: squadId, reason: 'time_limit' });
-  await host.wait(m => m.type === 'snapshot' && m.matchId === restarted.matchId && m.result?.winnerSquadId === squadId);
+  assert.deepEqual(ended.result, { winnerSquadId: null, reason: 'time_limit' });
+  const final = await host.wait(m => m.type === 'snapshot' && m.matchId === restarted.matchId && m.result?.reason === 'time_limit');
+  assert.deepEqual(final.result, ended.result);
+  assert.equal(final.squadRank, 1);
   await assertNoStore(await command('end'), 409);
 
   // Resetting a finished room starts a new match without emitting a second match_end for the finished match.
@@ -134,7 +136,7 @@ test('admin commands isolate rooms, reload settings, restart clients and publish
   ]);
   assert.equal(matchEvents[0].settings.ghostsEnabled, true);
   assert.equal(matchEvents[2].settings.ghostsEnabled, false);
-  assert.equal(matchEvents[3].winnerSquadId, squadId);
+  assert.equal(matchEvents[3].winnerSquadId, null);
   assert.equal(matchEvents[3].elapsedMs, ended.elapsedMs);
   assert.equal(matchEvents[3].humans + matchEvents[3].bots, 99);
 });
@@ -406,6 +408,83 @@ test('admin ghost settings validate updates and stay fixed once a match starts',
   assert.deepEqual(rooms.find(room => room.matchId === second.matchId).settings, nextMatchSettings);
 });
 
+test('admin ghost settings are restored by a fresh server', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'keystone-ghost-config-'));
+  const ghostConfigPath = join(directory, 'ghost-config.json');
+  t.after(async () => {
+    await rm(ghostConfigPath, { force: true });
+    await rmdir(directory);
+  });
+  const saved = { ghostsEnabled: true, ghostBombCooldownMs: 15_000 };
+
+  await t.test('save each field independently', async t => {
+    const { admin } = await fixture(t, { ghostConfigPath });
+    await assertNoStore(await admin('/admin/api/config', post({ ghostsEnabled: true })), 200);
+    await assertNoStore(await admin('/admin/api/config', post({ ghostBombCooldownMs: 15_000 })), 200);
+    await assertNoStore(await admin('/admin/api/config', post({ ghostBombCooldownMs: 1 })), 400);
+    assert.deepEqual(JSON.parse(await readFile(ghostConfigPath, 'utf8')), saved);
+  });
+
+  await t.test('load both fields after closing the first server', async t => {
+    const { state } = await fixture(t, { ghostConfigPath });
+    const { ghostsEnabled, ghostBombCooldownMs } = (await state()).nextMatchSettings;
+    assert.deepEqual({ ghostsEnabled, ghostBombCooldownMs }, saved);
+  });
+});
+
+test('a failed ghost settings save leaves the previous settings active', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'keystone-ghost-config-'));
+  const ghostConfigPath = join(directory, 'ghost-config.json');
+  const errors = [];
+  const { admin, state } = await fixture(t, { ghostConfigPath, onError: error => errors.push(error) });
+  // A directory at the destination makes the atomic replacement fail.
+  await mkdir(ghostConfigPath);
+  t.after(async () => {
+    await rmdir(ghostConfigPath);
+    await rmdir(directory);
+  });
+  const before = (await state()).nextMatchSettings;
+  await assertNoStore(await admin('/admin/api/config', post({ ghostsEnabled: true, botMix: { beginner: 100, regular: 0, advanced: 0 } })), 500);
+  assert.deepEqual((await state()).nextMatchSettings, before);
+  assert.equal(errors.length, 1);
+  const botMix = { beginner: 100, regular: 0, advanced: 0 };
+  await assertNoStore(await admin('/admin/api/config', post({ botMix })), 200);
+  assert.deepEqual((await state()).nextMatchSettings, { ...before, botMix });
+  assert.equal(errors.length, 1, 'bot-only updates do not attempt to save ghost settings');
+});
+
+test('invalid saved ghost settings leave the server available with defaults', async t => {
+  const cases = [
+    ['truncated JSON', '{"ghostsEnabled":'],
+    ['invalid cooldown', '{"ghostsEnabled":true,"ghostBombCooldownMs":1}']
+  ];
+  for (const [name, contents] of cases) {
+    await t.test(name, async t => {
+      const directory = await mkdtemp(join(tmpdir(), 'keystone-ghost-config-'));
+      const ghostConfigPath = join(directory, 'ghost-config.json');
+      t.after(async () => {
+        await rm(ghostConfigPath, { force: true });
+        await rmdir(directory);
+      });
+      await writeFile(ghostConfigPath, contents);
+      const errors = [];
+      const { admin, state } = await fixture(t, { ghostConfigPath, onError: error => errors.push(error) });
+      assert.equal((await admin('/health', { token: null })).status, 200);
+      const { ghostsEnabled, ghostBombCooldownMs } = (await state()).nextMatchSettings;
+      assert.deepEqual({ ghostsEnabled, ghostBombCooldownMs }, { ghostsEnabled: false, ghostBombCooldownMs: 10_000 });
+      assert.equal(await readFile(ghostConfigPath, 'utf8'), contents);
+      assert.equal(errors.length, 1);
+      assert.ok(errors[0].message.includes(ghostConfigPath));
+
+      await assertNoStore(await admin('/admin/api/config', post({ ghostBombCooldownMs: 1 })), 400);
+      assert.equal(await readFile(ghostConfigPath, 'utf8'), contents);
+      await assertNoStore(await admin('/admin/api/config', post({ ghostsEnabled: true })), 200);
+      assert.deepEqual(JSON.parse(await readFile(ghostConfigPath, 'utf8')),
+        { ghostsEnabled: true, ghostBombCooldownMs: 10_000 });
+    });
+  }
+});
+
 test('admin state shows the lobby countdown', async t => {
   // A full room of ready players starts the countdown by itself.
   const { admin, connect } = await fixture(t, { countdownMs: 60_000, roomCapacity: 3 });
@@ -490,7 +569,8 @@ test('admin state follows a match through a disconnect, an expired seat and the 
 
 test('admin bot controls set the next match difficulty, list bots and change them during a match', async t => {
   const { server, admin, connect, state } = await fixture(t);
-  const send = (path, body) => admin(path, post(body));
+  let matchId = 'not-started';
+  const send = (path, body) => admin(path, post(path.startsWith('/admin/api/bots/') ? { matchId, ...body } : body));
   const host = await connect();
   host.send({ type: 'create_room', displayName: 'Host', requestId: 1 });
   const { roomId } = await host.wait(m => m.type === 'joined');
@@ -506,9 +586,10 @@ test('admin bot controls set the next match difficulty, list bots and change the
   const allAdvanced = { beginner: 0, regular: 0, advanced: 100 };
   await assertNoStore(await send('/admin/api/config', { botMix: allAdvanced }), 200);
   assert.deepEqual((await state()).nextMatchSettings.botMix, allAdvanced);
-  await assertNoStore(await send('/admin/api/match/start', { roomId }), 200);
+  ({ matchId } = await assertNoStore(await send('/admin/api/match/start', { roomId }), 200));
   const listed = await assertNoStore(await admin(`/admin/api/bots?roomId=${roomId}`), 200);
   assert.equal(listed.phase, 'playing');
+  assert.equal(listed.matchId, matchId);
   assert.equal(listed.bots.length, 98);
   assert.ok(listed.bots.every(bot => bot.difficulty === 'advanced' && bot.alive && bot.hp > 0));
   assert.deepEqual(Object.keys(listed.bots[0]).sort(),
@@ -555,18 +636,51 @@ test('admin bot controls set the next match difficulty, list bots and change the
 
   // Percentages for the next match: 98 bots at 50/40/10 % round to 49/39/10.
   await assertNoStore(await send('/admin/api/config', { botMix: { beginner: 50, regular: 40, advanced: 10 } }), 200);
-  await assertNoStore(await send('/admin/api/match/reset', { roomId }), 200);
+  ({ matchId } = await assertNoStore(await send('/admin/api/match/reset', { roomId }), 200));
   assert.deepEqual(tally((await assertNoStore(await admin(`/admin/api/bots?roomId=${roomId}`), 200)).bots),
     { beginner: 49, regular: 39, advanced: 10 });
 
   // null brings back the usual split.
   await assertNoStore(await send('/admin/api/config', { botMix: null }), 200);
   assert.equal((await state()).nextMatchSettings.botMix, null);
-  await assertNoStore(await send('/admin/api/match/reset', { roomId }), 200);
+  ({ matchId } = await assertNoStore(await send('/admin/api/match/reset', { roomId }), 200));
   const usual = tally((await assertNoStore(await admin(`/admin/api/bots?roomId=${roomId}`), 200)).bots);
   assert.ok(usual.advanced >= 5 && usual.advanced <= 10, `advanced bots: ${usual.advanced}`);
   await assertNoStore(await send('/admin/api/match/end', { roomId }), 200);
   await assertNoStore(await send('/admin/api/bots/mix', { roomId, beginner: 98, regular: 0, advanced: 0 }), 409);
+});
+
+test('bot mutations require the displayed match and leave a replacement match untouched', async t => {
+  const { admin, connect } = await fixture(t);
+  const send = (path, body) => admin(path, post(body));
+  const host = await connect();
+  host.send({ type: 'create_room', displayName: 'Host', requestId: 1 });
+  const { roomId } = await host.wait(m => m.type === 'joined');
+  await assertNoStore(await send('/admin/api/match/start', { roomId }), 200);
+  const displayed = await assertNoStore(await admin(`/admin/api/bots?roomId=${roomId}`), 200);
+  const replacement = await assertNoStore(await send('/admin/api/match/reset', { roomId }), 200);
+  assert.notEqual(displayed.matchId, replacement.matchId);
+  const before = await assertNoStore(await admin(`/admin/api/bots?roomId=${roomId}`), 200);
+  const mutations = [
+    ['/admin/api/bots/difficulty', { difficulty: 'advanced' }],
+    ['/admin/api/bots/difficulty', { difficulty: 'beginner', playerId: displayed.bots[0].playerId }],
+    ['/admin/api/bots/mix', { beginner: before.bots.length, regular: 0, advanced: 0 }],
+  ];
+  for (const [path, fields] of mutations) {
+    for (const matchId of [undefined, null, 123, '']) {
+      await assertNoStore(await send(path, { roomId, matchId, ...fields }), 400);
+    }
+    const stale = await assertNoStore(await send(path, { roomId, matchId: displayed.matchId, ...fields }), 409);
+    assert.deepEqual(stale, { error: 'the room has moved on to another match', phase: 'playing', matchId: replacement.matchId });
+  }
+  const after = await assertNoStore(await admin(`/admin/api/bots?roomId=${roomId}`), 200);
+  assert.equal(after.matchId, replacement.matchId);
+  assert.deepEqual(after.bots.map(bot => [bot.playerId, bot.difficulty]), before.bots.map(bot => [bot.playerId, bot.difficulty]));
+  const { events } = await assertNoStore(await admin('/admin/api/events?limit=200'), 200);
+  assert.ok(!events.some(event => ['bot_difficulty', 'bot_mix'].includes(event.type)), 'rejected writes emit no bot mutation events');
+  await assertNoStore(await send('/admin/api/bots/mix', { roomId, matchId: after.matchId, beginner: 0, regular: 0, advanced: after.bots.length }), 200);
+  const current = await assertNoStore(await admin(`/admin/api/bots?roomId=${roomId}`), 200);
+  assert.ok(current.bots.every(bot => bot.difficulty === 'advanced'));
 });
 
 test('the admin page is served at /admin without the token, with no-store and a strict CSP', async t => {

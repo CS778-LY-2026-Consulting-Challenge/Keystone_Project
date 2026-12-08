@@ -30,13 +30,15 @@ const ARENA_BLOCK_SIZE = 10;
 const COLLAPSE_WARNING_MS = 5_000;
 const COLLAPSE_START_MS = 60_000;
 const COLLAPSE_INTERVAL_MS = 15_000;
-const MATCH_DURATION_MS = 210_000;
+const MATCH_DURATION_MS = 300_000;
 const COLLAPSE_WAVE_COUNT = 9;
 const COLLAPSE_STEP = ARENA_BLOCK_SIZE / 2;
 // A healing tile ('h' in map.terrain) gives one heart, then rests this long.
 export const HEAL_COOLDOWN_MS = 20_000;
 const MIN_GHOST_BOMB_COOLDOWN_MS = 10_000;
 const GHOST_MOVEMENT_FACTOR = 0.8;
+// Stepping away from an ice tile ('i' in map.terrain) takes two-thirds as many ticks (rounded, minimum 1).
+const ICE_STEP_FACTOR = 2 / 3;
 // Map coordinates grow to the right and down. Use a fixed order for adjacent landings.
 const GHOST_LANDING_OFFSETS = [directions.up, directions.left, directions.right, directions.down];
 
@@ -76,14 +78,21 @@ function squadHealth(players) {
 }
 
 function finishMatch(room, health, reason) {
-  const standings = Array.from(health, ([squadId, hp]) => ({
-    squadId, hp, tick: Infinity, ...room.squadEliminations.get(squadId)
-  }));
-  standings.sort((a, b) => (a.tick === b.tick ? b.hp - a.hp : b.tick - a.tick));
+  const standings = Array.from(health, ([squadId, hp]) => {
+    const elimination = room.squadEliminations.get(squadId);
+    return {
+      squadId,
+      tick: elimination?.tick ?? Infinity,
+      // At the deadline every surviving squad shares the same rank.
+      // Hearts before elimination still break ties among eliminated squads.
+      rankHearts: elimination?.hp ?? (reason === 'time_limit' ? 0 : hp)
+    };
+  });
+  standings.sort((a, b) => (a.tick === b.tick ? b.rankHearts - a.rankHearts : b.tick - a.tick));
   let rank = 0;
   for (const [index, squad] of standings.entries()) {
     const previous = standings[index - 1];
-    if (!previous || previous.tick !== squad.tick || previous.hp !== squad.hp) rank = index + 1;
+    if (!previous || previous.tick !== squad.tick || previous.rankHearts !== squad.rankHearts) rank = index + 1;
     room.squadRanks.set(squad.squadId, rank);
   }
   room.squadStandings = standings.map(({ squadId }) => ({ squadId, rank: room.squadRanks.get(squadId) }));
@@ -348,16 +357,21 @@ export class Game {
       if (room.phase === 'playing') this.recordMatchEnd(room, 'server_shutdown', null);
     }
   }
-  configureGhosts(config) {
+  configureGhosts(config, saveGhostConfig) {
     if (!validGhostConfig(config)) return false;
-    this.settings = Object.freeze({ ...this.settings, ...config });
-    return true;
+    return this.configure(config, saveGhostConfig);
   }
-  // Updates the next match settings from the admin API: the ghost settings and botMix.
-  configure(config) {
+  // Updates next-match settings, persisting ghost fields before publishing either change.
+  // botMix stays in memory and starts as null after a restart.
+  configure(config, saveGhostConfig) {
     if (!validMatchConfig(config)) return false;
     const botMix = config.botMix ? Object.freeze(Object.fromEntries(BOT_DIFFICULTIES.map(tier => [tier, config.botMix[tier]]))) : config.botMix;
-    this.settings = Object.freeze({ ...this.settings, ...config, ...(botMix !== undefined && { botMix }) });
+    const nextSettings = { ...this.settings, ...config, ...(botMix !== undefined && { botMix }) };
+    if (Object.hasOwn(config, 'ghostsEnabled') || Object.hasOwn(config, 'ghostBombCooldownMs')) {
+      const { ghostsEnabled, ghostBombCooldownMs } = nextSettings;
+      saveGhostConfig?.({ ghostsEnabled, ghostBombCooldownMs });
+    }
+    this.settings = Object.freeze(nextSettings);
     return true;
   }
   // The bots of a match for the admin API, in roster order.
@@ -946,10 +960,13 @@ export class Game {
     if (!terrain || x < 0 || y < 0 || x >= width || y >= height) return '.';
     return terrain[y * width + x] ?? '.';
   }
-  // How long a step away from a tile takes. Ice and mud rules go here, using terrainAt(x, y).
+  // How long a step away from a tile takes. Stepping away from an intact ice tile ('i') shortens the step.
   // Keep the result a whole number of ticks. Each speed power-up makes steps about a quarter quicker.
-  ticksPerStep(_x, _y, speed = 0) {
-    return Math.max(1, Math.round(this.moveInterval * 3 / (3 + speed)));
+  ticksPerStep(x, y, speed = 0, combat = null) {
+    const base = Math.max(1, Math.round(this.moveInterval * 3 / (3 + speed)));
+    const collapsed = combat?.inBounds(x, y) && combat.tiles[y * this.map.width + x] === '~';
+    if (collapsed || this.terrainAt(x, y) !== 'i') return base;
+    return Math.max(1, Math.round(base * ICE_STEP_FACTOR));
   }
   // Returns true when the player stepped onto a new tile this tick.
   movePlayer(player, movement, move, room) {
@@ -960,7 +977,7 @@ export class Game {
     }
     player.facing = move;
     if (room.tick < movement.nextMoveTick) return false;
-    const interval = this.ticksPerStep(player.x, player.y, player.speed);
+    const interval = this.ticksPerStep(player.x, player.y, player.speed, room.combat);
     if (player.ghostMode === 'ghost') {
       // Keep the fractional part when a held direction reaches its next step.
       const stepAt = room.tick - movement.nextMoveTick < 1 ? movement.nextMoveTick : room.tick;
@@ -972,6 +989,11 @@ export class Game {
     const x = player.x + dx, y = player.y + dy;
     // Check the destination so players already on a bomb tile can leave it.
     if (room.combat.isOpenFloor(x, y)) {
+      if (player.hp > 0) {
+        // The tile a living player is leaving also blocks sliding bombs until the step ends.
+        player.stepFromTile = player.y * room.combat.width + player.x;
+        player.stepEndsAtTick = movement.nextMoveTick;
+      }
       Object.assign(player, { x, y });
       return true;
     }
@@ -1062,7 +1084,7 @@ export class Game {
       const activeBots = [];
       for (const [bot, controller] of room.botControllers) {
         if (bot.hp === 0 || room.tick < controller.nextMoveTick) continue;
-        const moveInterval = this.ticksPerStep(bot.x, bot.y, bot.speed);
+        const moveInterval = this.ticksPerStep(bot.x, bot.y, bot.speed, room.combat);
         const move = controller.chooseMove(bot, room, dangerAt, moveInterval);
         if (this.movePlayer(bot, controller, move, room)) arrivals.push(bot);
         activeBots.push([bot, controller]);
@@ -1074,7 +1096,7 @@ export class Game {
         if (change) tileChanges.set(change.y * this.map.width + change.x, change);
       }
       for (const [bot, controller] of activeBots) {
-        const moveInterval = this.ticksPerStep(bot.x, bot.y, bot.speed);
+        const moveInterval = this.ticksPerStep(bot.x, bot.y, bot.speed, room.combat);
         if (controller.wantsBomb(bot, room, dangerAt, moveInterval)) bombPlacements.push(bot);
       }
       bombPlacements.sort((a, b) => a.playerId - b.playerId);

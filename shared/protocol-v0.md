@@ -73,7 +73,7 @@ Send movement changes and key releases (`move: "none"`). On browser focus loss o
 
 `map.tiles` is a row-major ASCII string of exactly `width * height` characters: `.` means floor, `#` means solid wall and `+` means breakable wall. No other characters are valid. Tile `(x, y)` is the character at index `y * width + x`. Both wall kinds block movement while present. `Player` is `{playerId: integer >= 1, squadId: integer >= 1, x: integer >= 0, y: integer >= 0, facing: "up" | "down" | "left" | "right"}` with `x < map.width` and `y < map.height`. `roster` maps IDs to names and squads. Neither IDs, roster ordering nor `lobby_state` may identify bots to players.
 
-`map.name` and `map.terrain` are optional (#121). `name` tells the client which art to draw; a client that doesn't know it draws plain tiles. `terrain` has one character per tile in the order of `tiles`: `.` plain, `i` ice, `m` mud, `q` quicksand, `v` vent, `g` cover, `h` healing. It never changes during a match. Only healing has rules (below); every other open tile behaves like floor. Both are sent in `match_start` with binary snapshots too.
+`map.name` and `map.terrain` are optional (#121). `name` tells the client which art to draw; a client that doesn't know it draws plain tiles. `terrain` has one character per tile in the order of `tiles`: `.` plain, `i` ice, `m` mud, `q` quicksand, `v` vent, `g` cover, `h` healing. It never changes during a match. Healing (`h`) and ice (`i`) have rules (below); every other open tile behaves like floor. Both are sent in `match_start` with binary snapshots too.
 
 #### Healing tiles (#144)
 
@@ -87,6 +87,10 @@ A healing tile (`h`) gives back one heart to a player who steps onto it, then re
 Snapshots carry `healCooldowns: [{x, y, remainingMs}, ...]`: the healing tiles that are resting, in row order. A tile not in the list is ready. Older servers send neither field. Binary clients get them in [version 6](binary-snapshots.md) by adding `heal=1` to the version 5 options.
 
 The healing tile is `h` in `map.terrain`, the ground under a tile. It is not the heal power-up, which is `h` in `map.tiles` ([power-ups](power-ups.md)). Healing tiles never sit under a wall, so a heal power-up never lies on one.
+
+#### Ice tiles (#274)
+
+Stepping away from an intact ice tile (`i` in `map.terrain`) reduces the step interval to `max(1, round(base * 2 / 3))` whole ticks, where `base = max(1, round(moveInterval * 3 / (3 + speed)))` is the plain-floor step interval for the player's speed power-up level (`0`–`2`). At the default movement speed of 5 tiles/second (`moveInterval = 4`), steps from ice take 3, 2, or 1 tick instead of 4, 3, or 2. The boost applies to living players, bots and ghosts (before `GHOST_MOVEMENT_FACTOR`). A collapsed ice tile (`~`) is impassable and no longer applies the ice boost. No extra snapshot fields are needed because `match_start.map.terrain` already carries `i` tiles.
 
 Each snapshot's `players` array contains every player and replaces the previous array. On `match_start` for a new `matchId`, reset the last accepted snapshot tick to `-1`. Compare incoming ticks only against the previous accepted `snapshot.tick`, never against `match_start.tick`, so the initial tick-0 snapshot is accepted. Ignore snapshots for other match IDs and snapshots whose tick is not newer. Tick gaps are allowed for slow clients; each v0 snapshot replaces the full player state. `elapsedMs` is simulation time derived from `floor(tick * 1000 / tickRateHz)` (50 ms per tick in v0), not wall-clock time.
 
@@ -235,14 +239,14 @@ Both are simulation times, like `elapsedMs`, so snapshots carry nothing new for 
 
 | Snapshot field | Meaning |
 |---|---|
-| `remainingMs` | Simulation time left until `matchDurationMs` (default 210 seconds). |
+| `remainingMs` | Simulation time left until `matchDurationMs` (default 300 seconds). |
 | `finalStage` | True once `elapsedMs` reaches `finalStageAtMs` (default 175 seconds). |
 | `collapseWarning` | Null outside warning windows. During a warning, `{currentInset, nextInset}` defines the band of tiles about to collapse. By default (and whenever `match_start.collapseShape` is omitted or `"rectangle"`), it is the cells inside the `currentInset` rectangle and outside the `nextInset` rectangle. When `match_start.collapseShape` is `"coastline"` on the 100 × 100 `island` map, safe tiles at `inset` are the land cells with squared Euclidean distance `distSq` from exterior ocean (`#` connected to the border) satisfying `distSq * 10000 > (inset * 87)^2` that remain 4-connected through static non-`#` tiles to `(50, 50)` (plus provisionally safe `#` walls attached to them); the warning band is the cells safe at `currentInset` and not safe at `nextInset`. |
 | `result` | Null while the match is running. The last snapshot carries `{winnerSquadId, reason}`. The reason is `last_squad`, `all_eliminated` or `time_limit`. A null winner means a draw. |
 | `squadRank` | Final snapshots carry the recipient's squad rank as a positive integer. Older servers may omit it. |
 | `standings` | Final snapshots carry all squads in rank order as `[{squadId, rank}, ...]`. Older servers may omit it. |
 
-The last surviving squad wins. At the time limit, rank surviving squads by total remaining hearts. Eliminated squads rank below survivors. Later elimination ticks rank higher. For squads eliminated on the same tick, compare their total hearts at the start of that tick, before collapse or bomb damage. Equal totals within the same group share a rank and subsequent ranks skip the occupied places (1, 1, 3). A tie for first is a draw.
+The last surviving squad wins. If multiple squads are alive when time runs out, all surviving squads share first place and the result is a draw (`winnerSquadId: null`). Eliminated squads rank below survivors. Later elimination ticks rank higher. For squads eliminated on the same tick, compare their total hearts at the start of that tick, before collapse or bomb damage. Equal totals within the same group share a rank and subsequent ranks skip the occupied places (1, 1, 3). A tie for first is a draw.
 
 Collapse warnings last 5 seconds and leave tiles passable. At 60 seconds and every 15 seconds through 180 seconds, the arena shrinks by 5 inset steps. Clients advertise coastline-collapse support with `?collapseShape=1` on `/ws`; the server enables `"coastline"` collapse for an `island` match (and includes optional `collapseShape: "coastline"` in `match_start`) only when every human client in the room advertises `collapseShape=1`, falling back to rectangular collapse otherwise so older clients never miss collapsing tiles. Exterior ocean tiles stay `#` under coastline collapse. Each collapsed cell becomes impassable, stops blasts and loses any bomb on it. Any player still on that cell is knocked out. The server resolves all eliminations for the tick before deciding the result.
 
@@ -251,7 +255,7 @@ Collapse warnings last 5 seconds and leave tiles passable. At 60 seconds and eve
 | Setting | Value |
 |---|---|
 | Arena | 100 × 100 tiles with solid and breakable walls. Each spawn has at least two adjacent floor tiles. Read dimensions and the initial grid from `match_start.map`. |
-| Bomb fuse | 2500 ms (50 ticks) since #145, 3000 ms (60 ticks) before |
+| Bomb fuse | 2000 ms (40 ticks) |
 | Blast reach | Up to 1 tile in each cardinal direction at the start, plus the origin, and up to 4 with [power-ups](power-ups.md). An unobstructed range-1 blast covers 5 tiles. |
 | Active bombs per player | 1, up to 4 with power-ups |
 | Health | 3 hearts at spawn, 1 heart lost per damaging tick |
@@ -260,7 +264,7 @@ Collapse warnings last 5 seconds and leave tiles passable. At 60 seconds and eve
 
 - Each tick resolves movement and bomb placement before detonations. Process placement attempts in ascending `playerId` order for both humans and bots. A floor tile can hold one active bomb, so the eligible player with the lowest `playerId` gets the tile. Assign increasing `bombId` values within the match as placements succeed. A bomb releases its owner's slot when it detonates.
 - Players already on a tile when a bomb is placed can move off it. An active bomb blocks all movement into its tile, including a return by a player who left it. A blocked step updates `facing` and uses the usual movement cooldown, as with a wall. Players can enter the tile starting on the tick after detonation, subject to normal movement rules.
-- A bomb placed on tick `T` starts with `fuseRemainingMs: 2500` and counts down by 50 ms per tick. Unless a chain triggers it earlier, the last bomb snapshot is on `T + 49` with 50 ms left, and it detonates on `T + 50`. A bomb that detonates on its placement tick appears only as an explosion. An explosion starts with `remainingMs: 650` on detonation tick `D`, has 50 ms left on `D + 12` and is absent from `D + 13` onward.
+- A bomb placed on tick `T` starts with `fuseRemainingMs: 2000` and counts down by 50 ms per tick. A chain reaction or Remote can trigger it sooner. Otherwise the last bomb snapshot is on `T + 39` with 50 ms left, and it detonates on `T + 40`. A bomb that detonates on its placement tick appears only as an explosion. An explosion starts with `remainingMs: 650` on detonation tick `D`, has 50 ms left on `D + 12` and is absent from `D + 13` onward.
 - A solid wall stops a blast before its tile. A breakable wall is included in the blast and stops it there. Any bomb reached detonates immediately in the same tick. All blasts in that tick use the same pre-detonation walls. Destroyed walls become floor before the next tick.
 - Damage happens on the detonation tick. Each bomb keeps the player who placed it as its owner, including when triggered by another bomb. Each blast can damage its own bomb's owner and opponents. Other members of that owner's squad are immune. A living player can take damage again when `elapsedMs >= invulnerableUntilMs`. A dropped connection leaves the player vulnerable for up to 10 seconds, as described in the [ghost rules](ghost-rules.md#disconnects-and-intentional-exits). Bombs they already placed still detonate.
 - Everyone who reaches 0 hearts on the same tick is knocked out together. If several bombs can damage a player that tick, the lowest `bombId` among them supplies the cause. Record that bomb's ID, placer's player ID and placer's squad ID in `knockout.bombId`, `knockout.ownerPlayerId` and `knockout.ownerSquadId`. For example, if A's Bomb 1 triggers B's Bomb 2 and only Bomb 2 hits C, check C's immunity against B's squad. If that blast knocks C out, record Bomb 2 and B's player and squad IDs.

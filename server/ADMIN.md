@@ -19,7 +19,7 @@ The admin API lets the team check and control the server during playtests and lo
 
 Open `/admin` on the server in a browser, for example https://cs778.gaoharry.com/admin or, on your machine, http://127.0.0.1:3000/admin. Paste the admin token once: the page keeps it in the browser's `localStorage`, sends it in the `Authorization` header and asks for it again after a `401`. The page itself holds no secrets, so the server sends it without the token.
 
-The page polls `GET /state` and `GET /events?limit=200` every 2 seconds, and `GET /bots` while the bots tab is open. It has six tabs, and the open tab is in the URL hash, for example `/admin#rooms`:
+The page polls `GET /state` and `GET /events?limit=200` every 2 seconds, and `GET /bots` while either **Bots** or **Bot mix** is open. It has six tabs, and the open tab is in the URL hash, for example `/admin#rooms`:
 
 - **Overview**: totals for rooms in each phase, humans, bots, alive players and ghosts, then the uptime and server metrics, including memory and reconnects. Tick time turns amber from 10 ms and red from 25 ms (a tick has 50 ms); CPU turns amber from 50 % and red from 80 %. Below them, the last 10 match results from `recentResults` in `GET /state`.
 - **Rooms**: one card per room with its phase, countdown or time left, counts and result, and a **Bots** button once the match has started. **Start** forces a lobby to start. **Reset** and **End** ask for confirmation in a dialog first, and send the `matchId` the card showed, so a confirmation cannot act on a match that has replaced it. A message in the corner says whether a command worked.
@@ -108,7 +108,7 @@ curl -fsS -H "Authorization: Bearer $ADMIN_TOKEN" -H 'Content-Type: application/
 
 - `start` starts a lobby immediately, regardless of readiness or countdown.
 - `reset` starts a fresh match in a playing or finished room with at least one connected player. It keeps connected players in their squads, fills vacant seats with bots and issues fresh resume tokens. If the previous match was running, the log closes it with `admin_reset` and a null winner.
-- `end` finishes a playing match and ranks squads under the existing time-limit rules. It advances one tick to deliver the final result snapshot to clients. The event log uses `admin_end` to identify the manual finish.
+- `end` finishes a playing match under the time-limit rules. Multiple surviving squads share first place and produce a draw. The server advances one tick to deliver the final result snapshot. The event log uses `admin_end` to identify the manual finish.
 - Both `start` and `reset` apply `nextMatchSettings` through the same initialization as a normal lobby start.
 
 ## Playtest events (#116)
@@ -153,7 +153,7 @@ The server runs many rooms at once: each invite link has its own room of up to 2
   },
   "nextMatchSettings": {
     "map": { "name": "island", "width": 100, "height": 100 },
-    "movementSpeed": 5, "countdownMs": 10000, "matchDurationMs": 210000,
+    "movementSpeed": 5, "countdownMs": 10000, "matchDurationMs": 300000,
     "collapseStartMs": 60000, "collapseIntervalMs": 15000, "finalStageAtMs": 175000,
     "ghostsEnabled": false, "ghostBombCooldownMs": 10000, "botMix": null
   },
@@ -163,11 +163,11 @@ The server runs many rooms at once: each invite link has its own room of up to 2
       "humans": 1, "connected": 1, "ready": 0, "bots": 0, "alive": 0, "ghosts": 0, "countdownMs": null },
     { "roomId": "2697…", "inviteCode": "KLQY01", "phase": "playing", "matchId": "c737…",
       "humans": 1, "connected": 1, "bots": 98, "alive": 99, "ghosts": 0,
-      "elapsedMs": 1600, "remainingMs": 208400, "result": null, "settings": { "…": "same fields as nextMatchSettings" } }
+      "elapsedMs": 1600, "remainingMs": 298400, "result": null, "settings": { "…": "same fields as nextMatchSettings" } }
   ],
   "recentResults": [
     { "at": "2026-12-08T01:02:03.456Z", "roomId": "2697…", "inviteCode": "KLQY01", "matchId": "a1b2…",
-      "reason": "time_limit", "winnerSquadId": 7, "elapsedMs": 210000,
+      "reason": "time_limit", "winnerSquadId": 7, "elapsedMs": 300000,
       "humans": 1, "bots": 98, "connected": 1, "alive": 12, "ghosts": 0 }
   ]
 }
@@ -177,7 +177,7 @@ The server runs many rooms at once: each invite link has its own room of up to 2
 |---|---|
 | `uptimeSeconds` | Seconds since the server process started. It drops to 0 after a deploy or restart. |
 | `metrics` | The server metrics from #115 and #152. The [server README](README.md#server-metrics-115) explains each field. |
-| `nextMatchSettings` | The settings the next match starts with. `POST /admin/api/config` updates the ghost settings. |
+| `nextMatchSettings` | The settings the next match starts with. `POST /admin/api/config` updates ghost settings and the next-match bot mix. |
 | `totals` | `rooms` and the number of rooms in each phase, then `humans`, `bots`, `alive` and `ghosts` added up over all rooms. |
 | `rooms` | One entry per room, oldest first. |
 | `recentResults` | The last 10 finished matches, newest first, kept apart from the event log so other events cannot push them out. Each has `at`, `roomId`, `inviteCode`, `matchId` and the fields of its `match_end` event: `reason`, `winnerSquadId`, `elapsedMs`, `humans`, `bots`, `connected`, `alive` and `ghosts`. The list starts empty when the server starts. |
@@ -226,7 +226,11 @@ Send any of the three fields. `ghostsEnabled` is a boolean, `ghostBombCooldownMs
 
 For the live server, use `https://cs778.gaoharry.com/admin/api/config` in the same command. Collapse timing uses separate settings for the first wave and time between waves, so this endpoint accepts only the ghost fields and the bot mix.
 
-Updates last until the process restarts. The startup defaults for the ghost settings are in [ghost-config.json](src/ghost-config.json); `botMix` starts as `null`.
+The server saves both ghost settings before returning success and reloads them on restart. The runtime file is `server/data/ghost-config.json` locally and `/app/data/ghost-config.json` in Docker. Docker keeps it in the same named volume as the event log, including when a deploy replaces the container. `GHOST_CONFIG_PATH` overrides the runtime file path.
+
+If the file is missing, the server uses the defaults in [ghost-config.json](src/ghost-config.json). If the runtime file is unreadable or invalid, the server logs the error, leaves the file in place, and starts with those defaults. The next successful admin update replaces the file. If a save fails, the API returns `500` and keeps the previous settings.
+
+`botMix` is kept in memory and starts as `null` after a restart.
 
 ## Bot controls (#285)
 
@@ -235,13 +239,15 @@ For playtests and debugging bot behaviour. `POST /admin/api/config` with `botMix
 ```sh
 curl -fsS -H "Authorization: Bearer $ADMIN_TOKEN" "$ADMIN_API/bots?roomId=$ROOM_ID"
 curl -fsS -H "Authorization: Bearer $ADMIN_TOKEN" -H 'Content-Type: application/json' \
-  -d "{\"roomId\":\"$ROOM_ID\",\"difficulty\":\"advanced\"}" "$ADMIN_API/bots/difficulty"
+  -d "{\"roomId\":\"$ROOM_ID\",\"matchId\":\"$MATCH_ID\",\"difficulty\":\"advanced\"}" "$ADMIN_API/bots/difficulty"
 ```
 
-`GET /bots` answers `{ "roomId", "phase", "bots": [...] }` for a playing or finished match, and `409` for a lobby, which has no bots yet. Each bot has `playerId`, `displayName`, `squadId`, `difficulty`, `hp`, `alive`, its tile `x` and `y`, and its power-up levels `maxBombs`, `blastRange` and `speed`.
+`GET /bots` answers `{ "roomId", "matchId", "phase", "bots": [...] }` for a playing or finished match, and `409` for a lobby, which has no bots yet. Each bot has `playerId`, `displayName`, `squadId`, `difficulty`, `hp`, `alive`, its tile `x` and `y`, and its power-up levels `maxBombs`, `blastRange` and `speed`.
 
-`POST /bots/difficulty` takes `roomId`, `difficulty` (`beginner`, `regular` or `advanced`) and, to change one bot only, its numeric `playerId`. It works only while the match is playing (`409` otherwise) and answers `{ "changed", "bots" }`. Bots read their difficulty on every decision, so the change applies from the next tick. The event log records each change as `bot_difficulty`. 
+`POST /bots/difficulty` takes `roomId`, `matchId`, `difficulty` (`beginner`, `regular` or `advanced`) and, to change one bot only, its numeric `playerId`. It works only while the match is playing (`409` otherwise) and answers `{ "changed", "bots" }`. Bots read their difficulty on every decision, so the change applies from the next tick. The event log records each change as `bot_difficulty`.
 
-`POST /bots/mix` takes `roomId` and whole counts `beginner`, `regular` and `advanced` that add up to the match's bots, dead ones included (`400` otherwise). The server hands the tiers out to the bots in a random order and answers `{ "bots" }`. It works only while the match is playing, and the event log records it as `bot_mix` with the three counts.
+`POST /bots/mix` takes `roomId`, `matchId` and whole counts `beginner`, `regular` and `advanced` that add up to the match's bots, dead ones included (`400` otherwise). The server hands the tiers out to the bots in a random order and answers `{ "bots" }`. It works only while the match is playing, and the event log records it as `bot_mix` with the three counts.
+
+Both writes require the `matchId` returned with the displayed bot list. If the room now holds another match, they return `409` with the current `phase` and `matchId` before changing any bot. Set `MATCH_ID` from `GET /bots` for the example above.
 
 A reset or a new match assigns difficulties from `botMix` again.

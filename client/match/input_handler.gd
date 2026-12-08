@@ -21,6 +21,7 @@ const DETONATE_KEY := KEY_E
 var _held_keys: Dictionary[int, String] = {}
 var _in_match := false
 var _pending_start := false
+var _sample_held_on_start := true
 var _heartbeat: Timer
 
 ## Emitted with each input sent to the server. Checks listen to it.
@@ -43,8 +44,13 @@ func _ready() -> void:
 ## to the next idle frame so the join screen has already lost focus.
 func start(sample_held: bool = true) -> void:
 	_held_keys.clear()
+	# A ghost return can supersede a pending match start in the same frame.
+	# Use the latest request so the ghost never inherits held lobby keys.
+	_sample_held_on_start = sample_held
+	if _pending_start:
+		return
 	_pending_start = true
-	_start_input.call_deferred(sample_held)
+	_start_input.call_deferred()
 
 
 ## Stops accepting input and cancels the heartbeat. Call when the match ends
@@ -68,17 +74,21 @@ func suspend() -> void:
 ## Runs one idle frame after start(), after the join screen is hidden.
 ## Sets _in_match here (not in start()) to avoid a race where keys pressed
 ## between start() and this callback corrupt the press order.
-func _start_input(sample_held: bool) -> void:
+func _start_input() -> void:
 	if not _pending_start:
 		return
 	_pending_start = false
+	var window := get_window()
+	# Leaving or replacing the match can detach the handler before this callback runs.
+	if window == null or is_queued_for_deletion():
+		return
 	_in_match = true
 	# On desktop, skip sampling if the window lost focus (keys may be stale).
 	# On web, has_focus() always returns true (Godot does not track page focus
 	# in its Input state), so a key held when focus left during the lobby may
 	# still read as pressed here. That is rare and pressing the key again fixes
 	# it, so this is acceptable for now.
-	if sample_held and get_window().has_focus():
+	if _sample_held_on_start and window.has_focus():
 		for action in ACTIONS:
 			var dir := _action_to_move(action)
 			for event in InputMap.action_get_events(action):
