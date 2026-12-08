@@ -17,6 +17,7 @@ const ActionButton = preload("res://screens/start/action_button.gd")
 const NameField = preload("res://screens/start/name_field.gd")
 const JoinPanel = preload("res://screens/start/join_panel.gd")
 const SettingsPanel = preload("res://screens/start/settings_panel.gd")
+const GameRulesPanel = preload("res://screens/start/game_rules_panel.gd")
 const CharacterPanel = preload("res://screens/start/character_panel.gd")
 const StatusBanner = preload("res://screens/start/status_banner.gd")
 const Hero = preload("res://screens/start/hero.gd")
@@ -32,11 +33,13 @@ var background: StartBackground
 var name_field: NameField
 var join_panel: JoinPanel
 var settings_panel: SettingsPanel
+var game_rules_panel: GameRulesPanel
 var character_panel: CharacterPanel
 var status_banner: StatusBanner
 var create_button: Button
 var join_button: Button
 var find_match_button: Button
+var game_rules_button: Button
 var settings_button: Button
 ## Null in the web build, where a page cannot close its own tab.
 var quit_button: Button
@@ -45,8 +48,7 @@ var next_character_button: Button
 var characters_button: Button
 var hero: Hero
 
-## Everything but the background and the two windows. Its buttons cannot take the keyboard focus
-## while Settings or the character list is open.
+## Everything but the background and the modal windows. Its controls give up focus while a window is open.
 var _page: Control
 var _logo: Logo
 var _character_title: Label
@@ -99,6 +101,9 @@ func _ready() -> void:
 	settings_panel = SettingsPanel.new()
 	settings_panel.name = "Settings"
 	add_child(settings_panel)
+	game_rules_panel = GameRulesPanel.new()
+	game_rules_panel.name = "GameRules"
+	add_child(game_rules_panel)
 
 	create_button.pressed.connect(request_create)
 	join_button.pressed.connect(func() -> void:
@@ -107,6 +112,7 @@ func _ready() -> void:
 		else:
 			join_panel.open())
 	settings_button.pressed.connect(_open_settings)
+	game_rules_button.pressed.connect(_open_game_rules)
 	if quit_button != null:
 		quit_button.pressed.connect(get_tree().quit)
 	join_panel.join_pressed.connect(request_join)
@@ -114,6 +120,7 @@ func _ready() -> void:
 		if is_visible_in_tree() and not _busy and not _window_open():
 			join_button.grab_focus())
 	settings_panel.closed.connect(_on_window_closed.bind(settings_button))
+	game_rules_panel.closed.connect(_on_window_closed.bind(game_rules_button))
 	character_panel.closed.connect(_on_window_closed.bind(create_button))
 	character_panel.picked.connect(set_character)
 	status_banner.cancel_pressed.connect(cancel_requested.emit)
@@ -184,6 +191,7 @@ func set_connection_status(connecting: bool, message: String) -> void:
 	_busy = connecting
 	_set_enabled(create_button, not connecting)
 	_set_enabled(join_button, not connecting)
+	_set_enabled(game_rules_button, not connecting)
 	for button in [previous_character_button, next_character_button, characters_button]:
 		_set_enabled(button, not connecting)
 	hero.mouse_filter = MOUSE_FILTER_IGNORE if connecting else MOUSE_FILTER_STOP
@@ -273,17 +281,26 @@ func _on_visibility_changed() -> void:
 	_last_action = ""
 	join_panel.dismiss()
 	settings_panel.dismiss()
+	game_rules_panel.dismiss()
 	character_panel.dismiss()
 	_page.focus_behavior_recursive = FOCUS_BEHAVIOR_INHERITED
 
 
 func _window_open() -> bool:
-	return settings_panel.is_open() or character_panel.is_open()
+	return settings_panel.is_open() or character_panel.is_open() or game_rules_panel.is_open()
 
 
 func _open_settings() -> void:
 	_page.focus_behavior_recursive = FOCUS_BEHAVIOR_DISABLED
 	settings_panel.open()
+
+
+func _open_game_rules() -> void:
+	if _busy:
+		return
+	join_panel.close()
+	_page.focus_behavior_recursive = FOCUS_BEHAVIOR_DISABLED
+	game_rules_panel.open()
 
 
 func _open_characters() -> void:
@@ -337,15 +354,16 @@ func _add_title() -> void:
 func _add_menu() -> void:
 	var menu := VBoxContainer.new()
 	menu.name = "Menu"
-	menu.position = Vector2(64, 346)
+	menu.position = Vector2(64, 320)
 	menu.add_theme_constant_override("separation", 0)
 	_page.add_child(menu)
 	_intro_slides[menu] = menu.position
 	create_button = MenuItem.new("Create Room", "Host a room for 27 players in 9 squads")
 	join_button = MenuItem.new("Join Room", "Enter a friend's invite code")
 	find_match_button = MenuItem.new("Find Match", "Jump into a game with players online", "SOON")
+	game_rules_button = MenuItem.new("How to Play", "Winning, items, ghosts and bots")
 	settings_button = MenuItem.new("Settings", "Controls and more")
-	var items: Array[Button] = [create_button, join_button, find_match_button, settings_button]
+	var items: Array[Button] = [create_button, join_button, find_match_button, game_rules_button, settings_button]
 	if not OS.has_feature("web"):
 		quit_button = MenuItem.new("Quit", "Close the game")
 		items.append(quit_button)
