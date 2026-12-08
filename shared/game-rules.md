@@ -52,6 +52,8 @@ An exposed item sits on ordinary floor. Players and sliding bombs can pass over 
 
 ## What each item does
 
+Choose **Items** in the in-game **How to Play** guide to see an animated example for each pickup.
+
 A coloured outline on the item identifies Remote and Pierce. Together those two account for about one hidden item in fourteen. The 80% chance applies to finding any item in a wall.
 
 | Item | What happens | Limit or example |

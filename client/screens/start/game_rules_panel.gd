@@ -2,6 +2,8 @@ extends "res://screens/start/modal_window.gd"
 ## A short reference before joining a room. The full player guide lives in shared/game-rules.md.
 
 const ActionButton = preload("res://screens/start/action_button.gd")
+const ItemDemo = preload("res://screens/start/item_guide_demo.gd")
+const MapView = preload("res://match/map/map.gd")
 
 const CARD_WIDTH := 1140.0
 const ICON_FRAME_SIZE := 96
@@ -41,7 +43,25 @@ const TIPS := [
 	},
 ]
 
+const ITEMS := [
+	["b", "Bomb"],
+	["r", "Range"],
+	["s", "Speed"],
+	["k", "Kick"],
+	["p", "Shield"],
+	["h", "Heal"],
+	["d", "Remote"],
+	["x", "Pierce"],
+]
+
 var close_button: Button
+var page_button: Button
+var _title: Label
+var _quick_page: VBoxContainer
+var _items_page: HBoxContainer
+var _item_title: Label
+var _demo: ItemDemo
+var _item_buttons: Dictionary[String, Button] = {}
 
 
 func _init() -> void:
@@ -52,22 +72,39 @@ func _init() -> void:
 	card.add_child(column)
 
 	var header := HBoxContainer.new()
+	header.add_theme_constant_override("separation", 12)
 	column.add_child(header)
-	var title := Label.new()
-	title.text = "How to Play"
-	title.size_flags_horizontal = SIZE_EXPAND_FILL
-	title.add_theme_font_override("font", StartArt.font(1.0, 2))
-	title.add_theme_font_size_override("font_size", 48)
-	header.add_child(title)
+	_title = Label.new()
+	_title.size_flags_horizontal = SIZE_EXPAND_FILL
+	_title.add_theme_font_override("font", StartArt.font(1.0, 2))
+	_title.add_theme_font_size_override("font_size", 48)
+	header.add_child(_title)
+	page_button = ActionButton.make("Items", "secondary", 23, Vector2(18, 9), 5)
+	page_button.name = "PageButton"
+	page_button.pressed.connect(func() -> void: _show_items(not _items_page.visible))
+	header.add_child(page_button)
 	close_button = ActionButton.make_icon("close", "Close (Esc)", 56.0, 4.0)
 	close_button.name = "Close"
 	close_button.pressed.connect(close)
 	header.add_child(close_button)
 
+	_quick_page = VBoxContainer.new()
+	_quick_page.add_theme_constant_override("separation", 22)
+	column.add_child(_quick_page)
+	_build_quick_page()
+	_items_page = HBoxContainer.new()
+	_items_page.name = "ItemsPage"
+	_items_page.add_theme_constant_override("separation", 14)
+	column.add_child(_items_page)
+	_build_items_page()
+	_set_page(false)
+
+
+func _build_quick_page() -> void:
 	var controls := HBoxContainer.new()
 	controls.name = "Controls"
 	controls.add_theme_constant_override("separation", 12)
-	column.add_child(controls)
+	_quick_page.add_child(controls)
 	for entry: Array in CONTROLS:
 		_add_control(controls, entry[0], entry[1])
 
@@ -76,14 +113,93 @@ func _init() -> void:
 	tips.columns = 2
 	tips.add_theme_constant_override("h_separation", 12)
 	tips.add_theme_constant_override("v_separation", 12)
-	column.add_child(tips)
+	_quick_page.add_child(tips)
 	for tip: Dictionary in TIPS:
 		_add_tip(tips, tip)
 
 
 func open() -> void:
+	_set_page(false)
 	_pop_in()
 	close_button.grab_focus()
+
+
+func _unhandled_input(event: InputEvent) -> void:
+	if is_open() and is_visible_in_tree() and _items_page.visible and event.is_action_pressed("ui_cancel"):
+		_show_items(false)
+		get_viewport().set_input_as_handled()
+		return
+	super(event)
+
+
+func _set_page(show_items: bool) -> void:
+	_title.text = "Items" if show_items else "How to Play"
+	page_button.text = "Back" if show_items else "Items"
+	close_button.tooltip_text = "Close" if show_items else "Close (Esc)"
+	_quick_page.visible = not show_items
+	_items_page.visible = show_items
+
+
+func _show_items(show_items: bool) -> void:
+	_set_page(show_items)
+	if show_items:
+		var selected := _item_buttons[_demo.item_code]
+		_demo.play(_demo.item_code)
+		selected.grab_focus()
+	else:
+		page_button.grab_focus()
+
+
+func _build_items_page() -> void:
+	var list := GridContainer.new()
+	list.name = "ItemButtons"
+	list.columns = 2
+	list.add_theme_constant_override("h_separation", 8)
+	list.add_theme_constant_override("v_separation", 8)
+	_items_page.add_child(list)
+
+	var group := ButtonGroup.new()
+	for entry: Array in ITEMS:
+		var code: String = entry[0]
+		var heading: String = entry[1]
+		var button := ActionButton.make(heading, "secondary", 23, Vector2(12, 8), 5)
+		button.custom_minimum_size = Vector2(210, 72)
+		button.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		button.icon = _frame_texture(MapView.POWER_UPS_TEX, MapView.POWER_UP_TILES.find(code))
+		button.expand_icon = true
+		button.add_theme_constant_override("icon_max_width", 43)
+		button.add_theme_color_override("font_pressed_color", StartArt.YELLOW_LIGHT)
+		button.add_theme_color_override("font_hover_pressed_color", StartArt.YELLOW_LIGHT)
+		button.toggle_mode = true
+		button.button_group = group
+		button.pressed.connect(_select_item.bind(code, heading))
+		list.add_child(button)
+		_item_buttons[code] = button
+
+	var preview := PanelContainer.new()
+	preview.size_flags_horizontal = SIZE_EXPAND_FILL
+	preview.add_theme_stylebox_override("panel", StartArt.panel_box(16.0, 1.0))
+	_items_page.add_child(preview)
+	var column := VBoxContainer.new()
+	preview.add_child(column)
+
+	_item_title = Label.new()
+	_item_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_item_title.add_theme_color_override("font_color", StartArt.YELLOW_LIGHT)
+	_item_title.add_theme_font_override("font", StartArt.font(0.9))
+	_item_title.add_theme_font_size_override("font_size", 29)
+	column.add_child(_item_title)
+
+	_demo = ItemDemo.new()
+	_demo.name = "ItemDemo"
+	column.add_child(_demo)
+	_item_buttons["b"].set_pressed_no_signal(true)
+	_select_item("b", "Bomb")
+
+
+func _select_item(code: String, heading: String) -> void:
+	_item_title.text = heading + " · Rare" if MapView.RARE_POWER_UPS.contains(code) else heading
+	_demo.play(code)
 
 
 func _add_control(parent: Container, keys: Array, action: String) -> void:
@@ -139,11 +255,8 @@ func _add_tip(parent: Container, tip: Dictionary) -> void:
 	row.add_theme_constant_override("separation", 13)
 	panel.add_child(row)
 
-	var atlas := AtlasTexture.new()
-	atlas.atlas = tip.atlas
-	atlas.region = Rect2(float(tip.frame) * ICON_FRAME_SIZE, 0, ICON_FRAME_SIZE, ICON_FRAME_SIZE)
 	var icon := TextureRect.new()
-	icon.texture = atlas
+	icon.texture = _frame_texture(tip.atlas, tip.frame)
 	icon.texture_filter = TEXTURE_FILTER_NEAREST
 	icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
@@ -169,3 +282,10 @@ func _add_tip(parent: Container, tip: Dictionary) -> void:
 	body.add_theme_font_size_override("font_size", 25)
 	body.add_theme_constant_override("line_spacing", 4)
 	column.add_child(body)
+
+
+func _frame_texture(source: Texture2D, frame: int) -> AtlasTexture:
+	var atlas := AtlasTexture.new()
+	atlas.atlas = source
+	atlas.region = Rect2(float(frame) * ICON_FRAME_SIZE, 0, ICON_FRAME_SIZE, ICON_FRAME_SIZE)
+	return atlas

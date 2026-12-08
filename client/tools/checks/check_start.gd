@@ -378,11 +378,34 @@ func _check_game_rules(screen: StartScreen, tag: String) -> void:
 	_press(KEY_D)
 	_press(KEY_S)
 	_check(guide.close_button.has_focus(), "%s: movement keys keep focus inside the guide" % tag)
+	var items := guide.find_child("ItemsPage", true, false) as Control
+	_check(not items.visible, "%s: the item page stays hidden on opening" % tag)
+
+	_press(KEY_LEFT)
+	_check(guide.page_button.has_focus(), "%s: the Items button is reachable from Close by keyboard" % tag)
+	_press(KEY_ENTER)
+	await process_frame
+	var list := guide.find_child("ItemButtons", true, false) as GridContainer
+	var demo := guide.find_child("ItemDemo", true, false)
+	_check(items.visible and not tips.is_visible_in_tree() and list.get_child_count() == 8,
+		"%s: all eight items open on their own page" % tag)
+	_check(root.get_visible_rect().encloses(guide.card.get_global_rect()),
+		"%s: the item guide also fits on one screen" % tag)
+	_check(demo.item_code == "b" and demo.is_processing(), "%s: the Bomb preview plays first" % tag)
+	await create_timer(0.1).timeout
+	_check(demo._elapsed > 0.0, "%s: the visible item preview animates" % tag)
+	var remote := list.get_child(6) as Button
+	remote.grab_focus()
+	_press(KEY_ENTER)
+	_check(remote.button_pressed and demo.item_code == "d", "%s: selecting Remote switches its animation" % tag)
+	_press(KEY_ESCAPE)
+	_check(not items.visible and not demo.is_processing() and guide.is_open() and guide.page_button.has_focus(),
+		"%s: Esc returns from Items and suspends the animation" % tag)
 	_press(KEY_ESCAPE)
 	await create_timer(0.3).timeout
 	_check(not guide.visible and screen.game_rules_button.has_focus(), "%s: Esc closes the guide and restores focus" % tag)
 	screen.game_rules_button.pressed.emit()
-	_check(guide.close_button.has_focus(), "%s: reopening focuses Close again" % tag)
+	_check(not items.visible and guide.close_button.has_focus(), "%s: reopening returns to the quick guide" % tag)
 	screen.hide()
 	_check(not guide.visible, "%s: leaving the start screen dismisses the guide" % tag)
 	screen.show()
