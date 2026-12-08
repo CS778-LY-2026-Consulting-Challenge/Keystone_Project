@@ -3,14 +3,14 @@ import express from 'express';
 import { adminRouter } from './admin.js';
 
 // The server's HTTP routes. WebSocket upgrades on /ws go to ws, not through here.
-export function createHttpApp({ game, metrics, adminToken, eventLog, onError }) {
+export function createHttpApp({ game, metrics, adminToken, eventLog, saveGhostConfig, onError }) {
   const app = express();
   // Express adds these headers by default. The server does not need them.
   app.disable('x-powered-by');
   app.disable('etag');
 
   app.get('/health', (req, res) => { res.json({ status: 'ok' }); });
-  app.use('/admin/api', adminRouter({ game, metrics, eventLog, token: adminToken }));
+  app.use('/admin/api', adminRouter({ game, metrics, eventLog, saveGhostConfig, token: adminToken }));
 
   // Express answers unknown paths and errors with HTML pages by default. Keep them JSON.
   app.use((req, res) => { res.status(404).json({ error: 'not found' }); });

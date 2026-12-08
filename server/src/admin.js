@@ -6,7 +6,7 @@ import { MIN_GHOST_BOMB_COOLDOWN_MS, playerCounts, TICK_RATE } from './game.js';
 // The admin API, mounted at /admin/api. server/ADMIN.md describes it.
 const digest = (value) => createHash('sha256').update(value).digest();
 
-export function adminRouter({ game, metrics, eventLog, token }) {
+export function adminRouter({ game, metrics, eventLog, saveGhostConfig, token }) {
   // Without a token the API stays closed, so a server started without ADMIN_TOKEN is never open.
   const expected = token?.trim() ? digest(token.trim()) : null;
   const router = express.Router();
@@ -29,7 +29,7 @@ export function adminRouter({ game, metrics, eventLog, token }) {
   const json = express.json({ limit: '1kb' });
   router.route('/config')
     .post(json, (req, res) => {
-      if (!game.configureGhosts(req.body)) {
+      if (!game.configureGhosts(req.body, saveGhostConfig)) {
         return res.status(400).json({
           error: `send ghostsEnabled (boolean), ghostBombCooldownMs (integer >= ${MIN_GHOST_BOMB_COOLDOWN_MS}), or both`
         });

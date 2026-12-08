@@ -6,6 +6,9 @@ extends RefCounted
 const DEFAULT_TICK_RATE_HZ := 20
 const DEFAULT_MOVEMENT_SPEED := 5.0
 const GHOST_MOVEMENT_FACTOR := 0.8
+const ICE_STEP_FACTOR := 2.0 / 3.0
+const MUD_STEP_FACTOR := 4.0 / 3.0
+const QUICKSAND_STEP_FACTOR := 3.0 / 2.0
 
 
 static func direction_vector(move: String) -> Vector2i:
@@ -21,22 +24,44 @@ static func direction_vector(move: String) -> Vector2i:
 	return Vector2i.ZERO
 
 
-## Ticks a step takes, as server/src/game.js ticksPerStep(): Math.max(1, Math.round(moveInterval * 3 / (3 + speed))).
+## Ticks a step takes, as server/src/game.js ticksPerStep():
+## base = max(1, round(moveInterval * 3 / (3 + speed))), on ice ("i") max(1, round(base * 2 / 3)),
+## on mud ("m") max(base + 1, round(base * 4 / 3)), and on quicksand ("q") max(base + 2, round(base * 3 / 2)).
 ## move_interval is the server's tick rate divided by match_start.movementSpeed.
-static func ticks_per_step(move_interval: float, speed: int = 0) -> int:
-	return maxi(1, roundi(maxf(move_interval, 1.0) * 3.0 / float(3 + maxi(0, speed))))
+static func ticks_per_step(move_interval: float, speed: int = 0, terrain: String = ".") -> int:
+	var base := maxi(1, roundi(maxf(move_interval, 1.0) * 3.0 / float(3 + maxi(0, speed))))
+	if terrain == "i":
+		return maxi(1, roundi(float(base) * ICE_STEP_FACTOR))
+	if terrain == "m":
+		return maxi(base + 1, roundi(float(base) * MUD_STEP_FACTOR))
+	if terrain == "q":
+		return maxi(base + 2, roundi(float(base) * QUICKSAND_STEP_FACTOR))
+	return base
 
 
 ## Ticks between steps while a direction is held, as a fraction for ghosts, who move at GHOST_MOVEMENT_FACTOR.
-static func step_interval_ticks(move_interval: float, speed: int = 0, is_ghost: bool = false) -> float:
-	var interval := float(ticks_per_step(move_interval, speed))
+static func step_interval_ticks(
+		move_interval: float,
+		speed: int = 0,
+		is_ghost: bool = false,
+		terrain: String = "."
+) -> float:
+	var interval := float(ticks_per_step(move_interval, speed, terrain))
 	return interval / GHOST_MOVEMENT_FACTOR if is_ghost else interval
 
 
 ## Runs one server tick of movement on state {tile: Vector2i, facing: String, next_move_tick: float, speed: int,
-## is_ghost: bool}, as movePlayer() in server/src/game.js. can_enter(tile) says whether a tile is open floor.
+## is_ghost: bool}, as movePlayer() in server/src/game.js. can_enter(tile) says whether a tile is open floor;
+## optional terrain_at(tile) gives the ground under a tile ("i", "m", "q" for intact movement terrain, "." otherwise).
 ## Returns true if the player stepped onto a new tile.
-static func simulate_tick(state: Dictionary, move: String, tick: int, move_interval: float, can_enter: Callable) -> bool:
+static func simulate_tick(
+		state: Dictionary,
+		move: String,
+		tick: int,
+		move_interval: float,
+		can_enter: Callable,
+		terrain_at: Callable = Callable()
+) -> bool:
 	var tick_f := float(tick)
 	var next_move_tick := float(state.get("next_move_tick", 1.0))
 	var delta := direction_vector(move)
@@ -47,14 +72,16 @@ static func simulate_tick(state: Dictionary, move: String, tick: int, move_inter
 	state["facing"] = move
 	if tick_f < next_move_tick:
 		return false
-	var interval := float(ticks_per_step(move_interval, int(state.get("speed", 0))))
+	var origin: Vector2i = state.get("tile", Vector2i.ZERO)
+	var terrain := str(terrain_at.call(origin)) if terrain_at.is_valid() else "."
+	var interval := float(ticks_per_step(move_interval, int(state.get("speed", 0)), terrain))
 	if state.get("is_ghost", false):
 		# Keep the fractional part when a held direction reaches its next step.
 		var step_at := next_move_tick if tick_f - next_move_tick < 1.0 else tick_f
 		state["next_move_tick"] = step_at + interval / GHOST_MOVEMENT_FACTOR
 	else:
 		state["next_move_tick"] = tick_f + interval
-	var target: Vector2i = state.get("tile", Vector2i.ZERO) + delta
+	var target := origin + delta
 	if can_enter.is_valid() and can_enter.call(target):
 		state["tile"] = target
 		return true
