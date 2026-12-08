@@ -40,6 +40,11 @@ Git cannot merge Godot scene files (`.tscn`) well. So each scene has one owner, 
 |---|---|---|
 | `main/main.tscn` | #90 | HuiyuGao26 |
 | `screens/start/start.tscn` | #266 | HuiyuGao26 |
+| `screens/start/join_panel.tscn` | #266 | HuiyuGao26 |
+| `screens/start/status_banner.tscn` | #266 | HuiyuGao26 |
+| `screens/start/character_panel.tscn` | #266 | HuiyuGao26 |
+| `screens/start/settings_panel.tscn` | #266 | HuiyuGao26 |
+| `screens/start/start_theme.tres` | #266 | HuiyuGao26 |
 | `screens/lobby/lobby.tscn` | #100 | chenjunxi424 |
 | `screens/squad_theme.tres` | #100 | chenjunxi424 |
 | `screens/results/results.tscn` | #109 | chenjunxi424 |
@@ -213,9 +218,10 @@ When several direction keys are held, the last one pressed that is still held wi
 - **Find Match** is locked and says it is coming soon. **Settings** opens a window with one tab, Controls, which is a placeholder for key bindings. **Quit** closes the desktop build. The web build has no Quit, because a page cannot close its own tab.
 - **Keys.** W A S D move between buttons like the arrow keys, as in the match menu (#241), in the menu, the invite code card, Settings and the character list. Enter or Space presses the chosen button and Esc shuts a card or window. Left and right do nothing in the menu, so A or D cannot jump into the name field. While the name or the invite code is being typed, the keys are letters.
 - **Connecting.** While the client connects, the buttons, the name and the character lock, and a strip at the bottom says **Connecting…** with a Cancel button. If it fails, the strip says why.
-- **The background.** [`start_background.gd`](screens/start/start_background.gd) drifts slowly over the island map. Random characters walk its paths, drop bombs and set them off, and pixel clouds float over it. It uses the match art and draws everything else in code: the logo, the buttons, the icons and the clouds. Nothing in it talks to the server.
+- **The background.** [`start_background.gd`](screens/start/start_background.gd) drifts slowly over the island map. Random characters walk its paths, drop bombs and set them off, and pixel clouds float over it. It uses the match art, and the logo, the icons and the clouds are drawn in code. Nothing in it talks to the server.
+- **Where things are.** [`start.tscn`](screens/start/start.tscn) lays out the screen. The invite code card, the status strip and the two windows are scenes of their own next to it, `join_panel.tscn`, `status_banner.tscn`, `character_panel.tscn` and `settings_panel.tscn`, and `start.tscn` keeps them hidden until they open. The colours, fonts and button and card styles are theme types in [`start_theme.tres`](screens/start/start_theme.tres), such as `PrimaryButton`, `IconButton`, `MenuItem` and `NameCard`. A node picks one with **Theme Type Variation** in the Inspector. The chunky boxes are [`pixel_box.gd`](screens/start/pixel_box.gd), a StyleBox whose colours, outline and depth you can change in the theme editor. The logo, your character, the island, the invite code boxes and the icons draw themselves in `@tool` scripts, so the editor shows them standing still. The character list fills itself the first time it opens, so its grid is empty in the editor.
 
-To check it without a server, run [`check_start.gd`](tools/checks/check_start.gd) as its first lines explain. To look at it, open `start.tscn` and press **F6**.
+To check it without a server, run [`check_start.gd`](tools/checks/check_start.gd) as its first lines explain. To look at it, open `start.tscn` or one of its cards and windows in the editor, and press **F6** to see it move.
 
 ## Lobby (#100)
 

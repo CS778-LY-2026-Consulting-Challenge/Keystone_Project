@@ -1,45 +1,38 @@
+@tool
 extends Button
-## One line of the lobby layout's menu: a big title with a caption under it. The chosen line, by mouse
-## or keys, slides right behind a yellow arrow. A line that is not ready yet shows a SOON badge.
+## One line of the start screen's menu: a big title with a caption under it. The chosen line, by mouse
+## or keys, slides right behind a yellow arrow. A line that is not ready yet shows a badge such as SOON.
+## Its fonts, colours and indent come from the MenuItem type in start_theme.tres.
 
 const StartArt = preload("res://screens/start/start_art.gd")
 
-const TITLE_SIZE := 46
 const CAPTION_SIZE := 22
-const INDENT := 64.0
 const SLIDE := 18.0
 const ARROW_ROWS: Array[String] = ["y...", "yy..", "yyy.", "yyyy", "yyy.", "yy..", "y..."]
 
-var caption := ""
-var badge := ""
+@export var caption := "":
+	set(value):
+		caption = value
+		queue_redraw()
+@export var badge := "":
+	set(value):
+		badge = value
+		queue_redraw()
 
 var _chosen := 0.0
-var _style := StyleBoxEmpty.new()
+## While the game runs, this line's own copy of the theme's style, so it can slide on its own.
+var _style: StyleBox
+var _indent := 0.0
 var _tween: Tween
 
 
-func _init(title: String, caption_text: String, badge_text := "") -> void:
-	text = title
-	caption = caption_text
-	badge = badge_text
-	alignment = HORIZONTAL_ALIGNMENT_LEFT
-	mouse_default_cursor_shape = CURSOR_POINTING_HAND
-	_style.content_margin_left = INDENT
-	_style.content_margin_top = 4
-	_style.content_margin_bottom = 36
+func _ready() -> void:
+	if Engine.is_editor_hint():
+		return
+	_style = get_theme_stylebox("normal").duplicate()
+	_indent = _style.content_margin_left
 	for state in ["normal", "hover", "pressed", "hover_pressed", "disabled", "focus"]:
 		add_theme_stylebox_override(state, _style)
-	add_theme_font_override("font", StartArt.font(0.9, 1))
-	add_theme_font_size_override("font_size", TITLE_SIZE)
-	add_theme_constant_override("outline_size", 10)
-	add_theme_color_override("font_outline_color", StartArt.INK)
-	add_theme_color_override("font_color", StartArt.TEXT)
-	for state in ["font_hover_color", "font_focus_color", "font_pressed_color", "font_hover_pressed_color"]:
-		add_theme_color_override(state, StartArt.YELLOW)
-	add_theme_color_override("font_disabled_color", StartArt.DISABLED_TEXT)
-
-
-func _ready() -> void:
 	focus_entered.connect(_set_chosen.bind(true))
 	focus_exited.connect(_set_chosen.bind(false))
 	mouse_entered.connect(func() -> void:
@@ -63,16 +56,16 @@ func _set_chosen(chosen: bool) -> void:
 
 func _apply_chosen(value: float) -> void:
 	_chosen = value
-	_style.content_margin_left = INDENT + SLIDE * value
+	_style.content_margin_left = _indent + SLIDE * value
 	queue_redraw()
 
 
 func _draw() -> void:
 	var font := StartArt.font(0.4)
-	var title_font := get_theme_font("font")
-	var title_width := title_font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, TITLE_SIZE).x
+	var title_size := get_theme_font_size("font_size")
+	var title_width := get_theme_font("font").get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, title_size).x
 	var title_middle := 4.0 + (size.y - 40.0) / 2.0
-	var left := _style.content_margin_left
+	var left := get_theme_stylebox("normal").content_margin_left
 	if _chosen > 0.01:
 		var pixel := 5.0
 		var arrow_at := Vector2(left - 46.0 + 10.0 * _chosen - 10.0, title_middle - ARROW_ROWS.size() * pixel / 2.0)

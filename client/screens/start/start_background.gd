@@ -1,7 +1,8 @@
+@tool
 extends Control
 ## The living island behind the start screen: the match map drifts slowly past while bombers wander
 ## its paths, drop bombs and set them off, and pixel clouds float over it all. Nothing here talks to the
-## server, and the bombs hurt no one.
+## server, and the bombs hurt no one. The editor shows it standing still.
 
 const StartArt = preload("res://screens/start/start_art.gd")
 const Island = preload("res://match/map/island.gd")
@@ -36,7 +37,11 @@ const CLOUD_ROWS: Array[String] = [
 static var _runs: Array[Vector3i] = []
 
 ## Where the middle of the island sits on screen, as a fraction of the screen size.
-var focus := Vector2(0.5, 0.5)
+@export var focus := Vector2(0.5, 0.5):
+	set(value):
+		focus = value
+		if _world != null:
+			_place_camera()
 
 var _rng := RandomNumberGenerator.new()
 var _time := 0.0
@@ -53,8 +58,6 @@ var _clouds: Array[Dictionary] = []
 
 
 func _ready() -> void:
-	mouse_filter = MOUSE_FILTER_IGNORE
-	clip_contents = true
 	_rng.randomize()
 	_time = _rng.randf_range(0.0, 200.0)
 
@@ -94,6 +97,8 @@ func _ready() -> void:
 			"scale": _rng.randf_range(5.0, 8.0),
 		})
 	_place_camera()
+	resized.connect(_place_camera)
+	set_process(not Engine.is_editor_hint())
 
 
 func _process(delta: float) -> void:
@@ -117,6 +122,7 @@ func _place_camera() -> void:
 	var middle := Vector2(Island.size()) * TILE / 2.0
 	var drift := Vector2(sin(_time * DRIFT_SPEED.x), sin(_time * DRIFT_SPEED.y + 1.3)) * DRIFT * TILE
 	_world.position = (size * focus - (middle + drift) * ZOOM).round()
+	_sky.queue_redraw()
 
 
 func _draw_sky() -> void:
@@ -180,7 +186,10 @@ func _spawn_wanderer() -> void:
 	sprite.scale = Vector2.ONE * ART_SCALE
 	sprite.offset = Vector2(0, -12)
 	sprite.position = _tile_center(tile)
-	sprite.play("idle_down")
+	if Engine.is_editor_hint():
+		sprite.animation = &"idle_down"
+	else:
+		sprite.play("idle_down")
 	_actors.add_child(sprite)
 	_wanderers.append({
 		"sprite": sprite, "tile": tile, "from": tile, "direction": Vector2i.DOWN, "step": 1.0,

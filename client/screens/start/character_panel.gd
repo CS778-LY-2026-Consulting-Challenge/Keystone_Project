@@ -1,14 +1,14 @@
 extends "res://screens/start/modal_window.gd"
 ## The window that lists every character. The one under the mouse or the keys walks on the spot and
-## its name shows at the top. Clicking one picks it, and the dice picks one at random. The list is built
-## the first time it opens, so a player who never opens it does not load every character sheet.
+## its name shows at the top. Clicking one picks it, and the dice picks one at random. The window is laid
+## out in character_panel.tscn, but its cells are added from here the first time it opens, so a player
+## who never opens it does not load every character sheet.
 
 signal picked(character: String)
 
 const ActionButton = preload("res://screens/start/action_button.gd")
-const PixelBox = preload("res://screens/start/pixel_box.gd")
+const StartArt = preload("res://screens/start/start_art.gd")
 
-const COLUMNS := 12
 const CELL := Vector2(84, 84)
 const CELL_DEPTH := 4
 const GAP := 8
@@ -16,63 +16,26 @@ const GAP := 8
 const SPRITE_SCALE := 2.0 / 3.0
 const MAX_VISIBLE_ROWS := 8
 
-var close_button: Button
-var dice_button: Button
+@onready var close_button: Button = %Close
+@onready var dice_button: Button = %Random
 var selected := ""
 
-var _grid: GridContainer
-var _hovered_name: Label
-var _cells: Dictionary[String, Button] = {}
+@onready var _scroll: ScrollContainer = %Scroll
+@onready var _grid: GridContainer = %Grid
+@onready var _hovered_name: Label = %HoveredName
+var _cells: Dictionary[String, ActionButton] = {}
 var _rng := RandomNumberGenerator.new()
-
-
-func _init() -> void:
-	super(32.0, 0.94)
-	_rng.randomize()
-	var column := VBoxContainer.new()
-	column.add_theme_constant_override("separation", 18)
-	card.add_child(column)
-
-	var header := HBoxContainer.new()
-	header.add_theme_constant_override("separation", 12)
-	column.add_child(header)
-	var title := Label.new()
-	title.text = "Choose a character"
-	title.add_theme_font_override("font", StartArt.font(1.0, 2))
-	title.add_theme_font_size_override("font_size", 46)
-	header.add_child(title)
-	_hovered_name = Label.new()
-	_hovered_name.size_flags_horizontal = SIZE_EXPAND_FILL
-	_hovered_name.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	_hovered_name.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	_hovered_name.add_theme_font_override("font", StartArt.font(0.8, 1))
-	_hovered_name.add_theme_font_size_override("font_size", 28)
-	_hovered_name.add_theme_color_override("font_color", StartArt.YELLOW)
-	header.add_child(_hovered_name)
-	dice_button = ActionButton.make_icon("dice", "Random character", 56.0, 4.0)
-	dice_button.name = "Random"
-	header.add_child(dice_button)
-	close_button = ActionButton.make_icon("close", "Close (Esc)", 56.0, 4.0)
-	close_button.name = "Close"
-	header.add_child(close_button)
-
-	var scroll := ScrollContainer.new()
-	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	column.add_child(scroll)
-	_grid = GridContainer.new()
-	_grid.columns = COLUMNS
-	_grid.add_theme_constant_override("h_separation", GAP)
-	_grid.add_theme_constant_override("v_separation", GAP)
-	scroll.add_child(_grid)
-	var characters := StartArt.character_names()
-	var rows := mini(ceili(characters.size() / float(COLUMNS)), MAX_VISIBLE_ROWS)
-	scroll.custom_minimum_size = Vector2(
-		COLUMNS * (CELL.x + GAP) - GAP,
-		rows * (CELL.y + CELL_DEPTH + GAP) - GAP)
 
 
 func _ready() -> void:
 	super()
+	_rng.randomize()
+	# As many rows as there are characters, up to MAX_VISIBLE_ROWS; the rest scroll.
+	var columns := _grid.columns
+	var rows := mini(ceili(StartArt.character_names().size() / float(columns)), MAX_VISIBLE_ROWS)
+	_scroll.custom_minimum_size = Vector2(
+		columns * (CELL.x + GAP) - GAP,
+		rows * (CELL.y + CELL_DEPTH + GAP) - GAP)
 	close_button.pressed.connect(close)
 	dice_button.pressed.connect(func() -> void:
 		var characters := StartArt.character_names()
@@ -104,8 +67,10 @@ func cell_for(character: String) -> Button:
 	return _cells.get(character)
 
 
-func _make_cell(character: String) -> Button:
-	var cell := ActionButton.make("", "secondary", 20, Vector2.ZERO, CELL_DEPTH)
+func _make_cell(character: String) -> ActionButton:
+	var cell: ActionButton = ActionButton.new()
+	cell.theme_type_variation = &"CharacterCell"
+	cell.mouse_default_cursor_shape = CURSOR_POINTING_HAND
 	cell.name = character
 	cell.custom_minimum_size = CELL + Vector2(0, CELL_DEPTH)
 	cell.tooltip_text = StartArt.character_title(character)
@@ -132,20 +97,13 @@ func _make_cell(character: String) -> Button:
 	return cell
 
 
+## The picked character's cell keeps a yellow outline.
 func _select(character: String) -> void:
 	if _cells.has(selected):
-		_mark(_cells[selected], false)
+		_cells[selected].marked = false
 	selected = character
 	if _cells.has(selected):
-		_mark(_cells[selected], true)
-
-
-## The picked character's cell keeps a yellow outline.
-func _mark(cell: Button, on: bool) -> void:
-	for style: PixelBox in cell.get_meta(&"pixel_boxes", []):
-		style.outline = StartArt.YELLOW if on else StartArt.INK
-		style.emit_changed()
-	cell.queue_redraw()
+		_cells[selected].marked = true
 
 
 func _pick(character: String) -> void:

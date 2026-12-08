@@ -1,12 +1,340 @@
-[gd_scene format=3]
+[gd_scene format=3 uid="uid://duibawxiw1vuc"]
 
-[ext_resource type="Script" path="res://screens/start/start.gd" id="1_start"]
+[ext_resource type="Script" uid="uid://bx08d04gcks24" path="res://screens/start/start.gd" id="1_start"]
+[ext_resource type="Theme" path="res://screens/start/start_theme.tres" id="2_theme"]
+[ext_resource type="Script" uid="uid://fwcr57ln8b2e" path="res://screens/start/start_background.gd" id="3_background"]
+[ext_resource type="Script" uid="uid://c5cv3may8d6g2" path="res://screens/start/logo.gd" id="4_logo"]
+[ext_resource type="Script" uid="uid://fdyswcu5jiao" path="res://screens/start/menu_item.gd" id="5_menu_item"]
+[ext_resource type="Script" uid="uid://dhjxfqmxn6r17" path="res://screens/start/hero.gd" id="6_hero"]
+[ext_resource type="Script" uid="uid://185i1id1ayx5" path="res://screens/start/action_button.gd" id="7_action_button"]
+[ext_resource type="Script" uid="uid://b1fsgi5jev8j0" path="res://screens/start/name_field.gd" id="8_name_field"]
+[ext_resource type="PackedScene" path="res://screens/start/join_panel.tscn" id="9_join_panel"]
+[ext_resource type="PackedScene" path="res://screens/start/status_banner.tscn" id="10_status_banner"]
+[ext_resource type="PackedScene" path="res://screens/start/character_panel.tscn" id="11_character_panel"]
+[ext_resource type="PackedScene" path="res://screens/start/settings_panel.tscn" id="12_settings_panel"]
 
-[node name="Start" type="Control"]
+[sub_resource type="Gradient" id="LeftShadeGradient"]
+offsets = PackedFloat32Array(0, 0.3, 0.6)
+colors = PackedColorArray(0.105882354, 0.09411765, 0.14901961, 0.94, 0.105882354, 0.09411765, 0.14901961, 0.82, 0.105882354, 0.09411765, 0.14901961, 0)
+
+[sub_resource type="GradientTexture2D" id="LeftShadeTexture"]
+gradient = SubResource("LeftShadeGradient")
+fill_from = Vector2(0, 0.5)
+fill_to = Vector2(1, 0.5)
+
+[sub_resource type="Gradient" id="BottomShadeGradient"]
+offsets = PackedFloat32Array(0, 0.7, 1)
+colors = PackedColorArray(0.105882354, 0.09411765, 0.14901961, 0, 0.105882354, 0.09411765, 0.14901961, 0, 0.105882354, 0.09411765, 0.14901961, 0.6)
+
+[sub_resource type="GradientTexture2D" id="BottomShadeTexture"]
+gradient = SubResource("BottomShadeGradient")
+fill_from = Vector2(0.5, 0)
+fill_to = Vector2(0.5, 1)
+
+[node name="Start" type="Control" unique_id=1196054435]
 layout_mode = 3
 anchors_preset = 15
 anchor_right = 1.0
 anchor_bottom = 1.0
 grow_horizontal = 2
 grow_vertical = 2
+theme = ExtResource("2_theme")
 script = ExtResource("1_start")
+
+[node name="Background" type="Control" parent="." unique_id=1272065168]
+unique_name_in_owner = true
+clip_contents = true
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+script = ExtResource("3_background")
+focus = Vector2(0.62, 0.5)
+
+[node name="Page" type="Control" parent="." unique_id=46264618]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+
+[node name="LeftShade" type="TextureRect" parent="Page" unique_id=203880118]
+texture_filter = 2
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+texture = SubResource("LeftShadeTexture")
+expand_mode = 1
+
+[node name="BottomShade" type="TextureRect" parent="Page" unique_id=1378501673]
+texture_filter = 2
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+texture = SubResource("BottomShadeTexture")
+expand_mode = 1
+
+[node name="Logo" type="Control" parent="Page" unique_id=1684595567]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(780, 133)
+anchors_preset = 0
+offset_left = 104.0
+offset_top = 84.0
+offset_right = 884.0
+offset_bottom = 217.0
+mouse_filter = 2
+script = ExtResource("4_logo")
+
+[node name="Tagline" type="Label" parent="Page" unique_id=122373868]
+layout_mode = 0
+offset_left = 124.0
+offset_top = 221.0
+offset_right = 690.0
+offset_bottom = 255.0
+theme_type_variation = &"Tagline"
+text = "BOMB BATTLE FOR UP TO 99 PLAYERS"
+
+[node name="Menu" type="VBoxContainer" parent="Page" unique_id=1586861458]
+unique_name_in_owner = true
+layout_mode = 0
+offset_left = 64.0
+offset_top = 346.0
+offset_right = 454.0
+offset_bottom = 866.0
+theme_override_constants/separation = 0
+
+[node name="CreateRoom" type="Button" parent="Page/Menu" unique_id=252619793]
+unique_name_in_owner = true
+layout_mode = 2
+focus_neighbor_left = NodePath(".")
+focus_neighbor_right = NodePath(".")
+mouse_default_cursor_shape = 2
+theme_type_variation = &"MenuItem"
+text = "Create Room"
+alignment = 0
+script = ExtResource("5_menu_item")
+caption = "Host a room for 27 players in 9 squads"
+
+[node name="JoinRoom" type="Button" parent="Page/Menu" unique_id=1365791306]
+unique_name_in_owner = true
+layout_mode = 2
+focus_neighbor_left = NodePath(".")
+focus_neighbor_right = NodePath(".")
+mouse_default_cursor_shape = 2
+theme_type_variation = &"MenuItem"
+text = "Join Room"
+alignment = 0
+script = ExtResource("5_menu_item")
+caption = "Enter a friend's invite code"
+
+[node name="FindMatch" type="Button" parent="Page/Menu" unique_id=1753146428]
+unique_name_in_owner = true
+layout_mode = 2
+tooltip_text = "Matchmaking is coming soon."
+focus_neighbor_left = NodePath(".")
+focus_neighbor_right = NodePath(".")
+focus_mode = 0
+mouse_default_cursor_shape = 8
+theme_type_variation = &"MenuItem"
+disabled = true
+text = "Find Match"
+alignment = 0
+script = ExtResource("5_menu_item")
+caption = "Jump into a game with players online"
+badge = "SOON"
+
+[node name="Settings" type="Button" parent="Page/Menu" unique_id=1580536251]
+unique_name_in_owner = true
+layout_mode = 2
+focus_neighbor_left = NodePath(".")
+focus_neighbor_right = NodePath(".")
+mouse_default_cursor_shape = 2
+theme_type_variation = &"MenuItem"
+text = "Settings"
+alignment = 0
+script = ExtResource("5_menu_item")
+caption = "Controls and more"
+
+[node name="Quit" type="Button" parent="Page/Menu" unique_id=1851122099]
+unique_name_in_owner = true
+layout_mode = 2
+focus_neighbor_left = NodePath(".")
+focus_neighbor_right = NodePath(".")
+mouse_default_cursor_shape = 2
+theme_type_variation = &"MenuItem"
+text = "Quit"
+alignment = 0
+script = ExtResource("5_menu_item")
+caption = "Close the game"
+
+[node name="Hero" type="Control" parent="Page" unique_id=1205149913]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(240, 300)
+anchors_preset = 0
+offset_left = 1360.0
+offset_top = 390.0
+offset_right = 1600.0
+offset_bottom = 690.0
+tooltip_text = "Choose a character"
+mouse_default_cursor_shape = 2
+script = ExtResource("6_hero")
+character = "knight"
+
+[node name="PreviousCharacter" type="Button" parent="Page" unique_id=910763601]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(64, 70)
+layout_mode = 0
+offset_left = 1196.0
+offset_top = 516.0
+offset_right = 1260.0
+offset_bottom = 586.0
+tooltip_text = "Previous character"
+focus_mode = 0
+mouse_default_cursor_shape = 2
+theme_type_variation = &"IconButton"
+script = ExtResource("7_action_button")
+icon_name = "left"
+
+[node name="NextCharacter" type="Button" parent="Page" unique_id=671710472]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(64, 70)
+layout_mode = 0
+offset_left = 1700.0
+offset_top = 516.0
+offset_right = 1764.0
+offset_bottom = 586.0
+tooltip_text = "Next character"
+focus_mode = 0
+mouse_default_cursor_shape = 2
+theme_type_variation = &"IconButton"
+script = ExtResource("7_action_button")
+icon_name = "right"
+
+[node name="CharacterName" type="HBoxContainer" parent="Page" unique_id=1548664597]
+custom_minimum_size = Vector2(560, 0)
+layout_mode = 0
+offset_left = 1200.0
+offset_top = 698.0
+offset_right = 1760.0
+offset_bottom = 750.0
+theme_override_constants/separation = 12
+alignment = 1
+
+[node name="CharacterTitle" type="Label" parent="Page/CharacterName" unique_id=2002298248]
+unique_name_in_owner = true
+layout_mode = 2
+theme_type_variation = &"CharacterTitle"
+text = "Knight"
+
+[node name="AllCharacters" type="Button" parent="Page/CharacterName" unique_id=932776613]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(46, 52)
+layout_mode = 2
+tooltip_text = "All characters"
+focus_mode = 0
+mouse_default_cursor_shape = 2
+theme_type_variation = &"IconButton"
+script = ExtResource("7_action_button")
+icon_name = "grid"
+icon_pixel = 3.0
+
+[node name="NameCard" type="PanelContainer" parent="Page" unique_id=144721738]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(560, 0)
+layout_mode = 0
+offset_left = 1200.0
+offset_top = 760.0
+offset_right = 1760.0
+offset_bottom = 913.0
+theme_type_variation = &"NameCard"
+
+[node name="Column" type="VBoxContainer" parent="Page/NameCard" unique_id=1604513917]
+layout_mode = 2
+theme_override_constants/separation = 8
+
+[node name="Label" type="Label" parent="Page/NameCard/Column" unique_id=1689550483]
+layout_mode = 2
+theme_type_variation = &"FieldLabel"
+text = "PLAYER NAME"
+
+[node name="NameField" type="HBoxContainer" parent="Page/NameCard/Column" unique_id=1599824161]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_constants/separation = 10
+script = ExtResource("8_name_field")
+
+[node name="DisplayName" type="LineEdit" parent="Page/NameCard/Column/NameField" unique_id=1666085848]
+layout_mode = 2
+size_flags_horizontal = 3
+theme_type_variation = &"NameEdit"
+text = "BraveOtter42"
+placeholder_text = "Your name"
+select_all_on_focus = true
+caret_blink = true
+
+[node name="Rename" type="Button" parent="Page/NameCard/Column/NameField" unique_id=1948346528]
+custom_minimum_size = Vector2(56, 62)
+layout_mode = 2
+tooltip_text = "Change your name"
+focus_mode = 0
+mouse_default_cursor_shape = 2
+theme_type_variation = &"IconButton"
+script = ExtResource("7_action_button")
+icon_name = "pencil"
+icon_pixel = 4.0
+
+[node name="RandomName" type="Button" parent="Page/NameCard/Column/NameField" unique_id=1971897190]
+custom_minimum_size = Vector2(56, 62)
+layout_mode = 2
+tooltip_text = "Pick a random name"
+focus_mode = 0
+mouse_default_cursor_shape = 2
+theme_type_variation = &"IconButton"
+script = ExtResource("7_action_button")
+icon_name = "dice"
+icon_pixel = 4.0
+
+[node name="JoinPanel" parent="Page" unique_id=799934978 instance=ExtResource("9_join_panel")]
+unique_name_in_owner = true
+visible = false
+layout_mode = 0
+offset_left = 640.0
+offset_top = 356.0
+offset_right = 1155.0
+offset_bottom = 753.0
+
+[node name="StatusArea" type="VBoxContainer" parent="Page"]
+layout_mode = 0
+offset_left = 104.0
+offset_top = 920.0
+offset_right = 864.0
+offset_bottom = 1080.0
+mouse_filter = 2
+
+[node name="Status" parent="Page/StatusArea" unique_id=1898759640 instance=ExtResource("10_status_banner")]
+unique_name_in_owner = true
+visible = false
+layout_mode = 2
+
+[node name="CharacterWindow" parent="." unique_id=1600046880 instance=ExtResource("11_character_panel")]
+unique_name_in_owner = true
+visible = false
+layout_mode = 1
+
+[node name="SettingsWindow" parent="." unique_id=403105862 instance=ExtResource("12_settings_panel")]
+unique_name_in_owner = true
+visible = false
+layout_mode = 1

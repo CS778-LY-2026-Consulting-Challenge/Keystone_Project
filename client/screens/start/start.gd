@@ -4,6 +4,7 @@ extends Control
 ## name on the right. Create Room makes a room for 27 players in 9 squads, Join Room asks for an invite
 ## code, Find Match is not ready yet, and Quit closes the desktop build (the web build has no Quit).
 ## The character picked here is the one you play in every match (#236).
+## Everything on it is laid out in start.tscn and styled by start_theme.tres; this script wires it up.
 
 signal create_requested(display_name: String, character: String)
 signal join_requested(invite_code: String, display_name: String, character: String)
@@ -13,7 +14,6 @@ const StartArt = preload("res://screens/start/start_art.gd")
 const StartBackground = preload("res://screens/start/start_background.gd")
 const Logo = preload("res://screens/start/logo.gd")
 const MenuItem = preload("res://screens/start/menu_item.gd")
-const ActionButton = preload("res://screens/start/action_button.gd")
 const NameField = preload("res://screens/start/name_field.gd")
 const JoinPanel = preload("res://screens/start/join_panel.gd")
 const SettingsPanel = preload("res://screens/start/settings_panel.gd")
@@ -22,40 +22,36 @@ const StatusBanner = preload("res://screens/start/status_banner.gd")
 const Hero = preload("res://screens/start/hero.gd")
 const Profile = preload("res://screens/start/profile.gd")
 
-const TAGLINE := "BOMB BATTLE FOR UP TO 99 PLAYERS"
-const FIND_MATCH_TOOLTIP := "Matchmaking is coming soon."
-## The middle of the character and name column on the right.
-const SIDE_X := 1480.0
-const CARD_TOP := 760.0
-
-var background: StartBackground
-var name_field: NameField
-var join_panel: JoinPanel
-var settings_panel: SettingsPanel
-var character_panel: CharacterPanel
-var status_banner: StatusBanner
-var create_button: Button
-var join_button: Button
-var find_match_button: Button
-var settings_button: Button
+@onready var background: StartBackground = %Background
+@onready var name_field: NameField = %NameField
+@onready var join_panel: JoinPanel = %JoinPanel
+@onready var settings_panel: SettingsPanel = %SettingsWindow
+@onready var character_panel: CharacterPanel = %CharacterWindow
+@onready var status_banner: StatusBanner = %Status
+@onready var create_button: Button = %CreateRoom
+@onready var join_button: Button = %JoinRoom
+@onready var find_match_button: Button = %FindMatch
+@onready var settings_button: Button = %Settings
 ## Null in the web build, where a page cannot close its own tab.
-var quit_button: Button
-var previous_character_button: Button
-var next_character_button: Button
-var characters_button: Button
-var hero: Hero
+@onready var quit_button: Button = %Quit
+@onready var previous_character_button: Button = %PreviousCharacter
+@onready var next_character_button: Button = %NextCharacter
+@onready var characters_button: Button = %AllCharacters
+@onready var hero: Hero = %Hero
 
 ## Everything but the background and the two windows. Its buttons cannot take the keyboard focus
 ## while Settings or the character list is open.
-var _page: Control
-var _logo: Logo
-var _character_title: Label
+@onready var _page: Control = $Page
+@onready var _logo: Logo = %Logo
+@onready var _menu: VBoxContainer = %Menu
+@onready var _name_card: Control = %NameCard
+@onready var _character_title: Label = %CharacterTitle
 var _character := ""
 var _rng := RandomNumberGenerator.new()
-## When the screen opens, these fade in one after another...
+## When the screen opens, the menu lines and the name card fade in one after another...
 var _intro_fades: Array[Control] = []
-## ...and these slide in from the left to where they rest. The menu slides as a whole: its lines sit in
-## a VBoxContainer, which would put any line moved on its own straight back.
+## ...and the menu and the name card slide in from the left to where they rest. The menu slides as a
+## whole: its lines sit in a VBoxContainer, which would put any line moved on its own straight back.
 var _intro_slides: Dictionary[Control, Vector2] = {}
 var _intro_tweens: Array[Tween] = []
 ## Goes up with each intro, so one that is still waiting for its frame knows it was replaced.
@@ -66,39 +62,15 @@ var _last_action := ""
 
 
 func _ready() -> void:
-	set_anchors_and_offsets_preset(PRESET_FULL_RECT)
-	theme = StartArt.make_theme()
 	_rng.randomize()
-	background = StartBackground.new()
-	background.name = "Background"
-	background.set_anchors_and_offsets_preset(PRESET_FULL_RECT)
-	background.focus = Vector2(0.62, 0.5)
-	add_child(background)
-	_page = Control.new()
-	_page.name = "Page"
-	_page.set_anchors_and_offsets_preset(PRESET_FULL_RECT)
-	_page.mouse_filter = MOUSE_FILTER_IGNORE
-	add_child(_page)
-	_add_shades()
-	_add_title()
-	_add_menu()
-	_add_player_side()
-
-	join_panel = JoinPanel.new()
-	join_panel.name = "JoinPanel"
-	join_panel.position = Vector2(640, 356)
-	_page.add_child(join_panel)
-	status_banner = StatusBanner.new()
-	status_banner.name = "Status"
-	status_banner.position = Vector2(104, 920)
-	status_banner.custom_minimum_size = Vector2(760, 0)
-	_page.add_child(status_banner)
-	character_panel = CharacterPanel.new()
-	character_panel.name = "Characters"
-	add_child(character_panel)
-	settings_panel = SettingsPanel.new()
-	settings_panel.name = "Settings"
-	add_child(settings_panel)
+	if OS.has_feature("web"):
+		quit_button.free()
+		quit_button = null
+	for item in _menu.get_children():
+		_intro_fades.append(item)
+	_intro_fades.append(_name_card)
+	_intro_slides[_menu] = _menu.position
+	_intro_slides[_name_card] = _name_card.position
 
 	create_button.pressed.connect(request_create)
 	join_button.pressed.connect(func() -> void:
@@ -163,7 +135,10 @@ func set_character(character: String, save := true) -> void:
 	if character.is_empty() or not StartArt.character_names().has(character):
 		return
 	_character = character
-	hero.set_character(character)
+	if save:
+		hero.set_character(character)
+	else:
+		hero.character = character
 	_character_title.text = StartArt.character_title(character)
 	if save:
 		Profile.save_character(character)
@@ -308,136 +283,6 @@ func _set_enabled(button: Button, enabled: bool) -> void:
 	button.disabled = not enabled
 	if not enabled and button.has_focus():
 		button.release_focus()
-
-
-## Darkens the island behind the menu and along the bottom, so the text reads well.
-func _add_shades() -> void:
-	_page.add_child(_shade(Vector2(0, 0.5), Vector2(1, 0.5),
-		[Color(StartArt.INK, 0.94), Color(StartArt.INK, 0.82), Color(StartArt.INK, 0.0)], [0.0, 0.3, 0.6]))
-	_page.add_child(_shade(Vector2(0.5, 0), Vector2(0.5, 1),
-		[Color(StartArt.INK, 0.0), Color(StartArt.INK, 0.0), Color(StartArt.INK, 0.6)], [0.0, 0.7, 1.0]))
-
-
-func _add_title() -> void:
-	_logo = Logo.new()
-	_logo.name = "Logo"
-	_logo.cell = 14.0
-	_logo.position = Vector2(104, 84)
-	_page.add_child(_logo)
-	var tagline := Label.new()
-	tagline.text = TAGLINE
-	tagline.position = Vector2(124, _logo.position.y + _logo.custom_minimum_size.y + 4.0)
-	tagline.add_theme_font_override("font", StartArt.font(0.7, 4))
-	tagline.add_theme_font_size_override("font_size", 24)
-	tagline.add_theme_color_override("font_color", StartArt.YELLOW_LIGHT)
-	tagline.add_theme_constant_override("outline_size", 8)
-	_page.add_child(tagline)
-
-
-func _add_menu() -> void:
-	var menu := VBoxContainer.new()
-	menu.name = "Menu"
-	menu.position = Vector2(64, 346)
-	menu.add_theme_constant_override("separation", 0)
-	_page.add_child(menu)
-	_intro_slides[menu] = menu.position
-	create_button = MenuItem.new("Create Room", "Host a room for 27 players in 9 squads")
-	join_button = MenuItem.new("Join Room", "Enter a friend's invite code")
-	find_match_button = MenuItem.new("Find Match", "Jump into a game with players online", "SOON")
-	settings_button = MenuItem.new("Settings", "Controls and more")
-	var items: Array[Button] = [create_button, join_button, find_match_button, settings_button]
-	if not OS.has_feature("web"):
-		quit_button = MenuItem.new("Quit", "Close the game")
-		items.append(quit_button)
-	for item in items:
-		item.name = item.text.replace(" ", "")
-		# Left and right stay put. Otherwise A or D would jump into the name field, select the name, and
-		# the next W or S would type over it.
-		item.focus_neighbor_left = NodePath(".")
-		item.focus_neighbor_right = NodePath(".")
-		menu.add_child(item)
-		_intro_fades.append(item)
-	(find_match_button as MenuItem).set_disabled_with_focus(true)
-	find_match_button.tooltip_text = FIND_MATCH_TOOLTIP
-	find_match_button.mouse_default_cursor_shape = CURSOR_FORBIDDEN
-
-
-## Your character with arrows to change it, its name, and your name card under it.
-func _add_player_side() -> void:
-	hero = Hero.new(2.5)
-	hero.name = "Hero"
-	var hero_size := hero.custom_minimum_size
-	hero.position = Vector2(SIDE_X - hero_size.x / 2.0, CARD_TOP - 70.0 - hero_size.y)
-	_page.add_child(hero)
-	var arrow_y := hero.position.y + hero_size.y * 0.42
-	previous_character_button = ActionButton.make_icon("left", "Previous character", 64.0, 5.0)
-	previous_character_button.name = "PreviousCharacter"
-	previous_character_button.position = Vector2(SIDE_X - 220.0 - 64.0, arrow_y)
-	next_character_button = ActionButton.make_icon("right", "Next character", 64.0, 5.0)
-	next_character_button.name = "NextCharacter"
-	next_character_button.position = Vector2(SIDE_X + 220.0, arrow_y)
-	for button in [previous_character_button, next_character_button]:
-		button.focus_mode = FOCUS_NONE
-		_page.add_child(button)
-
-	var title_row := HBoxContainer.new()
-	title_row.name = "CharacterName"
-	title_row.alignment = BoxContainer.ALIGNMENT_CENTER
-	title_row.add_theme_constant_override("separation", 12)
-	title_row.position = Vector2(SIDE_X - 280.0, CARD_TOP - 62.0)
-	title_row.custom_minimum_size = Vector2(560, 0)
-	_page.add_child(title_row)
-	_character_title = Label.new()
-	_character_title.add_theme_font_override("font", StartArt.font(0.9, 1))
-	_character_title.add_theme_font_size_override("font_size", 30)
-	_character_title.add_theme_color_override("font_color", StartArt.YELLOW)
-	_character_title.add_theme_constant_override("outline_size", 10)
-	title_row.add_child(_character_title)
-	characters_button = ActionButton.make_icon("grid", "All characters", 46.0, 3.0)
-	characters_button.name = "AllCharacters"
-	characters_button.focus_mode = FOCUS_NONE
-	title_row.add_child(characters_button)
-
-	var card := PanelContainer.new()
-	card.name = "NameCard"
-	card.add_theme_stylebox_override("panel", StartArt.panel_box(24))
-	card.custom_minimum_size = Vector2(560, 0)
-	card.position = Vector2(SIDE_X - 280.0, CARD_TOP)
-	_page.add_child(card)
-	var column := VBoxContainer.new()
-	column.add_theme_constant_override("separation", 8)
-	card.add_child(column)
-	var label := Label.new()
-	label.text = "PLAYER NAME"
-	label.add_theme_font_override("font", StartArt.font(0.7, 3))
-	label.add_theme_font_size_override("font_size", 18)
-	label.add_theme_color_override("font_color", StartArt.MUTED)
-	column.add_child(label)
-	name_field = NameField.new(40, 56.0)
-	column.add_child(name_field)
-	_intro_fades.append(card)
-	_intro_slides[card] = card.position
-
-
-## A full-screen gradient over the island.
-func _shade(from: Vector2, to: Vector2, colors: Array[Color], offsets: Array[float]) -> TextureRect:
-	var gradient := Gradient.new()
-	gradient.colors = PackedColorArray(colors)
-	gradient.offsets = PackedFloat32Array(offsets)
-	var texture := GradientTexture2D.new()
-	texture.gradient = gradient
-	texture.width = 256
-	texture.height = 256
-	texture.fill_from = from
-	texture.fill_to = to
-	var rect := TextureRect.new()
-	rect.texture = texture
-	rect.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
-	rect.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	rect.stretch_mode = TextureRect.STRETCH_SCALE
-	rect.set_anchors_and_offsets_preset(PRESET_FULL_RECT)
-	rect.mouse_filter = MOUSE_FILTER_IGNORE
-	return rect
 
 
 ## The name drops in, the menu and the name card slide in, and the menu lines fade in one by one.

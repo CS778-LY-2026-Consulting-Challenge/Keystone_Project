@@ -1,8 +1,10 @@
+@tool
 extends Control
-## Six boxes for an invite code. A see-through LineEdit on top takes the typing and pasting; this
-## control draws the boxes and the letters. Letters are made uppercase, anything that is not a letter or
-## a digit is dropped, and only the first six are kept. The caret stays at the end, as in a PIN field,
-## because the hidden LineEdit's own layout does not line up with the boxes.
+## Six boxes for an invite code. A see-through LineEdit on top (the InviteCode child, with the HiddenEdit
+## theme type) takes the typing and pasting; this control draws the boxes and the letters. Letters are
+## made uppercase, anything that is not a letter or a digit is dropped, and only the first six are kept.
+## The caret stays at the end, as in a PIN field, because the hidden LineEdit's own layout does not line
+## up with the boxes.
 
 signal submitted(code: String)
 
@@ -13,7 +15,7 @@ const BOX := Vector2(64, 76)
 const GAP := 12.0
 const FONT_SIZE := 44
 
-var edit: LineEdit
+@onready var edit: LineEdit = $InviteCode
 
 var _not_code := RegEx.create_from_string("[^A-Za-z0-9]")
 var _time := 0.0
@@ -22,21 +24,12 @@ var _shake := 0.0
 
 func _init() -> void:
 	custom_minimum_size = Vector2(BOX.x * LENGTH + GAP * (LENGTH - 1), BOX.y + 6)
-	edit = LineEdit.new()
-	edit.name = "InviteCode"
-	# No max_length: it would cut a pasted " ab-12cd" before the spaces and dash are dropped.
-	edit.set_anchors_and_offsets_preset(PRESET_FULL_RECT)
-	edit.context_menu_enabled = false
-	edit.add_theme_color_override("font_color", Color(0, 0, 0, 0))
-	edit.add_theme_color_override("caret_color", Color(0, 0, 0, 0))
-	edit.add_theme_color_override("selection_color", Color(0, 0, 0, 0))
-	edit.add_theme_color_override("font_selected_color", Color(0, 0, 0, 0))
-	for state in ["normal", "focus", "read_only"]:
-		edit.add_theme_stylebox_override(state, StyleBoxEmpty.new())
-	add_child(edit)
 
 
 func _ready() -> void:
+	set_process(not Engine.is_editor_hint())
+	if Engine.is_editor_hint():
+		return
 	edit.text_changed.connect(_on_text_changed)
 	edit.text_submitted.connect(func(_text: String) -> void: submitted.emit(code()))
 	edit.focus_entered.connect(queue_redraw)
@@ -95,9 +88,9 @@ func _pin_caret() -> void:
 
 func _draw() -> void:
 	var font := StartArt.font(0.9)
-	var text := edit.text
-	var focused := edit.has_focus()
-	var active := mini(edit.caret_column, LENGTH - 1)
+	var text := edit.text if edit != null else ""
+	var focused := edit != null and edit.has_focus()
+	var active := mini(edit.caret_column, LENGTH - 1) if edit != null else 0
 	var offset := Vector2(sin(_shake * 60.0) * 10.0 * _shake / 0.4, 0)
 	for i in LENGTH:
 		var rect := Rect2(offset + Vector2(i * (BOX.x + GAP), 0), BOX)

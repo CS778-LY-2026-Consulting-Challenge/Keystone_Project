@@ -1,0 +1,97 @@
+[gd_scene format=3]
+
+[ext_resource type="Theme" path="res://screens/start/start_theme.tres" id="1_theme"]
+[ext_resource type="Script" path="res://screens/start/character_panel.gd" id="2_character_panel"]
+[ext_resource type="Script" path="res://screens/start/action_button.gd" id="3_action_button"]
+
+[node name="CharacterWindow" type="Control"]
+layout_mode = 3
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+theme = ExtResource("1_theme")
+script = ExtResource("2_character_panel")
+pop_from = 0.94
+
+[node name="Backdrop" type="ColorRect" parent="."]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+color = Color(0.105882354, 0.09411765, 0.14901961, 0.72)
+
+[node name="Center" type="CenterContainer" parent="."]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+
+[node name="Card" type="PanelContainer" parent="Center"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_type_variation = &"CharacterWindow"
+
+[node name="Column" type="VBoxContainer" parent="Center/Card"]
+layout_mode = 2
+theme_override_constants/separation = 18
+
+[node name="Header" type="HBoxContainer" parent="Center/Card/Column"]
+layout_mode = 2
+theme_override_constants/separation = 12
+
+[node name="Title" type="Label" parent="Center/Card/Column/Header"]
+layout_mode = 2
+theme_type_variation = &"WindowTitle"
+theme_override_font_sizes/font_size = 46
+text = "Choose a character"
+
+[node name="HoveredName" type="Label" parent="Center/Card/Column/Header"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
+theme_type_variation = &"HoveredName"
+text = "Knight"
+horizontal_alignment = 2
+vertical_alignment = 1
+
+[node name="Random" type="Button" parent="Center/Card/Column/Header"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(56, 62)
+layout_mode = 2
+tooltip_text = "Random character"
+mouse_default_cursor_shape = 2
+theme_type_variation = &"IconButton"
+script = ExtResource("3_action_button")
+icon_name = "dice"
+icon_pixel = 4.0
+
+[node name="Close" type="Button" parent="Center/Card/Column/Header"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(56, 62)
+layout_mode = 2
+tooltip_text = "Close (Esc)"
+mouse_default_cursor_shape = 2
+theme_type_variation = &"IconButton"
+script = ExtResource("3_action_button")
+icon_name = "close"
+icon_pixel = 4.0
+
+[node name="Scroll" type="ScrollContainer" parent="Center/Card/Column"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(1096, 760)
+layout_mode = 2
+horizontal_scroll_mode = 0
+
+[node name="Grid" type="GridContainer" parent="Center/Card/Column/Scroll"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_constants/h_separation = 8
+theme_override_constants/v_separation = 8
+columns = 12

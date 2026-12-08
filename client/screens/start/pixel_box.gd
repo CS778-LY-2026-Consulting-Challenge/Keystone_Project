@@ -1,21 +1,54 @@
+@tool
 extends StyleBox
 ## A chunky pixel-art box for the start screen: an ink outline with cut corners, a face, and a darker
 ## side under the face that makes it look raised. A pressed button sinks by `sunk` pixels.
+## The start screen's theme (start_theme.tres) uses it for its cards and buttons, so it draws in the
+## editor too, and each value can be changed in the Inspector.
 
-var fill := Color.WHITE
+@export var fill := Color.WHITE:
+	set(value):
+		fill = value
+		emit_changed()
 ## The side under the face. Shows `depth - sunk` pixels of it.
-var edge := Color.GRAY
-var outline := Color.BLACK
+@export var edge := Color.GRAY:
+	set(value):
+		edge = value
+		emit_changed()
+@export var outline := Color.BLACK:
+	set(value):
+		outline = value
+		emit_changed()
 ## A strip along the top of the face.
-var shine := Color(1, 1, 1, 0)
+@export var shine := Color(1, 1, 1, 0):
+	set(value):
+		shine = value
+		emit_changed()
 ## Diagonal stripes over the face, as on a button that is not ready yet.
-var stripes := Color(0, 0, 0, 0)
-var depth := 0
-var sunk := 0
-var outline_width := 3
-var notch := 6
+@export var stripes := Color(0, 0, 0, 0):
+	set(value):
+		stripes = value
+		emit_changed()
+@export var depth := 0:
+	set(value):
+		depth = value
+		emit_changed()
+@export var sunk := 0:
+	set(value):
+		sunk = value
+		emit_changed()
+@export var outline_width := 3:
+	set(value):
+		outline_width = value
+		emit_changed()
+@export var notch := 6:
+	set(value):
+		notch = value
+		emit_changed()
 ## Draws only the outline, so whatever is under the box shows through.
-var hollow := false
+@export var hollow := false:
+	set(value):
+		hollow = value
+		emit_changed()
 
 
 func _draw(to_canvas_item: RID, rect: Rect2) -> void:

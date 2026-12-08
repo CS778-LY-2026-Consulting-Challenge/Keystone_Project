@@ -1,5 +1,7 @@
-## Colours, fonts, button styles and small pixel-art icons for the start screen. Everything is drawn in
-## code, so the screen needs no image files apart from the island and the characters it already has.
+@tool
+## Colours, fonts and small pixel-art icons for the start screen, for the parts it draws in code. The
+## styles of its labels, buttons and cards are in start_theme.tres. The screen needs no image files apart
+## from the island and the characters it already has.
 
 const PixelBox = preload("res://screens/start/pixel_box.gd")
 const PlayerScript = preload("res://match/player/player.gd")
@@ -120,20 +122,6 @@ static func font(weight := 0.6, spacing := 0) -> FontVariation:
 	return _fonts[key]
 
 
-static func make_theme() -> Theme:
-	var theme := Theme.new()
-	theme.default_font = font(0.4)
-	theme.default_font_size = 28
-	theme.set_color("font_color", "Label", TEXT)
-	theme.set_color("font_outline_color", "Label", INK)
-	var tooltip := box(PANEL, PANEL_EDGE, 0, 3, 4)
-	tooltip.set_content_margin_all(12)
-	theme.set_stylebox("panel", "TooltipPanel", tooltip)
-	theme.set_color("font_color", "TooltipLabel", TEXT)
-	theme.set_font_size("font_size", "TooltipLabel", 22)
-	return theme
-
-
 static func box(face: Color, side: Color, depth: int, outline_width := 3, notch := 6) -> PixelBox:
 	var style := PixelBox.new()
 	style.fill = face
@@ -142,66 +130,6 @@ static func box(face: Color, side: Color, depth: int, outline_width := 3, notch 
 	style.depth = depth
 	style.outline_width = outline_width
 	style.notch = notch
-	return style
-
-
-## Styles a button as a raised pixel-art block. `kind` is "primary" (yellow) or "secondary" (dark).
-## Focus looks the same as hover.
-static func style_button(button: Button, kind: String, font_size: int, padding := Vector2(28, 14), depth := 8) -> void:
-	var face := PANEL
-	var face_hover := PANEL_LIGHT
-	var side := PANEL_EDGE
-	var text := TEXT
-	match kind:
-		"primary":
-			face = YELLOW
-			face_hover = YELLOW_LIGHT
-			side = YELLOW_EDGE
-			text = INK
-	var sunk := depth - 2
-	var states := {
-		"normal": _button_box(face, side, depth, 0, padding),
-		"hover": _button_box(face_hover, side, depth, 0, padding),
-		"pressed": _button_box(face_hover, side, depth, sunk, padding),
-		"disabled": _button_box(Color("29253b"), Color("15121f"), depth, 0, padding),
-	}
-	(states.disabled as PixelBox).stripes = Color(1, 1, 1, 0.035)
-	(states.normal as PixelBox).shine = Color(1, 1, 1, 0.22 if kind == "primary" else 0.06)
-	(states.hover as PixelBox).shine = Color(1, 1, 1, 0.3 if kind == "primary" else 0.1)
-	for state: String in states:
-		button.add_theme_stylebox_override(state, states[state])
-	button.set_meta(&"pixel_boxes", states.values())
-	button.add_theme_stylebox_override("hover_pressed", states.pressed)
-	button.add_theme_stylebox_override("focus", StyleBoxEmpty.new())
-	for state in ["font_color", "font_hover_color", "font_pressed_color", "font_focus_color", "font_hover_pressed_color"]:
-		button.add_theme_color_override(state, text)
-	button.add_theme_color_override("font_disabled_color", DISABLED_TEXT)
-	button.add_theme_font_override("font", font(0.7, 1))
-	button.add_theme_font_size_override("font_size", font_size)
-	button.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
-	# Keyboard focus shows the hover face, so the mouse and the keys pick buttons the same way.
-	button.focus_entered.connect(func() -> void: button.add_theme_stylebox_override("normal", states.hover))
-	button.focus_exited.connect(func() -> void: button.add_theme_stylebox_override("normal", states.normal))
-
-
-static func _button_box(face: Color, side: Color, depth: int, sunk: int, padding: Vector2) -> PixelBox:
-	var style := box(face, side, depth)
-	style.sunk = sunk
-	style.content_margin_left = padding.x
-	style.content_margin_right = padding.x
-	style.content_margin_top = padding.y + sunk
-	style.content_margin_bottom = padding.y + depth - sunk
-	return style
-
-
-## A card behind a group of controls.
-static func panel_box(margin := 28.0, alpha := 0.94) -> PixelBox:
-	var style := box(Color(PANEL, alpha), Color(PANEL_EDGE, alpha), 8)
-	style.shine = Color(1, 1, 1, 0.05)
-	style.content_margin_left = margin
-	style.content_margin_right = margin
-	style.content_margin_top = margin
-	style.content_margin_bottom = margin + 8
 	return style
 
 

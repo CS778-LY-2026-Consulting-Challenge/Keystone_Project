@@ -1,0 +1,118 @@
+[gd_scene format=3]
+
+[ext_resource type="Theme" path="res://screens/start/start_theme.tres" id="1_theme"]
+[ext_resource type="Script" path="res://screens/start/settings_panel.gd" id="2_settings_panel"]
+[ext_resource type="Script" path="res://screens/start/action_button.gd" id="3_action_button"]
+[ext_resource type="Script" path="res://screens/start/pixel_icon.gd" id="4_pixel_icon"]
+
+[node name="SettingsWindow" type="Control"]
+layout_mode = 3
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+theme = ExtResource("1_theme")
+script = ExtResource("2_settings_panel")
+
+[node name="Backdrop" type="ColorRect" parent="."]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+color = Color(0.105882354, 0.09411765, 0.14901961, 0.72)
+
+[node name="Center" type="CenterContainer" parent="."]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+
+[node name="Card" type="PanelContainer" parent="Center"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(1040, 620)
+layout_mode = 2
+theme_type_variation = &"SettingsWindow"
+
+[node name="Column" type="VBoxContainer" parent="Center/Card"]
+layout_mode = 2
+theme_override_constants/separation = 24
+
+[node name="Header" type="HBoxContainer" parent="Center/Card/Column"]
+layout_mode = 2
+
+[node name="Title" type="Label" parent="Center/Card/Column/Header"]
+layout_mode = 2
+size_flags_horizontal = 3
+theme_type_variation = &"WindowTitle"
+text = "Settings"
+
+[node name="Close" type="Button" parent="Center/Card/Column/Header"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(56, 62)
+layout_mode = 2
+tooltip_text = "Close (Esc)"
+mouse_default_cursor_shape = 2
+theme_type_variation = &"IconButton"
+script = ExtResource("3_action_button")
+icon_name = "close"
+icon_pixel = 4.0
+
+[node name="Body" type="HBoxContainer" parent="Center/Card/Column"]
+layout_mode = 2
+size_flags_vertical = 3
+theme_override_constants/separation = 28
+
+[node name="Tabs" type="VBoxContainer" parent="Center/Card/Column/Body"]
+custom_minimum_size = Vector2(240, 0)
+layout_mode = 2
+theme_override_constants/separation = 10
+
+[node name="Controls" type="Button" parent="Center/Card/Column/Body/Tabs"]
+layout_mode = 2
+focus_mode = 0
+mouse_default_cursor_shape = 2
+theme_type_variation = &"TabButton"
+text = "Controls"
+alignment = 0
+script = ExtResource("3_action_button")
+
+[node name="ControlsPage" type="PanelContainer" parent="Center/Card/Column/Body"]
+layout_mode = 2
+size_flags_horizontal = 3
+theme_type_variation = &"Inset"
+
+[node name="Middle" type="CenterContainer" parent="Center/Card/Column/Body/ControlsPage"]
+layout_mode = 2
+
+[node name="Column" type="VBoxContainer" parent="Center/Card/Column/Body/ControlsPage/Middle"]
+layout_mode = 2
+theme_override_constants/separation = 14
+alignment = 1
+
+[node name="Keyboard" type="Control" parent="Center/Card/Column/Body/ControlsPage/Middle/Column"]
+modulate = Color(1, 1, 1, 0.55)
+custom_minimum_size = Vector2(210, 90)
+layout_mode = 2
+size_flags_horizontal = 4
+script = ExtResource("4_pixel_icon")
+icon_name = "keyboard"
+pixel = 10.0
+tint = Color(0.7294118, 0.7058824, 0.8117647, 1)
+
+[node name="Heading" type="Label" parent="Center/Card/Column/Body/ControlsPage/Middle/Column"]
+layout_mode = 2
+theme_type_variation = &"Heading"
+text = "Key bindings"
+horizontal_alignment = 1
+
+[node name="Note" type="Label" parent="Center/Card/Column/Body/ControlsPage/Middle/Column"]
+layout_mode = 2
+theme_type_variation = &"Hint"
+text = "Coming soon. You will be able to change your keys here."
+horizontal_alignment = 1

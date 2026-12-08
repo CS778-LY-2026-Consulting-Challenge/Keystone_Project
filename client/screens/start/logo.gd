@@ -1,6 +1,7 @@
+@tool
 extends Control
 ## The game's name in chunky pixel letters, with a lit bomb for the O. The letters bob in a slow wave,
-## and drop in one by one when play_intro() is called.
+## and drop in one by one when play_intro() is called. The editor shows it at rest.
 
 const WORD := "KEYSTONE"
 const GLYPHS: Dictionary[String, Array] = {
@@ -42,8 +43,8 @@ var _intro := -1.0
 
 
 func _ready() -> void:
-	mouse_filter = MOUSE_FILTER_IGNORE
 	_update_size()
+	set_process(not Engine.is_editor_hint())
 
 
 func play_intro() -> void:
