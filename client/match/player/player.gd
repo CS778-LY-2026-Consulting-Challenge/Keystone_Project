@@ -137,8 +137,8 @@ func get_side() -> int:
 	return _side
 
 
-## A knocked-out player stays on their tile in grey at ArtStyle.KNOCKED_OUT_OPACITY, under the living players.
-## They have no ring, arrow or name: a name would show through the name of a living player on the same tile,
+## Apply the grey knockout appearance at ArtStyle.KNOCKED_OUT_OPACITY under the living players.
+## MatchView decides when to show the marker. It has no ring, arrow or name: a name would show through a living player,
 ## and your arrow over a squadmate standing on you would point at them.
 func set_knocked_out(knocked_out: bool) -> void:
 	if knocked_out == _knocked_out:
@@ -205,16 +205,18 @@ func _apply_living_or_ko_modulate() -> void:
 		modulate = Color(1.0, 1.0, 1.0, 1.0)
 
 
-## Ghosts keep their character with a blue tint, hover gently at 80% speed, fade while spectating, and reappear if they return.
-func set_ghost_state(active: bool, gone: bool) -> void:
-	if active == _ghost and gone == _ghost_gone:
+## Active ghosts hover. Choosing to spectate fades them out. The final warning or result hides them immediately.
+func set_ghost_state(active: bool, gone: bool, hide_immediately := false) -> void:
+	if active == _ghost and gone == _ghost_gone and not (gone and hide_immediately and visible):
 		return
-	var fade := _ghost and gone
+	var fade := _ghost and gone and not hide_immediately
 	_ghost = active
 	_ghost_gone = gone
 	if _ghost_fade != null:
 		_ghost_fade.kill()
 		_ghost_fade = null
+	if not gone:
+		show()
 	if active:
 		_body.material = null
 		_body.speed_scale = GHOST_SPEED_SCALE
@@ -223,7 +225,7 @@ func set_ghost_state(active: bool, gone: bool) -> void:
 		modulate.a = ArtStyle.GHOST_OPACITY
 		_update_body_position()
 		set_process(true)
-	elif fade or gone:
+	elif gone:
 		_body.speed_scale = 1.0
 		_moving = false
 		_walk_left = 0.0
@@ -234,6 +236,8 @@ func set_ghost_state(active: bool, gone: bool) -> void:
 			_ghost_fade.tween_property(self, "modulate:a", 0.0, GHOST_FADE_SEC)
 		else:
 			modulate.a = 0.0
+			if hide_immediately:
+				hide()
 	else:
 		_body.speed_scale = 1.0
 		_update_body_position()

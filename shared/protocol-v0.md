@@ -176,7 +176,7 @@ match. If the server sends no stats, the UI omits the counters.
 
 ### Ghost play (#111)
 
-`match_start` can carry `ghostsEnabled: boolean` and `ghostBombCooldownMs: integer >= 10000`. The server takes these settings when the match starts and sends the same values again on resume. Older servers may omit these fields, in which case clients should treat ghosts as disabled.
+`match_start` can carry `ghostsEnabled: boolean` and `ghostBombCooldownMs: integer >= 5000`. The server freezes the match settings at the start. Clients that accept values below 10,000 ms advertise `ghostCooldown5s=1` on `/ws`. A lobby with any client that has not advertised it starts with at least 10,000 ms. A client resuming a short-cooldown match without the capability receives 10,000 ms in `match_start`. The server keeps the original placement rule for that match. Older servers may omit the ghost settings, in which case clients should treat ghosts as disabled.
 
 Clients advertise ghost controls with `ghosts=1` on `/ws` alongside JSON or `snapshot=binary-v2` (including its rank and standings options). The server replies with `ghostControls: true` in `match_start` when it recognizes the capability. Clients without it get the usual knockout appearance and go straight to spectating.
 
@@ -214,7 +214,7 @@ it when a later snapshot arrives without another `ghost_state`. This message
 confirms the player's mode. Use the snapshot for positions, health and bombs.
 The mode list omits living players and bots.
 
-- `wasGhost?: true` marks players who entered ghost mode during this match. Fade their sprite when they switch from `ghost` to `spectating`. If a client first sees an already faded ghost on resume, it can hide it immediately.
+- `wasGhost?: true` marks players who entered ghost mode during this match. Fade their sprite when they choose to spectate before the final warning. At the warning, hide the sprite and remove its minimap marker on the same snapshot. Hide former ghosts immediately when a resumed client first sees them spectating.
 - `lastBombAtMs?: integer >= 0` records the elapsed time of the last successful ghost placement and stays fixed when the player switches modes. For a ghost with this field, the remaining cooldown is `max(0, ghostBombCooldownMs - (elapsedMs - lastBombAtMs))`. Without it, the ghost has no cooldown from a previous placement.
 - `disconnected?: true` identifies a knockout caused by a disconnect timeout or an intentional exit. Base snapshots use the existing non-bomb knockout encoding for compatibility. An opted-in client uses this flag to display the disconnect reason.
 

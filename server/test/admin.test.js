@@ -22,10 +22,12 @@ async function fixture(t, options = {}) {
       ...init,
       headers: { ...headers, ...(authorization !== undefined && { Authorization: authorization }) }
     });
-  const connect = async ({ binary = false } = {}) => {
-    const snapshot = binary === true ? 'binary' : binary;
-    const query = binary ? `?snapshot=${snapshot}${snapshot === 'binary-v2' ? '&squadRank=1' : ''}` : '';
-    const socket = new WebSocket(`ws://127.0.0.1:${port}/ws${query}`);
+  const connect = async ({ binary = false, shortGhostCooldown = true } = {}) => {
+    const query = new URLSearchParams();
+    if (binary) query.set('snapshot', binary === true ? 'binary' : binary);
+    if (binary === 'binary-v2') query.set('squadRank', '1');
+    if (shortGhostCooldown) query.set('ghostCooldown5s', '1');
+    const socket = new WebSocket(`ws://127.0.0.1:${port}/ws?${query}`);
     const messages = [];
     let match;
     socket.on('message', (data, isBinary) => {
@@ -349,7 +351,7 @@ test('admin state reports settings, metrics, lobbies and matches', async t => {
   assert.deepEqual(empty.nextMatchSettings, {
     map: { name: null, width: 100, height: 100 }, movementSpeed: 5, countdownMs: 150, matchDurationMs: 210_000,
     collapseStartMs: 60_000, collapseIntervalMs: 15_000, finalStageAtMs: server.game.finalStageMs,
-    ghostsEnabled: false, ghostBombCooldownMs: 10_000, botMix: null
+    ghostsEnabled: false, ghostBombCooldownMs: 5_000, botMix: null
   });
 
   // One room stays in the lobby, the other starts a match.
@@ -427,8 +429,8 @@ test('admin ghost settings validate updates and stay fixed once a match starts',
   const getConfig = await admin('/admin/api/config');
   await assertNoStore(getConfig, 405);
   assert.equal(getConfig.headers.get('allow'), 'POST');
-  for (const config of [{}, [], { ghostsEnabled: 'true' }, { ghostBombCooldownMs: 9999 },
-    { ghostBombCooldownMs: 10000.5 }, { ghostsEnabled: true, movementSpeed: 20 },
+  for (const config of [{}, [], { ghostsEnabled: 'true' }, { ghostBombCooldownMs: 4999 },
+    { ghostBombCooldownMs: 5000.5 }, { ghostsEnabled: true, movementSpeed: 20 },
     { collapseStartMs: 5000 }, { collapseIntervalMs: 5000 }, { botMix: 'advanced' },
     { botMix: { beginner: 50, regular: 50 } }, { botMix: { beginner: 50, regular: 40, advanced: 9 } },
     { botMix: { beginner: 50.5, regular: 39.5, advanced: 10 } }, { botMix: { beginner: -10, regular: 100, advanced: 10 } },
@@ -437,7 +439,7 @@ test('admin ghost settings validate updates and stay fixed once a match starts',
   }
   const defaults = (await state()).nextMatchSettings;
   assert.equal(defaults.ghostsEnabled, false);
-  assert.equal(defaults.ghostBombCooldownMs, 10_000);
+  assert.equal(defaults.ghostBombCooldownMs, 5_000);
 
   const makeLobby = async displayName => {
     const host = await connect({ binary: true });
@@ -454,14 +456,14 @@ test('admin ghost settings validate updates and stay fixed once a match starts',
   const firstHost = await makeLobby('First');
   const secondHost = await makeLobby('Second');
   const first = await startMatch(firstHost);
-  const toggle = await assertNoStore(await configure({ ghostsEnabled: true }), 200);
-  assert.equal(toggle.nextMatchSettings.ghostBombCooldownMs, 10_000);
+  const toggle = await assertNoStore(await configure({ ghostsEnabled: true, ghostBombCooldownMs: 5_000 }), 200);
+  assert.equal(toggle.nextMatchSettings.ghostBombCooldownMs, 5_000);
   const { nextMatchSettings } = await assertNoStore(await configure({ ghostBombCooldownMs: 15_000 }), 200);
   assert.equal(nextMatchSettings.ghostsEnabled, true);
   assert.equal(nextMatchSettings.ghostBombCooldownMs, 15_000);
   const second = await startMatch(secondHost);
   assert.equal(first.ghostsEnabled, false);
-  assert.equal(first.ghostBombCooldownMs, 10_000);
+  assert.equal(first.ghostBombCooldownMs, 5_000);
   assert.equal(second.ghostsEnabled, true);
   assert.equal(second.ghostBombCooldownMs, 15_000);
 
@@ -470,11 +472,53 @@ test('admin ghost settings validate updates and stay fixed once a match starts',
   const resumedStart = await resumed.wait(m => m.type === 'match_start');
   assert.equal(resumedStart.matchId, first.matchId);
   assert.equal(resumedStart.ghostsEnabled, false);
-  assert.equal(resumedStart.ghostBombCooldownMs, 10_000);
+  assert.equal(resumedStart.ghostBombCooldownMs, 5_000);
   const { rooms, metrics } = await state();
   assert.equal(metrics.reconnects, 1);
   assert.deepEqual(rooms.find(room => room.matchId === first.matchId).settings, defaults);
   assert.deepEqual(rooms.find(room => room.matchId === second.matchId).settings, nextMatchSettings);
+});
+
+test('match start keeps older clients compatible with the five-second ghost default', async t => {
+  const { admin, connect, state } = await fixture(t);
+
+  const start = async (shortGhostCooldowns) => {
+    const clients = [];
+    for (const shortGhostCooldown of shortGhostCooldowns) {
+      clients.push(await connect({ binary: 'binary-v2', shortGhostCooldown }));
+    }
+    const [host, guest] = clients;
+    host.send({ type: 'create_room', displayName: 'Host', requestId: 1 });
+    const { roomId, inviteCode } = await host.wait(m => m.type === 'joined');
+    if (guest) {
+      guest.send({ type: 'join_room', displayName: 'Guest', requestId: 1, inviteCode });
+      await guest.wait(m => m.type === 'joined');
+    }
+    await assertNoStore(await admin('/admin/api/match/start', post({ roomId })), 200);
+    const starts = await Promise.all(clients.map(client => client.wait(m => m.type === 'match_start')));
+    return { roomId, starts };
+  };
+
+  const legacy = await start([false]);
+  assert.equal(legacy.starts[0].ghostsEnabled, false);
+  assert.equal(legacy.starts[0].ghostBombCooldownMs, 10_000);
+
+  await assertNoStore(await admin('/admin/api/config', post({ ghostsEnabled: true })), 200);
+  const mixed = await start([true, false]);
+  assert.deepEqual(mixed.starts.map(match => match.ghostBombCooldownMs), [10_000, 10_000]);
+
+  const modern = await start([true, true]);
+  assert.deepEqual(modern.starts.map(match => match.ghostBombCooldownMs), [5_000, 5_000]);
+
+  // A client that uses an older build to resume a short-cooldown match can still read match_start.
+  const resumed = await connect({ binary: 'binary-v2', shortGhostCooldown: false });
+  resumed.send({ type: 'resume_match', token: modern.starts[0].resumeToken });
+  assert.equal((await resumed.wait(m => m.type === 'match_start')).ghostBombCooldownMs, 10_000);
+
+  const current = await state();
+  const cooldownOf = ({ roomId }) => current.rooms.find(room => room.roomId === roomId).settings.ghostBombCooldownMs;
+  assert.deepEqual([cooldownOf(legacy), cooldownOf(mixed), cooldownOf(modern)], [10_000, 10_000, 5_000]);
+  assert.equal(current.nextMatchSettings.ghostBombCooldownMs, 5_000);
 });
 
 test('admin ghost settings are restored by a fresh server', async t => {
@@ -523,6 +567,7 @@ test('a failed ghost settings save leaves the previous settings active', async t
 });
 
 test('invalid saved ghost settings leave the server available with defaults', async t => {
+  const defaults = JSON.parse(await readFile(new URL('../src/ghost-config.json', import.meta.url), 'utf8'));
   const cases = [
     ['truncated JSON', '{"ghostsEnabled":'],
     ['invalid cooldown', '{"ghostsEnabled":true,"ghostBombCooldownMs":1}']
@@ -540,7 +585,7 @@ test('invalid saved ghost settings leave the server available with defaults', as
       const { admin, state } = await fixture(t, { ghostConfigPath, onError: error => errors.push(error) });
       assert.equal((await admin('/health', { token: null })).status, 200);
       const { ghostsEnabled, ghostBombCooldownMs } = (await state()).nextMatchSettings;
-      assert.deepEqual({ ghostsEnabled, ghostBombCooldownMs }, { ghostsEnabled: false, ghostBombCooldownMs: 10_000 });
+      assert.deepEqual({ ghostsEnabled, ghostBombCooldownMs }, defaults);
       assert.equal(await readFile(ghostConfigPath, 'utf8'), contents);
       assert.equal(errors.length, 1);
       assert.ok(errors[0].message.includes(ghostConfigPath));
@@ -549,7 +594,7 @@ test('invalid saved ghost settings leave the server available with defaults', as
       assert.equal(await readFile(ghostConfigPath, 'utf8'), contents);
       await assertNoStore(await admin('/admin/api/config', post({ ghostsEnabled: true })), 200);
       assert.deepEqual(JSON.parse(await readFile(ghostConfigPath, 'utf8')),
-        { ghostsEnabled: true, ghostBombCooldownMs: 10_000 });
+        { ...defaults, ghostsEnabled: true });
     });
   }
 });

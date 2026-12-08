@@ -20,7 +20,7 @@ const SPECTATOR_TEXT_SIZE := 20
 const TRANSITION_NOTICE_SECONDS := 4.0
 const GHOST_COOLDOWN_BG := Color(0.055, 0.10, 0.12, 1)
 const GHOST_HINT_CHOOSING := "Move at 80% speed and place bombs with Space to help your squad."
-const GHOST_HINT_ACTIVE := "80% speed · Bombs hurt rivals & break walls · Fades in final stage"
+const GHOST_HINT_ACTIVE := "80% speed · Bombs hurt rivals & break walls · Ghost play ends at the final warning"
 const GHOST_PLAY_ENDED_NOTICE := "The final collapse warning ended ghost play."
 
 var _heading := ""

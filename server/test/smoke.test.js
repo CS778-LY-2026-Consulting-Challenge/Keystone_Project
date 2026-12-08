@@ -18,10 +18,16 @@ function harness() {
   class Socket {
     static OPEN = 1;
     static CLOSED = 3;
-    constructor() { socket = this; this.readyState = 1; }
+    constructor(url) {
+      assert.equal(url.searchParams.get('ghostCooldown5s'), '1');
+      socket = this;
+      this.readyState = 1;
+    }
     send(data) { sent.push(JSON.parse(data)); }
   }
+  element('url').value = 'ws://127.0.0.1:3000/ws?snapshot=binary-v2';
   vm.runInNewContext(script, {
+    URL, location: { href: 'http://127.0.0.1:8000/smoke.html' },
     document: { getElementById: element, addEventListener() {} },
     addEventListener(type, handler) { events.set(type, handler); },
     setInterval(callback) { heartbeat = callback; }, WebSocket: Socket,
