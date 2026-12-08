@@ -18,6 +18,7 @@ const AREA_FADE_TIME := 0.5
 
 var _map: MapView
 var _area := ""
+var _area_notice_suppressed := false
 var _warning_active := false
 ## Positions on the map, in tiles, and the colour of each dot. Yours is last, so it is on top.
 var _dots: Array[Dictionary] = []
@@ -154,10 +155,17 @@ func show_players(
 		_show_area()
 
 
+## A more important notice can occupy the area-name slot without hiding the minimap.
+func set_area_notice_suppressed(suppressed: bool) -> void:
+	_area_notice_suppressed = suppressed
+	if suppressed:
+		_label.hide()
+
+
 func _show_area() -> void:
 	if _tween != null:
 		_tween.kill()
-	_label.visible = not _area.is_empty()
+	_label.visible = not _area.is_empty() and not _area_notice_suppressed
 	if not _label.visible:
 		return
 	_label.text = _area

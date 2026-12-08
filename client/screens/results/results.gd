@@ -6,10 +6,13 @@ signal knockout_choice_requested(choice: String)
 signal spectate_prev_requested
 signal spectate_next_requested
 signal spectate_player_requested(player_id: int)
+signal ghost_notice_visibility_changed(shown: bool)
 
 const ArtStyle = preload("res://match/art_style.gd")
 const CombatStatsView = preload("res://match/hud/combat_stats.gd")
 const GhostDock = preload("res://screens/results/ghost_dock.gd")
+const GhostCutoffNotice = preload("res://screens/results/ghost_cutoff_notice.gd")
+const GHOST_CUTOFF_SCENE = preload("res://screens/results/ghost_cutoff_notice.tscn")
 const GHOST_DOCK_SCENE = preload("res://screens/results/ghost_dock.tscn")
 
 const LOCAL_SQUAD_COLOR := Color(0.50, 0.88, 0.72, 1)
@@ -21,7 +24,6 @@ const SPECTATOR_LIST_HEIGHT := 172.0
 const SPECTATOR_TEXT_SIZE := 20
 const TRANSITION_NOTICE_SECONDS := 4.0
 const GHOST_HINT_CHOOSING := "Move at 80% speed and place bombs with Space to help your squad."
-const GHOST_PLAY_ENDED_NOTICE := "The final collapse warning ended ghost play."
 
 var _heading := ""
 var _rank := 0
@@ -43,6 +45,7 @@ var _become_ghost: Button
 var _leave_match: Button
 var _players_toggle: Button
 var _spectator_list: ItemList
+var _ghost_cutoff_notice: GhostCutoffNotice
 var _ghost_hint: Label
 var _ghost_dock: GhostDock
 var _combat_stats: CombatStatsView
@@ -107,6 +110,12 @@ func _ready() -> void:
 	_ghost_dock.spectate_requested.connect(_request_choice.bind("spectate"))
 	_ghost_dock.leave_requested.connect(func() -> void: leave_requested.emit())
 	_create_spectator_list()
+	_ghost_cutoff_notice = GHOST_CUTOFF_SCENE.instantiate() as GhostCutoffNotice
+	_ghost_cutoff_notice.hide()
+	add_child(_ghost_cutoff_notice)
+	_ghost_cutoff_notice.visibility_changed.connect(func() -> void:
+		ghost_notice_visibility_changed.emit(_ghost_cutoff_notice.is_visible_in_tree())
+	)
 	_transition_timer = Timer.new()
 	_transition_timer.one_shot = true
 	_transition_timer.wait_time = TRANSITION_NOTICE_SECONDS
@@ -163,6 +172,7 @@ func _create_spectator_list() -> void:
 
 
 func reset() -> void:
+	_ghost_cutoff_notice.clear()
 	hide()
 	_combat_stats.hide()
 	_finished = false
@@ -208,6 +218,7 @@ func show_knockout(cause: String) -> void:
 
 func set_ghost_mode(mode: String, can_return: bool, ghost_play_ended: bool = false) -> void:
 	var returned_as_ghost := mode == "ghost" and _ghost_mode == "spectating"
+	var just_ended := ghost_play_ended and not _ghost_play_ended
 	if mode != _ghost_mode:
 		_clear_transition_notice()
 	_ghost_mode = mode
@@ -216,6 +227,8 @@ func set_ghost_mode(mode: String, can_return: bool, ghost_play_ended: bool = fal
 	_spectate.set_pressed_no_signal(mode == "spectating")
 	_release_own_focus()
 	_update_dock_focus()
+	if just_ended:
+		_ghost_cutoff_notice.show_finished()
 	if returned_as_ghost:
 		show_transition_notice("You are back in control of your ghost.")
 	else:
@@ -234,6 +247,12 @@ func _clear_transition_notice() -> void:
 	_transition_notice = ""
 
 
+## Only show advance warning to players who are using ghost play or can still enter it.
+func update_ghost_cutoff(remaining_ms: int) -> void:
+	var can_play := _ghost_mode == "ghost" or _ghost_mode == "choosing" or _can_return_as_ghost
+	_ghost_cutoff_notice.update_countdown(remaining_ms if not _finished and can_play else -1)
+
+
 func set_ghost_cooldown(remaining_ms: int, cooldown_ms: int = 0) -> void:
 	_ghost_dock.set_cooldown(remaining_ms, cooldown_ms)
 
@@ -247,6 +266,7 @@ func show_result(
 		standings: Array[Dictionary] = [],
 		combat_stats: Dictionary = {}
 ) -> void:
+	_ghost_cutoff_notice.clear()
 	_finished = true
 	_ghost_mode = ""
 	_can_return_as_ghost = false
@@ -447,11 +467,9 @@ func _refresh() -> void:
 		if not _watching.is_empty():
 			_title.text = ("Possessing %s" if _can_return_as_ghost else "Watching %s") % _watching
 		var details: PackedStringArray = []
-		if _ghost_play_ended:
-			details.append(GHOST_PLAY_ENDED_NOTICE)
-		elif _can_return_as_ghost:
-			details.append("You can return as a ghost before the final warning.")
-		elif _ghost_mode == "spectating" and not _cause.is_empty():
+		if _can_return_as_ghost:
+			details.append("You can return as a ghost before ghost play ends.")
+		elif _ghost_mode == "spectating" and not _ghost_play_ended and not _cause.is_empty():
 			details.append(_cause)
 
 		if _watching_total > 0:

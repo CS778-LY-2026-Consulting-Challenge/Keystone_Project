@@ -105,10 +105,13 @@ var _combat_stats: Dictionary = {}
 var _ghost_states: Dictionary = {}
 var _local_ghost_mode := ""
 var _ghost_bomb_cooldown_ms := 0
-var _ghost_final_at_ms := -1
+var _final_stage_at_ms := -1
 var _final_warning_started := false
+var _ghost_ends_at_ms := -1
+var _ghost_uses_final_warning := false
+var _ghost_cutoff_reached := false
 var _can_return_as_ghost := false
-var _ghost_play_ended_at_warning := false
+var _showing_ghost_end_notice := false
 
 @onready var _map: MapView = $Map
 @onready var _players: Node2D = $Players
@@ -176,6 +179,7 @@ func _ready() -> void:
 	_results.spectate_prev_requested.connect(_cycle_spectator.bind(-1))
 	_results.spectate_next_requested.connect(_cycle_spectator.bind(1))
 	_results.spectate_player_requested.connect(_select_spectator_target)
+	_results.ghost_notice_visibility_changed.connect(_map_overlay.set_area_notice_suppressed)
 	_match_menu = MatchMenu.new()
 	add_child(_match_menu)
 	_match_menu.opened.connect(_on_match_menu_opened)
@@ -497,8 +501,8 @@ func start_match(match_start: Dictionary, local_player_id: int) -> void:
 	_remote_interpolator.reset(tick_rate_hz, movement_speed, _clock, _terrain_at)
 	_followers.clear()
 	_combat_stats = {}
-	var final_at_ms := _optional_ms(match_start, "finalStageAtMs", 0)
-	_hud.start(_optional_ms(match_start, "matchDurationMs", 1), final_at_ms)
+	_final_stage_at_ms = _optional_ms(match_start, "finalStageAtMs", 0)
+	_hud.start(_optional_ms(match_start, "matchDurationMs", 1), _final_stage_at_ms)
 	_hud.set_player_count(_display_names.size(), _display_names.size())
 	_last_warning_inset = 0
 	_match_status.text = ""
@@ -507,10 +511,15 @@ func start_match(match_start: Dictionary, local_player_id: int) -> void:
 	_ghost_states = {}
 	_local_ghost_mode = ""
 	_ghost_bomb_cooldown_ms = maxi(0, _optional_ms(match_start, "ghostBombCooldownMs", HudView.ProtocolV0.MIN_GHOST_BOMB_COOLDOWN_MS))
-	_ghost_final_at_ms = final_at_ms if match_start.get("ghostControls") == true and match_start.get("ghostsEnabled") == true else -1
+	var ghosts_enabled: bool = match_start.get("ghostControls") == true and match_start.get("ghostsEnabled") == true
+	_ghost_uses_final_warning = not match_start.has("ghostPlayEndsAtMs")
+	_ghost_ends_at_ms = -1
+	if ghosts_enabled:
+		_ghost_ends_at_ms = _final_stage_at_ms if _ghost_uses_final_warning else _optional_ms(match_start, "ghostPlayEndsAtMs", 0)
 	_final_warning_started = false
+	_ghost_cutoff_reached = false
 	_can_return_as_ghost = false
-	_ghost_play_ended_at_warning = false
+	_showing_ghost_end_notice = false
 	_results.reset()
 	_match_menu.close()
 	_map_overlay.start(_map)
@@ -548,14 +557,17 @@ func apply_snapshot(snapshot: Dictionary, full_map_loaded: bool = false) -> bool
 		_hud.set_combat_stats(_combat_stats)
 	var elapsed_ms := int(snapshot.elapsedMs) if snapshot.has("elapsedMs") else -1
 	var final_warning: bool = _final_warning_started or snapshot.get("finalStage") == true \
-		or (_ghost_final_at_ms >= 0 and elapsed_ms >= _ghost_final_at_ms)
+		or (_final_stage_at_ms >= 0 and elapsed_ms >= _final_stage_at_ms)
+	var ghost_cutoff := _ghost_cutoff_reached or (_ghost_ends_at_ms >= 0 and elapsed_ms >= _ghost_ends_at_ms) \
+		or (_ghost_uses_final_warning and final_warning)
 	var has_result: bool = snapshot.get("result") is Dictionary
-	var ghost_play_ended := final_warning or _match_finished or has_result
+	var ghost_play_ended := ghost_cutoff or _match_finished or has_result
 	var ghost_states: Dictionary = snapshot.get("ghostStates", _ghost_states if ghost_play_ended else {})
 	if ghost_play_ended:
 		ghost_states = _ghost_states_after_cutoff(ghost_states)
 	var new_result := has_result and not _match_finished
-	if tick == _last_snapshot_tick and ghost_states == _ghost_states and final_warning == _final_warning_started and not new_result:
+	if tick == _last_snapshot_tick and ghost_states == _ghost_states and final_warning == _final_warning_started \
+			and ghost_cutoff == _ghost_cutoff_reached and not new_result:
 		if snapshot.has("fullTiles"):
 			_map.show_collapse_warning(snapshot.get("collapseWarning"), elapsed_ms)
 			_update_overlaps()
@@ -564,6 +576,7 @@ func apply_snapshot(snapshot: Dictionary, full_map_loaded: bool = false) -> bool
 
 	_last_snapshot_tick = tick
 	_final_warning_started = final_warning
+	_ghost_cutoff_reached = ghost_cutoff
 	_ghost_states = ghost_states
 	var warning: Variant = snapshot.get("collapseWarning")
 	_map.show_collapse_warning(warning, elapsed_ms)
@@ -580,8 +593,8 @@ func apply_snapshot(snapshot: Dictionary, full_map_loaded: bool = false) -> bool
 	return true
 
 
-## The final warning and an earlier result both end ghost play. Prefer that cutoff to a cached
-## ghost mode when the matching mode update is missing.
+## Prefer the ghost deadline or an earlier result to a cached mode when the
+## matching ghost state update is missing.
 func _ghost_states_after_cutoff(states: Dictionary) -> Dictionary:
 	var resolved := states.duplicate()
 	for player_id: int in states:
@@ -998,18 +1011,22 @@ func _apply_local_ghost_state(ghost_state: Dictionary, elapsed_ms: int) -> void:
 	var mode := str(ghost_state.get("mode", ""))
 	var was_ghost: bool = ghost_state.get("wasGhost") == true
 	var mode_changed := mode != _local_ghost_mode
-	# At the warning, the spectator keeps their target and loses Return.
-	var can_return := mode == "spectating" and elapsed_ms >= 0 and _ghost_final_at_ms >= 0 and not _final_warning_started
+	# At the deadline, the spectator keeps their target and loses Return.
+	var can_return := mode == "spectating" and elapsed_ms >= 0 and _ghost_ends_at_ms >= 0 and not _ghost_cutoff_reached
 	# A player can lose the ghost option without ever becoming a ghost. Keep
 	# the reason on later spectator snapshots after the buttons are gone.
 	var had_ghost_option := was_ghost or _local_ghost_mode == "choosing" or _can_return_as_ghost
-	var ghost_play_ended := mode == "spectating" and _final_warning_started and (
-		had_ghost_option or _ghost_play_ended_at_warning
+	var ghost_play_ended := mode == "spectating" and _ghost_cutoff_reached and (
+		had_ghost_option or _showing_ghost_end_notice
 	)
-	if mode_changed or can_return != _can_return_as_ghost or ghost_play_ended != _ghost_play_ended_at_warning:
+	if mode_changed or can_return != _can_return_as_ghost or ghost_play_ended != _showing_ghost_end_notice:
 		_results.set_ghost_mode(mode, can_return, ghost_play_ended)
 	_can_return_as_ghost = can_return
-	_ghost_play_ended_at_warning = ghost_play_ended
+	_showing_ghost_end_notice = ghost_play_ended
+	var remaining_ghost_ms := -1
+	if elapsed_ms >= 0 and _ghost_ends_at_ms >= 0 and not _ghost_cutoff_reached:
+		remaining_ghost_ms = _ghost_ends_at_ms - elapsed_ms
+	_results.update_ghost_cutoff(remaining_ghost_ms)
 
 	if mode_changed:
 		_local_ghost_mode = mode
@@ -1037,7 +1054,7 @@ func _show_match_result(snapshot: Dictionary, result: Dictionary, was_ghost: boo
 	# cannot restart movement or ghost controls.
 	_match_finished = true
 	_can_return_as_ghost = false
-	_ghost_play_ended_at_warning = false
+	_showing_ghost_end_notice = false
 	_update_overlaps()
 	_input_handler.stop()
 	_match_menu.close()

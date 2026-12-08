@@ -71,7 +71,7 @@ A coloured outline on the item identifies Remote and Pierce. Together those two 
 
 ### After you are knocked out
 
-If ghost play is enabled and the final warning has yet to begin, the knockout panel gives you four choices.
+While ghost play is available, the knockout panel gives you four choices.
 
 | Choose | What happens |
 |---|---|
@@ -80,11 +80,11 @@ If ghost play is enabled and the final warning has yet to begin, the knockout pa
 | **Play again** | Go to a new lobby without waiting for the current match to end. |
 | **Leave match** | Confirm to leave this match and return to the start screen. |
 
-When ghost play is disabled or the final warning is already underway, you can spectate, play again, or leave. If the connection drops, your living character stays on the map for up to ten seconds and can still take damage. Reconnecting in time while alive lets you keep playing. If you are knocked out while disconnected, a recoverable seat becomes a ghost automatically while ghost play is available. The server keeps a disconnected seat available to resume for up to thirty seconds.
+When ghost play is disabled or the ghost deadline has passed, you can spectate, play again, or leave. If the connection drops, your living character stays on the map for up to ten seconds and can still take damage. Reconnecting in time while alive lets you keep playing. If you are knocked out while disconnected, a recoverable seat becomes a ghost automatically while ghost play is available. The server keeps a disconnected seat available to resume for up to thirty seconds.
 
 ### Playing as a ghost
 
-- Move with **WASD** or the arrow keys at 80% of your living speed. Walls and holes still block you. If the ground under you collapses before the final warning, the game moves you to the nearest available floor. If there is no space to land, you spectate. Explosions cannot damage ghosts.
+- Move with **WASD** or the arrow keys at 80% of your living speed. Walls and holes still block you. If the ground under you collapses while you are an active ghost, the game moves you to the nearest available floor. If there is no space to land, you spectate. Explosions cannot damage ghosts.
 - Use **Space** to plant a bomb. Ghost bombs can damage enemies, break walls and trigger other bombs. Your blasts spare squadmates, and your bomb slots and upgrades carry over from when you were alive. Damage to enemies and enemy knockouts count toward your personal combat stats.
 - Ghost bombs have a **5-second cooldown** by default. A room with an older client uses at least **10 seconds**. The ghost panel shows the countdown for your match.
 
@@ -96,7 +96,7 @@ While the dock says **Possessing**, your camera follows the selected player. The
 
 ### When ghosts disappear
 
-On the default island, ghost play ends **2 minutes 55 seconds after the match starts**, when the final collapse warning appears. A five-minute match has **2:05 left on the HUD** at that point. Every ghost immediately disappears from the arena and minimap. Players who were ghosts or still choosing switch to spectating, and **Return as a ghost** goes away. The last warning gives living players five seconds to move before the marked ground falls.
+With current clients, ghost play ends when the timer reaches **1:00 remaining**. In a five-minute match, that’s four minutes after the start. Rooms that started with an older ghost-capable client use the final collapse warning as the deadline. Every ghost immediately disappears from the arena and minimap. Players who were ghosts or still choosing switch to spectating, and **Return as a ghost** goes away. The island’s collapse follows its own schedule.
 
 Bombs already on the island follow their normal fuse, chain reaction and collapse rules. They can still hit players after a ghost has disappeared. If the match finishes earlier, the results end ghost play right away.
 

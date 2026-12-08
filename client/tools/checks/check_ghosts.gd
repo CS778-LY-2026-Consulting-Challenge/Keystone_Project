@@ -281,8 +281,9 @@ func _check_final_stage_removes_ghost_and_spectates() -> void:
 		"final stage: view switches to spectating a living squadmate")
 	_check(not become_ghost.visible and play_again.visible and not dock.visible and not hint.visible,
 		"final stage: hides Return, cooldown bar and ghost hint while keeping Play again")
-	_check(cause.text.begins_with(ResultsView.GHOST_PLAY_ENDED_NOTICE),
-		"final stage: tells the player why ghost play ended")
+	var notice: PanelContainer = results._ghost_cutoff_notice
+	_check(notice.is_visible_in_tree() and notice.get_node("%Message").text == "Ghost play ended · Now spectating",
+		"final stage: the notice explains the switch to spectating")
 	_check(is_zero_approx(me.modulate.a), "final stage: clears the sprite without a fade")
 
 	# When match finishes, Play again becomes available again on the results screen / post-match dock.
