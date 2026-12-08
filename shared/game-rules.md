@@ -1,6 +1,6 @@
 # How to play Keystone
 
-Stay on the island until your squad is the last one standing. Use **WASD** or the **arrow keys** to move and **Space** to place a bomb. **Esc** opens the match menu. You start with three hearts, one bomb slot and a blast that reaches one tile in each direction.
+Stay on the island until your squad is the last one standing. Use **WASD** or the **arrow keys** to move and **Space** to place a bomb. **Esc** opens the match menu. A gold arrow follows your character. You start with three hearts, one bomb slot and a blast that reaches one tile in each direction.
 
 Bombs explode **2 seconds** after you plant them. A chain reaction or Remote can set them off sooner.
 
@@ -13,7 +13,7 @@ Bombs explode **2 seconds** after you plant them. A chain reaction or Remote can
 
 ## Winning and ranking
 
-Your squad is alive while any member has at least one heart. A living bot on your squad counts the same as a human. A ghost can still help with bombs while ghost play is available. Ghosts and spectators have no hearts and do not keep a squad in contention. The kills and damage on the HUD and results are personal combat stats. Squad placement follows the survival rules below.
+Your squad is alive while any member has at least one heart. A living bot on your squad counts the same as a human. A ghost can still help with bombs while ghost play is available. Ghosts and spectators have no hearts and do not keep a squad in contention. Damage counts the hearts you take from other players. Whoever takes a player's last heart gets one kill and credit for that heart of damage. Self-inflicted damage, the island and disconnects give no score. The results also show how many of those kills and hearts came from kicking bombs placed by other players, if you scored with any. After the match, **Show combat details** lists damage you dealt and damage you took from other players. It also shows who you knocked out and which player, if any, knocked you out. Squad placement follows the survival rules below.
 
 | How the match ends | What you see in the results |
 |---|---|
@@ -61,7 +61,7 @@ A coloured outline on the item identifies Remote and Pierce. Together those two 
 | **Bomb** | Adds one slot for a bomb you can have active at the same time. A bomb frees the slot when it goes off or is removed. | Start with one slot and build up to four. With two slots, you can place a second bomb while the first fuse is still running. |
 | **Range** | Adds one tile to the reach of later bombs in each of the four directions. The blast also covers the tile where the bomb sits. | Start with one tile of reach and build up to four. With two tiles of reach and nothing in the way, the blast covers nine tiles altogether. |
 | **Speed** | Shortens the time to move one tile. On ordinary floor at default settings, a human takes about 0.20 seconds per tile at the start, 0.15 seconds after one upgrade and 0.10 seconds after two. | Humans can gain two Speed upgrades. Bots can gain one. |
-| **Kick** | Try to walk into an active bomb to send it sliding in that direction. You stay on your tile. The bomb stops before a living player, another bomb, a wall or a gap. It slides past ghosts. | One pickup unlocks Kick. If the person in front is taking a step, both tiles of their step block the bomb until it finishes. If the bomb is already under a living player, it stays put. The fuse, owner and blast reach stay the same. A blast can set off a sliding bomb. |
+| **Kick** | Try to walk into an active bomb to send it sliding in that direction. You stay on your tile. The bomb stops before a living player, another bomb, a wall or a gap. It slides past ghosts. | One pickup unlocks Kick. If the person in front is taking a step, both tiles of their step block the bomb until it finishes. If the bomb is already under a living player, it stays put. The fuse and blast reach stay the same. A blast can set off a sliding bomb. If you are the last player to move the bomb with a kick, its hits on other players count toward your damage and kills. |
 | **Shield** | Absorbs the next damaging blast, saves your heart and gives one second of blast protection. The shield is used up. | You can hold one shield. A collapsing tile can still knock you out. |
 | **Heal** | Restores one heart on pickup. | At two hearts, it brings you to three. At three hearts, it stays on the ground for someone else. |
 | **Remote** | Press **E** to trigger all the active bombs you placed. Normal fuses and chain reactions still apply. | One pickup unlocks Remote. A bomb can still explode before you press **E**. |
@@ -84,13 +84,13 @@ When ghost play is disabled or the ghost deadline has passed, you can spectate, 
 
 ### Playing as a ghost
 
-- Move with **WASD** or the arrow keys at 80% of your living speed. Walls and holes still block you. If the ground under you collapses while you are an active ghost, the game moves you to the nearest available floor. If there is no space to land, you spectate. Explosions cannot damage ghosts.
-- Use **Space** to plant a bomb. Ghost bombs can damage enemies, break walls and trigger other bombs. Your blasts spare squadmates, and your bomb slots and upgrades carry over from when you were alive. Damage to enemies and enemy knockouts count toward your personal combat stats.
+- Move with **WASD** or the arrow keys at 80% of your living speed. Walls and holes still block you. If the ground under you collapses while you're an active ghost, the game moves you to the nearest available floor. If there is no space to land, you spectate. Explosions cannot damage ghosts.
+- Use **Space** to plant a bomb. Ghost bombs can damage enemies, break walls and trigger other bombs. Your blasts spare squadmates, and your bomb slots and upgrades carry over from when you were alive. Damage and knockouts you cause count toward your personal combat stats.
 - Ghost bombs have a **5-second cooldown** by default. A room with an older client uses at least **10 seconds**. The ghost panel shows the countdown for your match.
 
 ### Watching another player and returning
 
-Select **Show players** to open the list. You can watch any living player, including rivals and bots. Green names are squadmates. The rival who knocked you out is marked red while they are still alive. If the person you are watching goes out, the camera follows another survivor.
+Select **Show players** to open the list. You can watch any living player, including rivals and bots. Green names are squadmates. The rival who knocked you out is marked red while they are still alive. A cyan frame stays on the player you’re watching. If they go out, the camera and frame move to another survivor.
 
 While the dock says **Possessing**, your camera follows the selected player. They still control their own character. Choose **Return as a ghost** to land beside them if an adjacent floor tile is free of bombs. If the target has been knocked out or their adjacent tiles are blocked, the game tries your last position and then the nearest open floor. You keep the same bomb cooldown.
 

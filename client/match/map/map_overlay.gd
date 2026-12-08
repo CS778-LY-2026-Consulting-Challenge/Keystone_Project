@@ -10,6 +10,8 @@ const MINIMAP_SIZE := 220.0
 const MARGIN := 32.0
 const FRAME_WIDTH := 4.0
 const DOT_RADIUS := 5.0
+const SPECTATOR_MARK_RADIUS := 9.0
+const NO_SPECTATOR_TILE := Vector2i(-1, -1)
 const AREA_FONT_SIZE := 40
 ## The area name sits under the HUD timer and above its final stage notice.
 const AREA_TOP := 100.0
@@ -22,6 +24,7 @@ var _area_notice_suppressed := false
 var _warning_active := false
 ## Positions on the map, in tiles, and the colour of each dot. Yours is last, so it is on top.
 var _dots: Array[Dictionary] = []
+var _spectator_tile := NO_SPECTATOR_TILE
 var _tween: Tween
 ## The minimap picture. A minimap of tiles is updated in place when tiles change.
 var _image: Image
@@ -82,6 +85,7 @@ func start(map: MapView) -> void:
 	_warning_active = false
 	set_process(false)
 	_dots.clear()
+	_spectator_tile = NO_SPECTATOR_TILE
 	_marks.queue_redraw()
 	_label.hide()
 	_image = map.minimap()
@@ -155,6 +159,13 @@ func show_players(
 		_show_area()
 
 
+## The watched player has a separate marker, even if they are outside your squad.
+func set_spectator_tile(tile: Vector2i = NO_SPECTATOR_TILE) -> void:
+	if _spectator_tile != tile:
+		_spectator_tile = tile
+		_marks.queue_redraw()
+
+
 ## A more important notice can occupy the area-name slot without hiding the minimap.
 func set_area_notice_suppressed(suppressed: bool) -> void:
 	_area_notice_suppressed = suppressed
@@ -211,3 +222,22 @@ func _draw_dots() -> void:
 		var at := corner + (Vector2(dot.tile) + Vector2.ONE / 2.0) * tile_size
 		_marks.draw_circle(at, DOT_RADIUS + 2.0, ArtStyle.MARKER_OUTLINE_COLOR)
 		_marks.draw_circle(at, DOT_RADIUS, dot.color)
+	if _map.is_in_bounds(_spectator_tile):
+		var at := corner + (Vector2(_spectator_tile) + Vector2.ONE / 2.0) * tile_size
+		var inset := Vector2.ONE * (SPECTATOR_MARK_RADIUS + 2.0)
+		at = at.clamp(inset, Vector2.ONE * MINIMAP_SIZE - inset)
+		_draw_spectator_marker(at)
+
+
+func _draw_spectator_marker(at: Vector2) -> void:
+	var top := at + Vector2.UP * SPECTATOR_MARK_RADIUS
+	var outline := PackedVector2Array([
+		top,
+		at + Vector2.RIGHT * SPECTATOR_MARK_RADIUS,
+		at + Vector2.DOWN * SPECTATOR_MARK_RADIUS,
+		at + Vector2.LEFT * SPECTATOR_MARK_RADIUS,
+		top,
+	])
+	_marks.draw_polyline(outline, ArtStyle.MARKER_OUTLINE_COLOR, 5.0, true)
+	_marks.draw_polyline(outline, ArtStyle.SPECTATOR_FOCUS_COLOR, 2.0, true)
+	_marks.draw_circle(at, 2.0, ArtStyle.SPECTATOR_FOCUS_COLOR, true, -1.0, true)

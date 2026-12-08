@@ -66,7 +66,8 @@ Send movement changes and key releases (`move: "none"`). On browser focus loss o
 | `snapshot` | `matchId: string`, `tick: integer >= 0`, `ackSeq: integer >= 0`, `elapsedMs: integer >= 0`, `players: Player[]` | Full current player state, sent to each client. Servers with #101 also send the combat fields below. |
 | `ghost_state` | `matchId: string`, `tick: integer >= 0`, `players: GhostState[]` | Full post-knockout state for human players, sent to clients that opt in. |
 | `bomb_hits` | `matchId: string`, `tick: integer >= 0`, `hits: {playerId: integer >= 1, hp: integer >= 0}[]` | The players the recipient's bombs took a heart from on that tick, sent to clients that opt in. See [Bomb hit feedback](#bomb-hit-feedback-238). |
-| `combat_stats` | `matchId: string`, `tick: integer >= 0`, `kills: integer >= 0`, `damage: integer >= 0`, optional `targets` and `sources` with rows `{playerId, damage, killed}[]` | The recipient's cumulative kills and enemy hearts removed this match, sent to clients that opt in. |
+| `combat_stats` | `matchId: string`, `tick: integer >= 0`, `kills: integer >= 0`, `damage: integer >= 0`, optional `kickedBombs: {kills, damage}`, `targets` and `sources` with rows `{playerId, damage, killed}[]` | The recipient's cumulative kills and hearts removed from other players this match, sent to clients that opt in. |
+| `spectator_stats` | `matchId: string`, `tick: integer >= 0`, `players: {playerId: integer >= 1, kills: integer >= 0, damage: integer >= 1}[]` | Match totals for the spectator HUD, sent to spectators who opt in and to opted-in clients at match end. |
 | `error` | `code: string`, `message: string`, `fatal: boolean`, optional `requestId: integer >= 1` | Validation or action error. `requestId` links a failed create/join. Clients branch on `code`, not text. |
 
 `tickRateHz` is `20` and `maxSeats` is `27` in v0; clients read these values from the messages instead of hardcoding them. `maxSeats` counts the people a room admits, and bots still fill the match to 99 players. `seatCount` is the room-wide occupied seat count during the lobby. The full roster first appears in `match_start`. `lobby_state.squadId` and `squadMembers` describe only the recipient’s squad. `squads` lists every squad of the room in a fixed order, the recipient's and empty ones included, each with its members in the order they joined that squad. Clients number squads by their place in this list. Older servers omit `squads`; a client then shows `squadMembers` only. Send every member of the room an update when anyone in the room joins, leaves, switches squad or changes readiness.
@@ -126,7 +127,7 @@ Servers with combat enabled include all three snapshot arrays and both player fi
 | `Bomb` | `bombId: integer >= 1`, `x`, `y`, `fuseRemainingMs: integer >= 1`, `fuseDurationMs: integer >= 1`, `blastCells: Cell[]` |
 | `Explosion` | `explosionId: integer >= 1`, `x`, `y`, `remainingMs: integer >= 1`, `durationMs: integer >= 1`, `cells: Cell[]` |
 | `Cell` | `{x: integer >= 0, y: integer >= 0}`, in bounds of the `match_start` map |
-| `Knockout` | `cause: "bomb" or "collapse"`, `tick: integer >= 0`. Only bomb knockouts include `bombId`, `ownerPlayerId` and `ownerSquadId`. |
+| `Knockout` | `cause: "bomb" or "collapse"`, `tick: integer >= 0`. Only bomb knockouts include `bombId`, `ownerPlayerId` and `ownerSquadId`. The last two identify the player credited for the blast and their squad. |
 
 The `Cell` bounds apply to `x` and `y` on bombs, explosions and tile changes. An explosion uses the detonated bomb's `bombId` as its `explosionId`. For bombs and explosions, `x` and `y` identify the blast origin.
 
@@ -138,7 +139,7 @@ Apply `tileChanges` from every received snapshot to the initial map before disca
 
 Clients ask for `bomb_hits` with `hits=1` on `/ws`, with any snapshot format. Older servers ignore the parameter and send none, and older clients ignore the message.
 
-On a tick when your bombs take a heart from other players, the server sends you one `bomb_hits` message immediately before that tick's snapshot. `hits` has one entry per player hit, with the hearts they have left: `hp: 0` is a knockout. A hit that a shield absorbs, and a hit from your own bomb on you, are not in it. Your squadmates can't be hit by your bombs, so they never appear either. Bots get no messages, and a ghost's bombs count as the ghost player's. A client whose binary snapshots are paused (no `snapshot_ack` for a second, see [binary snapshots](binary-snapshots.md)) gets no `bomb_hits` either, like no `ghost_state`: it would come with a snapshot that isn't sent. A client that reconnects with `resume_match` asks again with `hits=1` on its new connection.
+On a tick when you are credited with taking a heart from another player, the server sends you one `bomb_hits` message immediately before that tick's snapshot. Each entry in `hits` gives the remaining hearts for one player hit. Zero hearts means a knockout. Shield blocks and self-hits give no feedback. The server sends feedback to human players, including ghosts. A client whose binary snapshots are paused (no `snapshot_ack` for a second, see [binary snapshots](binary-snapshots.md)) gets no `bomb_hits` either, like no `ghost_state`: it would come with a snapshot that isn't sent. A client that reconnects with `resume_match` asks again with `hits=1` on its new connection.
 
 ```json
 {"v":0,"type":"bomb_hits","matchId":"m1","tick":412,"hits":[{"playerId":42,"hp":2}]}
@@ -155,10 +156,10 @@ either total changes, including damage dealt on the final tick. Keep the latest
 message for the current match and use it for snapshots at that tick or later.
 Clients without the opt-in keep receiving their existing messages.
 
-This example shows two kills and four hearts taken from enemies at tick 80.
+This example shows two kills and four hearts of damage at tick 80. One kill and two hearts came from kicking bombs placed by other players.
 
 ```json
-{"v":0,"type":"combat_stats","matchId":"example-match","tick":80,"kills":2,"damage":4}
+{"v":0,"type":"combat_stats","matchId":"example-match","tick":80,"kills":2,"damage":4,"kickedBombs":{"kills":1,"damage":2}}
 ```
 
 Each message carries cumulative totals, so applying the same message again
@@ -166,11 +167,22 @@ after a sync leaves the totals unchanged. Ignore stats for a different match or
 with a tick older than the most recent accepted stats message. Each kill
 requires a damaging hit, so `kills` is at most `damage`.
 
-Damage counts actual hearts lost to your bombs by players on other squads,
-including bots. A kill adds one when that damage reduces an opponent to zero
-hearts. Shields, invulnerability, self-hits, collapse and disconnect knockouts
-add nothing. When bombs chain or overlap, use the same bomb owner as the
-resolved damage. Bombs placed as a ghost count toward the same match totals.
+When present, `kickedBombs` is an object containing nonnegative integer `kills`
+and `damage`. It counts the subset already included in the personal totals
+earned by kicking bombs placed by other players. The kick must move the bomb
+and be the last successful kick. Both the subset and the remaining totals must
+have at least one heart of damage per kill. The server omits the field until
+the first such hit. Clients without the breakdown still show the total kills
+and damage. Only the personal results use the breakdown.
+
+Damage counts hearts the credited attacker takes from any other player, including
+bots and teammates who can take damage under the bomb's immunity rules. Whoever
+takes the victim's last heart gets one kill and that heart of damage. Earlier hits
+keep their own damage credit. Shields, invulnerability, self-hits, environmental
+damage and disconnect knockouts add nothing.
+Each damaging bomb credits the last player whose kick moved it, or the placer
+if no one has moved it. A chain reaction resolves credit separately for each
+bomb that deals damage. Bombs placed as a ghost count toward the same match totals.
 The values persist through spectating and resume and start at zero in a new
 match. If the server sends no stats, the UI omits the counters.
 
@@ -189,6 +201,14 @@ took from the recipient, with at most one row marked `killed` for the player
 credited with taking the last heart. Environmental damage, self-hits and
 shield blocks are outside both arrays. The report fields are sent at match end.
 The combat details button is available when at least one array has rows.
+
+### Spectator combat stats
+
+Clients ask for `spectator_stats` with `spectatorStats=1` on `/ws`, with any snapshot format. While a match is running, the server sends this message only to opted-in players in spectator mode. At match end, any opted-in recipient may spectate, so the server sends it to all of them. Active ghosts and living players do not receive a live table.
+
+The server sends the table before the corresponding snapshot when a client first spectates, on changes, at match end, and on resume or full sync while eligible. It contains up to 99 unique player IDs, with identical fields for bots and humans. A player with no entry has zero kills and damage. An absent table means the server has not supplied spectator stats. Scoring follows the same rules as `combat_stats`.
+
+The latest matching table applies to snapshots at its tick or later. Select the watched player's entry by `playerId` and read their hearts and held power-ups from that player's snapshot state. The player's own `combat_stats` remain separate for their results.
 
 ### Ghost play (#111)
 
@@ -304,8 +324,8 @@ Collapse warnings last 5 seconds and leave tiles passable. At 60 seconds and eve
 - Players already on a tile when a bomb is placed can move off it. An active bomb blocks all movement into its tile, including a return by a player who left it. A blocked step updates `facing` and uses the usual movement cooldown, as with a wall. Players can enter the tile starting on the tick after detonation, subject to normal movement rules.
 - A bomb placed on tick `T` starts with `fuseRemainingMs: 2000` and counts down by 50 ms per tick. A chain reaction or Remote can trigger it sooner. Otherwise the last bomb snapshot is on `T + 39` with 50 ms left, and it detonates on `T + 40`. A bomb that detonates on its placement tick appears only as an explosion. An explosion starts with `remainingMs: 650` on detonation tick `D`, has 50 ms left on `D + 12` and is absent from `D + 13` onward.
 - A solid wall stops a blast before its tile. A breakable wall is included in the blast and stops it there. Any bomb reached detonates immediately in the same tick. All blasts in that tick use the same pre-detonation walls. Destroyed walls become floor before the next tick.
-- Damage happens on the detonation tick. Each bomb keeps the player who placed it as its owner, including when triggered by another bomb. Each blast can damage its own bomb's owner and opponents. Other members of that owner's squad are immune. A living player can take damage again when `elapsedMs >= invulnerableUntilMs`. A dropped connection leaves the player vulnerable for up to 10 seconds, as described in the [ghost rules](ghost-rules.md#disconnects-and-intentional-exits). Bombs they already placed still detonate.
-- Everyone who reaches 0 hearts on the same tick is knocked out together. If several bombs can damage a player that tick, the lowest `bombId` among them supplies the cause. Record that bomb's ID, placer's player ID and placer's squad ID in `knockout.bombId`, `knockout.ownerPlayerId` and `knockout.ownerSquadId`. For example, if A's Bomb 1 triggers B's Bomb 2 and only Bomb 2 hits C, check C's immunity against B's squad. If that blast knocks C out, record Bomb 2 and B's player and squad IDs.
+- Damage happens on the detonation tick. Each bomb keeps the player who placed it as its owner, including when kicked or triggered by another bomb. Each blast can damage its own bomb's owner and opponents. Other members of that owner's squad are immune. A living player can take damage again when `elapsedMs >= invulnerableUntilMs`. A dropped connection leaves the player vulnerable for up to 10 seconds, as described in the [ghost rules](ghost-rules.md#disconnects-and-intentional-exits). Bombs they already placed still detonate.
+- Everyone who reaches 0 hearts on the same tick is knocked out together. If several bombs can damage a player that tick, the lowest `bombId` among them supplies the cause. Record the resolved bomb ID as `knockout.bombId` and the credited attacker's player and squad IDs as `knockout.ownerPlayerId` and `knockout.ownerSquadId`. If a player moved that bomb by kicking it, the last successful kicker is the attacker. Otherwise the placer is the attacker. For example, if A's Bomb 1 triggers B's Bomb 2 and only Bomb 2 hits C, check C's immunity against B's squad. If that blast knocks C out, record Bomb 2 and B's player and squad IDs. If D had kicked Bomb 2 and moved it before the blast, record D's IDs instead.
 
 ### Errors
 

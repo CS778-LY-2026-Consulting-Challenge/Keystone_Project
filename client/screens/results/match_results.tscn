@@ -3,6 +3,7 @@
 [ext_resource type="Script" path="res://screens/results/match_results.gd" id="1_view"]
 [ext_resource type="Theme" path="res://screens/results/match_results_theme.tres" id="2_theme"]
 [ext_resource type="Script" path="res://screens/ui/island_background.gd" id="3_island"]
+[ext_resource type="PackedScene" path="res://screens/results/kicked_bomb_stats.tscn" id="4_kick"]
 [ext_resource type="PackedScene" path="res://screens/results/combat_report.tscn" id="5_report"]
 [ext_resource type="Script" path="res://screens/start/hero.gd" id="6_hero"]
 [ext_resource type="Texture2D" path="res://assets/power_ups/power_ups.png" id="7_kills"]
@@ -296,6 +297,10 @@ unique_name_in_owner = true
 layout_mode = 2
 theme_type_variation = &"MetricLabel"
 text = "Damage (hearts)"
+
+[node name="KickedBombStats" parent="Center/Sheet/PlayerSummary/Overview/OverviewContent" instance=ExtResource("4_kick")]
+unique_name_in_owner = true
+layout_mode = 2
 
 [node name="YourSquad" type="Label" parent="Center/Sheet/PlayerSummary/Overview/OverviewContent"]
 unique_name_in_owner = true

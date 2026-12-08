@@ -9,9 +9,13 @@ signal spectate_player_requested(player_id: int)
 signal ghost_notice_visibility_changed(shown: bool)
 
 const ArtStyle = preload("res://match/art_style.gd")
+const GhostDock = preload("res://screens/results/ghost_dock.gd")
 const MatchResults = preload("res://screens/results/match_results.gd")
 const MATCH_RESULTS_SCENE = preload("res://screens/results/match_results.tscn")
-const GhostDock = preload("res://screens/results/ghost_dock.gd")
+const SpectatorPlayerCard = preload("res://screens/results/spectator_player_card.gd")
+const SpectatorPlayerPicker = preload("res://screens/results/spectator_player_picker.gd")
+const SPECTATOR_PICKER_SCENE = preload("res://screens/results/spectator_player_picker.tscn")
+const SPECTATOR_CARD_SCENE = preload("res://screens/results/spectator_player_card.tscn")
 const GhostCutoffNotice = preload("res://screens/results/ghost_cutoff_notice.gd")
 const GHOST_CUTOFF_SCENE = preload("res://screens/results/ghost_cutoff_notice.tscn")
 const GHOST_DOCK_SCENE = preload("res://screens/results/ghost_dock.tscn")
@@ -21,7 +25,6 @@ const OTHER_PLAYER_COLOR := Color("e5eff5")
 const KNOCKOUT_ATTACKER_COLOR := Color("ff7480")
 const SPECTATOR_DOCK_MARGIN := 32.0
 const SPECTATOR_DOCK_WIDTH := 416.0
-const SPECTATOR_LIST_HEIGHT := 172.0
 const SPECTATOR_TEXT_SIZE := 20
 const TRANSITION_NOTICE_SECONDS := 4.0
 const GHOST_HINT_CHOOSING := "Move at 80% speed and place bombs with Space to help your squad."
@@ -40,18 +43,16 @@ var _transition_timer: Timer
 var _compact_dock := false
 var _become_ghost: Button
 var _leave_match: Button
-var _players_toggle: Button
-var _spectator_list: ItemList
-var _ghost_cutoff_notice: GhostCutoffNotice
+var _spectator_picker: SpectatorPlayerPicker
+var _spectator_card: SpectatorPlayerCard
 var _ghost_hint: Label
 var _ghost_dock: GhostDock
+var _ghost_cutoff_notice: GhostCutoffNotice
 var _screen: MatchResults
 
 @onready var _dock: CenterContainer = %Dock
 @onready var _dock_card: PanelContainer = _dock.get_node("Card")
-@onready var _prev_target: Button = %PrevTarget
 @onready var _title: Label = %Title
-@onready var _next_target: Button = %NextTarget
 @onready var _cause_label: Label = %Cause
 @onready var _spectate: Button = %Spectate
 @onready var _play_again: Button = %PlayAgain
@@ -68,9 +69,7 @@ func _ready() -> void:
 	_screen.play_again_requested.connect(play_again_requested.emit)
 	_screen.spectate_requested.connect(_toggle_spectate_from_results)
 
-	_play_again.pressed.connect(func() -> void: play_again_requested.emit())
-	_prev_target.pressed.connect(func() -> void: spectate_prev_requested.emit())
-	_next_target.pressed.connect(func() -> void: spectate_next_requested.emit())
+	_play_again.pressed.connect(play_again_requested.emit)
 	_spectate.toggled.connect(_on_spectate_toggled)
 	_become_ghost = Button.new()
 	_become_ghost.name = "BecomeGhost"
@@ -96,13 +95,24 @@ func _ready() -> void:
 	_ghost_dock.play_again_requested.connect(func() -> void: play_again_requested.emit())
 	_ghost_dock.spectate_requested.connect(_request_choice.bind("spectate"))
 	_ghost_dock.leave_requested.connect(func() -> void: leave_requested.emit())
-	_create_spectator_list()
 	_ghost_cutoff_notice = GHOST_CUTOFF_SCENE.instantiate() as GhostCutoffNotice
 	_ghost_cutoff_notice.hide()
 	add_child(_ghost_cutoff_notice)
 	_ghost_cutoff_notice.visibility_changed.connect(func() -> void:
 		ghost_notice_visibility_changed.emit(_ghost_cutoff_notice.is_visible_in_tree())
 	)
+	_spectator_card = SPECTATOR_CARD_SCENE.instantiate() as SpectatorPlayerCard
+	_spectator_card.hide()
+	content.add_child(_spectator_card)
+	content.move_child(_spectator_card, 0)
+	_spectator_card.previous_requested.connect(spectate_prev_requested.emit)
+	_spectator_card.next_requested.connect(spectate_next_requested.emit)
+	_spectator_picker = SPECTATOR_PICKER_SCENE.instantiate() as SpectatorPlayerPicker
+	_spectator_picker.hide()
+	content.add_child(_spectator_picker)
+	content.move_child(_spectator_picker, _cause_label.get_index() + 1)
+	_spectator_picker.player_requested.connect(spectate_player_requested.emit)
+	_spectator_picker.return_ghost_requested.connect(_request_choice.bind("ghost"))
 	_transition_timer = Timer.new()
 	_transition_timer.one_shot = true
 	_transition_timer.wait_time = TRANSITION_NOTICE_SECONDS
@@ -130,34 +140,6 @@ func _create_ghost_choice_hint() -> void:
 
 
 
-func _create_spectator_list() -> void:
-	var content := _cause_label.get_parent()
-	_players_toggle = Button.new()
-	_players_toggle.name = "PlayersToggle"
-	_players_toggle.text = "Show players"
-	_players_toggle.toggle_mode = true
-	_players_toggle.hide()
-	content.add_child(_players_toggle)
-	content.move_child(_players_toggle, _cause_label.get_index() + 1)
-	_players_toggle.toggled.connect(func(expanded: bool) -> void:
-		_refresh_spectator_list()
-		if expanded:
-			_spectator_list.ensure_current_is_visible()
-	)
-
-	_spectator_list = ItemList.new()
-	_spectator_list.name = "SpectatorPlayers"
-	_spectator_list.custom_minimum_size.y = SPECTATOR_LIST_HEIGHT
-	_spectator_list.add_theme_font_size_override("font_size", SPECTATOR_TEXT_SIZE)
-	_spectator_list.add_theme_constant_override("v_separation", 8)
-	_spectator_list.hide()
-	content.add_child(_spectator_list)
-	content.move_child(_spectator_list, _players_toggle.get_index() + 1)
-	_spectator_list.item_selected.connect(func(index: int) -> void:
-		spectate_player_requested.emit(int(_spectator_list.get_item_metadata(index)))
-	)
-
-
 func reset() -> void:
 	_ghost_cutoff_notice.clear()
 	hide()
@@ -178,11 +160,10 @@ func reset() -> void:
 	_watching_index = 0
 	_watching_total = 0
 	_spectate.set_pressed_no_signal(false)
-	_spectator_list.clear()
-	_refresh_spectator_list()
+	_spectator_picker.reset()
 	_update_dock_focus()
-	_screen.hide()
 	_dock.hide()
+	_spectator_card.hide()
 
 
 func show_knockout(cause: String) -> void:
@@ -208,7 +189,7 @@ func set_ghost_mode(mode: String, can_return: bool, ghost_play_ended: bool = fal
 	if just_ended:
 		_ghost_cutoff_notice.show_finished()
 	if returned_as_ghost:
-		show_transition_notice("You are back in control of your ghost.")
+		show_transition_notice("Ghost controls restored.")
 	else:
 		_refresh()
 
@@ -218,6 +199,10 @@ func show_transition_notice(notice: String) -> void:
 	_transition_notice = notice
 	_transition_timer.start()
 	_refresh()
+
+
+func show_target_lost_notice() -> void:
+	show_transition_notice("Target out. View switched.")
 
 
 func _clear_transition_notice() -> void:
@@ -280,7 +265,7 @@ func _update_dock_focus() -> void:
 	# The active ghost bar has mouse-only actions so Space still places bombs.
 	# The knockout and spectator dock can take focus when it becomes visible again.
 	var focus_mode := Control.FOCUS_NONE if _ghost_mode == "ghost" else Control.FOCUS_ALL
-	for button: Button in [_become_ghost, _leave_match, _spectate, _play_again, _prev_target, _next_target, _players_toggle]:
+	for button: Button in [_become_ghost, _leave_match, _spectate, _play_again]:
 		button.focus_mode = focus_mode
 
 
@@ -288,7 +273,7 @@ func is_spectating() -> bool:
 	return visible and _spectate.button_pressed
 
 
-func set_spectator_target(display_name: String, index: int = 0, total: int = 0) -> void:
+func set_spectator_target(display_name: String, index: int = 0, total: int = 0, player_id: int = 0) -> void:
 	if (
 		display_name != _watching
 		or index != _watching_index
@@ -298,41 +283,30 @@ func set_spectator_target(display_name: String, index: int = 0, total: int = 0) 
 		_watching_index = index
 		_watching_total = total
 		_refresh()
-	if total > 0 and index < _spectator_list.item_count and not _spectator_list.is_selected(index):
-		_spectator_list.select(index)
-		if _spectator_list.visible:
-			_spectator_list.ensure_current_is_visible()
+	_spectator_picker.set_watched_player(player_id)
+
+
+func set_spectator_profile(character: String, squadmate: bool, eliminated_you: bool, hp: int, power_ups: Dictionary, totals: Dictionary) -> void:
+	var name_color := LOCAL_SQUAD_COLOR if squadmate else OTHER_PLAYER_COLOR
+	if eliminated_you:
+		name_color = KNOCKOUT_ATTACKER_COLOR
+	_spectator_card.set_player(_watching, character, name_color, hp, power_ups, totals)
 
 
 ## The match calls this when the set of living targets changes.
 func set_spectator_players(players: Array[Dictionary]) -> void:
-	var previous_id := 0
-	var selected := _spectator_list.get_selected_items()
-	if not selected.is_empty():
-		previous_id = int(_spectator_list.get_item_metadata(selected[0]))
-	_spectator_list.clear()
 	for player: Dictionary in players:
-		var text: String = player.display_name
 		var color := LOCAL_SQUAD_COLOR if player.squadmate else OTHER_PLAYER_COLOR
-		if player.eliminated_you:
-			text += " — eliminated you"
-			color = KNOCKOUT_ATTACKER_COLOR
-		var index := _spectator_list.add_item(text)
-		_spectator_list.set_item_custom_fg_color(index, color)
-		_spectator_list.set_item_metadata(index, player.player_id)
-		if player.player_id == previous_id:
-			_spectator_list.select(index)
-	_refresh_spectator_list()
+		player["color"] = KNOCKOUT_ATTACKER_COLOR if player.eliminated_you else color
+	_spectator_picker.set_players(players)
 
 
-func _refresh_spectator_list() -> void:
-	var available := is_spectating() and _spectator_list.item_count > 0
-	_players_toggle.visible = available
-	if not available:
-		_players_toggle.set_pressed_no_signal(false)
-	var expanded := _players_toggle.button_pressed
-	_players_toggle.text = "Hide players" if expanded else "Show players"
-	_spectator_list.visible = expanded
+func spectator_search_has_focus() -> bool:
+	return _spectator_picker.search_has_focus()
+
+
+func close_spectator_picker() -> bool:
+	return _spectator_picker.close_from_keyboard()
 
 
 func _toggle_spectate_from_results() -> void:
@@ -365,10 +339,14 @@ func _set_spectator_layout(compact: bool) -> void:
 	_dock.offset_left = SPECTATOR_DOCK_MARGIN if compact else 0.0
 	_dock.offset_right = SPECTATOR_DOCK_MARGIN + SPECTATOR_DOCK_WIDTH if compact else 0.0
 	_dock_card.custom_minimum_size.x = SPECTATOR_DOCK_WIDTH if compact else 560.0
+	if compact:
+		_dock_card.add_theme_stylebox_override("panel", _spectator_card.dock_style)
+	else:
+		_dock_card.remove_theme_stylebox_override("panel")
 	_cause_label.custom_minimum_size.x = 0.0 if compact else 510.0
 	_title.add_theme_font_size_override("font_size", 26 if compact else 38)
 	_title.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS if compact else TextServer.OVERRUN_NO_TRIMMING
-	for control: Control in [_cause_label, _prev_target, _next_target, _players_toggle, _become_ghost, _leave_match, _spectate, _play_again]:
+	for control: Control in [_cause_label, _become_ghost, _leave_match, _spectate, _play_again]:
 		if compact:
 			control.add_theme_font_size_override("font_size", SPECTATOR_TEXT_SIZE)
 		else:
@@ -384,38 +362,29 @@ func _refresh() -> void:
 	_dock.visible = not show_results_screen and not show_ghost_dock
 	_ghost_dock.visible = show_ghost_dock
 	_ghost_dock.set_transition_notice(_transition_notice if show_ghost_dock else "")
-	_become_ghost.visible = _ghost_mode == "choosing" or _can_return_as_ghost
-	_become_ghost.text = "Return as a ghost" if _can_return_as_ghost else "Become a ghost"
-	_become_ghost.tooltip_text = ""
-	if _can_return_as_ghost and not _watching.is_empty():
-		_become_ghost.tooltip_text = "Land beside the player you follow if a tile is open. Otherwise, return near your last position."
+	_become_ghost.visible = _ghost_mode == "choosing"
 	_play_again.visible = true
-	_play_again.theme_type_variation = &"PrimaryButton" if not _become_ghost.visible else &""
+	_play_again.theme_type_variation = &"PrimaryButton" if not _become_ghost.visible and not _can_return_as_ghost else &""
 	_spectate.visible = _ghost_mode != "spectating"
 
 	_title.text = _heading
-	_prev_target.visible = spectating and _watching_total > 1
-	_next_target.visible = spectating and _watching_total > 1
+	var show_player_card := spectating and _watching_total > 0
+	_spectator_card.visible = show_player_card
+	_title.get_parent().visible = not show_player_card
+	_spectator_card.set_navigation(_can_return_as_ghost, _watching_index, _watching_total)
 	_ghost_hint.visible = not spectating and _ghost_mode == "choosing"
-	_refresh_spectator_list()
+	_spectator_picker.set_spectating(spectating, _can_return_as_ghost)
 	if spectating:
 		_title.text = "Spectating"
-		if not _watching.is_empty():
-			_title.text = ("Possessing %s" if _can_return_as_ghost else "Watching %s") % _watching
-		var details: PackedStringArray = []
-		if _can_return_as_ghost:
-			details.append("You can return as a ghost before ghost play ends.")
-		elif _ghost_mode == "spectating" and not _ghost_play_ended and not _cause.is_empty():
-			details.append(_cause)
+	_cause_label.text = _spectator_status() if spectating else _cause
+	_cause_label.visible = not _cause_label.text.is_empty()
 
-		if _watching_total > 0:
-			if not _transition_notice.is_empty():
-				details.append(_transition_notice)
-			details.append("Survivor %d / %d" % [_watching_index + 1, _watching_total])
-		else:
-			details.append("No living players to watch.")
-		_cause_label.text = "\n".join(details)
-		_cause_label.visible = true
-	else:
-		_cause_label.text = _cause
-		_cause_label.visible = not _cause.is_empty()
+
+func _spectator_status() -> String:
+	if not _transition_notice.is_empty():
+		return _transition_notice
+	if _ghost_mode == "spectating" and not _can_return_as_ghost and not _ghost_play_ended and not _cause.is_empty():
+		return _cause
+	if _watching_total == 0:
+		return "No living players to watch."
+	return ""

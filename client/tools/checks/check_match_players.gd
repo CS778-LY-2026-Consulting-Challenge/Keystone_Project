@@ -44,6 +44,10 @@ func _check_knockouts_and_blink() -> void:
 	_check(views[3].visible != views[4].visible, "two living players on one tile: one hidden")
 	_check(_badges(view).size() == 1, "two living players on one tile: one badge")
 	_check(views[1].z_index == 2 and views[2].z_index == 1 and views[3].z_index == 0, "living players: you, squad, others")
+	var arrow: Node2D = views[1]._self_arrow
+	_check(arrow.is_visible_in_tree() and views[2]._self_arrow == null, "locator: only the local player has an arrow")
+	_check(arrow.z_index > view._overlap_badges.z_index and not arrow.z_as_relative,
+		"locator: draws above blasts, canopy and overlap badges")
 
 	# 3 is knocked out on 4's tile, and 2 is hit with 1 s of invulnerability.
 	_apply(view, 2, [_player(1, 2, 2), _player(2, 3, 3, 2, 100 + 1000), _player(3, 5, 5, 0), _player(4, 5, 5)])
@@ -80,6 +84,7 @@ func _check_knockouts_and_blink() -> void:
 	_check(me.is_knocked_out() and not me.is_blinking(), "you knocked out: no blink")
 	_check(me.z_index == 0 and me.get_index() == 0, "you knocked out: drawn under the living")
 	_check(me.visible and views[2].visible, "squadmate on your tile: both shown")
+	_check(not arrow.visible, "locator: hides on a knocked-out player")
 
 	# Nothing brings a player back in protocol v0, but if something does, they look and sort as before.
 	_apply(view, 5, [_player(1, 2, 2), _player(2, 2, 2, 2), _player(3, 5, 5, 0), _player(4, 5, 5)])
@@ -87,6 +92,17 @@ func _check_knockouts_and_blink() -> void:
 	_check(_body(me).material == null and me.get_node("NameLabel").visible, "back: colour and name restored")
 	_check(me.get_index() == view.get_node("Players").get_child_count() - 1, "back: drawn after the knocked-out")
 	_check(me.visible != views[2].visible, "back: you and your squadmate share a tile again")
+	_check(arrow.is_visible_in_tree(), "locator: visible on a shared tile while playing")
+	me.set_invulnerable(1.0)
+	_check(me.is_dimmed() and arrow.is_visible_in_tree() and arrow.modulate.a == 1.0,
+		"locator: stays visible while the body blinks")
+	me.set_knocked_out(true)
+	me.set_ghost_state(true, false)
+	var old_y := arrow.position.y
+	me._process(0.4)
+	_check(arrow.is_visible_in_tree() and arrow.position.y < old_y, "locator: follows the local ghost's hover")
+	me.set_ghost_state(false, true)
+	_check(not arrow.visible, "locator: disappears when the local ghost starts spectating")
 	view.free()
 
 

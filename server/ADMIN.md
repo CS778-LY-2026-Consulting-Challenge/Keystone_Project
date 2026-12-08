@@ -128,8 +128,8 @@ Each event includes `type`, UTC timestamp `at`, `roomId`, `matchId`, and simulat
 |---|---|
 | `join`, `leave` | Player ID, squad ID, nickname and player kind. A resumed join has `resumed: true`; a join from Play again has `playAgain: true`. A leave includes `voluntary`. |
 | `play_again` | Player ID, squad ID, nickname, player kind and `nextRoomId` when a knocked-out or finished player leaves a match via **Play again** (#147). Recorded on the old match instead of `leave`. |
-| `hit` | Player and bomb owner IDs, bomb ID, damage and remaining hearts. A shielded hit has `damage: 0`. |
-| `knockout` | Player and cause (`bomb`, `collapse` or `disconnect`). Bomb knockouts identify the bomb and its owner. After a dropped connection, a `disconnect` knockout is recorded only if the player is still alive when the 10-second grace period expires. |
+| `hit` | Victim and credited attacker IDs, bomb ID, damage and remaining hearts. A shielded hit has `damage: 0`. |
+| `knockout` | Player and cause (`bomb`, `collapse` or `disconnect`). Bomb knockouts identify the bomb and the attacker credited for it. After a dropped connection, a `disconnect` knockout is recorded only if the player is still alive when the 10-second grace period expires. |
 | `ghost_bomb` | Player and position of a successful ghost bomb placement. |
 | `bot_difficulty` | `difficulty` and the number of `bots` changed through the admin API. `playerId` names the bot when only one changed. |
 | `bot_mix` | The `beginner`, `regular` and `advanced` counts set through `POST /admin/api/bots/mix`. |
@@ -161,6 +161,7 @@ The server runs many rooms at once: each invite link has its own room of up to 2
     "map": { "name": "island", "width": 100, "height": 100 },
     "movementSpeed": 5, "countdownMs": 10000, "matchDurationMs": 300000,
     "collapseStartMs": 60000, "collapseIntervalMs": 15000, "finalStageAtMs": 175000,
+    "ghostPlayEndsAtMs": 240000,
     "ghostsEnabled": false, "ghostBombCooldownMs": 5000, "botMix": null
   },
   "totals": { "rooms": 2, "lobby": 1, "playing": 1, "finished": 0, "humans": 2, "bots": 98, "alive": 99, "ghosts": 0 },
@@ -200,7 +201,7 @@ Match settings:
 | `countdownMs` | Lobby countdown: the host started the match, or the room is full and everyone is ready. |
 | `matchDurationMs` | Time limit of a match. |
 | `collapseStartMs`, `collapseIntervalMs` | When the first collapse wave hits, and the time between waves. |
-| `finalStageAtMs` | When the final stage starts, as in `match_start`. |
+| `finalStageAtMs` | When the final collapse warning starts, as in `match_start`. |
 | `ghostPlayEndsAtMs` | The elapsed time when ghost play ends. A room with an older ghost-capable client uses the final collapse warning. Other rooms use 60 seconds before the time limit, clamped to zero. |
 | `ghostsEnabled`, `ghostBombCooldownMs` | Ghost toggle and minimum time between ghost bombs, in milliseconds. |
 | `botMix` | `null` for the usual split between bot tiers ([server README](README.md#bot-difficulty)), or `{ "beginner", "regular", "advanced" }` with the whole percentage of bots in each tier. |

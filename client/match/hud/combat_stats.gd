@@ -1,5 +1,5 @@
 extends HBoxContainer
-## Displays the same personal totals in the live HUD and the results card.
+## Displays the personal totals in the live HUD.
 ## MatchView supplies the server's totals. This control only formats them.
 
 const TEXT_COLOR := Color("f4f1e8")
@@ -33,19 +33,20 @@ func _ready() -> void:
 
 
 ## An empty dictionary means the server has not supplied stats. Zero totals still get a visible card.
-func show_totals(stats: Dictionary) -> void:
+func show_totals(stats: Dictionary, animate := true) -> void:
 	visible = not stats.is_empty()
-	if not visible:
-		_kills = -1
+	if not visible or not animate:
 		if _kills_bump != null:
 			_kills_bump.kill()
 		(_kills_value.get_parent().get_parent() as Control).scale = Vector2.ONE
+	if not visible:
+		_kills = -1
 		return
 	var went_up := _kills >= 0 and int(stats.kills) > _kills
 	_kills = int(stats.kills)
 	_kills_value.text = str(stats.kills)
 	_damage_value.text = str(stats.damage)
-	if went_up and _compact:
+	if went_up and _compact and animate:
 		_bump_kills()
 
 

@@ -7,7 +7,7 @@ extends Node2D
 ## - BlastPreview (z_index = 0): below players and below all bomb bodies/countdowns.
 ## - Body (z_index = 4): above all players (other=0, squad=1, self=2) so newly planted bombs stay visible.
 ## - CountdownOverlay (z_index = 5): above players and bomb bodies, positioned in the upper part of the tile
-##   so it stays clear of the player's squad ring (+3..+9) and name label (+9.5..+14) as well as the self arrow (-15.5..-10.5).
+##   so it stays clear of the player's squad ring (+3..+9) and name label (+9.5..+14) as well as the self arrow above the player.
 
 const ArtStyle = preload("res://match/art_style.gd")
 const BOMB_TEXTURE := preload("res://assets/bomb/bomb.png")

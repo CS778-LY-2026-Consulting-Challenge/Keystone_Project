@@ -110,6 +110,8 @@ var _ghost_states: Dictionary = {}
 ## Start and resume both reset this cache so the next snapshot uses the server's baseline.
 var _combat_stats_tick := -1
 var _combat_stats: Dictionary = {}
+var _spectator_stats_tick := -1
+var _spectator_stats: Dictionary = {}
 var _tick_rate_hz := 20
 var _resume_token := ""
 var _resume_deadline_msec := 0
@@ -410,9 +412,11 @@ func _open_socket() -> void:
 		url += ("&" if url.contains("?") else "?") + "ghostCooldown5s=1"
 	if not url.contains("ghostDeadline="):
 		url += ("&" if url.contains("?") else "?") + "ghostDeadline=1"
-	# bomb_hits messages say whom your bombs hit (#238).
+	# bomb_hits messages report hits on other players credited to you (#238).
 	if not url.contains("hits="):
 		url += ("&" if url.contains("?") else "?") + "hits=1"
+	if not url.contains("spectatorStats="):
+		url += ("&" if url.contains("?") else "?") + "spectatorStats=1"
 	if not url.contains("combatStats="):
 		url += ("&" if url.contains("?") else "?") + "combatStats=1"
 	var err := _socket.connect_to_url(url)
@@ -481,9 +485,17 @@ func _handle_text(text: String) -> void:
 		if _in_match and message.matchId == _match_id and message.tick >= _combat_stats_tick:
 			_combat_stats_tick = message.tick
 			_combat_stats = {"kills": message.kills, "damage": message.damage}
-			for field: String in ["targets", "sources"]:
+			for field: String in ["kickedBombs", "targets", "sources"]:
 				if message.has(field):
 					_combat_stats[field] = message[field]
+		return
+	if type == "spectator_stats":
+		if _in_match and message.matchId == _match_id and message.tick >= _spectator_stats_tick:
+			var totals := {}
+			for entry: Dictionary in message.players:
+				totals[entry.playerId] = {"kills": entry.kills, "damage": entry.damage}
+			_spectator_stats = totals
+			_spectator_stats_tick = message.tick
 		return
 	if type == "snapshot":
 		if not _in_match or message.matchId != _match_id or message.tick <= _last_json_snapshot_tick:
@@ -529,6 +541,8 @@ func _on_joined(message: Dictionary) -> void:
 	_ghost_states = {}
 	_combat_stats_tick = -1
 	_combat_stats = {}
+	_spectator_stats_tick = -1
+	_spectator_stats = {}
 	_resume_token = ""
 	_resume_deadline_msec = 0
 	_last_applied_tick = -1
@@ -567,6 +581,8 @@ func _on_match_start(message: Dictionary) -> void:
 	_ghost_states = {}
 	_combat_stats_tick = -1
 	_combat_stats = {}
+	_spectator_stats_tick = -1
+	_spectator_stats = {}
 	_match_roster.clear()
 	_match_map_size = Vector2i(message.map.width, message.map.height)
 	_last_message_msec = Time.get_ticks_msec()
@@ -588,6 +604,9 @@ func _attach_match_state(snapshot: Dictionary) -> void:
 	# baseline for later snapshots that arrive without a new stats message.
 	if _combat_stats_tick >= 0 and _combat_stats_tick <= snapshot.tick:
 		snapshot["combatStats"] = _combat_stats
+	snapshot.erase("spectatorStats")
+	if _spectator_stats_tick >= 0 and _spectator_stats_tick <= snapshot.tick:
+		snapshot["spectatorStats"] = _spectator_stats
 
 
 func _invite_link(fallback: String) -> String:

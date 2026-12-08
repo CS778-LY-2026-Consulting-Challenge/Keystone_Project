@@ -21,6 +21,7 @@ function harness() {
     constructor(url) {
       assert.equal(url.searchParams.get('ghostCooldown5s'), '1');
       assert.equal(url.searchParams.get('ghostDeadline'), '1');
+      assert.equal(url.searchParams.get('spectatorStats'), '1');
       socket = this;
       this.readyState = 1;
     }

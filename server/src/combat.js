@@ -253,12 +253,12 @@ export class Combat {
   }
 
   // Starts a bomb sliding away from a player who walks into it with the kick power-up.
-  kickBomb(x, y, [dx, dy], tick) {
+  kickBomb(x, y, [dx, dy], tick, { playerId, squadId }) {
     // Without this a step past the left or right edge would wrap to the next row (#234 review).
     if (!this.inBounds(x, y)) return false;
     const bomb = this.bombs.get(y * this.width + x);
     if (!bomb || bomb.slide) return false;
-    bomb.slide = { dx, dy, nextTick: tick + SLIDE_TICKS };
+    bomb.slide = { dx, dy, nextTick: tick + SLIDE_TICKS, kicker: { playerId, squadId } };
     return true;
   }
 
@@ -282,6 +282,9 @@ export class Combat {
       }
       this.bombs.delete(fromTile);
       Object.assign(bomb, { x, y });
+      // Award credit once the bomb actually moves. A blocked attempt or detonation
+      // before the first slide step leaves the previous attacker in place.
+      bomb.lastKicker = bomb.slide.kicker;
       this.bombs.set(tile, bomb);
       bomb.slide.nextTick = tick + SLIDE_TICKS;
     }
@@ -408,20 +411,25 @@ export class Combat {
       }
       if (!source) continue;
 
+      // The placer determines who can take damage. Credit for the resolved hit
+      // follows the last successful kick of this bomb, including in a chain.
+      const attribution = { cause: 'bomb', bombId: source.bombId,
+        ownerPlayerId: source.lastKicker?.playerId ?? source.ownerPlayerId,
+        ownerSquadId: source.lastKicker?.squadId ?? source.ownerSquadId };
+      const kickedOtherBomb = attribution.ownerPlayerId !== source.ownerPlayerId;
       if (player.shield) {
         player.shield = false;
         player.invulnerableUntilMs = elapsedMs + INVULNERABILITY_MS;
-        onHit?.(player, source, 0);
+        onHit?.(player, attribution, 0, kickedOtherBomb);
         continue;
       }
       player.hp--;
       if (player.hp === 0) {
-        player.knockout = { cause: 'bomb', tick, bombId: source.bombId,
-          ownerPlayerId: source.ownerPlayerId, ownerSquadId: source.ownerSquadId };
+        player.knockout = { ...attribution, tick };
       } else {
         player.invulnerableUntilMs = elapsedMs + INVULNERABILITY_MS;
       }
-      onHit?.(player, source, 1);
+      onHit?.(player, attribution, 1, kickedOtherBomb);
     }
     return changed.map(tile => ({ ...this.coordinates(tile), tile: this.tiles[tile] }));
   }
