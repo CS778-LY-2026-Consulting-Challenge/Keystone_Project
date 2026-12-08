@@ -101,6 +101,13 @@ const STRINGS = {
 		'filter.all': 'All events',
 		'filter.type': (type) => `Only ${type}`,
 		eventsHelp: 'Latest 50 matching events, newest first.',
+		viewMatchEvents: 'View events',
+		matchEventsTitle: (invite) => `Room ${invite} · Match events`,
+		matchEventsHelp: 'Latest 200 events for this match, newest first.',
+		matchEventsLoading: 'Loading match events…',
+		matchEventsUnavailable: 'This match is no longer listed. Its events are in the downloadable log.',
+		matchEventsFailed: 'Could not load match events. Retrying…',
+		close: 'Close',
 		downloadLog: 'Download the log',
 		time: 'Time',
 		event: 'Event',
@@ -207,6 +214,13 @@ const STRINGS = {
 		'filter.all': '全部事件',
 		'filter.type': (type) => `只看 ${type}`,
 		eventsHelp: '最近 50 条符合条件的事件，最新的在上面。',
+		viewMatchEvents: '查看事件',
+		matchEventsTitle: (invite) => `房间 ${invite} · 对局事件`,
+		matchEventsHelp: '本局最近 200 条事件，最新的在上面。',
+		matchEventsLoading: '正在加载对局事件…',
+		matchEventsUnavailable: '房间已关闭或已开始新一局。可以下载日志查看本局的事件。',
+		matchEventsFailed: '加载对局事件失败，正在重试…',
+		close: '关闭',
 		downloadLog: '下载日志',
 		time: '时间',
 		event: '事件',
@@ -252,6 +266,7 @@ let token = localStorage.getItem(TOKEN_KEY);
 let pollTimer = null;
 let lastState = null;
 let lastEvents = null;
+let matchEvents = null;
 let shownSettings = null; // The nextMatchSettings the form was last filled from.
 let settingsRoomId = null; // The room whose settings fill the "Current match" column.
 let eventFilter = 'noHits';
@@ -306,6 +321,7 @@ async function poll() {
 		render();
 		for (const id of ['dashboard', 'tabs']) $(id).hidden = false;
 		setStatus('live', [new Date().toLocaleTimeString(locale())], 'live');
+		loadMatchEvents();
 	} catch (error) {
 		if (mine !== session) return;
 		if (error instanceof Unauthorized) return askForToken(true);
@@ -382,9 +398,11 @@ function health(element, value, warn, bad) {
 
 function showRooms(rooms) {
 	const cards = $('room-cards');
+	const focused = document.activeElement?.closest('.view-match-events')?.id;
 	cards.replaceChildren();
 	for (const room of rooms) cards.append(roomCard(room));
 	if (rooms.length === 0) cards.append(element('div', 'empty-state', t('noRooms')));
+	if (focused) $(focused)?.focus({ preventScroll: true });
 }
 
 function roomCard(room) {
@@ -414,6 +432,17 @@ function roomCard(room) {
 	if (room.result) card.append(element('p', 'room-result', t('resultText', formatWinner(room.result.winnerSquadId), room.result.reason)));
 
 	const buttons = element('div', 'buttons');
+	if (room.matchId) {
+		const view = button(t('viewMatchEvents'), false, () => openMatchEvents(room), 'view-match-events');
+		view.id = `view-match-events-${room.roomId}`;
+		view.setAttribute('aria-haspopup', 'dialog');
+		view.setAttribute('aria-label', t('matchEventsTitle', room.inviteCode));
+		buttons.append(view);
+		card.classList.add('has-match');
+		card.addEventListener('click', (event) => {
+			if (!event.target.closest('button')) openMatchEvents(room);
+		});
+	}
 	buttons.append(
 		button(t('start'), !lobby, () => command(room, 'start'), 'primary'),
 		button(t('reset'), lobby || room.connected === 0, () => command(room, 'reset'), 'danger'),
@@ -496,19 +525,69 @@ function showEvents(events) {
 		if (eventFilter === 'noHits') return event.type !== 'hit';
 		return `type:${event.type}` === eventFilter;
 	}).slice(-EVENTS_SHOWN).reverse();
-	const rows = $('event-rows');
+	showEventRows($('event-rows'), shown, { showRoom: true });
+}
+
+function showEventRows(rows, events, { showRoom = false, empty = 'noEvents' } = {}) {
 	rows.replaceChildren();
-	for (const event of shown) {
+	for (const event of events) {
 		const { type, at, roomId, matchId, tick, ...details } = event;
 		const text = Object.entries(details)
 			.map(([key, value]) => `${key}=${value !== null && typeof value === 'object' ? JSON.stringify(value) : value}`)
 			.join('  ');
-		const tr = row([formatTime(at), inviteCodes.get(roomId) ?? roomId?.slice(0, 8) ?? '–', '', text]);
-		tr.cells[2].append(element('span', `type ${type}`, type));
-		tr.cells[3].className = 'details';
+		const cells = [formatTime(at)];
+		if (showRoom) cells.push(inviteCodes.get(roomId) ?? roomId?.slice(0, 8) ?? '–');
+		const tr = row([...cells, '', text]);
+		tr.cells[cells.length].append(element('span', `type ${type}`, type));
+		tr.lastElementChild.className = 'details';
 		rows.append(tr);
 	}
-	if (shown.length === 0) rows.append(emptyRow(4, t('noEvents')));
+	if (events.length === 0) rows.append(emptyRow(showRoom ? 4 : 3, t(empty)));
+}
+
+function openMatchEvents(room) {
+	matchEvents = { room, events: [], empty: 'matchEventsLoading', loading: false };
+	showMatchEvents();
+	const dialog = $('match-events-dialog');
+	dialog.showModal();
+	dialog.querySelector('.scroll').scrollTop = 0;
+	loadMatchEvents();
+}
+
+async function loadMatchEvents() {
+	const selected = matchEvents;
+	const dialog = $('match-events-dialog');
+	if (!dialog.open || !selected || selected.loading || selected.empty === 'matchEventsUnavailable') return;
+	selected.loading = true;
+	try {
+		const matchId = encodeURIComponent(selected.room.matchId);
+		const response = await api('GET', `/admin/api/events?matchId=${matchId}&limit=${EVENTS_READ}`);
+		const { events } = await response.json();
+		selected.events = events.reverse();
+		selected.empty = 'noEvents';
+	} catch (error) {
+		if (matchEvents !== selected || !dialog.open) return;
+		if (error instanceof Unauthorized) return askForToken(true);
+		selected.events = [];
+		selected.empty = error.status === 404 ? 'matchEventsUnavailable' : 'matchEventsFailed';
+	} finally {
+		selected.loading = false;
+	}
+	if (matchEvents === selected && dialog.open) showMatchEvents();
+}
+
+function showMatchEvents() {
+	if (!matchEvents) return;
+	const { room, events, empty } = matchEvents;
+	$('match-events-title').textContent = t('matchEventsTitle', room.inviteCode);
+	showEventRows($('match-event-rows'), events, { empty });
+}
+
+function restoreMatchEventsFocus() {
+	if ($('match-events-dialog').open || !matchEvents) return;
+	const { room } = matchEvents;
+	matchEvents = null;
+	($(`view-match-events-${room.roomId}`) ?? document.querySelector('#tabs [data-view="rooms"]')).focus();
 }
 
 // The server keeps the latest results apart from the event log, newest first.
@@ -599,6 +678,7 @@ function applyLanguage() {
 	$('language').lang = language === 'zh' ? 'en' : 'zh-CN';
 	setStatus(status.key, status.values, status.kind);
 	render();
+	showMatchEvents();
 }
 
 // --- Small helpers ------------------------------------------------------------
@@ -706,6 +786,8 @@ function clearSession() {
 	session++;
 	clearTimeout(pollTimer);
 	if ($('confirm-dialog').open) $('confirm-cancel').click();
+	matchEvents = null;
+	$('match-events-dialog').close();
 	for (const id of ['dashboard', 'tabs', 'forget-token']) $(id).hidden = true;
 	lastState = null;
 	lastEvents = null;
@@ -713,7 +795,7 @@ function clearSession() {
 	settingsRoomId = null;
 	inviteCodes.clear();
 	eventTypes.clear();
-	for (const id of ['room-cards', 'result-rows', 'event-rows', 'settings-rows', 'settings-room', 'event-filter']) {
+	for (const id of ['room-cards', 'result-rows', 'event-rows', 'match-event-rows', 'settings-rows', 'settings-room', 'event-filter']) {
 		$(id).replaceChildren();
 		delete $(id).dataset.options;
 	}
@@ -750,6 +832,8 @@ $('settings-revert').addEventListener('click', () => { if (shownSettings) fillSe
 $('settings-room').addEventListener('change', (event) => { settingsRoomId = event.target.value; render(); });
 $('event-filter').addEventListener('change', (event) => { eventFilter = event.target.value; render(); });
 $('download-log').addEventListener('click', downloadLog);
+$('match-events-close').addEventListener('click', () => $('match-events-dialog').close());
+$('match-events-dialog').addEventListener('close', restoreMatchEventsFocus);
 
 showView();
 applyLanguage();

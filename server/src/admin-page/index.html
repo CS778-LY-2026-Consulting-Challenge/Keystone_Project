@@ -139,6 +139,20 @@
 			</section>
 		</main>
 
+		<dialog id="match-events-dialog" aria-labelledby="match-events-title">
+			<div class="toolbar">
+				<h2 id="match-events-title"></h2>
+				<button type="button" id="match-events-close" data-i18n="close" autofocus>Close</button>
+			</div>
+			<p data-i18n="matchEventsHelp">Latest 200 events for this match, newest first.</p>
+			<div class="panel flush scroll" tabindex="0" aria-labelledby="match-events-title">
+				<table>
+					<thead><tr><th data-i18n="time">Time</th><th data-i18n="event">Event</th><th data-i18n="details">Details</th></tr></thead>
+					<tbody id="match-event-rows"></tbody>
+				</table>
+			</div>
+		</dialog>
+
 		<dialog id="confirm-dialog">
 			<h2 id="confirm-title"></h2>
 			<p id="confirm-text"></p>

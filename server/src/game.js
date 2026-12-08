@@ -287,7 +287,7 @@ export class Game {
   }
   recordEvent(room, type, fields) {
     this.onEvent?.({ type, at: new Date().toISOString(), roomId: room.roomId,
-      matchId: room.matchId ?? null, tick: room.matchId ? room.tick : null, ...fields });
+      matchId: room.matchId ?? null, tick: room.matchId ? room.tick : null, ...fields }, room);
   }
   recordPlayerEvent(room, type, player, fields) {
     const { playerId, squadId, displayName } = player;
