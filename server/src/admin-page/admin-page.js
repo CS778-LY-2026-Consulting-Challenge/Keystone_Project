@@ -525,8 +525,10 @@ function showResults(latest) {
 }
 
 function downloadLog() {
+	const mine = session;
 	act(t('done.download'), async () => {
 		const blob = await (await api('GET', '/admin/api/log')).blob();
+		if (mine !== session) return; // The body may finish after sign-out or a token change.
 		const link = document.createElement('a');
 		link.href = URL.createObjectURL(blob);
 		link.download = `keystone-events-${new Date().toISOString().replaceAll(':', '-').slice(0, 19)}.jsonl`;
