@@ -8,6 +8,7 @@ import { fillBots, randomCharacter, shuffle, unusedId } from './roster.js';
 import { encodePlayers, encodeSnapshot, encodeCombat } from './snapshot-codec.js';
 
 export const TICK_RATE = 20;
+export const RECENT_RESULT_LIMIT = 10;
 const TICK_MS = 1000 / TICK_RATE;
 export const MAX_SEATS = 99;
 export const SQUAD_SIZE = 3;
@@ -266,6 +267,9 @@ export class Game {
     });
     if (this.spawnTiles.length < MAX_SEATS) throw new Error('Invalid match map');
     this.rooms = new Map();
+    // The latest match results, newest first, for the admin page (#75). Kept apart from the
+    // event log so a burst of other events cannot push them out.
+    this.recentResults = [];
     this.resumeSeats = new Map();
     this.reconnects = 0;
   }
@@ -279,7 +283,11 @@ export class Game {
       playerKind: room.botControllers?.has(player) ? 'bot' : 'human', ...fields });
   }
   recordMatchEnd(room, reason, winnerSquadId, counts = playerCounts(room)) {
-    this.recordEvent(room, 'match_end', { reason, winnerSquadId, elapsedMs: room.tick * TICK_MS, ...counts });
+    const fields = { reason, winnerSquadId, elapsedMs: room.tick * TICK_MS, ...counts };
+    this.recordEvent(room, 'match_end', fields);
+    this.recentResults.unshift({ at: new Date().toISOString(), roomId: room.roomId, inviteCode: room.inviteCode,
+      matchId: room.matchId ?? null, ...fields });
+    this.recentResults.length = Math.min(this.recentResults.length, RECENT_RESULT_LIMIT);
   }
   finish(room, health, reason, eventReason = reason) {
     const counts = playerCounts(room);

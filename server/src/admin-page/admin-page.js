@@ -3,7 +3,9 @@
 // 2 seconds; server/ADMIN.md describes every route and field it uses.
 //
 // The token is pasted once, kept in this browser's localStorage and sent as
-// `Authorization: Bearer <token>`. A 401 asks for it again.
+// `Authorization: Bearer <token>`. A 401 asks for it again. Each token starts a new
+// session: signing out clears everything the page has shown and drops answers to
+// requests still on their way, and the dashboard appears only after the first answer.
 //
 // The page has four tabs (overview, rooms, settings, events); the open one is in the
 // URL hash. It shows in English or Chinese: STRINGS holds both, the button in the top
@@ -14,10 +16,9 @@
 
 const POLL_MS = 2000;
 const EVENTS_SHOWN = 50;
-// The server keeps its latest 200 events in memory. The page reads all of them so the
-// results table can find match_end events older than the 50 it shows.
+// The server keeps its latest 200 events in memory. The page reads all of them so a filter,
+// such as one event type, can still find 50 to show.
 const EVENTS_READ = 200;
-const RESULTS_SHOWN = 10;
 const TOKEN_KEY = 'keystone-admin-token';
 const LANGUAGE_KEY = 'keystone-admin-language';
 const VIEWS = ['overview', 'rooms', 'settings', 'events'];
@@ -112,6 +113,8 @@ const STRINGS = {
 		live: (time) => `Live · ${time}`,
 		unreachable: (error) => `Cannot reach the admin API: ${error}`,
 		failed: (error) => `It did not work: ${error}`,
+		matchMoved: 'The room has started another match since you looked. Check the room and try again.',
+		connecting: 'Connecting…',
 		'confirm.resetTitle': (invite) => `Reset room ${invite}?`,
 		'confirm.reset': (players) => `A fresh match starts now for ${players === 1 ? '1 connected player' : `${players} connected players`}, `
 			+ 'with bots in the empty seats and the next match settings. The current match ends without a winner.',
@@ -216,6 +219,8 @@ const STRINGS = {
 		live: (time) => `实时 · ${time}`,
 		unreachable: (error) => `无法连接管理 API：${error}`,
 		failed: (error) => `操作失败：${error}`,
+		matchMoved: '这个房间已经换成了另一局。请先看看房间现在的状态，再重试。',
+		connecting: '正在连接…',
 		'confirm.resetTitle': (invite) => `重置房间 ${invite}？`,
 		'confirm.reset': (players) => `将立即为 ${players} 名已连接的玩家开一局新的，空位由机器人补上，并使用下一局的设置。当前对局直接结束，没有胜者。`,
 		'confirm.endTitle': (invite) => `结束房间 ${invite} 的对局？`,
@@ -251,9 +256,9 @@ let shownSettings = null; // The nextMatchSettings the form was last filled from
 let settingsRoomId = null; // The room whose settings fill the "Current match" column.
 let eventFilter = 'noHits';
 let status = { key: 'notConnected', values: [], kind: '' }; // Kept as a key so it can be translated.
+let session = 0; // Bumped for each token; answers from an older session are dropped.
 const inviteCodes = new Map(); // roomId -> invite code, kept after a room closes.
 const eventTypes = new Set(); // Every event type seen, for the filter.
-const results = new Map(); // matchId -> match_end event, kept between polls.
 
 // Looks up a string in the current language, falling back to English, and fills in its values.
 function t(key, ...values) {
@@ -277,48 +282,68 @@ async function api(method, path, body) {
 	});
 	if (response.status === 401) throw new Unauthorized();
 	if (!response.ok) {
-		const error = await response.json().then((json) => json.error, () => null);
-		throw new Error(error ? `${error} (HTTP ${response.status})` : `HTTP ${response.status}`);
+		const body = await response.json().catch(() => null);
+		const error = new Error(body?.error ? `${body.error} (HTTP ${response.status})` : `HTTP ${response.status}`);
+		error.status = response.status;
+		error.body = body;
+		throw error;
 	}
 	return response;
 }
 
 async function poll() {
 	clearTimeout(pollTimer);
+	const mine = session;
 	try {
 		const [state, { events }] = await Promise.all([
 			api('GET', '/admin/api/state').then((r) => r.json()),
 			api('GET', `/admin/api/events?limit=${EVENTS_READ}`).then((r) => r.json()),
 		]);
+		if (mine !== session) return; // Signed out, or another token, while this was on its way.
 		for (const room of state.rooms) inviteCodes.set(room.roomId, room.inviteCode);
 		lastState = state;
 		lastEvents = events;
 		render();
+		for (const id of ['dashboard', 'tabs']) $(id).hidden = false;
 		setStatus('live', [new Date().toLocaleTimeString(locale())], 'live');
 	} catch (error) {
+		if (mine !== session) return;
 		if (error instanceof Unauthorized) return askForToken(true);
 		setStatus('unreachable', [error.message], 'error');
 	}
+	clearTimeout(pollTimer);
 	pollTimer = setTimeout(poll, POLL_MS);
 }
 
 // Runs a request from a button, shows a message for the result, and polls at once.
 async function act(done, request) {
+	const mine = session;
 	try {
 		await request();
+		if (mine !== session) return;
 		toast(done);
 	} catch (error) {
+		if (mine !== session) return;
 		if (error instanceof Unauthorized) return askForToken(true);
+		if (error.body?.matchId !== undefined && error.status === 409) {
+			toast(t('matchMoved'), true);
+			return poll();
+		}
 		toast(t('failed', error.message), true);
 	}
 	await poll();
 }
 
+// Reset and End name the match the card showed, so a confirmation that outlives that match
+// gets a 409 instead of acting on the match that replaced it.
 async function command(room, name) {
 	const invite = room.inviteCode;
+	const mine = session;
 	if (name === 'reset' && !await ask(t('confirm.resetTitle', invite), t('confirm.reset', room.connected), t('reset'))) return;
 	if (name === 'end' && !await ask(t('confirm.endTitle', invite), t('confirm.end'), t('end'))) return;
-	act(t(`done.${name}`, invite), () => api('POST', `/admin/api/match/${name}`, { roomId: room.roomId }));
+	if (mine !== session) return;
+	const body = { roomId: room.roomId, ...(name !== 'start' && room.matchId && { matchId: room.matchId }) };
+	act(t(`done.${name}`, invite), () => api('POST', `/admin/api/match/${name}`, body));
 }
 
 // --- Drawing ------------------------------------------------------------------
@@ -328,10 +353,8 @@ function render() {
 	showOverview(lastState);
 	showRooms(lastState.rooms);
 	showSettings(lastState);
-	if (lastEvents) {
-		showEvents(lastEvents);
-		showResults(lastEvents);
-	}
+	showResults(lastState.recentResults ?? []);
+	if (lastEvents) showEvents(lastEvents);
 }
 
 function showOverview(state) {
@@ -488,16 +511,12 @@ function showEvents(events) {
 	if (shown.length === 0) rows.append(emptyRow(4, t('noEvents')));
 }
 
-function showResults(events) {
-	for (const event of events) {
-		if (event.type === 'match_end') results.set(event.matchId ?? `${event.roomId} ${event.at}`, event);
-	}
-	const latest = [...results.values()].sort((a, b) => b.at.localeCompare(a.at));
-	for (const old of latest.slice(RESULTS_SHOWN)) results.delete(old.matchId ?? `${old.roomId} ${old.at}`);
+// The server keeps the latest results apart from the event log, newest first.
+function showResults(latest) {
 	const rows = $('result-rows');
 	rows.replaceChildren();
-	for (const e of latest.slice(0, RESULTS_SHOWN)) {
-		const tr = row([formatTime(e.at), inviteCodes.get(e.roomId) ?? '–', formatWinner(e.winnerSquadId),
+	for (const e of latest) {
+		const tr = row([formatTime(e.at), e.inviteCode ?? '–', formatWinner(e.winnerSquadId),
 			formatDuration(e.elapsedMs), e.reason, e.humans ?? '–', e.bots ?? '–', e.alive ?? '–', e.ghosts ?? '–']);
 		for (const cell of [...tr.cells].slice(5)) cell.className = 'num';
 		rows.append(tr);
@@ -662,21 +681,45 @@ function formatSetting(name, value) {
 // --- The token ----------------------------------------------------------------
 
 function askForToken(refused = false) {
-	clearTimeout(pollTimer);
+	clearSession();
 	localStorage.removeItem(TOKEN_KEY);
 	token = null;
-	for (const id of ['dashboard', 'tabs', 'forget-token']) $(id).hidden = true;
 	$('token-panel').hidden = false;
 	setStatus(refused ? 'tokenRefused' : 'notConnected', [], refused ? 'error' : '');
 	$('token-input').focus();
 }
 
+// The dashboard stays hidden until the first poll with this token succeeds.
 function useToken(value) {
+	clearSession();
 	token = value;
 	$('token-panel').hidden = true;
-	for (const id of ['dashboard', 'tabs', 'forget-token']) $(id).hidden = false;
-	shownSettings = null;
+	$('forget-token').hidden = false;
+	setStatus('connecting');
 	poll();
+}
+
+// Forgets everything the last session showed and drops its requests still on their way.
+function clearSession() {
+	session++;
+	clearTimeout(pollTimer);
+	if ($('confirm-dialog').open) $('confirm-cancel').click();
+	for (const id of ['dashboard', 'tabs', 'forget-token']) $(id).hidden = true;
+	lastState = null;
+	lastEvents = null;
+	shownSettings = null;
+	settingsRoomId = null;
+	inviteCodes.clear();
+	eventTypes.clear();
+	for (const id of ['room-cards', 'result-rows', 'event-rows', 'settings-rows', 'settings-room', 'event-filter']) {
+		$(id).replaceChildren();
+		delete $(id).dataset.options;
+	}
+	for (const value of document.querySelectorAll('.stat .value')) value.textContent = '–';
+	for (const id of ['total-phases', 'memory-heap']) $(id).textContent = '';
+	for (const stat of document.querySelectorAll('.stat')) stat.classList.remove('ok', 'warn', 'bad');
+	$('rooms-count').textContent = '0';
+	$('settings-form').reset();
 }
 
 // --- Start --------------------------------------------------------------------

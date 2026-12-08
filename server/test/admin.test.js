@@ -511,3 +511,46 @@ test('the admin page is served at /admin without the token, with no-store and a 
   assert.equal(post.status, 404);
   await post.body?.cancel();
 });
+
+test('admin match commands can be pinned to a match, and recent results outlast the event buffer', async t => {
+  const { server, admin, connect, state } = await fixture(t);
+  const send = (path, body) => admin(path, post(body));
+  const host = await connect();
+  host.send({ type: 'create_room', displayName: 'Host', requestId: 1 });
+  const { roomId, inviteCode } = await host.wait(m => m.type === 'joined');
+  assert.deepEqual((await state()).recentResults, []);
+
+  // A lobby has no match yet, so a matchId cannot match it.
+  assert.deepEqual(await assertNoStore(await send('/admin/api/match/start', { roomId, matchId: 'old' }), 409),
+    { error: 'the room has moved on to another match', phase: 'lobby', matchId: null });
+  await assertNoStore(await send('/admin/api/match/start', { roomId, matchId: 5 }), 400);
+  const { matchId: first } = await assertNoStore(await send('/admin/api/match/start', { roomId }), 200);
+
+  // Someone resets the room; a confirmation for the first match must not end the second.
+  const { matchId: second } = await assertNoStore(await send('/admin/api/match/reset', { roomId, matchId: first }), 200);
+  assert.notEqual(second, first);
+  const stale = await assertNoStore(await send('/admin/api/match/end', { roomId, matchId: first }), 409);
+  assert.deepEqual(stale, { error: 'the room has moved on to another match', phase: 'playing', matchId: second });
+  assert.equal((await state()).rooms[0].phase, 'playing');
+  await assertNoStore(await send('/admin/api/match/end', { roomId, matchId: second }), 200);
+
+  // Both matches are in recentResults, newest first, even after other events fill the event buffer.
+  for (let i = 0; i < 250; i++) server.game.onEvent({ type: 'hit', at: new Date().toISOString(), roomId });
+  const events = (await assertNoStore(await admin('/admin/api/events?limit=200'), 200)).events;
+  assert.ok(!events.some(event => event.type === 'match_end'));
+  const { recentResults } = await state();
+  assert.deepEqual(recentResults.map(({ matchId, reason, winnerSquadId, inviteCode: code, roomId: id }) =>
+    ({ matchId, reason, winnerSquadId, code, id })), [
+    { matchId: second, reason: 'admin_end', winnerSquadId: recentResults[0].winnerSquadId, code: inviteCode, id: roomId },
+    { matchId: first, reason: 'admin_reset', winnerSquadId: null, code: inviteCode, id: roomId }
+  ]);
+  assert.deepEqual(Object.keys(recentResults[0]).sort(), ['alive', 'at', 'bots', 'connected', 'elapsedMs', 'ghosts',
+    'humans', 'inviteCode', 'matchId', 'reason', 'roomId', 'winnerSquadId']);
+
+  // The list keeps the latest 10.
+  for (let i = 0; i < 11; i++) {
+    await assertNoStore(await send('/admin/api/match/reset', { roomId }), 200);
+    await assertNoStore(await send('/admin/api/match/end', { roomId }), 200);
+  }
+  assert.equal((await state()).recentResults.length, 10);
+});
