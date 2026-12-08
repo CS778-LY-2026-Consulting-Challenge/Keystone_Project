@@ -822,7 +822,8 @@ func _apply_entities(snapshot: Dictionary) -> void:
 			var power_ups: Variant = state.get("powerUps", {})
 			var speed := int(power_ups.get("speed", 0)) if power_ups is Dictionary else 0
 			var ack_seq := int(snapshot.get("ackSeq", 0))
-			if _local_predictor.on_snapshot(tick, ack_seq, tile, facing, speed, is_ghost, knocked_out, now) or is_new:
+			if _local_predictor.on_snapshot(tick, ack_seq, tile, facing, speed, is_ghost, knocked_out, now,
+				int(state.get("motion", -1))) or is_new:
 				_place(player_id, player, tile, facing)
 		elif is_new or placed.has(player_id):
 			_place(player_id, player, tile, facing)
@@ -885,6 +886,16 @@ func _move_players(delta: float) -> bool:
 
 ## Walks one player's sprite towards where = {position (in tiles), facing, speed (tiles a second)}.
 func _move_player(player_id: int, player: PlayerView, where: Dictionary, delta: float) -> bool:
+	if where.get("continuous", false):
+		var at := _tile_point(where.position)
+		var moving := not player.position.is_equal_approx(at)
+		player.set_facing(where.facing)
+		if moving or player.is_sliding():
+			if where.get("settled", false):
+				player.place_at(at)
+			else:
+				player.show_motion(at, where.facing, moving)
+		return moving
 	var follower: GridFollower = _followers.get(player_id)
 	if follower == null:
 		follower = GridFollower.new()

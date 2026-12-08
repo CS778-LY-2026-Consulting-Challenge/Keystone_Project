@@ -1,11 +1,13 @@
 const FACINGS = ['up', 'down', 'left', 'right'];
 const PLAYER_BYTES = 6;
+const NO_MOTION = 0xffff;
 
-export function encodePlayers(players, rosterSlots) {
-  const bytes = Buffer.alloc(players.length * PLAYER_BYTES);
+export function encodePlayers(players, rosterSlots, withMotion = false) {
+  const stride = withMotion ? PLAYER_BYTES + 2 : PLAYER_BYTES;
+  const bytes = Buffer.alloc(players.length * stride);
 
   for (const [index, player] of players.entries()) {
-    const offset = index * PLAYER_BYTES;
+    const offset = index * stride;
     const slot = rosterSlots.get(player.playerId);
     const facing = FACINGS.indexOf(player.facing);
 
@@ -17,6 +19,7 @@ export function encodePlayers(players, rosterSlots) {
     bytes.writeUInt16LE(player.x, offset + 1);
     bytes.writeUInt16LE(player.y, offset + 3);
     bytes.writeUInt8(facing, offset + 5);
+    if (withMotion) bytes.writeUInt16LE(player.motion ?? NO_MOTION, offset + PLAYER_BYTES);
   }
 
   return bytes;
@@ -94,7 +97,7 @@ export function encodePowerUps(players, rosterSlots) {
 }
 
 export function encodeSnapshot(snapshot, rosterSlots, map,
-  playerBytes = encodePlayers(snapshot.players, rosterSlots), combatBytes = EMPTY_ENTITY_COUNTS, version = 1) {
+  playerBytes, combatBytes = EMPTY_ENTITY_COUNTS, version = 1) {
   const { tick, ackSeq, players, remainingMs, finalStage, collapseWarning, result, squadRank, standings, healCooldowns } = snapshot;
   const header = Buffer.alloc(HEADER_BYTES);
 
@@ -116,7 +119,7 @@ export function encodeSnapshot(snapshot, rosterSlots, map,
     }
   }
 
-  const sections = [header, playerBytes, mapHeader, mapBytes, combatBytes];
+  const sections = [header, playerBytes ?? encodePlayers(players, rosterSlots, version >= 7), mapHeader, mapBytes, combatBytes];
   if (version >= 2) {
     const state = Buffer.alloc(11);
     state.writeUInt32LE(remainingMs, 0);

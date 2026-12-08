@@ -16,7 +16,9 @@ Use `npm run smoke --prefix server` for the [automated invite and bot match chec
 
 The server listens on `127.0.0.1:3000`: WebSocket at `/ws`, HTTP health check at `/health` and the [admin API](ADMIN.md) under `/admin/api/`. `HOST` and `PORT` configure the listener; an empty `HOST` uses `127.0.0.1`. `ADMIN_TOKEN` turns on the admin API. Caddy handles TLS for the deployed URL `wss://cs778.gaoharry.com/ws`.
 
-`MOVEMENT_SPEED=5` is the **agreed local integration default; the production value still needs team agreement**, in tiles/second (allowed values: 1, 2, 4, 5, 10, 20; each gives a whole-tick movement interval). Snapshot rate remains 20 Hz. Movement uses a cooldown shared by all directions, so changing directions, tapping/releasing keys or sending bursts cannot increase speed. Players can overlap. Each match starts with its own copy of the arena.
+`MOVEMENT_SPEED=5` is the local integration default in tiles per second (allowed values: 1, 2, 4, 5, 10, 20). The server advances movement and sends snapshots at 20 Hz. [Smooth movement](../shared/protocol-v0.md#smooth-movement) matches use a fixed distance budget per tick and settle on release. Legacy matches use whole steps with a shared movement cooldown. Players can overlap. Each match starts with its own copy of the arena.
+
+A match runs for up to five minutes. The last collapse wave settles at 3:00 with the default schedule, giving surviving squads up to two minutes in the final arena. The last squad standing wins. If multiple squads survive the time limit, they share first place and the match is a draw. `MATCH_DURATION_MS` sets the time limit in milliseconds.
 
 ## Maps (#121)
 

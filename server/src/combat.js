@@ -1,5 +1,6 @@
 import { directions } from './protocol.js';
 import { applyPowerUp, isPowerUp, pickPowerUp, SLIDE_TICKS, START } from './power-ups.js';
+import { otherMotionCell } from './smooth-movement.js';
 
 export const FUSE_MS = 2000;
 const INVULNERABILITY_MS = 1000;
@@ -268,7 +269,10 @@ export class Combat {
     for (const player of players) {
       if (player.hp > 0) {
         occupied.add(player.y * this.width + player.x);
-        if (player.stepEndsAtTick > tick) occupied.add(player.stepFromTile);
+        if (player.motion) {
+          const [x, y] = otherMotionCell(player);
+          occupied.add(y * this.width + x);
+        } else if (player.stepEndsAtTick > tick) occupied.add(player.stepFromTile);
       }
     }
     for (const bomb of [...this.bombs.values()].sort((a, b) => a.bombId - b.bombId)) {

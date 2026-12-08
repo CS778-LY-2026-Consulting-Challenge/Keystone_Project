@@ -14,6 +14,7 @@ See [Protocol v0](protocol-v0.md#combat-fields-101) for the message fields and c
 - When a bomb is placed, any player already on its tile can leave. An active bomb blocks entry to its tile, including re-entry.
 - A step blocked by a bomb updates the player's facing and uses the normal movement cooldown, as with a wall.
 - Players can enter the tile starting on the tick after detonation, subject to normal movement rules.
+- In a [smooth movement match](protocol-v0.md#smooth-movement), placements and hits use the occupied tile after the movement tick. For sliding bomb collisions, a living player between tile centres blocks both ends of their step.
 
 ## Detonation and walls
 

@@ -1,5 +1,6 @@
 extends RefCounted
 
+const MovementSim = preload("res://match/movement_sim.gd")
 const VERSION := 1
 const COLLAPSE_VERSION := 2
 const RANKED_VERSION := 3
@@ -9,6 +10,7 @@ const POWER_UPS_VERSION := 5
 const POWER_UP_BYTES := 5
 ## Version 6 (#144) adds the healing tile cooldowns after the power-ups.
 const HEAL_VERSION := 6
+const SMOOTH_MOVE_VERSION := 7
 const HEAL_ENTRY_BYTES := 6
 const MATCH_STATE_BYTES := 11
 const HEADER_BYTES := 14
@@ -28,7 +30,7 @@ static func decode(packet: PackedByteArray, roster: Array[Dictionary], map_size:
 	if packet.size() < HEADER_BYTES + MAP_HEADER_BYTES + ENTITY_COUNT_BYTES:
 		return {}
 	var version := packet[0]
-	if version not in [VERSION, COLLAPSE_VERSION, RANKED_VERSION, STANDINGS_VERSION, POWER_UPS_VERSION, HEAL_VERSION]:
+	if version < VERSION or version > SMOOTH_MOVE_VERSION:
 		return {}
 	var collapse := version >= COLLAPSE_VERSION
 	var ranked := version >= RANKED_VERSION
@@ -53,7 +55,8 @@ static func decode(packet: PackedByteArray, roster: Array[Dictionary], map_size:
 	if combat_end < HEADER_BYTES + MAP_HEADER_BYTES + ENTITY_COUNT_BYTES:
 		return {}
 	var player_count := packet[13]
-	var map_offset := HEADER_BYTES + player_count * PLAYER_BYTES
+	var player_stride := PLAYER_BYTES + 2 if version >= SMOOTH_MOVE_VERSION else PLAYER_BYTES
+	var map_offset := HEADER_BYTES + player_count * player_stride
 	var data_offset := map_offset + MAP_HEADER_BYTES
 	if player_count > roster.size() or data_offset + ENTITY_COUNT_BYTES > combat_end:
 		return {}
@@ -74,7 +77,7 @@ static func decode(packet: PackedByteArray, roster: Array[Dictionary], map_size:
 	var players: Array[Dictionary] = []
 	var players_by_slot := {}
 	for i in range(player_count):
-		var offset := HEADER_BYTES + i * PLAYER_BYTES
+		var offset := HEADER_BYTES + i * player_stride
 		var slot := packet[offset]
 		var x := packet.decode_u16(offset + 1)
 		var y := packet.decode_u16(offset + 3)
@@ -85,6 +88,12 @@ static func decode(packet: PackedByteArray, roster: Array[Dictionary], map_size:
 			"playerId": roster[slot].playerId, "squadId": roster[slot].squadId,
 			"x": x, "y": y, "facing": FACINGS[facing], "hp": 3, "invulnerableUntilMs": 0,
 		}
+		if version >= SMOOTH_MOVE_VERSION:
+			var motion := packet.decode_u16(offset + PLAYER_BYTES)
+			if motion != 0xffff:
+				if not MovementSim.valid_motion(motion, Vector2i(x, y), map_size):
+					return {}
+				player["motion"] = motion
 		players.append(player)
 		players_by_slot[slot] = player
 

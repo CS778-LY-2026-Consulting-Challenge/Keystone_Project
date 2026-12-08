@@ -121,6 +121,9 @@ class FakePlayer {
     this.state = 'connecting';
     const url = new URL(config.url);
     if (!url.searchParams.has('snapshot')) url.searchParams.set('snapshot', 'binary-v2');
+    if (url.searchParams.get('smoothMove') === '1' && url.searchParams.get('snapshot') === 'binary-v2') {
+      for (const option of ['squadRank', 'standings', 'powerUps', 'heal']) url.searchParams.set(option, '1');
+    }
     const ws = new WebSocket(url);
     this.ws = ws;
     ws.binaryType = 'arraybuffer';
@@ -296,10 +299,12 @@ class FakePlayer {
     if (this.position && (me.x !== this.position.x || me.y !== this.position.y)) {
       this.stats.tiles++;
       this.blockedSince = null;
+    } else if (this.position && me.motion !== this.position.motion) {
+      this.blockedSince = null;
     } else if (this.move !== 'none') {
       this.blockedSince ??= now;
     }
-    this.position = { x: me.x, y: me.y };
+    this.position = { x: me.x, y: me.y, motion: me.motion };
     // A person walking into a wall turns after a moment, but only while holding a direction.
     if (this.move !== 'none' && this.blockedSince && now - this.blockedSince > random(300, 600)) {
       this.blockedSince = null;

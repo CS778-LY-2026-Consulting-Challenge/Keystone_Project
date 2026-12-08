@@ -157,11 +157,14 @@ func on_snapshot(
 		speed: int,
 		is_ghost: bool,
 		knocked_out: bool,
-		now_ms: float
+		now_ms: float,
+		motion := -1
 ) -> bool:
 	if _auth_tick < 0:
 		_auth_tick = tick
 		_auth = {"tile": tile, "facing": facing, "next_move_tick": float(tick + 1), "speed": speed, "is_ghost": is_ghost}
+		if motion >= 0:
+			_auth["motion"] = motion
 		_knocked_out = knocked_out
 		_last_ack = ack_seq
 		_tile = tile
@@ -174,6 +177,19 @@ func on_snapshot(
 	if tick < _auth_tick:
 		return false
 	var mode_changed := is_ghost != bool(_auth.is_ghost) or knocked_out != _knocked_out
+	if motion >= 0:
+		# The full segment arrives with every position, so replays need no inferred cooldown.
+		if ack_seq < _last_ack:
+			suspend_input()
+		_last_ack = ack_seq
+		_use_inputs(tick, ack_seq)
+		var displacement: Vector2i = tile - Vector2i(_auth.tile)
+		_auth = {"tile": tile, "facing": facing, "speed": speed, "is_ghost": is_ghost, "motion": motion}
+		_auth_tick = tick
+		_knocked_out = knocked_out
+		if mode_changed:
+			_acked_move = "none"
+		return mode_changed or absi(displacement.x) + absi(displacement.y) > 1
 	if tick == _auth_tick:
 		# The same tick again, for example with new ghost states: take its state without running the tick twice.
 		_auth.tile = tile
@@ -260,6 +276,8 @@ func update(now_ms: float, can_enter: Callable) -> Dictionary:
 		return {"position": Vector2.ZERO, "tile": Vector2i.ZERO, "facing": "down", "speed": 0.0}
 	var present := _present_tick(now_ms)
 	var state := _auth.duplicate()
+	if state.has("motion"):
+		return _update_motion(state, present, can_enter)
 	_steps.clear()
 	if _can_control and not (_knocked_out and not bool(_auth.is_ghost)):
 		# Up to the present tick, or further if a new direction was pressed: once drawn, a step stays drawn.
@@ -284,6 +302,28 @@ func update(now_ms: float, can_enter: Callable) -> Dictionary:
 		"facing": _facing,
 		"speed": float(_tick_rate_hz) / step_ticks,
 	}
+
+
+func _update_motion(state: Dictionary, present: float, can_enter: Callable) -> Dictionary:
+	var interval := MovementSim.step_interval_ticks(_move_interval, state.speed, state.is_ghost)
+	var move := "none"
+	if _can_control and not (_knocked_out and not state.is_ghost):
+		var until := mini(floori(present), _auth_tick + MAX_PREDICT_TICKS)
+		move = _acked_move
+		var input := 0
+		while not _pending.is_empty() and _auth_tick - int(_pending[0].due) > LOST_INPUT_TICKS:
+			_pending.pop_front()
+		for tick in range(_auth_tick + 1, until + 2):
+			while input < _pending.size() and int(_pending[input].tick) <= tick:
+				move = str(_pending[input].move)
+				input += 1
+			var fraction := 1.0 if tick <= until else clampf(present - until, 0.0, 1.0)
+			if tick <= _auth_tick + MAX_PREDICT_TICKS:
+				MovementSim.advance_motion(state, move, _move_interval, can_enter, fraction)
+	_tile = state.tile
+	_facing = state.facing
+	return {"position": MovementSim.motion_position(_tile, state.motion), "tile": _tile,
+		"facing": _facing, "speed": float(_tick_rate_hz) / interval, "continuous": true, "settled": move == "none"}
 
 
 ## Where you are drawn at the present tick: sliding along the step under way, or standing on its tile.

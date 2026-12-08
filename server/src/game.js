@@ -6,6 +6,7 @@ import { POWER_UP_SHARE, POWER_UP_TILES, START, hasDefaultPowerUps, powerUpState
 import { directions } from './protocol.js';
 import { fillBots, randomCharacter, shuffle, unusedId } from './roster.js';
 import { encodePlayers, encodeSnapshot, encodeCombat } from './snapshot-codec.js';
+import { advanceMotion, MOVE_UNITS, otherMotionCell } from './smooth-movement.js';
 
 export const TICK_RATE = 20;
 const TICK_MS = 1000 / TICK_RATE;
@@ -133,6 +134,7 @@ export function playerCounts(room) {
 // Mode changes consume queued input without carrying held movement into the new mode.
 function setGhostMode(client, mode) {
   client.player.ghostMode = mode;
+  if (client.player.motion !== undefined) client.player.motion = 0;
   client.room.ghostRevision++;
   client.pendingGhostReturnTargetId = undefined;
   if (client.pending) client.ackSeq = client.pending.lastSeq;
@@ -170,6 +172,7 @@ function ensureGhostFloor(player, combat) {
   }
   if (nearest === -1) return false;
   Object.assign(player, combat.coordinates(nearest));
+  if (player.motion !== undefined) player.motion = 0;
   return true;
 }
 
@@ -291,6 +294,7 @@ export class Game {
   finish(room, health, reason, eventReason = reason) {
     const counts = playerCounts(room);
     endGhostPlay(room);
+    if (room.smoothMovement) for (const player of room.players) player.motion = 0;
     finishMatch(room, health, reason);
     this.recordMatchEnd(room, eventReason, room.result.winnerSquadId, counts);
   }
@@ -311,9 +315,9 @@ export class Game {
   }
   connect(send, { binarySnapshots = false, collapseSnapshots = false, rankedSnapshots = false, standingsSnapshots = false,
     powerUpSnapshots = false, healSnapshots = false, coastlineCollapse = false, ghostControls = false,
-    hitFeedback = false, combatStats = false, close } = {}) {
+    hitFeedback = false, combatStats = false, smoothMovement = false, close } = {}) {
     return { send, close, binarySnapshots, collapseSnapshots, rankedSnapshots, standingsSnapshots, powerUpSnapshots, healSnapshots, coastlineCollapse,
-      ghostControls, hitFeedback, lastGhostRevision: -1, combatStats, lastCombatDamage: -1,
+      ghostControls, hitFeedback, lastGhostRevision: -1, combatStats, lastCombatDamage: -1, smoothMovement,
       room: null, player: null, ready: false, startPending: false, highestSeq: 0, ackSeq: 0,
       pending: null, pendingGhostReturnTargetId: undefined, move: 'none', lastInput: 0, nextMoveTick: 1,
       connected: true, disconnectKnockoutAt: null, resumeToken: null, resumeUntil: 0,
@@ -599,6 +603,8 @@ export class Game {
     room.squadStandings = [];
     // Tile index -> elapsedMs when that healing tile works again.
     room.healReadyAtMs = new Map();
+    // The rule is fixed at match start. Rooms with an older client keep their original movement.
+    room.smoothMovement = room.members.size > 0 && [...room.members].every(client => client.smoothMovement);
     const humans = [...room.members].map(client => {
       const { playerId, squadId, displayName, chosenCharacter } = client.player;
       client.player = { playerId, squadId, displayName, ...chosen(chosenCharacter) };
@@ -625,6 +631,7 @@ export class Game {
         hp: MAX_HEARTS, invulnerableUntilMs: 0, character: player.chosenCharacter ?? randomCharacter(), maxBombs: START.bombs,
         blastRange: this.startRange, speed: START.speed, kick: START.kick, shield: START.shield, remote: START.remote,
         pierce: START.pierce });
+      if (room.smoothMovement) player.motion = 0;
     });
     // Keep participant IDs and wire order independent of human or bot status.
     room.players = shuffle(players);
@@ -632,6 +639,7 @@ export class Game {
       playerId, squadId, displayName, character }));
     room.rosterSlots = new Map(room.roster.map((player, index) => [player.playerId, index]));
     const settings = { ...room.settings, collapseShape: room.collapseShape, powerUpShare: this.powerUpShare,
+      smoothMovement: room.smoothMovement,
       fuseMs: this.fuseMs, startRange: this.startRange, healCooldownMs: HEAL_COOLDOWN_MS };
     this.recordEvent(room, 'match_start', { reason, settings, humans: humans.length, bots: room.bots.length });
     for (const client of room.members) {
@@ -656,6 +664,7 @@ export class Game {
     client.send('match_start', { matchId: room.matchId, tick: room.tick, map, roster: room.roster,
       movementSpeed, matchDurationMs, finalStageAtMs, ghostsEnabled, ghostBombCooldownMs, healCooldownMs: HEAL_COOLDOWN_MS,
       ...(client.ghostControls && { ghostControls: true }),
+      ...(room.smoothMovement && client.smoothMovement && { smoothMovement: true }),
       ...(room.collapseShape === 'coastline' && { collapseShape: 'coastline' }),
       ...(client.resumeToken && { resumeToken: client.resumeToken }) });
   }
@@ -753,8 +762,9 @@ export class Game {
       ? { currentInset: this.collapseWaves[room.collapseWave - 1]?.inset ?? 0, nextInset: wave.inset }
       : null;
     const players = room.players.map(player => {
-      const { playerId, squadId, x, y, facing, hp, invulnerableUntilMs, knockout } = player;
+      const { playerId, squadId, x, y, facing, hp, invulnerableUntilMs, knockout, motion } = player;
       return { playerId, squadId, x, y, facing, hp, invulnerableUntilMs,
+        ...(motion !== undefined && { motion }),
         // Legacy snapshots use the non-bomb knockout form. ghost_state adds the disconnect reason.
         ...(knockout && { knockout: knockout.cause === 'disconnect' ? { ...knockout, cause: 'collapse' } : knockout }),
         ...(!hasDefaultPowerUps(player, { ...START, range: this.startRange }) && { powerUps: powerUpState(player) }) };
@@ -779,7 +789,7 @@ export class Game {
     const combat = room.combat.snapshot(room.tick);
     const healCooldowns = this.healCooldowns(room, elapsedMs);
     const now = this.now();
-    let playerBytes, combatBytes, legacyPlayers, legacyPlayerBytes, legacyCombatBytes;
+    let playerBytes, motionPlayerBytes, combatBytes, legacyPlayers, legacyPlayerBytes, legacyCombatBytes;
     for (const client of clients) {
       if (!client.connected || (!sync && !room.result && client.binarySnapshots && now - client.lastAckAt >= ACK_TIMEOUT_MS)) continue;
       if (needsGhostState(client)) {
@@ -851,10 +861,13 @@ export class Game {
       }
       client.lastSentTick = room.tick;
       if (client.collapseSnapshots) {
-        playerBytes ??= encodePlayers(players, room.rosterSlots);
+        const withMotion = room.smoothMovement && client.smoothMovement;
+        const positions = withMotion
+          ? (motionPlayerBytes ??= encodePlayers(players, room.rosterSlots, true))
+          : (playerBytes ??= encodePlayers(players, room.rosterSlots));
         combatBytes ??= encodeCombat(players, room.rosterSlots, combat);
-        client.send('snapshot', encodeSnapshot({ ...snapshot, players }, room.rosterSlots, map, playerBytes, combatBytes,
-          client.healSnapshots ? 6 : client.powerUpSnapshots ? 5 : client.standingsSnapshots ? 4 : client.rankedSnapshots ? 3 : 2));
+        client.send('snapshot', encodeSnapshot({ ...snapshot, players }, room.rosterSlots, map, positions, combatBytes,
+          withMotion ? 7 : client.healSnapshots ? 6 : client.powerUpSnapshots ? 5 : client.standingsSnapshots ? 4 : client.rankedSnapshots ? 3 : 2));
       } else {
         legacyPlayers ??= players.filter(player => player.knockout?.cause !== 'collapse');
         legacyPlayerBytes ??= encodePlayers(legacyPlayers, room.rosterSlots);
@@ -877,6 +890,13 @@ export class Game {
   }
   // Returns true when the player stepped onto a new tile this tick.
   movePlayer(player, movement, move, room) {
+    if (player.motion !== undefined) {
+      const interval = this.ticksPerStep(player.x, player.y, player.speed);
+      const units = Math.round(MOVE_UNITS * (player.ghostMode === 'ghost' ? GHOST_MOVEMENT_FACTOR : 1) / interval);
+      return advanceMotion(player, move, units,
+        (x, y) => room.combat.isOpenFloor(x, y),
+        (x, y, delta) => { if (player.kick) room.combat.kickBomb(x, y, delta, room.tick); });
+    }
     // Idle ticks expire old cooldowns without shortening a future one.
     if (move === 'none') {
       movement.nextMoveTick = Math.max(movement.nextMoveTick, room.tick + 1);
@@ -990,9 +1010,16 @@ export class Game {
       const dangerAt = forecastDanger(room.combat, warnedWave);
       const activeBots = [];
       for (const [bot, controller] of room.botControllers) {
-        if (bot.hp === 0 || room.tick < controller.nextMoveTick) continue;
+        if (bot.hp === 0) continue;
+        if (bot.motion) {
+          // Keep the chosen direction until the next centre. Decisions still run at step boundaries.
+          if (this.movePlayer(bot, controller, controller.move, room)) arrivals.push(bot);
+          continue;
+        }
+        if (room.tick < controller.nextMoveTick) continue;
         const moveInterval = this.ticksPerStep(bot.x, bot.y, bot.speed);
         const move = controller.chooseMove(bot, room, dangerAt, moveInterval);
+        if (room.smoothMovement) controller.nextMoveTick = room.tick + (move === 'none' ? 1 : moveInterval);
         if (this.movePlayer(bot, controller, move, room)) arrivals.push(bot);
         activeBots.push([bot, controller]);
       }
@@ -1026,9 +1053,19 @@ export class Game {
       while (this.collapseWaves[room.collapseWave]?.atMs <= elapsedMs) {
         const wave = this.collapseWaves[room.collapseWave++];
         for (const change of room.combat.collapse(wave.inset, room.tick, room.players, player => {
+          if (player.motion) player.motion = 0;
           this.recordPlayerEvent(room, 'knockout', player, { cause: 'collapse' });
         })) {
           tileChanges.set(change.y * this.map.width + change.x, change);
+        }
+      }
+      // If a collapse or an admin tile change removes the other half of a step,
+      // settle on the occupied tile before sending its position to clients.
+      if (room.smoothMovement && tileChanges.size) {
+        for (const player of room.players) {
+          if (!player.motion) continue;
+          const [x, y] = otherMotionCell(player);
+          if (!room.combat.isFloor(y * this.map.width + x)) player.motion = 0;
         }
       }
       // After the collapse, so a tile that just sank no longer heals; before blasts, so a heart can absorb one.
@@ -1053,7 +1090,10 @@ export class Game {
           if (!hitsByOwner.has(ownerPlayerId)) hitsByOwner.set(ownerPlayerId, new Map());
           hitsByOwner.get(ownerPlayerId).set(player.playerId, player.hp);
         }
-        if (player.hp === 0) this.recordPlayerEvent(room, 'knockout', player, source);
+        if (player.hp === 0) {
+          if (player.motion) player.motion = 0;
+          this.recordPlayerEvent(room, 'knockout', player, source);
+        }
       })) {
         tileChanges.set(change.y * this.map.width + change.x, change);
       }
@@ -1109,6 +1149,7 @@ export class Game {
     client.pendingGhostReturnTargetId = undefined;
     client.move = 'none';
     const room = client.room;
+    if (client.player?.motion !== undefined) client.player.motion = 0;
     if (!room) return;
     if (wasConnected) this.recordPlayerEvent(room, 'leave', client.player, { voluntary });
     if (voluntary && client.resumeToken) {

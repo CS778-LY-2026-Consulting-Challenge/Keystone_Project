@@ -1,4 +1,11 @@
 // Shared by the standalone browser smoke page and the Node.js load-test client.
+function motionOffset(motion) {
+  const [dx, dy] = [[0, -1], [0, 1], [-1, 0], [1, 0]][motion % 4];
+  const progress = Math.floor(motion / 4) / 600;
+  const offset = progress - (progress >= 0.5 ? 1 : 0);
+  return [dx * offset, dy * offset];
+}
+
 function readBlasts(view, section, end, map, bomb) {
   if (section.offset + 2 > end) return null;
   const count = view.getUint16(section.offset, true);
@@ -67,10 +74,11 @@ function decodeBinarySnapshot(bytes, match) {
   const { matchId, roster, map } = match;
   const view = new DataView(bytes);
   const facings = ['up', 'down', 'left', 'right'];
-  const headerBytes = 14, playerBytes = 6, mapHeaderBytes = 9, entityBytes = 6;
+  const headerBytes = 14, mapHeaderBytes = 9, entityBytes = 6;
   if (view.byteLength < headerBytes + mapHeaderBytes + entityBytes) return null;
   const version = view.getUint8(0);
-  if (version < 1 || version > 6) return null;
+  if (version < 1 || version > 7) return null;
+  const playerBytes = version >= 7 ? 8 : 6;
   const collapse = version >= 2;
   const ranked = version >= 3;
   const hasStandings = version >= 4;
@@ -110,6 +118,15 @@ function decodeBinarySnapshot(bytes, match) {
     if (!roster[slot] || playersBySlot.has(slot) || x >= map.width || y >= map.height || !facing) return null;
     const { playerId, squadId } = roster[slot];
     const player = { playerId, squadId, x, y, facing, hp: 3, invulnerableUntilMs: 0 };
+    if (version >= 7) {
+      const motion = view.getUint16(offset + 6, true);
+      if (motion !== 0xffff) {
+        if (motion > 2399 || (motion > 0 && motion < 4)) return null;
+        const [dx, dy] = motionOffset(motion);
+        if (x + dx < 0 || x + dx > map.width - 1 || y + dy < 0 || y + dy > map.height - 1) return null;
+        player.motion = motion;
+      }
+    }
     players.push(player);
     playersBySlot.set(slot, player);
   }
@@ -203,5 +220,5 @@ function applySnapshotMap(map, snapshot, appliedTick) {
   return true;
 }
 
-if (typeof module === 'undefined') globalThis.KeystoneSnapshots = { decodeBinarySnapshot, applySnapshotMap };
-else module.exports = { decodeBinarySnapshot, applySnapshotMap };
+if (typeof module === 'undefined') globalThis.KeystoneSnapshots = { decodeBinarySnapshot, applySnapshotMap, motionOffset };
+else module.exports = { decodeBinarySnapshot, applySnapshotMap, motionOffset };

@@ -1,6 +1,6 @@
 # Binary match snapshots (#113)
 
-The Godot client requests version 6 with `?snapshot=binary-v2&squadRank=1&standings=1&collapseShape=1&powerUps=1&heal=1` on `/ws` (`collapseShape=1` opts into coastline-shaped collapse on the `island` map, `powerUps=1` into [power-ups](power-ups.md), #145, and `heal=1` into healing tile cooldowns, #144, which needs `powerUps=1`). Without `heal=1` the server serves version 5, and without `powerUps=1` version 4. Older servers ignore unknown query parameters and serve version 5, 4 or 3 (`?snapshot=binary-v2&squadRank=1`) or version 2 with rectangular collapse (`?snapshot=binary-v2`, which the load tool requests). Clients can request version 1 with `?snapshot=binary`. A connection without either snapshot option uses the JSON snapshot format in [Protocol v0](protocol-v0.md). Control messages, including input and `match_start`, remain JSON v0.
+The Godot client requests `?snapshot=binary-v2&squadRank=1&standings=1&collapseShape=1&powerUps=1&heal=1&smoothMove=1` on `/ws`. Version 7 adds [smooth movement](protocol-v0.md#smooth-movement) when all human seats opt in. Version 6 carries healing tile cooldowns, version 5 adds [power-ups](power-ups.md), and version 4 adds standings. Version 3 is requested with `?snapshot=binary-v2&squadRank=1` and version 2 with `?snapshot=binary-v2`. `collapseShape=1` opts into coastline-shaped collapse on the island. Clients can request version 1 with `?snapshot=binary`. A connection without either binary option uses the JSON snapshot format in [Protocol v0](protocol-v0.md). Control messages, including input and `match_start`, remain JSON v0.
 
 For a binary connection, `match_start` includes the current tick, ordered roster, `map.width`, `map.height` and a private `resumeToken`. The first binary snapshot carries the map tiles. The roster order is fixed for the match, and the snapshot identifies players by their zero-based index in that roster. Godot takes `matchId` from `match_start` and calculates `elapsedMs` using the tick rate from `joined`.
 
@@ -10,8 +10,8 @@ Integers are unsigned, little-endian and packed without padding.
 
 | Section | Fields |
 |---|---|
-| Header (14 bytes) | `version: u8` (1 to 6), `tick: u32`, `ackSeq: u64`, `playerCount: u8` |
-| Players (6 bytes each) | `rosterIndex: u8`, `x: u16`, `y: u16`, `facing: u8` (`0` up, `1` down, `2` left, `3` right) |
+| Header (14 bytes) | `version: u8` (1 to 7), `tick: u32`, `ackSeq: u64`, `playerCount: u8` |
+| Players (6 bytes each through version 6, 8 in version 7) | `rosterIndex: u8`, `x: u16`, `y: u16`, `facing: u8` (`0` up, `1` down, `2` left, `3` right). Version 7 appends `motion: u16`. `65535` means absent. |
 | Map header (9 bytes) | `mode: u8` (`0` delta, `1` full), `baseTick: u32`, `tileCount: u32` |
 | Map data | A full map stores one row-major ASCII byte (`.`, `#`, `+`, plus `~` since version 2, plus the power-up tiles `b`, `r`, `s`, `k`, `p`, `h`, `d` and `x` since version 5) per cell. A delta stores `index: u32, tile: u8` per changed cell and assigns the cell's current value. |
 | Combat (at least 6 bytes) | Bomb, explosion and player combat state sections described below. |

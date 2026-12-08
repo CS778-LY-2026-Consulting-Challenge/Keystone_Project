@@ -6,7 +6,7 @@ body{font:16px system-ui;background:#17212b;color:#eef3f7;max-width:850px;margin
 </style>
 <h1>Room and movement smoke test</h1>
 <p>Open in two browser windows. Create a room in one and join its code in the other. Both become ready automatically. Use arrow keys or WASD; click outside or switch tabs to stop.</p>
-<label>URL <input id="url" value="ws://localhost:3000/ws?snapshot=binary" size="44"></label>
+<label>URL <input id="url" value="ws://localhost:3000/ws?snapshot=binary-v2&amp;squadRank=1&amp;standings=1&amp;powerUps=1&amp;heal=1&amp;smoothMove=1" size="44"></label>
 <label>Name <input id="name" value="Player" maxlength="24"></label><br>
 <label>Code <input id="code" maxlength="6" size="8"></label>
 <button id="create">Create</button><button id="join">Join</button>
@@ -23,6 +23,12 @@ function reset(){keys=[];input();}
 function drawPlayers(players,size){
  const tiles=new Map();
  for(const player of players){
+  if(player.motion){
+   const [dx,dy]=KeystoneSnapshots.motionOffset(player.motion);
+   ctx.fillStyle=player.playerId===ownId?'#7ce0a8':'#f8c66b';
+   ctx.fillRect((player.x+dx+0.15)*size,(player.y+dy+0.15)*size,size*0.7,size*0.7);
+   continue;
+  }
   const key=`${player.x},${player.y}`;
   if(!tiles.has(key))tiles.set(key,[]);
   tiles.get(key).push(player);

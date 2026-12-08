@@ -10,6 +10,7 @@ extends RefCounted
 
 const MovementSim = preload("res://match/movement_sim.gd")
 const ServerClock = preload("res://match/server_clock.gd")
+const GridFollower = preload("res://match/grid_follower.gd")
 
 ## Buffer limits, in ticks. The buffer is the measured jitter plus BUFFER_MARGIN.
 const MIN_BUFFER := 0.6
@@ -79,9 +80,29 @@ func push_snapshot(tick: int, players: Array, local_player_id: int, ghost_states
 
 		var known: Variant = _players.get(player_id)
 		var offset := Vector2i.ZERO if known == null else tile - Vector2i(known.tile)
-		if known == null or bool(known.knocked_out) != knocked_out or bool(known.is_ghost) != is_ghost \
+		if state.has("motion"):
+			var point := {"tick": tick, "position": MovementSim.motion_position(tile, state.motion), "facing": facing}
+			var reset_path: bool = known == null or not known.has("points") \
+				or bool(known.knocked_out) != knocked_out or bool(known.is_ghost) != is_ghost \
+				or absi(offset.x) + absi(offset.y) > 1
+			if reset_path:
+				_players[player_id] = {"tile": tile, "knocked_out": knocked_out, "is_ghost": is_ghost,
+					"step_ticks": step_ticks, "points": [point]}
+				placed[player_id] = {"tile": tile, "facing": facing}
+			else:
+				var points: Array = known.points
+				if int(points.back().tick) == tick:
+					points[points.size() - 1] = point
+				else:
+					points.append(point)
+				while points.size() > 2 and int(points[1].tick) < tick - HISTORY_TICKS:
+					points.pop_front()
+				known.tile = tile
+				known.step_ticks = step_ticks
+			continue
+		if known == null or known.has("points") or bool(known.knocked_out) != knocked_out or bool(known.is_ghost) != is_ghost \
 				or (knocked_out and not is_ghost) or absi(offset.x) + absi(offset.y) > 1:
-			if known == null or tile != Vector2i(known.tile) or bool(known.knocked_out) != knocked_out \
+			if known == null or known.has("points") or tile != Vector2i(known.tile) or bool(known.knocked_out) != knocked_out \
 					or bool(known.is_ghost) != is_ghost:
 				placed[player_id] = {"tile": tile, "facing": facing}
 			_players[player_id] = {"tile": tile, "knocked_out": knocked_out, "is_ghost": is_ghost,
@@ -116,6 +137,8 @@ func sample(player_id: int, now_ms: float) -> Dictionary:
 	if player == null:
 		return {}
 	var render := _render_tick_at(now_ms)
+	if player.has("points"):
+		return _sample_motion(player, render)
 	var slides: Array = player.slides
 	var position := Vector2(player.tile)
 	if not slides.is_empty():
@@ -134,6 +157,33 @@ func sample(player_id: int, now_ms: float) -> Dictionary:
 	while not turns.is_empty() and float(turns[0].tick) <= render:
 		player.facing = turns.pop_front().facing
 	return {"position": position, "facing": str(player.facing), "speed": float(_tick_rate_hz) / float(player.step_ticks)}
+
+
+func _sample_motion(player: Dictionary, render: float) -> Dictionary:
+	var points: Array = player.points
+	while points.size() > 1 and float(points[1].tick) <= render:
+		points.pop_front()
+	var previous: Dictionary = points[0]
+	var position: Vector2 = previous.position
+	var facing: String = previous.facing
+	if points.size() > 1:
+		var next: Dictionary = points[1]
+		var fraction := clampf((render - float(previous.tick)) / (float(next.tick) - float(previous.tick)), 0.0, 1.0)
+		var path := GridFollower.grid_path(position, next.position)
+		var distance := 0.0
+		var last := position
+		for stop in path:
+			distance += last.distance_to(stop)
+			last = stop
+		var budget := distance * fraction
+		for stop in path:
+			var leg := position.distance_to(stop)
+			position = position.move_toward(stop, budget)
+			if budget <= leg:
+				break
+			budget -= leg
+	return {"position": position, "facing": facing, "speed": float(_tick_rate_hz) / float(player.step_ticks),
+		"continuous": true}
 
 
 ## The tick players are drawn at: the clock minus the buffer, which follows the measured jitter slowly.

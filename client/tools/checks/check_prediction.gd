@@ -32,6 +32,7 @@ func _initialize() -> void:
 	_verbose = OS.get_cmdline_user_args().has("--verbose")
 	_check_protocol_movement_speed()
 	_check_movement_sim()
+	_check_smooth_movement()
 	_check_server_clock()
 	_check_grid_follower()
 	_check_local_predictor()
@@ -99,6 +100,43 @@ func _check_movement_sim() -> void:
 		if MovementSim.simulate_tick(ghost_state, "right", tick, 4.0, can_enter):
 			ghost_step_ticks.append(tick)
 	_check(ghost_step_ticks == [1, 5, 9, 13], "sim: ghost fractional accumulation matches server (ticks 1, 5, 9, 13)")
+
+
+func _check_smooth_movement() -> void:
+	var open_map := func(tile: Vector2i) -> bool: return Rect2i(Vector2i.ZERO, MAP_SIZE).has_point(tile)
+	for direction: String in ["left", "right"]:
+		var dx := -1 if direction == "left" else 1
+		var state := {"tile": Vector2i(5, 5), "motion": 0, "speed": 0, "is_ghost": false, "facing": "down"}
+		MovementSim.advance_motion(state, direction, 4.0, open_map)
+		_check(state.tile == Vector2i(5, 5)
+			and MovementSim.motion_position(state.tile, state.motion).is_equal_approx(Vector2(5 + dx * 0.25, 5)),
+			"smooth sim: first tick moves one quarter tile without changing the occupied tile")
+		MovementSim.advance_motion(state, direction, 4.0, open_map)
+		_check(state.tile == Vector2i(5 + dx, 5), "smooth sim: exact half enters the tile in the direction of travel")
+		MovementSim.advance_motion(state, "none", 4.0, open_map)
+		_check(state.motion == 0 and state.tile == Vector2i(5 + dx, 5), "smooth sim: release settles on the occupied tile")
+
+	var clock := _fed_clock(10)
+	var pred := LocalPredictor.new()
+	pred.reset(20, 5.0, clock)
+	pred.on_snapshot(10, 0, Vector2i(5, 5), "down", 0, false, false, 502.0, 0)
+	pred.on_input("right", 1, 510.0)
+	var walking := pred.update(535.0, open_map)
+	_check(walking.continuous and walking.position.x > 5.0 and walking.position.x < 5.5,
+		"smooth predictor: the character moves between centres")
+	pred.on_input("none", 2, 535.0)
+	var stopped := pred.update(538.0, open_map)
+	_check(stopped.settled and stopped.position == Vector2(5, 5),
+		"smooth predictor: releasing before halfway returns to the original centre")
+
+	var remote := RemoteInterpolator.new()
+	remote.reset(20, 5.0, clock)
+	remote.push_snapshot(10, [_remote(5, 5).merged({"motion": 0})], 1, {})
+	clock.observe(11, 552.0)
+	remote.push_snapshot(11, [_remote(5, 5).merged({"motion": 603})], 1, {})
+	var sample := remote.sample(2, 606.0)
+	_check(sample.continuous and sample.position.is_equal_approx(Vector2(5.25, 5)),
+		"smooth interpolator: draws an authoritative offset within the logical tile")
 
 
 # --- ServerClock -----------------------------------------------------------------------------------------------

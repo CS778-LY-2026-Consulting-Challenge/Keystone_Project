@@ -200,6 +200,8 @@ The input actions are defined in `project.godot` using `physical_keycode` for ke
 
 When several direction keys are held, the last one pressed that is still held wins. While a direction is held, it is resent every second so the server does not time it out. When the window loses focus, the held keys are cleared and `"none"` is sent.
 
+In [smooth movement matches](../shared/protocol-v0.md#smooth-movement), snapshots include the position between tile centres and the occupied tile. The client predicts its own partial steps, draws other players from buffered positions and settles on release. The server uses the occupied tile for match rules.
+
 `InputHandler` is created as a child of `MatchView` in `match.gd`, and `MatchView.start_match()` calls its `start()`, so other code does not need to. Call `suspend()` to immediately send `"none"` and pause input while an overlay such as the in-match menu (#241) is open, then call `start()` to resume. Call `stop()` when the match ends but `MatchView` stays on screen, for example behind the results screen (#109). If `MatchView` is freed, the handler is freed with it.
 
 ## Start screen (#266)

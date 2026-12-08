@@ -5,6 +5,7 @@ const MAX_SAFE_INT := 9007199254740991
 const MAX_MAP_DIMENSION := 0x7fffffff # Vector2i stores signed 32-bit coordinates.
 const MAX_HEARTS := 3
 const MIN_GHOST_BOMB_COOLDOWN_MS := 5000
+const MovementSim = preload("res://match/movement_sim.gd")
 const FACINGS := ["up", "down", "left", "right"]
 ## Power-up tiles a JSON snapshot can show after a wall breaks (#145), the same as SnapshotCodec.POWER_UP_TILES.
 const POWER_UP_TILES := "brskphdx"
@@ -127,7 +128,7 @@ static func _read_match_start(message: Dictionary) -> bool:
 		return false
 	if message.has("finalStageAtMs") and not _read_ints(message, ["finalStageAtMs"]):
 		return false
-	for key: String in ["ghostControls", "ghostsEnabled"]:
+	for key: String in ["ghostControls", "ghostsEnabled", "smoothMovement"]:
 		if message.has(key) and not message[key] is bool:
 			return false
 	if message.has("ghostBombCooldownMs") and not _read_ints(message, ["ghostBombCooldownMs"], MIN_GHOST_BOMB_COOLDOWN_MS):
@@ -285,6 +286,9 @@ static func _read_player(player: Variant, map_size: Vector2i) -> bool:
 		return false
 	player.hp = int(hp)
 	player.invulnerableUntilMs = int(invulnerable_until)
+	if player.has("motion") and (not _read_ints(player, ["motion"])
+		or not MovementSim.valid_motion(player.motion, Vector2i(player.x, player.y), map_size)):
+		return false
 	if player.has("powerUps") and not _read_power_ups(player.powerUps):
 		return false
 	if not player.has("knockout"):

@@ -411,6 +411,8 @@ func _open_socket() -> void:
 		url += ("&" if url.contains("?") else "?") + "hits=1"
 	if not url.contains("combatStats="):
 		url += ("&" if url.contains("?") else "?") + "combatStats=1"
+	if not url.contains("smoothMove="):
+		url += ("&" if url.contains("?") else "?") + "smoothMove=1"
 	var err := _socket.connect_to_url(url)
 	if err != OK:
 		push_warning("Connection: could not open %s (error %d)." % [server_url, err])
