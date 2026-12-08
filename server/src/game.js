@@ -306,9 +306,13 @@ export class Game {
       if (room.phase === 'playing') this.recordMatchEnd(room, 'server_shutdown', null);
     }
   }
-  configureGhosts(config) {
+  configureGhosts(config, saveGhostConfig) {
     if (!validGhostConfig(config)) return false;
-    this.settings = Object.freeze({ ...this.settings, ...config });
+    const nextSettings = { ...this.settings, ...config };
+    const { ghostsEnabled, ghostBombCooldownMs } = nextSettings;
+    // Publish only after saving, so a failed write leaves the current settings in place.
+    saveGhostConfig?.({ ghostsEnabled, ghostBombCooldownMs });
+    this.settings = Object.freeze(nextSettings);
     return true;
   }
   connect(send, { binarySnapshots = false, collapseSnapshots = false, rankedSnapshots = false, standingsSnapshots = false,
