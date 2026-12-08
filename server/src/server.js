@@ -7,7 +7,7 @@ import { createHttpApp } from './http-app.js';
 import { decode, MATCH_LEFT_CLOSE_CODE } from './protocol.js';
 
 export function createGameServer({ movementSpeed = 5, countdownMs, playAgainCountdownMs, inviteBaseUrl, roomCapacity,
-  collapseStartMs, collapseIntervalMs, matchDurationMs, map, powerUpShare, adminToken, eventLogPath, ghostConfigPath,
+  collapseStartMs, collapseIntervalMs, matchDurationMs, map, powerUpShare, adminToken, adminGithub, adminGithubFetch, eventLogPath, ghostConfigPath,
   admissionMs = 30000, pingMs = 30000,
   burst = 240, rate = 60, maxPayload = 4096, maxBuffered = 262144, onError = (error) => console.error('Server error:', error) } = {}) {
   const game = new Game({ movementSpeed, countdownMs, playAgainCountdownMs, inviteBaseUrl, roomCapacity, collapseStartMs, collapseIntervalMs, matchDurationMs, map,
@@ -38,7 +38,7 @@ export function createGameServer({ movementSpeed = 5, countdownMs, playAgainCoun
     get connections() { return wss.clients.size; },
     get reconnects() { return game.reconnects; }
   };
-  http.on('request', createHttpApp({ game, metrics, adminToken, eventLog, saveGhostConfig, onError }));
+  http.on('request', createHttpApp({ game, metrics, adminToken, adminGithub, adminGithubFetch, eventLog, saveGhostConfig, onError }));
 
   const sockets = new Set();
   let closedSocketBytes = 0;
