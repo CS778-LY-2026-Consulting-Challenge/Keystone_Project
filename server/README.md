@@ -14,7 +14,7 @@ npm test --prefix server
 
 Use `npm run smoke --prefix server` for the [automated invite and bot match check](../TESTING.md#automated-smoke-test).
 
-The server listens on `127.0.0.1:3000`: WebSocket at `/ws`, HTTP health check at `/health` and the [admin API](ADMIN.md) under `/admin/api/`. `HOST` and `PORT` configure the listener; an empty `HOST` uses `127.0.0.1`. `ADMIN_TOKEN` turns on the admin API. Caddy handles TLS for the deployed URL `wss://cs778.gaoharry.com/ws`.
+The server listens on `127.0.0.1:3000`: WebSocket at `/ws`, HTTP health check at `/health` and the [admin API](ADMIN.md) under `/admin/api/` with its [admin page](ADMIN.md#the-admin-page-75) at `/admin`. `HOST` and `PORT` configure the listener; an empty `HOST` uses `127.0.0.1`. `ADMIN_TOKEN` turns on the admin API. Caddy handles TLS for the deployed URL `wss://cs778.gaoharry.com/ws`.
 
 `MOVEMENT_SPEED=5` is the **agreed local integration default; the production value still needs team agreement**, in tiles/second (allowed values: 1, 2, 4, 5, 10, 20; each gives a whole-tick movement interval). Snapshot rate remains 20 Hz. Movement uses a cooldown shared by all directions, so changing directions, tapping/releasing keys or sending bursts cannot increase speed. Players can overlap. Each match starts with its own copy of the arena.
 
@@ -40,11 +40,13 @@ Every merge to `main` that changes `server/` runs the [Deploy server](../.github
 
 What to do when a deploy fails is in the [deployment guide](../DEPLOYMENT.md).
 
-## Admin API (#74)
+## Admin API (#74) and admin page (#75)
 
 The admin API under `/admin/api/` lets the team check the server during playtests and load tests. Every request needs `Authorization: Bearer $ADMIN_TOKEN`. A server started without `ADMIN_TOKEN` answers `503`. [ADMIN.md](ADMIN.md) lists the endpoints, the response fields and where the live token is kept.
 
-The server's HTTP routes use [Express](https://expressjs.com/) 5: [`src/http-app.js`](src/http-app.js) has `/health` and the JSON answers for unknown paths and errors. WebSocket traffic on `/ws` goes to `ws` and does not pass through Express. Add admin endpoints to `adminRouter` in [`src/admin.js`](src/admin.js): its first middleware checks the token and sets `Cache-Control: no-store`, so every route added after it gets both.
+The admin page at `/admin` uses the same API from a browser: paste the token once, then watch the rooms, start, reset or end matches, change the ghost settings and download the log. [ADMIN.md](ADMIN.md#the-admin-page-75) describes it. Its files are in [`src/admin-page/`](src/admin-page/).
+
+The server's HTTP routes use [Express](https://expressjs.com/) 5: [`src/http-app.js`](src/http-app.js) has `/health`, the admin page files and the JSON answers for unknown paths and errors. WebSocket traffic on `/ws` goes to `ws` and does not pass through Express. Add admin endpoints to `adminRouter` in [`src/admin.js`](src/admin.js): its first middleware checks the token and sets `Cache-Control: no-store`, so every route added after it gets both.
 
 ## Invites and countdown (#99)
 
