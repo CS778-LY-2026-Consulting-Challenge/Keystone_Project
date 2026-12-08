@@ -186,6 +186,9 @@ func _check_cover_stealth() -> void:
 		terrain.append(row)
 	var view := await _start_match(1, 4, {}, "".join(terrain))
 	var views := _views(view)
+	var overhang := Sprite2D.new()
+	view._map.add_child(overhang)
+	view._map._overhangs[Vector2i(10, 5)] = overhang
 
 	# Self (1) on cover (2,5), squadmate (2) on cover (3,5), two rivals (3,4) stacked on cover (10,5), bomb on (10,5).
 	_check(view.apply_snapshot({
@@ -201,6 +204,7 @@ func _check_cover_stealth() -> void:
 	_check(not views[3].visible and views[3].is_hidden_in_cover(), "cover: distant rival 3 hidden")
 	_check(not views[4].visible and views[4].is_hidden_in_cover(), "cover: distant rival 4 hidden")
 	_check(_badges(view).is_empty(), "cover: hidden stacked rivals produce no overlap badge")
+	_check(not view._map._faded.has(overhang), "cover: hidden rivals do not fade overhangs")
 	_check(view._bomb_views.size() == 1, "cover: bomb placed inside cover stays visible")
 
 	# Distance 3 (7,5 -> 10,5) keeps rivals hidden; distance 2 (8,5 -> 10,5) reveals them and restores overlap badge.
@@ -212,17 +216,53 @@ func _check_cover_stealth() -> void:
 	_apply(view, 4, [_player(1, 8, 5), _player(2, 3, 5), _player(3, 10, 5), _player(4, 10, 5)])
 	_check(not views[3].is_hidden_in_cover() and not views[4].is_hidden_in_cover(), "cover: distance 2 reveals rivals")
 	_check(views[3].visible != views[4].visible and _badges(view).size() == 1, "cover: revealed stacked rivals show overlap badge")
+	_check(view._map._faded.has(overhang), "cover: revealed rivals fade overhangs")
 
 	# Squadmate at distance 2 (10,7) reveals rivals even when local player is far away at (2,5).
 	_apply(view, 5, [_player(1, 2, 5), _player(2, 10, 7), _player(3, 10, 5), _player(4, 10, 5)])
 	_check(not views[3].is_hidden_in_cover() and not views[4].is_hidden_in_cover(), "cover: nearby squadmate reveals rivals")
 
+	# Knocked-out non-ghost squadmate at distance 2 does NOT reveal rivals; active ghost squadmate DOES reveal rivals.
+	_apply(view, 6, [_player(1, 2, 5), _player(2, 10, 7, 0), _player(3, 10, 5), _player(4, 10, 5)])
+	_check(not views[3].visible and views[3].is_hidden_in_cover(), "cover: knocked-out non-ghost squadmate does not spot")
+	_check(view.apply_snapshot({
+		"matchId": "check", "tick": 7, "ackSeq": 0, "elapsedMs": 350,
+		"players": [_player(1, 2, 5), _player(2, 10, 7, 0), _player(3, 10, 5), _player(4, 10, 5)],
+		"ghostStates": {2: {"playerId": 2, "mode": "ghost", "wasGhost": true}},
+		"bombs": [], "explosions": [], "tileChanges": [],
+	}), "cover: squadmate ghost snapshot applied")
+	_check(not views[3].is_hidden_in_cover() and not views[4].is_hidden_in_cover(), "cover: active ghost squadmate reveals rivals")
+
+	# Active local ghost at distance 2 also reveals rivals.
+	_check(view.apply_snapshot({
+		"matchId": "check", "tick": 8, "ackSeq": 0, "elapsedMs": 400,
+		"players": [_player(1, 8, 5, 0), _player(2, 3, 5, 0), _player(3, 10, 5), _player(4, 10, 5)],
+		"ghostStates": {1: {"playerId": 1, "mode": "ghost", "wasGhost": true}},
+		"bombs": [], "explosions": [], "tileChanges": [],
+	}), "cover: local ghost snapshot applied")
+	_check(not views[3].is_hidden_in_cover() and not views[4].is_hidden_in_cover(), "cover: active local ghost reveals rivals")
+
+	# Spectating a rival in cover reveals them; exiting spectator mode hides them immediately without a new snapshot.
+	_check(view.apply_snapshot({
+		"matchId": "check", "tick": 9, "ackSeq": 0, "elapsedMs": 450,
+		"players": [_player(1, 2, 5, 0), _player(2, 3, 5, 0), _player(3, 10, 5), _player(4, 10, 5)],
+		"ghostStates": {},
+		"bombs": [], "explosions": [], "tileChanges": [],
+	}), "cover: knocked-out spectator setup applied")
+	_check(not views[3].visible and views[3].is_hidden_in_cover(), "cover: rival hidden before spectating")
+	view._results._spectate.button_pressed = true
+	view._process(0.016)
+	_check(not views[3].is_hidden_in_cover() and not views[4].is_hidden_in_cover(), "cover: spectated rival in cover is revealed")
+	view._results._spectate.button_pressed = false
+	view._process(0.016)
+	_check(not views[3].visible and views[3].is_hidden_in_cover(), "cover: exiting spectator mode hides rival immediately")
+
 	# Knocked-out rival and active ghost rival are never concealed by cover while living rival stays hidden.
-	_apply(view, 6, [_player(1, 2, 5), _player(2, 3, 5), _player(3, 10, 5, 0), _player(4, 10, 5)])
+	_apply(view, 10, [_player(1, 2, 5), _player(2, 3, 5), _player(3, 10, 5, 0), _player(4, 10, 5)])
 	_check(views[3].visible and not views[3].is_hidden_in_cover(), "cover: knocked-out rival stays visible")
 	_check(not views[4].visible and views[4].is_hidden_in_cover(), "cover: living rival stays hidden")
 	_check(view.apply_snapshot({
-		"matchId": "check", "tick": 7, "ackSeq": 0, "elapsedMs": 350,
+		"matchId": "check", "tick": 11, "ackSeq": 0, "elapsedMs": 550,
 		"players": [_player(1, 2, 5), _player(2, 3, 5), _player(3, 10, 5, 0), _player(4, 10, 5)],
 		"ghostStates": {3: {"playerId": 3, "mode": "ghost", "wasGhost": true}},
 		"bombs": [], "explosions": [], "tileChanges": [],
@@ -232,16 +272,16 @@ func _check_cover_stealth() -> void:
 
 	# Collapsing cover tile (10,5) reveals rival 4; match finish reveals rival 4 on another intact cover tile (12,5).
 	_check(view.apply_snapshot({
-		"matchId": "check", "tick": 8, "ackSeq": 0, "elapsedMs": 400,
+		"matchId": "check", "tick": 12, "ackSeq": 0, "elapsedMs": 600,
 		"players": [_player(1, 2, 5), _player(2, 3, 5), _player(3, 10, 5, 0), _player(4, 10, 5)],
 		"bombs": [], "explosions": [], "tileChanges": [{"x": 10, "y": 5, "tile": "~"}],
 	}), "cover: collapse snapshot applied")
 	_check(views[4].visible and not views[4].is_hidden_in_cover(), "cover: collapsed cover reveals rival")
 
-	_apply(view, 9, [_player(1, 2, 5), _player(2, 3, 5), _player(3, 10, 5, 0), _player(4, 12, 5)])
+	_apply(view, 13, [_player(1, 2, 5), _player(2, 3, 5), _player(3, 10, 5, 0), _player(4, 12, 5)])
 	_check(not views[4].visible and views[4].is_hidden_in_cover(), "cover: rival in intact cover (12,5) hidden before finish")
 	_check(view.apply_snapshot({
-		"matchId": "check", "tick": 10, "ackSeq": 0, "elapsedMs": 500,
+		"matchId": "check", "tick": 14, "ackSeq": 0, "elapsedMs": 700,
 		"players": [_player(1, 2, 5), _player(2, 3, 5), _player(3, 10, 5, 0), _player(4, 12, 5)],
 		"result": {"winnerSquadId": 1, "reason": "time_limit"},
 		"bombs": [], "explosions": [], "tileChanges": [],

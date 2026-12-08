@@ -133,3 +133,31 @@ test('bots do not target concealed opponents in cover beyond Manhattan distance 
   controller.nextBombTick = 0;
   assert.equal(controller.wantsBomb(bot, room, noDanger, 4, canSee), true);
 });
+
+test('game.tick() wires cover visibility into bot bomb placement', () => {
+  const map = coverMap(20, 10, [[8, 5]]);
+  const { game, room, client } = startMatch({ map });
+  const [bot, controller] = [...room.botControllers.entries()].find(([p]) => p.squadId !== client.player.squadId);
+  room.botControllers.clear();
+  for (const p of room.players) Object.assign(p, { x: 19, y: 9 });
+  room.botControllers.set(bot, controller);
+
+  controller.difficulty = 'regular';
+  controller.chooseMove = () => 'none';
+  controller.nextMoveTick = 1;
+  controller.nextBombTick = 1;
+  Object.assign(bot, { x: 5, y: 5, hp: 3, blastRange: 4 });
+  Object.assign(client.player, { x: 8, y: 5, hp: 3 });
+
+  // Distance 3 from bot to rival in cover -> game.tick() places no bomb.
+  game.tick();
+  assert.equal(room.combat.bombs.size, 0);
+
+  // Move bot to distance 2 (6, 5) -> rival in cover is revealed -> game.tick() places a bomb.
+  bot.x = 6;
+  controller.nextMoveTick = room.tick + 1;
+  controller.nextBombTick = room.tick + 1;
+  game.tick();
+  assert.equal(room.combat.bombs.size, 1);
+  assert.equal(room.combat.bombs.get(5 * map.width + 6)?.ownerPlayerId, bot.playerId);
+});

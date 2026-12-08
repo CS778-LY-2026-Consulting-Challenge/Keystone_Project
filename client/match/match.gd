@@ -255,8 +255,9 @@ func _process(delta: float) -> void:
 	var target_id := _local_player_id
 	if _results.is_spectating():
 		target_id = _update_spectator_camera_target()
-	else:
+	elif _spectator_target_id != 0:
 		_spectator_target_id = 0
+		_update_overlaps()
 	var player: PlayerView = _player_views.get(target_id)
 	if player == null:
 		return
@@ -1325,7 +1326,7 @@ func _read_cells(raw_cells: Array) -> Array[Vector2i]:
 
 ## Updates stealth tint and rival visibility for living players standing on intact cover ("g") tiles (#289).
 ## Friendly players (self and squad) stay visible with a stealth tint; rivals are hidden unless within
-## COVER_REVEAL_DISTANCE Manhattan tiles of a living squadmate, an active local ghost, or the spectated target.
+## COVER_REVEAL_DISTANCE Manhattan tiles of a living squadmate, an active squad ghost, or the spectated target.
 func _update_cover_visibility() -> void:
 	var tiles_by_id: Dictionary[int, Vector2i] = {}
 	var observer_tiles: Array[Vector2i] = []
@@ -1335,7 +1336,7 @@ func _update_cover_visibility() -> void:
 		tiles_by_id[player_id] = tile
 		var side := _side_of(player_id)
 		var is_friendly_spotter := side in [ArtStyle.Side.SELF, ArtStyle.Side.SQUAD] \
-				and (not player.is_knocked_out() or (player_id == _local_player_id and player.is_ghost()))
+				and (not player.is_knocked_out() or player.is_ghost())
 		var is_spectated_spotter := _results != null and _results.is_spectating() \
 				and player_id == _spectator_target_id and not player.is_knocked_out()
 		if is_friendly_spotter or is_spectated_spotter:
