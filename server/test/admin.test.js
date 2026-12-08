@@ -351,7 +351,7 @@ test('admin state reports settings, metrics, lobbies and matches', async t => {
   assert.deepEqual(empty.nextMatchSettings, {
     map: { name: null, width: 100, height: 100 }, movementSpeed: 5, countdownMs: 150, matchDurationMs: 210_000,
     collapseStartMs: 60_000, collapseIntervalMs: 15_000, finalStageAtMs: server.game.finalStageMs,
-    ghostsEnabled: false, ghostBombCooldownMs: 5_000, botMix: null
+    ghostsEnabled: false, ghostBombCooldownMs: 5_000, botFillEnabled: true, maxBots: 98, botMix: null
   });
 
   // One room stays in the lobby, the other starts a match.
@@ -431,7 +431,10 @@ test('admin ghost settings validate updates and stay fixed once a match starts',
   assert.equal(getConfig.headers.get('allow'), 'POST');
   for (const config of [{}, [], { ghostsEnabled: 'true' }, { ghostBombCooldownMs: 4999 },
     { ghostBombCooldownMs: 5000.5 }, { ghostsEnabled: true, movementSpeed: 20 },
-    { collapseStartMs: 5000 }, { collapseIntervalMs: 5000 }, { botMix: 'advanced' },
+    { collapseStartMs: 5000 }, { collapseIntervalMs: 5000 }, { botFillEnabled: 'false' },
+    { botFillEnabled: 0 }, { botFillEnabled: null }, { maxBots: -1 }, { maxBots: 99 },
+    { maxBots: 10.5 }, { maxBots: '10' }, { maxBots: null }, { maxBots: true },
+    { botMix: 'advanced' },
     { botMix: { beginner: 50, regular: 50 } }, { botMix: { beginner: 50, regular: 40, advanced: 9 } },
     { botMix: { beginner: 50.5, regular: 39.5, advanced: 10 } }, { botMix: { beginner: -10, regular: 100, advanced: 10 } },
     { botMix: { beginner: 50, regular: 40, advanced: 10, expert: 0 } }, { ghostsEnabled: true, botMix: [] }]) {
@@ -561,8 +564,8 @@ test('a failed ghost settings save leaves the previous settings active', async t
   assert.deepEqual((await state()).nextMatchSettings, before);
   assert.equal(errors.length, 1);
   const botMix = { beginner: 100, regular: 0, advanced: 0 };
-  await assertNoStore(await admin('/admin/api/config', post({ botMix })), 200);
-  assert.deepEqual((await state()).nextMatchSettings, { ...before, botMix });
+  await assertNoStore(await admin('/admin/api/config', post({ botFillEnabled: false, maxBots: 12, botMix })), 200);
+  assert.deepEqual((await state()).nextMatchSettings, { ...before, botFillEnabled: false, maxBots: 12, botMix });
   assert.equal(errors.length, 1, 'bot-only updates do not attempt to save ghost settings');
 });
 
@@ -866,4 +869,99 @@ test('admin match commands can be pinned to a match, and recent results outlast 
     await assertNoStore(await send('/admin/api/match/end', { roomId }), 200);
   }
   assert.equal((await state()).recentResults.length, 10);
+});
+
+test('admin bot fill switch and limit apply to new matches without restarting', async t => {
+  const { server, admin, connect, state } = await fixture(t);
+  const send = (path, body) => admin(path, post(body));
+  const tally = bots => Object.fromEntries(['beginner', 'regular', 'advanced'].map(tier => [tier, bots.filter(bot => bot.difficulty === tier).length]));
+
+  const host = await connect();
+  host.send({ type: 'create_room', displayName: 'Host', requestId: 1 });
+  const { roomId, inviteCode, squadId: hostSquadId } = await host.wait(m => m.type === 'joined');
+
+  // Running match keeps its initial full bot fill even after config changes.
+  const full = await assertNoStore(await send('/admin/api/match/start', { roomId }), 200);
+  assert.equal(full.bots, 98);
+  assert.equal(full.settings.botFillEnabled, true);
+  assert.equal(full.settings.maxBots, 98);
+
+  // Lower maxBots below 5 to verify both the cap and small-count default difficulty assignment.
+  const capped = await assertNoStore(await send('/admin/api/config', { maxBots: 4 }), 200);
+  assert.equal(capped.nextMatchSettings.botFillEnabled, true);
+  assert.equal(capped.nextMatchSettings.maxBots, 4);
+  assert.equal((await state()).rooms[0].bots, 98);
+
+  const resetCapped = await assertNoStore(await send('/admin/api/match/reset', { roomId }), 200);
+  assert.equal(resetCapped.humans, 1);
+  assert.equal(resetCapped.bots, 4);
+  assert.equal(resetCapped.alive, 5);
+  assert.equal(resetCapped.settings.maxBots, 4);
+  const cappedBots = await assertNoStore(await admin(`/admin/api/bots?roomId=${roomId}`), 200);
+  assert.equal(cappedBots.bots.length, 4);
+  assert.equal(cappedBots.bots.filter(bot => bot.squadId === hostSquadId).length, 2, 'human squad is completed first');
+
+  // botMix works with maxBots.
+  await assertNoStore(await send('/admin/api/config', { maxBots: 10, botMix: { beginner: 50, regular: 40, advanced: 10 } }), 200);
+  await assertNoStore(await send('/admin/api/match/reset', { roomId }), 200);
+  const mixedBots = await assertNoStore(await admin(`/admin/api/bots?roomId=${roomId}`), 200);
+  assert.deepEqual(tally(mixedBots.bots), { beginner: 5, regular: 4, advanced: 1 });
+
+  // Switching bot fill off keeps maxBots saved and starts a solo match with 0 bots that stays playing.
+  const off = await assertNoStore(await send('/admin/api/config', { botFillEnabled: false }), 200);
+  assert.equal(off.nextMatchSettings.botFillEnabled, false);
+  assert.equal(off.nextMatchSettings.maxBots, 10);
+  const noBots = await assertNoStore(await send('/admin/api/match/reset', { roomId }), 200);
+  assert.equal(noBots.humans, 1);
+  assert.equal(noBots.bots, 0);
+  assert.equal(noBots.alive, 1);
+  assert.equal(noBots.settings.botFillEnabled, false);
+  assert.equal(noBots.settings.maxBots, 10);
+  const emptyList = await assertNoStore(await admin(`/admin/api/bots?roomId=${roomId}`), 200);
+  assert.deepEqual(emptyList.bots, []);
+  await assertNoStore(await send('/admin/api/bots/difficulty', { roomId, matchId: noBots.matchId, difficulty: 'beginner' }), 404);
+
+  // A solo match with 0 bots keeps running across ticks instead of ending immediately with last_squad.
+  const room = server.game.rooms.get(inviteCode);
+  server.game.tick();
+  server.game.tick();
+  assert.equal(room.phase, 'playing');
+  assert.equal(room.result, null);
+  // Eliminating the sole squad ends with all_eliminated and no winner.
+  room.players[0].hp = 0;
+  server.game.tick();
+  assert.equal(room.phase, 'finished');
+  assert.deepEqual(room.result, { winnerSquadId: null, reason: 'all_eliminated' });
+
+  // Resetting a solo match and ending it while alive still finishes via time_limit.
+  const soloAgain = await assertNoStore(await send('/admin/api/match/reset', { roomId }), 200);
+  const endedSolo = await assertNoStore(await send('/admin/api/match/end', { roomId, matchId: soloAgain.matchId }), 200);
+  assert.equal(endedSolo.phase, 'finished');
+  assert.deepEqual(endedSolo.result, { winnerSquadId: hostSquadId, reason: 'time_limit' });
+
+  // Switching bot fill back on restores the saved maxBots cap.
+  await assertNoStore(await send('/admin/api/config', { botFillEnabled: true, botMix: null }), 200);
+  const restored = await assertNoStore(await send('/admin/api/match/reset', { roomId }), 200);
+  assert.equal(restored.bots, 10);
+
+  // maxBots: 0 with botFillEnabled: true also spawns 0 bots; multi-squad human matches still end via last_squad.
+  await assertNoStore(await send('/admin/api/config', { maxBots: 0 }), 200);
+  const p1 = await connect();
+  const p2 = await connect();
+  p1.send({ type: 'create_room', displayName: 'One', requestId: 1 });
+  const lobby2 = await p1.wait(m => m.type === 'joined');
+  p2.send({ type: 'join_room', inviteCode: lobby2.inviteCode, displayName: 'Two', requestId: 1 });
+  await p2.wait(m => m.type === 'joined');
+  const lobbyState = await p2.wait(m => m.type === 'lobby_state' && m.seatCount === 2);
+  const secondSquadId = lobbyState.squads.find(squad => squad.squadId !== lobby2.squadId).squadId;
+  p2.send({ type: 'switch_squad', squadId: secondSquadId });
+  await p2.wait(m => m.type === 'lobby_state' && m.squadId === secondSquadId);
+  const pvp = await assertNoStore(await send('/admin/api/match/start', { roomId: lobby2.roomId }), 200);
+  assert.equal(pvp.humans, 2);
+  assert.equal(pvp.bots, 0);
+  const pvpRoom = server.game.rooms.get(lobby2.inviteCode);
+  pvpRoom.players.find(player => player.squadId === secondSquadId).hp = 0;
+  server.game.tick();
+  assert.equal(pvpRoom.phase, 'finished');
+  assert.deepEqual(pvpRoom.result, { winnerSquadId: lobby2.squadId, reason: 'last_squad' });
 });

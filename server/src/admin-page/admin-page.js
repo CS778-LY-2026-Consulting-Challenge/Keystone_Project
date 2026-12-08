@@ -59,6 +59,7 @@ const STRINGS = {
 		rangeCol: 'Range',
 		speedCol: 'Speed',
 		noBots: 'No bot matches the filter.',
+		noBotsInMatch: 'This match has no bots.',
 		botsSummary: (alive, total, counts) => `${alive} of ${total} alive · ${counts}`,
 		'tier.beginner': 'Beginner',
 		'tier.regular': 'Regular',
@@ -119,7 +120,7 @@ const STRINGS = {
 		noRooms: 'No rooms yet. A room appears here when someone creates one in the game.',
 		nextMatch: 'Next match',
 		currentMatch: 'Current match',
-		settingsHelp: 'These apply to matches that start after you save, including rooms already in the lobby. They last until the server restarts.',
+		settingsHelp: 'These apply to matches that start after you save, including rooms already in the lobby. Ghost settings survive a restart; bot fill settings reset to defaults.',
 		ghostCooldownSeconds: 'Ghost bomb cooldown',
 		seconds: 's',
 		save: 'Save',
@@ -176,6 +177,8 @@ const STRINGS = {
 		'setting.finalStageAtMs': 'Final stage at',
 		'setting.ghostsEnabled': 'Ghosts',
 		'setting.ghostBombCooldownMs': 'Ghost bomb cooldown',
+		'setting.botFillEnabled': 'Bot fill',
+		'setting.maxBots': 'Max bots',
 		'setting.botMix': 'Bot mix',
 		'tab.mix': 'Bot mix',
 		mixNow: 'This match',
@@ -193,7 +196,7 @@ const STRINGS = {
 		mixTotal: 'Total',
 		mixTotalBots: (total, needed) => `${total} / ${needed} bots`,
 		mixTotalPercent: (total) => `${total} / 100 %`,
-		mixPreview: (counts) => `With 98 bots: ${counts}`,
+		mixPreview: (count, counts) => count === 0 ? 'No bots will be added' : `With ${count} ${count === 1 ? 'bot' : 'bots'}: ${counts}`,
 		mixNeedTotal: (needed) => `The counts must add up to ${needed}.`,
 		mixNeedHundred: 'The percentages must add up to 100.',
 		'done.mix': (counts) => `Bot mix applied: ${counts}.`,
@@ -228,6 +231,7 @@ const STRINGS = {
 		rangeCol: '范围',
 		speedCol: '速度',
 		noBots: '没有符合条件的机器人。',
+		noBotsInMatch: '这局没有机器人。',
 		botsSummary: (alive, total, counts) => `存活 ${alive} / ${total} · ${counts}`,
 		'tier.beginner': '简单',
 		'tier.regular': '普通',
@@ -288,7 +292,7 @@ const STRINGS = {
 		noRooms: '还没有房间。有人在游戏里创建房间后会显示在这里。',
 		nextMatch: '下一局',
 		currentMatch: '当前对局',
-		settingsHelp: '保存后开始的对局会使用这些设置，已经在大厅的房间也一样。服务器重启后恢复默认值。',
+		settingsHelp: '保存后开始的对局会使用这些设置，已经在大厅的房间也一样。幽灵设置在重启后保留，机器人填充设置在重启后恢复默认值。',
 		ghostCooldownSeconds: '幽灵炸弹冷却',
 		seconds: '秒',
 		save: '保存',
@@ -344,6 +348,8 @@ const STRINGS = {
 		'setting.finalStageAtMs': '决赛阶段开始于',
 		'setting.ghostsEnabled': '幽灵',
 		'setting.ghostBombCooldownMs': '幽灵炸弹冷却',
+		'setting.botFillEnabled': '机器人填充',
+		'setting.maxBots': '机器人上限',
 		'setting.botMix': '机器人难度分配',
 		'tab.mix': '难度分配',
 		mixNow: '当前对局',
@@ -361,7 +367,7 @@ const STRINGS = {
 		mixTotal: '合计',
 		mixTotalBots: (total, needed) => `${total} / ${needed} 个`,
 		mixTotalPercent: (total) => `${total} / 100 %`,
-		mixPreview: (counts) => `以 98 个机器人为例：${counts}`,
+		mixPreview: (count, counts) => count === 0 ? '不会添加机器人' : `以 ${count} 个机器人为例：${counts}`,
 		mixNeedTotal: (needed) => `合计必须等于 ${needed}。`,
 		mixNeedHundred: '百分比合计必须等于 100。',
 		'done.mix': (counts) => `已应用难度分配：${counts}。`,
@@ -695,13 +701,14 @@ function showBots(state) {
 	if (!data) return;
 
 	const playing = data.phase === 'playing';
+	const hasBots = data.bots.length > 0;
 	const counts = BOT_TIERS.map((tier) => [tier, data.bots.filter((bot) => bot.difficulty === tier).length]);
 	const alive = data.bots.filter((bot) => bot.alive).length;
 	$('bots-summary').textContent = t('botsSummary', alive, data.bots.length,
 		counts.map(([tier, count]) => `${t(`tier.${tier}`)} ${count}`).join(' · '));
-	const allSame = counts.find(([, count]) => count === data.bots.length)?.[0];
-	$('bulk-buttons').replaceChildren(...segmented(allSame, !playing, (tier) => setBotDifficulty(tier, undefined, data)).children);
-	$('bulk-buttons').previousElementSibling.querySelector('p').textContent = playing ? t('botsHelp') : t('matchOver');
+	const allSame = hasBots ? counts.find(([, count]) => count === data.bots.length)?.[0] : undefined;
+	$('bulk-buttons').replaceChildren(...segmented(allSame, !playing || !hasBots, (tier) => setBotDifficulty(tier, undefined, data)).children);
+	$('bulk-buttons').previousElementSibling.querySelector('p').textContent = !hasBots ? t('noBotsInMatch') : playing ? t('botsHelp') : t('matchOver');
 
 	setOptions($('bots-filter'), [[t('allTiers'), 'all'], ...BOT_TIERS.map((tier) => [t(`tier.${tier}`), tier])], botTierFilter);
 	const search = $('bots-search').value.trim().toLowerCase();
@@ -721,7 +728,7 @@ function showBots(state) {
 		for (const cell of [tr.cells[3], ...[...tr.cells].slice(5)]) cell.className = 'num';
 		rows.append(tr);
 	}
-	if (shown.length === 0) rows.append(emptyRow(8, t('noBots')));
+	if (shown.length === 0) rows.append(emptyRow(8, t(hasBots ? 'noBots' : 'noBotsInMatch')));
 }
 
 // Three buttons, one per bot tier, with the current tier pressed.
@@ -827,8 +834,9 @@ function showMix(state) {
 		}
 		for (const line of rows.children) line.querySelector('.now').textContent = t('mixNowCount', current[line.firstChild.dataset.tier]);
 		const playing = data.phase === 'playing';
-		$('mix-now-help').textContent = playing ? t('mixNowHelp') : t('mixNowOver');
-		for (const control of $('mix-now').querySelectorAll('#mix-now-body input, #mix-now-body button')) control.disabled = !playing;
+		const hasBots = total > 0;
+		$('mix-now-help').textContent = !hasBots ? t('noBotsInMatch') : playing ? t('mixNowHelp') : t('mixNowOver');
+		for (const control of $('mix-now').querySelectorAll('#mix-now-body input, #mix-now-body button')) control.disabled = !playing || !hasBots;
 		updateMixNow();
 	}
 
@@ -865,9 +873,11 @@ function updateMixNext() {
 	$('mix-next-custom').hidden = !custom;
 	const mix = readMix($('mix-next-rows'));
 	const total = mixTotal(mix);
+	const next = lastState?.nextMatchSettings;
+	const previewBots = next ? (next.botFillEnabled ? next.maxBots : 0) : 98;
 	const line = $('mix-next-total');
 	line.replaceChildren(element('span', '', t('mixTotalPercent', total)),
-		element('span', 'muted', total === 100 ? t('mixPreview', mixText(countsFromPercent(98, mix))) : ''));
+		element('span', 'muted', total === 100 ? t('mixPreview', previewBots, mixText(countsFromPercent(previewBots, mix))) : ''));
 	line.className = `mix-total ${total === 100 ? 'ok' : 'bad'}`;
 }
 
@@ -894,12 +904,18 @@ function saveMixNext(event) {
 	act(t('done.mixNext'), () => api('POST', '/admin/api/config', { botMix: mix }));
 }
 
-// The form edits the two ghost settings; the bot mix for the next match is on the Bot mix tab. It is
-// refilled only when the server's next match settings change, so a poll never throws away
-// what someone is typing. The table beside it compares one match's settings with the next.
+// The form edits ghost and bot-fill settings; the bot mix for the next match is on the Bot mix tab. Each
+// poll updates only fields the user has not edited locally, so an unrelated update never discards a draft.
+// The table beside it compares one match's settings with the next.
 function showSettings(state) {
 	const next = state.nextMatchSettings;
-	if (JSON.stringify(next) !== JSON.stringify(shownSettings)) fillSettingsForm(next);
+	const editable = {
+		ghostsEnabled: next.ghostsEnabled,
+		ghostBombCooldownMs: next.ghostBombCooldownMs,
+		botFillEnabled: next.botFillEnabled,
+		maxBots: next.maxBots,
+	};
+	syncSettingsForm(editable);
 
 	const matches = state.rooms.filter((room) => room.settings);
 	if (!matches.some((room) => room.roomId === settingsRoomId)) {
@@ -922,17 +938,36 @@ function showSettings(state) {
 	}
 }
 
+function setSettingControl(name, value) {
+	if (name === 'ghostsEnabled') $('ghosts-enabled').checked = value;
+	else if (name === 'ghostBombCooldownMs') $('ghost-cooldown').value = value / 1000;
+	else if (name === 'botFillEnabled') $('bot-fill-enabled').checked = value;
+	else if (name === 'maxBots') $('max-bots').value = value;
+}
+
 function fillSettingsForm(next) {
 	shownSettings = next;
-	$('ghosts-enabled').checked = next.ghostsEnabled;
-	$('ghost-cooldown').value = next.ghostBombCooldownMs / 1000;
+	for (const [name, value] of Object.entries(next)) setSettingControl(name, value);
+	markChanged();
+}
+
+function syncSettingsForm(next) {
+	if (!shownSettings) return fillSettingsForm(next);
+	const values = settingsFormValues();
+	for (const [name, value] of Object.entries(next)) {
+		if (values[name] === shownSettings[name] && value !== shownSettings[name]) setSettingControl(name, value);
+	}
+	shownSettings = next;
 	markChanged();
 }
 
 function settingsFormValues() {
+	const maxBotsRaw = String($('max-bots').value).trim();
 	return {
 		ghostsEnabled: $('ghosts-enabled').checked,
 		ghostBombCooldownMs: Math.round(Number($('ghost-cooldown').value) * 1000),
+		botFillEnabled: $('bot-fill-enabled').checked,
+		maxBots: maxBotsRaw === '' ? NaN : Number(maxBotsRaw),
 	};
 }
 
@@ -941,6 +976,8 @@ function markChanged() {
 	const values = settingsFormValues();
 	$('ghosts-enabled').classList.toggle('changed', values.ghostsEnabled !== shownSettings.ghostsEnabled);
 	$('ghost-cooldown').classList.toggle('changed', values.ghostBombCooldownMs !== shownSettings.ghostBombCooldownMs);
+	$('bot-fill-enabled').classList.toggle('changed', values.botFillEnabled !== shownSettings.botFillEnabled);
+	$('max-bots').classList.toggle('changed', values.maxBots !== shownSettings.maxBots);
 }
 
 function saveSettings(event) {

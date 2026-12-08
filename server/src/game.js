@@ -11,6 +11,7 @@ export const TICK_RATE = 20;
 export const RECENT_RESULT_LIMIT = 10;
 const TICK_MS = 1000 / TICK_RATE;
 export const MAX_SEATS = 99;
+export const MAX_BOTS = MAX_SEATS - 1;
 export const SQUAD_SIZE = 3;
 // Human seats in one room. The room has ROOM_CAPACITY / SQUAD_SIZE squads (rounded up). Joiners fill them
 // in order, players can switch to a squad with a free seat, and bots fill the rest of the 99 seats.
@@ -79,13 +80,16 @@ export function validBotMix(mix, total) {
     && Number.isSafeInteger(mix[tier]) && mix[tier] >= 0) && BOT_DIFFICULTIES.reduce((sum, tier) => sum + mix[tier], 0) === total;
 }
 
-// The next match settings the admin API may change (#111, bot controls). botMix is null for the
+// The next match settings the admin API may change (#111, #159, #285). botMix is null for the
 // usual split between bot tiers (#269), or the percentage of bots in each tier, adding up to 100.
 function validMatchConfig(config) {
   if (!config || typeof config !== 'object' || Array.isArray(config)) return false;
-  const { botMix, ...ghostConfig } = config;
+  const { botMix, botFillEnabled, maxBots, ...ghostConfig } = config;
   if (botMix !== undefined && botMix !== null && !validBotMix(botMix, 100)) return false;
-  return Object.keys(ghostConfig).length === 0 ? botMix !== undefined : validGhostConfig(ghostConfig);
+  if (botFillEnabled !== undefined && typeof botFillEnabled !== 'boolean') return false;
+  if (maxBots !== undefined && (!Number.isSafeInteger(maxBots) || maxBots < 0 || maxBots > MAX_BOTS)) return false;
+  const hasBotFields = botMix !== undefined || botFillEnabled !== undefined || maxBots !== undefined;
+  return Object.keys(ghostConfig).length === 0 ? hasBotFields : validGhostConfig(ghostConfig);
 }
 
 function squadHealth(players) {
@@ -125,7 +129,8 @@ function finishMatch(room, health, reason) {
   }
   room.squadStandings = standings.map(({ squadId }) => ({ squadId, rank: room.squadRanks.get(squadId) }));
   const [first, second] = standings;
-  const winnerSquadId = room.squadRanks.get(second?.squadId) === 1 ? null : first.squadId;
+  const winnerSquadId = (standings.length === 1 && reason === 'all_eliminated')
+    || room.squadRanks.get(second?.squadId) === 1 ? null : first.squadId;
   room.result = { winnerSquadId, reason };
   room.phase = 'finished';
 }
@@ -161,9 +166,10 @@ const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
 const POWER_UP_PATTERN = new RegExp(`^[${POWER_UP_TILES}]$`);
 const POWER_UP_PATTERN_ALL = new RegExp(`[${POWER_UP_TILES}]`, 'g');
 
-// 5 to 10 advanced bots, and the rest split at random between beginner and regular (#269).
+// 5 to 10 advanced bots (capped to count), and the rest split at random between beginner and regular (#269).
 function mixedBotDifficulties(count, random) {
-  const advancedCount = 5 + Math.floor(random() * 6);
+  if (count <= 0) return [];
+  const advancedCount = Math.min(count, 5 + Math.floor(random() * 6));
   const remainingCount = count - advancedCount;
   const beginnerCount = Math.floor(random() * (remainingCount + 1));
   return shuffle([
@@ -335,7 +341,7 @@ export class Game {
     this.settings = Object.freeze({
       map: Object.freeze({ name: this.map.name ?? null, width: map.width, height: map.height }),
       movementSpeed, countdownMs, matchDurationMs, collapseStartMs, collapseIntervalMs, finalStageAtMs: this.finalStageMs,
-      ...ghostDefaults, botMix: null
+      ...ghostDefaults, botFillEnabled: true, maxBots: MAX_BOTS, botMix: null
     });
     this.spawnTiles = Array.from(map.tiles).flatMap((tile, index) => {
       if (tile !== '.') return [];
@@ -395,8 +401,8 @@ export class Game {
     if (!validGhostConfig(config)) return false;
     return this.configure(config, saveGhostConfig);
   }
-  // Updates next-match settings, persisting ghost fields before publishing either change.
-  // botMix stays in memory and starts as null after a restart.
+  // Updates next-match settings, persisting ghost fields before publishing any change.
+  // Bot settings (botFillEnabled, maxBots, botMix) stay in memory and reset on restart.
   configure(config, saveGhostConfig) {
     if (!validMatchConfig(config)) return false;
     const botMix = config.botMix ? Object.freeze(Object.fromEntries(BOT_DIFFICULTIES.map(tier => [tier, config.botMix[tier]]))) : config.botMix;
@@ -748,7 +754,8 @@ export class Game {
     // so a client can opt in on resume and receive the full match totals.
     room.combatStats = new Map(humans.map(({ playerId }) => [playerId, { kills: 0, damage: 0 }]));
     room.combatReports = new Map(humans.map(({ playerId }) => [playerId, { targets: new Map(), sources: new Map() }]));
-    room.bots = fillBots(humans, room.playerIds, MAX_SEATS, SQUAD_SIZE);
+    const botLimit = room.settings.botFillEnabled ? room.settings.maxBots : 0;
+    room.bots = fillBots(humans, room.playerIds, MAX_SEATS, SQUAD_SIZE, botLimit);
     const difficulties = room.settings.botMix
       ? botDifficultiesFromMix(room.bots.length, room.settings.botMix)
       : mixedBotDifficulties(room.bots.length, this.botRandom);
@@ -1311,8 +1318,9 @@ export class Game {
           room.squadEliminations.set(squadId, { tick: room.tick, hp: healthBefore.get(squadId) });
         }
       }
-      if (survivingSquads <= 1 || elapsedMs >= room.settings.matchDurationMs) {
-        this.finish(room, health, survivingSquads === 1 ? 'last_squad'
+      const lastSquad = health.size > 1 && survivingSquads === 1;
+      if (lastSquad || survivingSquads === 0 || elapsedMs >= room.settings.matchDurationMs) {
+        this.finish(room, health, lastSquad ? 'last_squad'
           : survivingSquads === 0 ? 'all_eliminated' : 'time_limit');
       }
       // Landing uses settled combat tiles and only runs while the match is still playing.
