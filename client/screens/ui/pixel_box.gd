@@ -60,7 +60,10 @@ const PALETTE := preload("res://screens/ui/ui_palette.tres")
 
 
 func _init() -> void:
-	PALETTE.changed.connect(emit_changed)
+	# The palette changes only in the editor. In the game, boxes drawn from code come and go every frame,
+	# so they should not each connect to it.
+	if Engine.is_editor_hint():
+		PALETTE.changed.connect(emit_changed)
 
 
 ## Lists the palette's colours for fill, edge and outline in the Inspector.

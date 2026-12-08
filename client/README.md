@@ -28,7 +28,7 @@ Each part of the game has its own folder. The folder holds the part's scenes (`.
 | `match/knockout/` | The burst where a player your bomb knocks out falls (#238) |
 | `assets/` | Art, fonts and sounds (#83). Log every file in the [asset register](assets/README.md) (#120). |
 | `sandbox/` | Practice scenes (#95) and experiments. Put yours in `sandbox/<your-github-name>/`, in lowercase, for example `sandbox/huiyugao26/`. This folder is not part of the game, so the web build leaves it out. |
-| `tools/` | Scripts that build files for the game, run by hand. `tools/sprites/` builds and checks the map tiles, player, bomb, explosion and power-up sprites (#118, #119, #121, #145). `tools/web/` writes the web build's licence notices (#222). `tools/preview/` saves a picture of a scene as the editor shows it or as it runs. `tools/checks/` checks the start screen, the lobby's squad board, how the match view shows players (#104), local movement prediction and remote snapshot interpolation (#252), the HUD (#106), the in-match Esc menu (#241), collapse warnings (#108), the reconnecting notice (#114), the island map (#121), power-ups (#145), ghosts (#112) and the feedback for your bomb hits (#238). Each tool folder has a `.gdignore`, so Godot doesn't import it and the web build leaves it out. |
+| `tools/` | Scripts that build files for the game, run by hand. `tools/sprites/` builds and checks the map tiles, player, bomb, explosion and power-up sprites (#118, #119, #121, #145). `tools/web/` writes the web build's licence notices (#222). `tools/preview/` saves a picture of a scene as the editor shows it or as it runs. `tools/checks/` checks the start screen, the menu style's palette and theme, the lobby's squad board, how the match view shows players (#104), local movement prediction and remote snapshot interpolation (#252), the HUD (#106), the in-match Esc menu (#241), collapse warnings (#108), the reconnecting notice (#114), the island map (#121), power-ups (#145), ghosts (#112) and the feedback for your bomb hits (#238). Each tool folder has a `.gdignore`, so Godot doesn't import it and the web build leaves it out. |
 | `web/` | The page around the web build, with the loading screen (#92). See [Web build](#web-build-92). |
 
 If your work needs a folder that is not listed here, add the folder and a row in this table in the same PR.
@@ -221,6 +221,8 @@ The menu screens share one look, kept in [`screens/ui/`](screens/ui) so that one
 - **Boxes.** The chunky cards and buttons are [`pixel_box.gd`](screens/ui/pixel_box.gd), a StyleBox with an outline, cut corners and a raised side. Its `fill`, `edge` and `outline` are palette names, picked from a list, and `opacity` makes a card see-through.
 - **Drawn in code.** Icons, arrows and the like come from [`ui_art.gd`](screens/ui/ui_art.gd), which reads the palette too, as in `UiArt.palette.yellow`. Read colours there rather than writing a colour into a script.
 - **Shared parts.** [`action_button.gd`](screens/ui/action_button.gd) is a button that can show a pixel icon, [`pixel_icon.gd`](screens/ui/pixel_icon.gd) one icon on its own, and [`island_background.gd`](screens/ui/island_background.gd) the living island behind the menus.
+
+To check that every colour in the theme comes from the palette, run [`check_menu_style.gd`](tools/checks/check_menu_style.gd) as its first lines explain.
 
 ## Start screen (#266)
 
