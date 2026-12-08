@@ -17,7 +17,7 @@ The admin API lets the team check and control the server during playtests and lo
 
 ## The admin page (#75)
 
-Open `/admin` on the server in a browser, for example https://cs778.gaoharry.com/admin or, on your machine, http://127.0.0.1:3000/admin. Paste the admin token once: the page keeps it in the browser's `localStorage`, sends it in the `Authorization` header and asks for it again after a `401`. The page itself holds no secrets, so the server sends it without the token.
+Open `/admin` on the server in a browser, for example https://cs778.gaoharry.com/admin or, on your machine, http://127.0.0.1:3000/admin. Choose **Continue with GitHub** when GitHub sign-in is configured. Only explicitly allowed GitHub users can enter; the header shows the signed-in account. The browser keeps an HttpOnly session cookie, and the page does not receive a GitHub access token. If GitHub sign-in is not configured, the page offers the existing admin-token form. The page itself holds no secrets, so it is served before sign-in.
 
 The page polls `GET /state` and `GET /events?limit=200` every 2 seconds, and `GET /bots` while either **Bots** or **Bot mix** is open. It has six tabs, and the open tab is in the URL hash, for example `/admin#rooms`:
 
@@ -28,19 +28,51 @@ The page polls `GET /state` and `GET /events?limit=200` every 2 seconds, and `GE
 - **Settings**: a form for the next match's ghost settings, the ghost fields `POST /config` accepts, with the cooldown in seconds. Beside it, every setting of the next match next to those of a running match; pick the room when several matches run. Values that differ are highlighted.
 - **Events**: the latest 50 events, newest first. The filter hides `hit` events by default, because bots in a full match send many; it can show all events or one type. **Download the log** saves the JSONL from `GET /log`.
 
-The button in the top bar switches the page between English and Chinese, and the browser remembers the choice. The first visit uses Chinese when the browser's language is Chinese. Event types, event details and finish reasons stay as the server writes them, so they match the downloaded log. A new piece of text on the page needs an entry in both languages in `STRINGS` in `admin-page.js`. **Sign out** removes the token from the browser and clears everything the page showed. After a token is pasted, the dashboard appears only once the server has accepted it, and answers to requests made with an earlier token are dropped.
+The button in the top bar switches the page between English and Chinese, and the browser remembers the choice. The first visit uses Chinese when the browser's language is Chinese. Event types, event details and finish reasons stay as the server writes them, so they match the downloaded log. A new piece of text on the page needs an entry in both languages in `STRINGS` in `admin-page.js`. **Sign out** revokes a GitHub session on the server and clears everything the page showed. In token mode it removes the token from this browser. The dashboard appears only after authentication and a successful poll; answers from earlier sessions are dropped. If sign-out cannot reach the server, the page stays hidden and offers a retry instead of claiming the server session was revoked.
 
 The page is plain HTML, CSS and JavaScript in [`src/admin-page/`](src/admin-page/), with no framework and no build step. The server reads the three files at start-up and sends them with `Cache-Control: no-store` and a Content Security Policy that lets the page load only its own files and call only this server.
 
+## GitHub sign-in
+
+Register a dedicated GitHub OAuth App for this dashboard, using [GitHub's setup guide](https://docs.github.com/en/apps/oauth-apps/building-oauth-apps/creating-an-oauth-app). Use `https://cs778.gaoharry.com/admin` as the homepage and exactly `https://cs778.gaoharry.com/admin/auth/github/callback` as the callback URL. Keep callback wildcard matching disabled. The app is for identifying a user only; do not request repository or email scopes. A dedicated app avoids reusing broader permissions previously granted to an unrelated app.
+
+Set all four variables together in `/srv/keystone.env` (or in the local process environment):
+
+```dotenv
+ADMIN_GITHUB_CLIENT_ID=<OAuth app client ID>
+ADMIN_GITHUB_CLIENT_SECRET=<OAuth app client secret>
+ADMIN_GITHUB_CALLBACK_URL=https://cs778.gaoharry.com/admin/auth/github/callback
+ADMIN_GITHUB_ALLOWED_USER_IDS=268293952,221907327,266911100,221905970,265704156
+```
+
+The example allowlist is the approved team: `xiln630` (268293952), `wwan509` (221907327), `BoniHe` (266911100), `chenjunxi424` (221905970), and `HuiyuGao26` (265704156). For additional approved members, resolve each account's immutable numeric ID, for example `gh api users/xiln630 --jq .id`, and add IDs separated by commas. Authorization uses IDs, so a username change does not give access to a different account. Repository access or organization membership alone does not grant dashboard access. Do not add members without approval.
+
+Keep the client secret out of Git, browser code, URLs and screenshots. Preserve existing entries such as `ADMIN_TOKEN` when editing the environment file; do not replace the whole file. `compose.yaml` already loads it. Recreate the container after a completed configuration change; a restart alone does not load new environment variables. This ends running matches.
+
+For local development register a separate callback such as `http://127.0.0.1:3000/admin/auth/github/callback`. Unencrypted callback URLs are accepted only for `localhost` or `127.0.0.1`; production requires HTTPS. The browser URL must use the same origin as the configured callback so session writes pass Origin validation. An entirely absent/blank GitHub configuration leaves token mode available. A partial or unsafe GitHub configuration fails startup instead of opening an unrestricted login.
+
+The server uses the authorization-code flow with a browser-bound, ten-minute state and PKCE S256. It obtains the current identity directly from GitHub, checks the allowlist, and discards the GitHub access token. Sessions expire after eight hours, at sign-out, or on a server restart. Sessions are kept only in memory, up to 1000. A sign-in that has not come back from GitHub is kept only in that browser's encrypted HttpOnly cookie, so requests to start sign-ins cannot crowd out anyone else's. The server remembers a sign-in only from its callback: at most 100 exchanges with GitHub at once (more get a sign-in error instead of dropping one under way), and used sign-ins until they expire, so a replayed callback is refused. A restart ends sign-ins in progress. A new login rotates that browser's prior session. GitHub or network failures return a generic sign-in error without exposing credentials.
+
+| Endpoint | Purpose |
+|---|---|
+| `GET /admin/auth/session` | Discover available login methods and the current session. Authenticated sessions receive the user ID/login and a CSRF token; no OAuth credentials are exposed. |
+| `GET /admin/auth/github` | Start GitHub sign-in. |
+| `GET /admin/auth/github/callback` | Validate the one-time callback and return to `/admin`. |
+| `POST /admin/auth/logout` | Revoke the current session and clear its cookie. |
+
+The session cookie is HttpOnly and SameSite=Lax; HTTPS deployments also use Secure, host-only cookies. A session-authenticated write (including logout) must have the configured origin in `Origin` and its session's CSRF token in `X-CSRF-Token`. The page handles both automatically. An explicitly supplied invalid Authorization header is rejected rather than falling back to a browser cookie. Auth routes and API responses are not cached.
+
+GitHub login can be enabled alongside `ADMIN_TOKEN` for existing scripts and emergency access. To require GitHub authentication exclusively, remove `ADMIN_TOKEN` after the new login has been verified. Changing the allowlist and recreating the service revokes existing sessions. The app's client ID, client secret and website sessions are separate from the `gh` CLI.
+
 ## The admin token
 
-Every request needs the admin token in the `Authorization` header:
+Scripts can continue to send the admin token in the `Authorization` header:
 
 ```
 Authorization: Bearer $ADMIN_TOKEN
 ```
 
-- The server reads the token from the `ADMIN_TOKEN` environment variable. Without it, every `/admin/api/` request gets `503`, so a server started without a token never opens the API.
+- The server reads the token from the `ADMIN_TOKEN` environment variable. Without it or a complete GitHub login configuration, every `/admin/api/` request gets `503`.
 - Send the token only in the header. The server ignores a token in the URL.
 - Never commit the token. This guide and scripts write it as `$ADMIN_TOKEN`.
 
@@ -55,21 +87,22 @@ ADMIN_TOKEN=$ADMIN_TOKEN npm start --prefix server
 
 ### On the live server
 
-The token is in `/srv/keystone.env` on the VPS, as one line `ADMIN_TOKEN=...`. The file is outside `/srv/keystone`, so deploys and rollbacks never touch it, and `compose.yaml` loads it into the container. If the file is missing, the server still starts and `/admin/api/` answers `503`.
+The token is in `/srv/keystone.env` on the VPS, as one line `ADMIN_TOKEN=...`. The file is outside `/srv/keystone`, so deploys and rollbacks never touch it, and `compose.yaml` loads it into the container. If the file is missing and no other environment variables configure authentication, the server still starts and `/admin/api/` answers `503`.
 
 To use the token from your own machine, log in to the VPS ([DEPLOYMENT.md](../DEPLOYMENT.md#the-vps)) and copy the value:
 
 ```sh
-cat /srv/keystone.env
+sed -n '/^ADMIN_TOKEN=/p' /srv/keystone.env
 ```
 
-To set a new token, write a long random one to the file and recreate the container. This restarts the server, which ends any match in progress.
+To rotate a token, replace only the `ADMIN_TOKEN` line with a long random value and recreate the container. Preserve all GitHub OAuth entries and other settings. This restarts the server, which ends any match in progress.
 
 ```sh
 sudo touch /srv/keystone.env
 sudo chown deploy:keystone /srv/keystone.env
 sudo chmod 640 /srv/keystone.env
-printf 'ADMIN_TOKEN=%s\n' "$(openssl rand -hex 32)" | sudo tee /srv/keystone.env > /dev/null
+# Edit only ADMIN_TOKEN; keep any ADMIN_GITHUB_* and other existing settings.
+sudoedit /srv/keystone.env
 cd /srv/keystone && docker compose up -d
 ```
 
@@ -83,12 +116,13 @@ Every response has `Cache-Control: no-store`. The log download is JSONL. Other r
 |---|---|
 | `200` | The request worked. |
 | `400` | The JSON body, configuration values or event limit are invalid. |
-| `401` | The `Authorization` header is missing, is not `Bearer <token>`, or has the wrong token. |
+| `401` | No valid admin session or bearer token was supplied, or the session expired. |
+| `403` | A session-authenticated write has a missing or invalid Origin/CSRF token. |
 | `404` | The route or requested room was not found. |
 | `405` | The endpoint exists but takes another method. The `Allow` header lists it. |
 | `409` | The room's phase or connections do not allow the requested match command. |
 | `413` | The configuration or match request body exceeds 1 KiB. |
-| `503` | The server has no `ADMIN_TOKEN`. |
+| `503` | Neither token nor GitHub authentication is configured, or GitHub sign-in is unavailable. |
 
 ## Match commands (#116)
 
