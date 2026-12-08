@@ -14,7 +14,7 @@ export const POWER_UPS = Object.freeze({
 export const RARE_POWER_UPS = 'dx';
 export const POWER_UP_TILES = Object.keys(POWER_UPS).join('');
 // Share of breakable walls that hide a power-up when a match starts.
-export const POWER_UP_SHARE = 0.35;
+export const POWER_UP_SHARE = 0.8;
 // How often each kind turns up, relative to the others.
 const WEIGHTS = Object.freeze({ b: 24, r: 24, s: 14, k: 10, p: 12, h: 16, d: 4, x: 4 });
 const TOTAL_WEIGHT = Object.values(WEIGHTS).reduce((sum, weight) => sum + weight, 0);

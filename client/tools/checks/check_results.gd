@@ -17,6 +17,7 @@ var _failures := 0
 func _initialize() -> void:
 	await _check_knockout_causes_and_spectate()
 	await _check_survivor_spectate_and_optional_rank()
+	await _check_time_limit_draw()
 	await _check_long_standings_wrap_and_space_safety()
 	await _check_ghost_actions()
 	await _check_disabled_ghosts_keep_knockout_reason()
@@ -267,6 +268,25 @@ func _check_survivor_spectate_and_optional_rank() -> void:
 	_check(title.text == "Spectating", "sole survivor spectate: generic title instead of Watching self")
 	_check(results.get_node("%Cause").text == "No living players to watch.",
 		"sole survivor spectate: tells the player why there is no target")
+	view.free()
+
+
+func _check_time_limit_draw() -> void:
+	var view := await _start_match(1, [
+		{"playerId": 1, "squadId": 1, "displayName": "Me"},
+		{"playerId": 2, "squadId": 2, "displayName": "Rival"},
+	])
+	_apply(view, 1, [_player(1, 1, 4, 4, 1), _player(2, 2, 8, 8, 3)],
+		{"winnerSquadId": null, "reason": "time_limit"}, 1, [
+			{"squadId": 1, "rank": 1}, {"squadId": 2, "rank": 1},
+		])
+	var results: CanvasLayer = view._results
+	_check(results.get_node("%ResultTitle").text == "Draw", "time limit: surviving squads draw")
+	_check(results.get_node("%Summary").text == "Time limit reached. First place is shared.",
+		"time limit: explains shared first place")
+	var standings: VBoxContainer = results.get_node("%Standings")
+	_check(standings.get_child_count() == 2 and standings.get_child(0).text.begins_with("#1")
+		and standings.get_child(1).text.begins_with("#1"), "time limit: both squads appear in first place")
 	view.free()
 
 

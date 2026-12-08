@@ -7,6 +7,7 @@ const LOCAL_PLAYER_ID := 12
 const SQUAD_ID := 4
 const TICK_MS := 50.0
 const CYCLE_TICKS := 140 # 7.0 seconds at 20 Hz
+const DEFAULT_FUSE_MS := 2000.0
 const EXPLOSION_DURATION_MS := 650.0
 
 ## Layout with floor ("."), solid walls ("#"), and breakable walls ("+") to verify blast blocking.
@@ -53,7 +54,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		return
 	match event.keycode:
 		KEY_B, KEY_SPACE:
-			_drop_custom_bomb(Vector2i(8, 5), 2500.0, 2)
+			_drop_custom_bomb(Vector2i(8, 5), DEFAULT_FUSE_MS, 2)
 		KEY_P:
 			_paused = not _paused
 			get_tree().paused = _paused

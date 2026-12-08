@@ -86,7 +86,7 @@ curl -fsS -H "Authorization: Bearer $ADMIN_TOKEN" -H 'Content-Type: application/
 
 - `start` starts a lobby immediately, regardless of readiness or countdown.
 - `reset` starts a fresh match in a playing or finished room with at least one connected player. It keeps connected players in their squads, fills vacant seats with bots and issues fresh resume tokens. If the previous match was running, the log closes it with `admin_reset` and a null winner.
-- `end` finishes a playing match and ranks squads under the existing time-limit rules. It advances one tick to deliver the final result snapshot to clients. The event log uses `admin_end` to identify the manual finish.
+- `end` finishes a playing match under the time-limit rules. Multiple surviving squads share first place and produce a draw. The server advances one tick to deliver the final result snapshot. The event log uses `admin_end` to identify the manual finish.
 - Both `start` and `reset` apply `nextMatchSettings` through the same initialization as a normal lobby start.
 
 ## Playtest events (#116)
@@ -129,7 +129,7 @@ The server runs many rooms at once: each invite link has its own room of up to 2
   },
   "nextMatchSettings": {
     "map": { "name": "island", "width": 100, "height": 100 },
-    "movementSpeed": 5, "countdownMs": 10000, "matchDurationMs": 210000,
+    "movementSpeed": 5, "countdownMs": 10000, "matchDurationMs": 300000,
     "collapseStartMs": 60000, "collapseIntervalMs": 15000, "finalStageAtMs": 175000,
     "ghostsEnabled": false, "ghostBombCooldownMs": 10000
   },
@@ -139,7 +139,7 @@ The server runs many rooms at once: each invite link has its own room of up to 2
       "humans": 1, "connected": 1, "ready": 0, "bots": 0, "alive": 0, "ghosts": 0, "countdownMs": null },
     { "roomId": "2697…", "inviteCode": "KLQY01", "phase": "playing", "matchId": "c737…",
       "humans": 1, "connected": 1, "bots": 98, "alive": 99, "ghosts": 0,
-      "elapsedMs": 1600, "remainingMs": 208400, "result": null, "settings": { "…": "same fields as nextMatchSettings" } }
+      "elapsedMs": 1600, "remainingMs": 298400, "result": null, "settings": { "…": "same fields as nextMatchSettings" } }
   ]
 }
 ```
