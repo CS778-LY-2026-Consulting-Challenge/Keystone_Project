@@ -165,7 +165,7 @@ export class BotController {
     return this.move;
   }
 
-  wantsBomb(player, { combat, players, tick }, dangerAt, moveInterval) {
+  wantsBomb(player, { combat, players, tick }, dangerAt, moveInterval, canSeeOpponent = () => true) {
     if (tick < this.nextBombTick || !combat.hasBombLeft(player)) return false;
     const { x, y, squadId } = player;
     if (this.difficulty === 'beginner') {
@@ -177,7 +177,7 @@ export class BotController {
     if (dangerAt(x, y) !== undefined || !combat.isOpenFloor(x, y)) return false;
     const blast = combat.blastTiles(player);
     if (!blast.some(cell => combat.tiles[cell] === '+') && !players.some(opponent =>
-      opponent.hp > 0 && opponent.squadId !== squadId && blast.includes(opponent.y * combat.width + opponent.x))) return false;
+      opponent.hp > 0 && opponent.squadId !== squadId && canSeeOpponent(opponent) && blast.includes(opponent.y * combat.width + opponent.x))) return false;
     if (this.difficulty === 'regular') return true;
 
     const additionalBlastTicks = new Map();

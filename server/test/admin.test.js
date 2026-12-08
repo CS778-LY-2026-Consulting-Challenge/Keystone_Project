@@ -141,6 +141,45 @@ test('admin commands isolate rooms, reload settings, restart clients and publish
   assert.equal(matchEvents[3].humans + matchEvents[3].bots, 99);
 });
 
+test('match events have their own window and stay scoped to the match when a room resets', async t => {
+  const { server, admin } = await fixture(t);
+  const { game } = server;
+  t.mock.method(game, 'tick', () => {});
+  const createRoom = displayName => {
+    const client = game.connect(() => {});
+    game.handle(client, { type: 'create_room', displayName });
+    return client.room;
+  };
+  const first = createRoom('First');
+  const second = createRoom('Second');
+  game.controlMatch(first, 'start');
+  game.controlMatch(second, 'start');
+  const originalId = first.matchId;
+  const matchEvents = (matchId, params = '') => admin(`/admin/api/events?matchId=${matchId}${params}`);
+
+  game.recordEvent(first, 'hit', { index: 1 });
+  for (let index = 0; index < 205; index++) game.recordEvent(second, 'hit', { index });
+  const { events: global } = await assertNoStore(await admin('/admin/api/events?limit=200'), 200);
+  assert.ok(global.every(event => event.matchId === second.matchId));
+  const { events: original } = await assertNoStore(await matchEvents(originalId), 200);
+  assert.deepEqual(original.map(event => event.type), ['match_start', 'hit']);
+  assert.ok(original.every(event => event.matchId === originalId));
+  const { events: other } = await assertNoStore(await matchEvents(second.matchId, '&limit=200'), 200);
+  assert.deepEqual(other.map(event => event.index), Array.from({ length: 200 }, (_, index) => index + 5));
+  await assertNoStore(await matchEvents(originalId, '&matchId=duplicate'), 400);
+  await assertNoStore(await admin(`/admin/api/events?matchId=${originalId}`, { token: null }), 401);
+
+  game.controlMatch(first, 'end');
+  const { events: finished } = await assertNoStore(await matchEvents(originalId, '&limit=1'), 200);
+  assert.deepEqual(finished.map(event => event.type), ['match_end']);
+  game.controlMatch(first, 'reset');
+  await assertNoStore(await matchEvents(originalId), 404);
+  const { events: replacement } = await assertNoStore(await matchEvents(first.matchId), 200);
+  assert.deepEqual(replacement.map(event => [event.type, event.matchId]), [['match_start', first.matchId]]);
+  game.discardRoom(second);
+  await assertNoStore(await matchEvents(second.matchId), 404);
+});
+
 test('recent events wrap at 200 while JSONL retains all events across server restarts', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'keystone-event-test-'));
   const eventLogPath = join(directory, 'events.jsonl');

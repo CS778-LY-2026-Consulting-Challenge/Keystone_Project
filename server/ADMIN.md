@@ -19,7 +19,7 @@ Open `/admin` on the server in a browser, for example https://cs778.gaoharry.com
 The page polls `GET /state` and `GET /events?limit=200` every 2 seconds. It has four tabs, and the open tab is in the URL hash, for example `/admin#rooms`:
 
 - **Overview**: totals for rooms in each phase, humans, bots, alive players and ghosts, then the uptime and server metrics, including memory and reconnects. Tick time turns amber from 10 ms and red from 25 ms (a tick has 50 ms); CPU turns amber from 50 % and red from 80 %. Below them, the last 10 match results from `recentResults` in `GET /state`.
-- **Rooms**: one card per room with its phase, countdown or time left, counts and result. **Start** forces a lobby to start. **Reset** and **End** ask for confirmation in a dialog first, and send the `matchId` the card showed, so a confirmation cannot act on a match that has replaced it. A message in the corner says whether a command worked.
+- **Rooms**: one card per room with its phase, countdown or time left, counts and result. Click a playing or finished room card or its **View events** button to see up to 200 events for that match, newest first. The dialog refreshes with the dashboard while open. **Start** forces a lobby to start. **Reset** and **End** ask for confirmation in a dialog first, and send the `matchId` the card showed, so a confirmation cannot act on a match that has replaced it. A message in the corner says whether a command worked.
 - **Settings**: a form for the next match's ghost settings, the only ones `POST /config` accepts, with the cooldown in seconds. Beside it, every setting of the next match next to those of a running match; pick the room when several matches run. Values that differ are highlighted.
 - **Events**: the latest 50 events, newest first. The filter hides `hit` events by default, because bots in a full match send many; it can show all events or one type. **Download the log** saves the JSONL from `GET /log`.
 
@@ -114,6 +114,8 @@ curl -fsS -H "Authorization: Bearer $ADMIN_TOKEN" "$ADMIN_API/log" -o events.jso
 ```
 
 `GET /events` returns `{ "events": [...] }` in oldest-to-newest order within the requested window. `limit` defaults to 50 and accepts integers from 1 to 200. The latest 200 records are kept in memory for the current process. `GET /log` serves the full JSONL file as an attachment, one event per line in recording order. The local default is `server/data/events.jsonl`. Use `EVENT_LOG_PATH` to set a different path. Docker stores it on the `event-log` volume, so the file survives container replacement.
+
+Add `matchId` from `GET /state` to `GET /events` to read the current match of a room. Each room keeps up to 200 events for its match independently of the global event window. The endpoint returns `404` after the room is removed or starts another match. Use the downloaded JSONL log to look up those matches or older events by `matchId`.
 
 Each event includes `type`, UTC timestamp `at`, `roomId`, `matchId`, and simulation `tick`. Lobby events have a null `matchId` and `tick`. For player identity the log records anonymous IDs and in-game nicknames only. It never records IP addresses, request headers, admin tokens or resume tokens.
 

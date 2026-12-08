@@ -754,7 +754,7 @@ func tile_at(tile: Vector2i) -> String:
 
 
 ## Returns the special ground at tile, as in Protocol v0's map.terrain ("i", "m", "q", "v", "g" or "h"), or "." for
-## plain ground. Healing ("h"), ice ("i"), mud ("m"), quicksand ("q") and volcanic vents ("v") have gameplay rules.
+## plain ground. Healing ("h"), ice ("i"), mud ("m"), quicksand ("q"), cover ("g") and volcanic vents ("v") have gameplay rules.
 func terrain_at(tile: Vector2i) -> String:
 	if _terrain.is_empty() or not is_in_bounds(tile):
 		return "."
@@ -1034,6 +1034,11 @@ func power_ups() -> Dictionary[Vector2i, String]:
 
 func tile_center(tile: Vector2i) -> Vector2:
 	return _tiles.position + _tiles.map_to_local(tile)
+
+
+## Tile coordinate containing a position in MapView coordinates.
+func tile_at_position(pos: Vector2) -> Vector2i:
+	return _tiles.local_to_map(pos - _tiles.position)
 
 
 ## Size of one tile in the TileSet, in pixels.
