@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { forecastDanger } from '../src/bots.js';
 import { Game, MAP, VENT_CALM_MS, VENT_CYCLE_MS, VENT_ERUPT_MS, VENT_WARNING_MS, ventPhaseAt } from '../src/game.js';
 import { getMap } from '../src/maps.js';
+import { SLIDE_TICKS } from '../src/power-ups.js';
 
 function makeMap(width, height, { tiles, terrainRows } = {}) {
   return {
@@ -23,10 +25,18 @@ function ventMap(width = 20, height = 10, ventCoords = [[5, 5]], wallCoords = []
   });
 }
 
-function startMatch({ map } = {}) {
+function startMatch({ map, collapseStartMs } = {}) {
   let now = 0;
   const events = [];
-  const game = new Game({ map, movementSpeed: 5, now: () => now, powerUpShare: 0, botRandom: () => 0.5, onEvent: e => events.push(e) });
+  const game = new Game({
+    map,
+    movementSpeed: 5,
+    now: () => now,
+    powerUpShare: 0,
+    botRandom: () => 0.5,
+    ...(collapseStartMs !== undefined && { collapseStartMs }),
+    onEvent: e => events.push(e),
+  });
   const messages = [];
   const client = game.connect((type, fields) => messages.push({ type, ...fields }));
   game.handle(client, { type: 'create_room', requestId: 1, displayName: 'Vulcan' });
@@ -133,6 +143,39 @@ test('bombs placed on or sliding onto an erupting vent detonate immediately and 
   assert.equal(room.combat.tiles[4 * map.width + 5], '.');
 });
 
+test('a kicked bomb explodes on the exact tick it slides onto an erupting vent', () => {
+  const map = ventMap(20, 10, [[5, 5]], [[5, 4]]);
+  const { game, room, client } = startMatch({ map });
+  room.botControllers.clear();
+  for (const bot of room.bots) Object.assign(bot, { x: 19, y: 9 });
+
+  // Resting bomb at (4, 5) with fuse far in the future; player with kick power-up stands at (3, 5).
+  room.combat.placeBomb({ playerId: 999999, squadId: 999999, x: 4, y: 5, maxBombs: 1, blastRange: 1 }, 199);
+  Object.assign(client.player, { x: 3, y: 5, hp: 3, kick: true });
+  client.nextMoveTick = 200;
+
+  // Kick right into (4, 5) on eruption tick 200 (10000 ms). The bomb starts sliding and has not detonated yet.
+  room.tick = 199;
+  game.handle(client, { type: 'input', seq: 1, move: 'right', placeBomb: false });
+  game.tick();
+  assert.equal(room.combat.bombs.size, 1);
+  assert.equal(room.combat.explosions.length, 0);
+
+  // Stop sending movement so the player stays clear; advance until the slide tick that lands on vent (5, 5).
+  game.handle(client, { type: 'input', seq: 2, move: 'none', placeBomb: false });
+  for (let i = 1; i < SLIDE_TICKS; i++) {
+    game.tick();
+    assert.equal(room.combat.explosions.length, 0, 'bomb does not detonate before reaching the vent');
+  }
+  game.tick();
+  assert.equal(room.tick, 200 + SLIDE_TICKS);
+  assert.equal(room.combat.bombs.size, 0);
+  assert.equal(room.combat.explosions.length, 1);
+  assert.equal(room.combat.explosions[0].x, 5);
+  assert.equal(room.combat.explosions[0].y, 5);
+  assert.equal(room.combat.tiles[4 * map.width + 5], '.');
+});
+
 test('collapsed vent tiles stop erupting and no longer harm players or detonate bombs', () => {
   const map = ventMap(20, 10, [[5, 5]]);
   const { game, room, client } = startMatch({ map });
@@ -147,6 +190,62 @@ test('collapsed vent tiles stop erupting and no longer harm players or detonate 
   game.tick();
   assert.equal(client.player.hp, 3);
   assert.equal(game.ventDangerForBots(room, 10000), null);
+});
+
+test('a vent that collapses on the same tick as an eruption removes its bomb without detonating', () => {
+  const map = ventMap(20, 20, [[0, 5]]);
+  const { game, room, client } = startMatch({ map, collapseStartMs: 10000 });
+  room.botControllers.clear();
+  for (const bot of room.bots) Object.assign(bot, { x: 19, y: 19 });
+
+  // Place a bomb on perimeter vent (0, 5) with a fuse beyond tick 200, and stand adjacent at (1, 5).
+  room.combat.placeBomb({ playerId: 999999, squadId: 999999, x: 0, y: 5, maxBombs: 1, blastRange: 2 }, 190);
+  Object.assign(client.player, { x: 1, y: 5, hp: 3, invulnerableUntilMs: 0 });
+
+  // Tick 200 (10000 ms) triggers both collapse wave 1 (inset 1, sinking x = 0) and vent eruption.
+  room.tick = 199;
+  game.tick();
+  assert.equal(room.combat.tiles[5 * map.width + 0], '~');
+  assert.equal(room.combat.bombs.size, 0);
+  assert.equal(room.combat.explosions.length, 0);
+  assert.equal(client.player.hp, 3);
+});
+
+test('forecastDanger propagates early vent detonation ticks through blast cells and chains so regular bots escape', () => {
+  const map = ventMap(20, 10, [[5, 5]]);
+  const { game, room, client } = startMatch({ map });
+  Object.assign(client.player, { x: 19, y: 9 });
+
+  const [bot, controller] = [...room.botControllers.entries()][0];
+  room.botControllers.clear();
+  for (const other of room.bots) Object.assign(other, { x: 19, y: 9 });
+  room.botControllers.set(bot, controller);
+
+  // Bomb on vent (5, 5) has fuse at tick 230, chained bomb at (6, 5) has fuse at tick 220; eruption is at tick 200.
+  room.combat.placeBomb({ playerId: 999998, squadId: 999998, x: 5, y: 5, maxBombs: 1, blastRange: 1 }, 190);
+  room.combat.placeBomb({ playerId: 999999, squadId: 999999, x: 6, y: 5, maxBombs: 1, blastRange: 1 }, 180);
+  const dangerAt = forecastDanger(room.combat, null, { cells: new Set([5 * map.width + 5]), atTick: 200 });
+  assert.equal(dangerAt(5, 5), 200);
+  assert.equal(dangerAt(6, 5), 200, 'neighboring blast cell uses early vent detonation tick');
+  assert.equal(dangerAt(7, 5), 200, 'chained bomb blast cell inherits early vent detonation tick');
+
+  // If the bomb fuse is earlier than the vent eruption (190 < 200), keep the earlier fuse tick.
+  room.combat.removeBomb(5 * map.width + 6);
+  room.combat.bombs.get(5 * map.width + 5).detonateAtMs = 190 * 50;
+  const earlierFuseDanger = forecastDanger(room.combat, null, { cells: new Set([5 * map.width + 5]), atTick: 200 });
+  assert.equal(earlierFuseDanger(6, 5), 190);
+
+  // End-to-end: resting bomb on vent (5, 5) with fuse tick 230, regular bot at (6, 5) escapes before tick 200 eruption.
+  room.combat.bombs.get(5 * map.width + 5).detonateAtMs = 230 * 50;
+  controller.difficulty = 'regular';
+  controller.nextMoveTick = 196;
+  controller.nextBombTick = 999;
+  Object.assign(bot, { x: 6, y: 5, hp: 3 });
+
+  room.tick = 195;
+  while (room.tick < 200) game.tick();
+  assert.equal(room.combat.bombs.size, 0, 'vent eruption detonated the resting bomb at tick 200');
+  assert.equal(bot.hp, 3, 'regular bot escaped the early vent-triggered blast without losing a heart');
 });
 
 test('advanced and regular bots treat warned and erupting vents as danger tiles and escape', () => {
