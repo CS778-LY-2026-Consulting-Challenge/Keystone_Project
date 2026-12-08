@@ -40,12 +40,18 @@ export function adminRouter({ game, metrics, eventLog, saveGhostConfig, token })
   for (const command of ['start', 'reset', 'end']) {
     router.route(`/match/${command}`)
       .post(json, (req, res) => {
-        const { roomId } = req.body ?? {};
-        if (typeof roomId !== 'string' || !roomId.trim()) {
-          return res.status(400).json({ error: 'send roomId from GET /admin/api/state' });
+        const { roomId, matchId } = req.body ?? {};
+        if (typeof roomId !== 'string' || !roomId.trim() || (matchId !== undefined && typeof matchId !== 'string')) {
+          return res.status(400).json({ error: 'send roomId and, optionally, matchId from GET /admin/api/state' });
         }
         const room = [...game.rooms.values()].find(room => room.roomId === roomId);
         if (!room) return res.status(404).json({ error: 'room not found' });
+        // A matchId pins the command to the match the operator saw, so a confirmation that
+        // outlives that match cannot reset or end the one that replaced it.
+        if (matchId !== undefined && room.matchId !== matchId) {
+          return res.status(409).json({ error: 'the room has moved on to another match', phase: room.phase,
+            matchId: room.matchId ?? null });
+        }
         if (!game.controlMatch(room, command)) {
           return res.status(409).json({ error: `cannot ${command} this room`, phase: room.phase });
         }
@@ -98,7 +104,8 @@ export function adminState(game, metrics) {
     },
     nextMatchSettings: game.settings,
     totals,
-    rooms
+    rooms,
+    recentResults: game.recentResults
   };
 }
 

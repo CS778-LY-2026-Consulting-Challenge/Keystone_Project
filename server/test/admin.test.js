@@ -262,13 +262,14 @@ test('paths outside the admin api keep JSON answers without Express headers', as
   assert.equal(health.status, 200);
   assert.deepEqual(await health.json(), { status: 'ok' });
   // /admin/apiary is not under /admin/api/, so it neither needs the token nor reaches the admin routes.
-  for (const path of ['/admin/apiary', '/admin', '/nothing', '/ws']) {
+  // /admin itself is the admin page (#75); other paths under /admin are not.
+  for (const path of ['/admin/apiary', '/admin/missing.js', '/nothing', '/ws']) {
     const response = await admin(path, { token: null });
     assert.equal(response.status, 404, path);
     assert.match(response.headers.get('content-type'), /^application\/json/);
     assert.deepEqual(await response.json(), { error: 'not found' });
   }
-  for (const response of [health, await admin('/admin/api/state')]) {
+  for (const response of [health, await admin('/admin/api/state'), await admin('/admin', { token: null })]) {
     assert.equal(response.headers.get('x-powered-by'), null);
     assert.equal(response.headers.get('etag'), null);
   }
@@ -557,4 +558,74 @@ test('admin state follows a match through a disconnect, an expired seat and the 
     reason: 'last_squad', winnerSquadId: squadId, elapsedMs: finished.elapsedMs,
     humans: 2, connected: 1, bots: 97, alive: 2, ghosts: 0
   });
+});
+
+test('the admin page is served at /admin without the token, with no-store and a strict CSP', async t => {
+  const { admin } = await fixture(t, { adminToken: undefined });
+  for (const [path, type, text] of [
+    ['/admin', 'text/html', '<title>Keystone admin</title>'],
+    ['/admin/', 'text/html', '<title>Keystone admin</title>'],
+    ['/admin/admin-page.js', 'text/javascript', 'const POLL_MS = 2000;'],
+    ['/admin/admin-page.css', 'text/css', '.panel']
+  ]) {
+    const response = await admin(path, { token: null });
+    assert.equal(response.status, 200, path);
+    assert.match(response.headers.get('content-type'), new RegExp(`^${type}; charset=utf-8$`), path);
+    assert.equal(response.headers.get('cache-control'), 'no-store', path);
+    assert.match(response.headers.get('content-security-policy'), /^default-src 'none';.*frame-ancestors 'none'/, path);
+    assert.equal(response.headers.get('x-content-type-options'), 'nosniff', path);
+    assert.ok((await response.text()).includes(text), path);
+  }
+  // Only those files: nothing else under /admin, and the API stays closed without a token.
+  for (const [path, status] of [['/admin/index.html', 404], ['/admin/../package.json', 404], ['/admin/api/state', 503]]) {
+    const response = await admin(path, { token: null });
+    assert.equal(response.status, status, path);
+    await response.body?.cancel();
+  }
+  const post = await admin('/admin', { token: null, method: 'POST' });
+  assert.equal(post.status, 404);
+  await post.body?.cancel();
+});
+
+test('admin match commands can be pinned to a match, and recent results outlast the event buffer', async t => {
+  const { server, admin, connect, state } = await fixture(t);
+  const send = (path, body) => admin(path, post(body));
+  const host = await connect();
+  host.send({ type: 'create_room', displayName: 'Host', requestId: 1 });
+  const { roomId, inviteCode } = await host.wait(m => m.type === 'joined');
+  assert.deepEqual((await state()).recentResults, []);
+
+  // A lobby has no match yet, so a matchId cannot match it.
+  assert.deepEqual(await assertNoStore(await send('/admin/api/match/start', { roomId, matchId: 'old' }), 409),
+    { error: 'the room has moved on to another match', phase: 'lobby', matchId: null });
+  await assertNoStore(await send('/admin/api/match/start', { roomId, matchId: 5 }), 400);
+  const { matchId: first } = await assertNoStore(await send('/admin/api/match/start', { roomId }), 200);
+
+  // Someone resets the room; a confirmation for the first match must not end the second.
+  const { matchId: second } = await assertNoStore(await send('/admin/api/match/reset', { roomId, matchId: first }), 200);
+  assert.notEqual(second, first);
+  const stale = await assertNoStore(await send('/admin/api/match/end', { roomId, matchId: first }), 409);
+  assert.deepEqual(stale, { error: 'the room has moved on to another match', phase: 'playing', matchId: second });
+  assert.equal((await state()).rooms[0].phase, 'playing');
+  await assertNoStore(await send('/admin/api/match/end', { roomId, matchId: second }), 200);
+
+  // Both matches are in recentResults, newest first, even after other events fill the event buffer.
+  for (let i = 0; i < 250; i++) server.game.onEvent({ type: 'hit', at: new Date().toISOString(), roomId });
+  const events = (await assertNoStore(await admin('/admin/api/events?limit=200'), 200)).events;
+  assert.ok(!events.some(event => event.type === 'match_end'));
+  const { recentResults } = await state();
+  assert.deepEqual(recentResults.map(({ matchId, reason, winnerSquadId, inviteCode: code, roomId: id }) =>
+    ({ matchId, reason, winnerSquadId, code, id })), [
+    { matchId: second, reason: 'admin_end', winnerSquadId: recentResults[0].winnerSquadId, code: inviteCode, id: roomId },
+    { matchId: first, reason: 'admin_reset', winnerSquadId: null, code: inviteCode, id: roomId }
+  ]);
+  assert.deepEqual(Object.keys(recentResults[0]).sort(), ['alive', 'at', 'bots', 'connected', 'elapsedMs', 'ghosts',
+    'humans', 'inviteCode', 'matchId', 'reason', 'roomId', 'winnerSquadId']);
+
+  // The list keeps the latest 10.
+  for (let i = 0; i < 11; i++) {
+    await assertNoStore(await send('/admin/api/match/reset', { roomId }), 200);
+    await assertNoStore(await send('/admin/api/match/end', { roomId }), 200);
+  }
+  assert.equal((await state()).recentResults.length, 10);
 });
