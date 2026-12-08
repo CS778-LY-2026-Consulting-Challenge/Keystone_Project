@@ -73,7 +73,7 @@ Send movement changes and key releases (`move: "none"`). On browser focus loss o
 
 `map.tiles` is a row-major ASCII string of exactly `width * height` characters: `.` means floor, `#` means solid wall and `+` means breakable wall. No other characters are valid. Tile `(x, y)` is the character at index `y * width + x`. Both wall kinds block movement while present. `Player` is `{playerId: integer >= 1, squadId: integer >= 1, x: integer >= 0, y: integer >= 0, facing: "up" | "down" | "left" | "right"}` with `x < map.width` and `y < map.height`. `roster` maps IDs to names and squads. Neither IDs, roster ordering nor `lobby_state` may identify bots to players.
 
-`map.name` and `map.terrain` are optional (#121). `name` tells the client which art to draw; a client that doesn't know it draws plain tiles. `terrain` has one character per tile in the order of `tiles`: `.` plain, `i` ice, `m` mud, `q` quicksand, `v` vent, `g` cover, `h` healing. It never changes during a match. Healing (`h`), ice (`i`), mud (`m`), quicksand (`q`) and cover (`g`) have rules (below); every other open tile behaves like floor. Both are sent in `match_start` with binary snapshots too.
+`map.name` and `map.terrain` are optional (#121). `name` tells the client which art to draw; a client that doesn't know it draws plain tiles. `terrain` has one character per tile in the order of `tiles`: `.` plain, `i` ice, `m` mud, `q` quicksand, `v` vent, `g` cover, `h` healing. It never changes during a match. Healing (`h`), ice (`i`), mud (`m`), quicksand (`q`), cover (`g`) and volcanic vents (`v`) have rules (below). Both are sent in `match_start` with binary snapshots too.
 
 #### Healing tiles (#144)
 
@@ -99,6 +99,14 @@ Stepping away from an intact mud (`m`) or quicksand (`q`) tile in `map.terrain` 
 #### Cover tiles (#289)
 
 A living player standing on an intact cover tile (`g` in `map.terrain`) is concealed from opposing squads unless a living member (or active ghost) of the observing squad is within Manhattan distance `2` (`|dx| + |dy| <= 2`). The player themselves and their squadmates always see teammates in cover (drawn with a subtle translucent tint on the client). Knocked-out players and active ghosts are not concealed by cover, bombs and explosions remain visible as normal, and collapsed cover tiles (`~`) no longer provide cover. Bots follow the same reveal rule when deciding whether to bomb an opponent. No extra snapshot fields are needed because `match_start.map.terrain` already carries `g` tiles.
+
+#### Volcanic vents (#290)
+
+Intact volcanic vent tiles (`v` in `map.terrain`) follow a deterministic 12-second cycle driven by `elapsedMs`: 8,000 ms calm (`0–7,999 ms`), 2,000 ms warning (`8,000–9,999 ms`) and 2,000 ms erupting (`10,000–11,999 ms`), repeating every `12,000 ms`. While erupting:
+
+- Any bomb on an intact vent tile (placed, kicked onto, or already resting there) detonates immediately on that tick through the normal chain-reaction and wall-destruction rules.
+- Any living, non-invulnerable player standing on an intact vent tile after bomb resolution loses their shield (if held) or 1 heart, gaining 1 second of invulnerability on a surviving hit. A knockout on a vent is recorded as `cause: "vent"` in the event log and sent as the non-bomb `cause: "collapse"` form on the wire for full snapshot compatibility.
+- Collapsed vent tiles (`~`) stop erupting and no longer trigger bomb detonation or player damage. No extra snapshot fields are needed because `elapsedMs` and `match_start.map.terrain` determine the phase on both sides.
 
 Each snapshot's `players` array contains every player and replaces the previous array. On `match_start` for a new `matchId`, reset the last accepted snapshot tick to `-1`. Compare incoming ticks only against the previous accepted `snapshot.tick`, never against `match_start.tick`, so the initial tick-0 snapshot is accepted. Ignore snapshots for other match IDs and snapshots whose tick is not newer. Tick gaps are allowed for slow clients; each v0 snapshot replaces the full player state. `elapsedMs` is simulation time derived from `floor(tick * 1000 / tickRateHz)` (50 ms per tick in v0), not wall-clock time.
 
