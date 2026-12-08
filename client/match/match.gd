@@ -697,6 +697,9 @@ func _refresh_player_hud() -> void:
 						subject == _knockout_attacker_id, watched_hp, watched_items, watched_totals)
 					break
 
+	if not watching and _local_ghost_mode == "ghost" and not power_ups.get("kick", false):
+		power_ups = power_ups.merged({"kick": true})
+
 	var changed_subject := subject != _hud_subject_id
 	if changed_subject and watching:
 		_hud.clear_combat_feedback()

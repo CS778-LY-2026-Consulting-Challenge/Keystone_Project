@@ -824,8 +824,8 @@ func _check_ghost_actions() -> void:
 	_check(view._input_handler._in_match and view._player_views[1].modulate.a > 0.0,
 		"ghost: returning before a fade ends restores input and the visible sprite")
 	_check(not player_list.visible and not players_toggle.button_pressed, "ghost: returning collapses the spectator list")
-	_check(hud._hearts.hearts == 0 and hud._combat_stats._kills_value.text == "1" and not hud._power_ups.visible and not player_card.visible,
-		"spectator HUD: returning to your ghost restores your own health, kills and items")
+	_check(hud._hearts.hearts == 0 and hud._combat_stats._kills_value.text == "1" and view._shown_power_ups.get("kick", false) and not player_card.visible,
+		"spectator HUD: returning restores your own stats and grants the ghost kick hint")
 	_check(not view._spectator_focus.visible and view._map_overlay._spectator_tile == view._map_overlay.NO_SPECTATOR_TILE,
 		"spectator marker: returning to ghost clears the watched-player indicators")
 	_check(ghost_bomb_status.text == "Bomb in 15 s", "ghost: returning preserves the cooldown")

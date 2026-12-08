@@ -98,7 +98,8 @@ disconnects and combat.
   floor collapses, the server uses the same nearest-floor search as for a fallback landing.
 - Ghosts have zero hearts and take no damage from their own or other players’
   bombs. They keep power-ups collected
-  while alive and can use abilities such as kick or remote detonation. Only
+  while alive, including Remote. Ghosts can kick bombs by walking into them,
+  even if they never collected Kick. Only
   living players can collect a power-up or use a healing tile. A ghost can
   walk or land on a healing tile without putting it on cooldown.
 - Use **WASD** or the arrow keys to move and **Space** to place a bomb. The

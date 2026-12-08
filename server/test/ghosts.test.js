@@ -525,6 +525,34 @@ test('a ghost moves at 80% speed and its bomb cooldown survives a switch to spec
   assert.equal(second.last('snapshot').bombs.length, 1, 'accept a bomb exactly five seconds after the first');
 });
 
+test('ghosts can kick without the power-up and receive credit when the bomb moves', () => {
+  const { game, room, first, second, knockOut } = match({ opponents: true });
+  const player = first.client.player;
+  Object.assign(second.client.player, { x: 53, y: 49 });
+  assert.ok(room.combat.placeBomb({ ...second.client.player, x: 50, y: 49 }, room.tick));
+  const bomb = room.combat.bombs.get(49 * room.combat.width + 50);
+  assert.equal(player.kick, false);
+
+  input(first, 1, 'right');
+  game.tick();
+  assert.equal(bomb.slide, undefined, 'a living player without Kick cannot move the bomb');
+  knockOut(first);
+  choose(first, 'ghost');
+  input(first, 2, 'right');
+  for (let i = 0; i < 12 && !bomb.lastKicker; i++) game.tick();
+  assert.ok(bomb.x > 50);
+  assert.deepEqual(bomb.lastKicker, { playerId: player.playerId, squadId: player.squadId });
+  assert.equal(player.kick, false, 'the ability does not grant an inventory item');
+
+  Object.assign(second.client.player, { x: bomb.x + 1, y: bomb.y, hp: 1 });
+  room.combat.detonateOwn(second.client.player, room.tick);
+  game.tick();
+  assert.equal(second.client.player.knockout.ownerPlayerId, player.playerId);
+  assert.deepEqual(room.combatStats.get(player.playerId), {
+    kills: 1, damage: 1, kickedBombs: { kills: 1, damage: 1 },
+  });
+});
+
 test('an active ghost can stand in its own and a rival blast without losing control', () => {
   const { game, room, first, second, knockOut } = match({ opponents: true });
   knockOut(first);

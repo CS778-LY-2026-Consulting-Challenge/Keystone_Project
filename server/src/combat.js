@@ -252,7 +252,7 @@ export class Combat {
     return bomb;
   }
 
-  // Starts a bomb sliding away from a player who walks into it with the kick power-up.
+  // Starts a bomb sliding away from an eligible player who walks into it.
   kickBomb(x, y, [dx, dy], tick, { playerId, squadId }) {
     // Without this a step past the left or right edge would wrap to the next row (#234 review).
     if (!this.inBounds(x, y)) return false;

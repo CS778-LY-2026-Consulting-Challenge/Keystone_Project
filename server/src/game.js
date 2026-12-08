@@ -1169,7 +1169,9 @@ export class Game {
       Object.assign(player, { x, y });
       return true;
     }
-    if (player.kick) room.combat.kickBomb(x, y, directions[move], room.tick, player);
+    if (player.kick || player.ghostMode === 'ghost') {
+      room.combat.kickBomb(x, y, [dx, dy], room.tick, player);
+    }
     return false;
   }
   // Players heal only on the tick they step onto a ready healing tile, so standing still does nothing.
