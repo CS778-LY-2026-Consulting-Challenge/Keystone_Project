@@ -332,7 +332,7 @@ test('HTTPS deployments use Secure host-only cookies and the configured origin f
 
 test('disabled and token-only configurations preserve legacy API responses', async t => {
   const disabled = await fixture(t, { github: false, token: '' });
-  await expectJson(await disabled.request('/admin/api/state'), 503, { error: 'admin api is off: ADMIN_TOKEN is not set' });
+  await expectJson(await disabled.request('/admin/api/state'), 503, { error: 'admin api is off: set ADMIN_TOKEN or GitHub admin login' });
   await expectJson(await disabled.request('/admin/auth/session'), 200, {
     githubEnabled: false, tokenEnabled: false, authenticated: false, user: null, csrfToken: null, method: null
   });

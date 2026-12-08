@@ -85,7 +85,7 @@ export function createAdminAuth({ token, github, githubFetch = fetch, now = Date
     if (sessionId) for (const [key, flow] of pending) if (flow.sessionId === sessionId) pending.delete(key);
   };
   const unauthorized = res => res.status(401).set('WWW-Authenticate', 'Bearer').json({ error: 'unauthorized' });
-  const unavailable = res => res.status(503).json({ error: 'admin api is off: ADMIN_TOKEN is not set' });
+  const unavailable = res => res.status(503).json({ error: 'admin api is off: set ADMIN_TOKEN or GitHub admin login' });
   const credentials = req => {
     prune(sessions);
     const authorization = req.get('Authorization');

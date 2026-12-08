@@ -62,7 +62,7 @@ The server uses the authorization-code flow with a browser-bound, ten-minute sta
 
 The session cookie is HttpOnly and SameSite=Lax; HTTPS deployments also use Secure, host-only cookies. A session-authenticated write (including logout) must have the configured origin in `Origin` and its session's CSRF token in `X-CSRF-Token`. The page handles both automatically. An explicitly supplied invalid Authorization header is rejected rather than falling back to a browser cookie. Auth routes and API responses are not cached.
 
-GitHub login can be enabled alongside `ADMIN_TOKEN` for existing scripts and emergency access. To require GitHub authentication exclusively, remove `ADMIN_TOKEN` after the new login has been verified. Changing the allowlist and recreating the service revokes existing sessions. The app's client ID/secret and website sessions are separate from `gh` CLI or Codex's GitHub connection.
+GitHub login can be enabled alongside `ADMIN_TOKEN` for existing scripts and emergency access. To require GitHub authentication exclusively, remove `ADMIN_TOKEN` after the new login has been verified. Changing the allowlist and recreating the service revokes existing sessions. The app's client ID, client secret and website sessions are separate from the `gh` CLI.
 
 ## The admin token
 

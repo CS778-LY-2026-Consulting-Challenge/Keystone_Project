@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 
 // Run the real auth, API, polling and event handlers with controlled network replies.
-// Rendering match tables is covered elsewhere; this harness tracks their visibility.
+// Rendering match tables and metric charts is covered elsewhere; this harness tracks their visibility.
 const source = readFileSync(new URL('../src/admin-page/admin-page.js', import.meta.url), 'utf8');
 const page = source.slice(0, source.lastIndexOf('\nshowView();'));
 const html = readFileSync(new URL('../src/admin-page/index.html', import.meta.url), 'utf8');
@@ -55,7 +55,7 @@ function harness({ session = authenticated(), fetch: fetchOverride, savedToken, 
     },
     effects,
   });
-  vm.runInContext(page + '\nrender = () => effects.push("render");', context);
+  vm.runInContext(page + '\nrender = () => effects.push("render");\nshowMetricCharts = () => {};', context);
   return {
     context, nodes, stored, calls, effects, element,
     run: code => vm.runInContext(code, context),
