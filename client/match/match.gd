@@ -486,8 +486,8 @@ func start_match(match_start: Dictionary, local_player_id: int) -> void:
 	var raw_speed: Variant = match_start.get("movementSpeed", MovementSim.DEFAULT_MOVEMENT_SPEED)
 	var movement_speed := float(raw_speed) if _is_positive_number(raw_speed) else MovementSim.DEFAULT_MOVEMENT_SPEED
 	_clock.reset(tick_rate_hz)
-	_local_predictor.reset(tick_rate_hz, movement_speed, _clock)
-	_remote_interpolator.reset(tick_rate_hz, movement_speed, _clock)
+	_local_predictor.reset(tick_rate_hz, movement_speed, _clock, _terrain_at)
+	_remote_interpolator.reset(tick_rate_hz, movement_speed, _clock, _terrain_at)
 	_followers.clear()
 	_combat_stats = {}
 	var final_at_ms := _optional_ms(match_start, "finalStageAtMs", 0)
@@ -916,6 +916,12 @@ func _now_ms() -> float:
 
 func _can_enter_tile(tile: Vector2i) -> bool:
 	return _map.is_floor_tile(tile) and not _bomb_cells.has(tile)
+
+
+func _terrain_at(tile: Vector2i) -> String:
+	if _map.tile_at(tile) == "~":
+		return "."
+	return _map.terrain_at(tile)
 
 
 func _refresh_bomb_cells(bombs: Variant) -> void:

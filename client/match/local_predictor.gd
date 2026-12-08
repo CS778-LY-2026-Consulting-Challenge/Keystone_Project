@@ -33,6 +33,7 @@ const SAME_STEP_TICKS := 2
 var _clock: ServerClock
 var _tick_rate_hz := MovementSim.DEFAULT_TICK_RATE_HZ
 var _move_interval := float(MovementSim.DEFAULT_TICK_RATE_HZ) / MovementSim.DEFAULT_MOVEMENT_SPEED
+var _terrain_at: Callable = Callable()
 var _can_control := true
 
 ## The server's state at _auth_tick, with the cooldown it is in.
@@ -66,11 +67,12 @@ var _facing := "down"
 var _slides: Dictionary[Vector4i, Dictionary] = {}
 
 
-func reset(tick_rate_hz: int, movement_speed: float, clock: ServerClock) -> void:
+func reset(tick_rate_hz: int, movement_speed: float, clock: ServerClock, terrain_at: Callable = Callable()) -> void:
 	_clock = clock
 	_tick_rate_hz = maxi(1, tick_rate_hz)
 	var speed := movement_speed if is_finite(movement_speed) and movement_speed > 0.0 else MovementSim.DEFAULT_MOVEMENT_SPEED
 	_move_interval = float(_tick_rate_hz) / speed
+	_terrain_at = terrain_at
 	_can_control = true
 	_auth_tick = -1
 	_auth = {}
@@ -204,16 +206,21 @@ func on_snapshot(
 		# Run the server's tick with the direction it held, knowing where it ended up, to follow its cooldown.
 		var landed := func(target: Vector2i) -> bool:
 			return target == tile
-		MovementSim.simulate_tick(_auth, _acked_move, tick, _move_interval, landed)
+		MovementSim.simulate_tick(_auth, _acked_move, tick, _move_interval, landed, _terrain_at)
 		var offset := tile - previous
 		if _auth.tile != tile:
 			# The server stepped when this model of its cooldown did not expect it, or jumped: start again from here.
 			_auth.tile = tile
-			_auth.next_move_tick = float(tick) + MovementSim.step_interval_ticks(_move_interval, int(_auth.speed), is_ghost)
+			var step_origin := previous if absi(offset.x) + absi(offset.y) == 1 else tile
+			_auth.next_move_tick = float(tick) + MovementSim.step_interval_ticks(
+				_move_interval, int(_auth.speed), is_ghost, _terrain_of(step_origin)
+			)
 			place = absi(offset.x) + absi(offset.y) > 1
 		if tile != previous and absi(offset.x) + absi(offset.y) == 1:
 			_auth_step = {"tick": tick, "from": previous, "to": tile,
-				"duration": MovementSim.step_interval_ticks(_move_interval, int(_auth.speed), is_ghost)}
+				"duration": MovementSim.step_interval_ticks(
+					_move_interval, int(_auth.speed), is_ghost, _terrain_of(previous)
+				)}
 			# The server only steps the way it holds. If that is not the direction this side thinks it holds, an
 			# input went missing here: follow the server. Only from the snapshot right after the last one, as a step
 			# in a missed tick says nothing about the direction held now.
@@ -272,18 +279,30 @@ func update(now_ms: float, can_enter: Callable) -> Dictionary:
 				move = str(_pending[next_input].move)
 				next_input += 1
 			var from: Vector2i = state.tile
-			if MovementSim.simulate_tick(state, move, tick, _move_interval, can_enter):
+			if MovementSim.simulate_tick(state, move, tick, _move_interval, can_enter, _terrain_at):
 				_steps.append({"tick": tick, "from": from, "to": state.tile,
-					"duration": MovementSim.step_interval_ticks(_move_interval, int(state.speed), bool(state.is_ghost))})
+					"duration": MovementSim.step_interval_ticks(
+						_move_interval, int(state.speed), bool(state.is_ghost), _terrain_of(from)
+					)})
 	_tile = state.tile
 	_facing = state.facing
-	var step_ticks := MovementSim.step_interval_ticks(_move_interval, int(_auth.speed), bool(_auth.is_ghost))
+	var step_ticks := MovementSim.step_interval_ticks(
+		_move_interval, int(_auth.speed), bool(_auth.is_ghost), _terrain_of(_tile)
+	)
+	if not _steps.is_empty():
+		step_ticks = minf(step_ticks, float(_steps.back().duration))
+	elif not _auth_step.is_empty():
+		step_ticks = minf(step_ticks, float(_auth_step.duration))
 	return {
 		"position": _position_at(present),
 		"tile": _tile,
 		"facing": _facing,
 		"speed": float(_tick_rate_hz) / step_ticks,
 	}
+
+
+func _terrain_of(tile: Vector2i) -> String:
+	return str(_terrain_at.call(tile)) if _terrain_at.is_valid() else "."
 
 
 ## Where you are drawn at the present tick: sliding along the step under way, or standing on its tile.

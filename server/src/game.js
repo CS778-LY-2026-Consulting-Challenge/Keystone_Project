@@ -36,6 +36,8 @@ const COLLAPSE_STEP = ARENA_BLOCK_SIZE / 2;
 export const HEAL_COOLDOWN_MS = 20_000;
 const MIN_GHOST_BOMB_COOLDOWN_MS = 10_000;
 const GHOST_MOVEMENT_FACTOR = 0.8;
+// Stepping away from an ice tile ('i' in map.terrain) takes two-thirds as many ticks (rounded, minimum 1).
+const ICE_STEP_FACTOR = 2 / 3;
 // Map coordinates grow to the right and down. Use a fixed order for adjacent landings.
 const GHOST_LANDING_OFFSETS = [directions.up, directions.left, directions.right, directions.down];
 
@@ -863,10 +865,13 @@ export class Game {
     if (!terrain || x < 0 || y < 0 || x >= width || y >= height) return '.';
     return terrain[y * width + x] ?? '.';
   }
-  // How long a step away from a tile takes. Ice and mud rules go here, using terrainAt(x, y).
+  // How long a step away from a tile takes. Stepping away from an intact ice tile ('i') shortens the step.
   // Keep the result a whole number of ticks. Each speed power-up makes steps about a quarter quicker.
-  ticksPerStep(_x, _y, speed = 0) {
-    return Math.max(1, Math.round(this.moveInterval * 3 / (3 + speed)));
+  ticksPerStep(x, y, speed = 0, combat = null) {
+    const base = Math.max(1, Math.round(this.moveInterval * 3 / (3 + speed)));
+    const collapsed = combat?.inBounds(x, y) && combat.tiles[y * this.map.width + x] === '~';
+    if (collapsed || this.terrainAt(x, y) !== 'i') return base;
+    return Math.max(1, Math.round(base * ICE_STEP_FACTOR));
   }
   // Returns true when the player stepped onto a new tile this tick.
   movePlayer(player, movement, move, room) {
@@ -877,7 +882,7 @@ export class Game {
     }
     player.facing = move;
     if (room.tick < movement.nextMoveTick) return false;
-    const interval = this.ticksPerStep(player.x, player.y, player.speed);
+    const interval = this.ticksPerStep(player.x, player.y, player.speed, room.combat);
     if (player.ghostMode === 'ghost') {
       // Keep the fractional part when a held direction reaches its next step.
       const stepAt = room.tick - movement.nextMoveTick < 1 ? movement.nextMoveTick : room.tick;
@@ -979,7 +984,7 @@ export class Game {
       const activeBots = [];
       for (const [bot, controller] of room.botControllers) {
         if (bot.hp === 0 || room.tick < controller.nextMoveTick) continue;
-        const moveInterval = this.ticksPerStep(bot.x, bot.y, bot.speed);
+        const moveInterval = this.ticksPerStep(bot.x, bot.y, bot.speed, room.combat);
         const move = controller.chooseMove(bot, room, dangerAt, moveInterval);
         if (this.movePlayer(bot, controller, move, room)) arrivals.push(bot);
         activeBots.push([bot, controller]);
@@ -991,7 +996,7 @@ export class Game {
         if (change) tileChanges.set(change.y * this.map.width + change.x, change);
       }
       for (const [bot, controller] of activeBots) {
-        const moveInterval = this.ticksPerStep(bot.x, bot.y, bot.speed);
+        const moveInterval = this.ticksPerStep(bot.x, bot.y, bot.speed, room.combat);
         if (controller.wantsBomb(bot, room, dangerAt, moveInterval)) bombPlacements.push(bot);
       }
       bombPlacements.sort((a, b) => a.playerId - b.playerId);

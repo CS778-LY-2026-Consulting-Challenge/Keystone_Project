@@ -25,7 +25,8 @@ The server listens on `127.0.0.1:3000`: WebSocket at `/ws`, HTTP health check at
 - Maps are listed in [`src/maps.js`](src/maps.js). The island's files in `src/maps/` are written by [`make_island.gd`](../client/tools/sprites/make_island.gd), together with the client's picture of it, so change the script and not the files.
 - `match_start.map` carries the map's optional `name` and `terrain`, as [Protocol v0](../shared/protocol-v0.md) describes.
 - **Healing tiles (#144)** are `h` in `terrain`: nine on each map. `Game.heal()` gives a heart to players who stepped onto a ready one this tick and `HEAL_COOLDOWN_MS` (20 s) rests it; `room.healReadyAtMs` keeps the cooldowns and snapshots send them as `healCooldowns`. Binary clients get them in version 6 with `powerUps=1&heal=1` ([binary snapshots](../shared/binary-snapshots.md)).
-- **The other special ground has no rules yet.** `Game.terrainAt(x, y)` gives the ground under a tile, and `Game.ticksPerStep(x, y, speed)` is the one place that decides how long a step takes. Today it is the same everywhere, apart from speed power-ups.
+- **Ice tiles (#274)** are `i` in `terrain` (110 tiles in the island's Snowfield biome). `Game.ticksPerStep(x, y, speed, combat)` reduces the step interval when stepping away from an intact ice tile to `max(1, round(base * 2 / 3))` whole ticks — 3, 2, or 1 tick instead of 4, 3, or 2 at the default speed of 5 tiles/s across speed power-ups 0–2. It applies to living players, bots and ghosts (before `GHOST_MOVEMENT_FACTOR`). Collapsed ice tiles (`~`) are impassable and no longer apply the boost.
+- **The other special ground has no rules yet.** `Game.terrainAt(x, y)` gives the ground under a tile, and `Game.ticksPerStep(x, y, speed, combat)` is the one place that decides how long a step takes.
 
 ## Deployment
 
