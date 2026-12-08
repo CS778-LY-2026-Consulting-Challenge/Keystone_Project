@@ -455,9 +455,10 @@ export class Game {
   }
   connect(send, { binarySnapshots = false, collapseSnapshots = false, rankedSnapshots = false, standingsSnapshots = false,
     powerUpSnapshots = false, healSnapshots = false, coastlineCollapse = false, ghostControls = false,
-    shortGhostCooldown = false, ghostDeadline = false, hitFeedback = false, combatStats = false, close } = {}) {
+    shortGhostCooldown = false, ghostDeadline = false, hitFeedback = false, combatStats = false, spectatorStats = false, close } = {}) {
     return { send, close, binarySnapshots, collapseSnapshots, rankedSnapshots, standingsSnapshots, powerUpSnapshots, healSnapshots, coastlineCollapse,
       ghostControls, shortGhostCooldown, ghostDeadline, hitFeedback, lastGhostRevision: -1, combatStats, lastCombatDamage: -1,
+      spectatorStats, lastSpectatorStatsRevision: -1,
       room: null, player: null, ready: false, startPending: false, highestSeq: 0, ackSeq: 0,
       pending: null, pendingGhostReturnTargetId: undefined, move: 'none', lastInput: 0, nextMoveTick: 1,
       connected: true, disconnectKnockoutAt: null, resumeToken: null, resumeUntil: 0,
@@ -766,10 +767,6 @@ export class Game {
       client.player = { playerId, squadId, displayName, ...chosen(chosenCharacter) };
       return client.player;
     });
-    // The match seat keeps its totals across sockets. Count every human seat
-    // so a client can opt in on resume and receive the full match totals.
-    room.combatStats = new Map(humans.map(({ playerId }) => [playerId, { kills: 0, damage: 0 }]));
-    room.combatReports = new Map(humans.map(({ playerId }) => [playerId, { targets: new Map(), sources: new Map() }]));
     const botLimit = room.settings.botFillEnabled ? room.settings.maxBots : 0;
     room.bots = fillBots(humans, room.playerIds, MAX_SEATS, SQUAD_SIZE, botLimit);
     const difficulties = room.settings.botMix
@@ -777,6 +774,12 @@ export class Game {
       : mixedBotDifficulties(room.bots.length, this.botRandom);
     room.botControllers = new Map(room.bots.map((bot, index) => [bot, new BotController(this.botRandom, difficulties[index])]));
     const players = [...humans, ...room.bots];
+    // Keep the same authoritative totals for humans and bots. A seat retains
+    // its totals through reconnects and while another player is watching it.
+    room.combatStats = new Map(players.map(({ playerId }) => [playerId, { kills: 0, damage: 0 }]));
+    // Only human seats receive personal results. Keep their ledgers across reconnects.
+    room.combatReports = new Map(humans.map(({ playerId }) => [playerId, { targets: new Map(), sources: new Map() }]));
+    room.spectatorStatsRevision = 0;
     const tiles = shuffle([...this.spawnTiles]);
     players.forEach((player, index) => {
       const tile = tiles[index];
@@ -797,6 +800,7 @@ export class Game {
       // Input sequence numbers belong to the socket. Discard any queued input from the old match.
       Object.assign(client, { startPending: false, pending: null, pendingGhostReturnTargetId: undefined,
         move: 'none', nextMoveTick: 1, ackSeq: client.highestSeq, lastGhostRevision: -1, lastCombatDamage: -1,
+        lastSpectatorStatsRevision: -1,
         resumeUntil: 0, lastAckTick: -1, lastSentTick: -1, fullMapTick: -1, lastSyncAt: -SYNC_COOLDOWN_MS });
       if (client.binarySnapshots) {
         client.resumeToken = randomUUID();
@@ -911,7 +915,7 @@ export class Game {
     room.pendingTiles.set(y * this.map.width + x, tile);
     return true;
   }
-  snapshot(room, recipients = room.members, { forceFull = false, sync = false, tileChanges = [], hitsByOwner } = {}) {
+  snapshot(room, recipients = room.members, { forceFull = false, sync = false, tileChanges = [], hitsByAttacker } = {}) {
     const elapsedMs = room.tick * TICK_MS;
     const wave = this.collapseWaves[room.collapseWave];
     const warning = !room.result && wave && elapsedMs >= wave.atMs - COLLAPSE_WARNING_MS
@@ -945,7 +949,7 @@ export class Game {
     const combat = room.combat.snapshot(room.tick);
     const healCooldowns = this.healCooldowns(room, elapsedMs);
     const now = this.now();
-    let playerBytes, combatBytes, legacyPlayers, legacyPlayerBytes, legacyCombatBytes;
+    let playerBytes, combatBytes, legacyPlayers, legacyPlayerBytes, legacyCombatBytes, spectatorStats;
     for (const client of clients) {
       if (!client.connected || (!sync && !room.result && client.binarySnapshots && now - client.lastAckAt >= ACK_TIMEOUT_MS)) continue;
       if (needsGhostState(client)) {
@@ -961,8 +965,9 @@ export class Game {
         const { targets, sources } = report ?? {};
         if (client.lastCombatDamage !== stats.damage || targets?.size || sources?.size || forceFull || sync) {
           client.lastCombatDamage = stats.damage;
-          const { kills, damage } = stats;
+          const { kills, damage, kickedBombs } = stats;
           client.send('combat_stats', { matchId: room.matchId, tick: room.tick, kills, damage,
+            ...(kickedBombs && { kickedBombs: { ...kickedBombs } }),
             ...(targets?.size && {
               targets: Array.from(targets, ([playerId, target]) => ({ playerId, ...target })),
             }),
@@ -972,9 +977,26 @@ export class Game {
           if (!client.connected) continue;
         }
       }
-      // Whom this client's bombs took a heart from this tick (#238), only to clients that asked with hits=1, and
+      if (client.spectatorStats) {
+        const canWatch = room.result || client.player.ghostMode === 'spectating';
+        if (!canWatch) {
+          client.lastSpectatorStatsRevision = -1;
+        } else if (client.lastSpectatorStatsRevision !== room.spectatorStatsRevision || room.result || forceFull || sync) {
+          // All spectators use the same sparse table. No entry means zero,
+          // so switching targets needs no request or extra network round trip.
+          spectatorStats ??= {
+            matchId: room.matchId, tick: room.tick,
+            players: [...room.combatStats].filter(([, stats]) => stats.damage > 0)
+              .map(([playerId, { kills, damage }]) => ({ playerId, kills, damage })),
+          };
+          client.lastSpectatorStatsRevision = room.spectatorStatsRevision;
+          client.send('spectator_stats', spectatorStats);
+          if (!client.connected) continue;
+        }
+      }
+      // Hearts taken from other players and credited to this client this tick (#238), only to clients that asked with hits=1, and
       // like ghost_state not to the paused ones skipped above.
-      const hits = client.hitFeedback && hitsByOwner?.get(client.player.playerId);
+      const hits = client.hitFeedback && hitsByAttacker?.get(client.player.playerId);
       if (hits) {
         client.send('bomb_hits', { matchId: room.matchId, tick: room.tick,
           hits: [...hits].map(([playerId, hp]) => ({ playerId, hp })) });
@@ -1156,7 +1178,9 @@ export class Game {
       Object.assign(player, { x, y });
       return true;
     }
-    if (player.kick) room.combat.kickBomb(x, y, directions[move], room.tick);
+    if (player.kick || player.ghostMode === 'ghost') {
+      room.combat.kickBomb(x, y, [dx, dy], room.tick, player);
+    }
     return false;
   }
   // Players heal only on the tick they step onto a ready healing tile, so standing still does nothing.
@@ -1288,28 +1312,31 @@ export class Game {
       this.heal(room, arrivals, elapsedMs);
       // After collapse and before combat.advance(), so erupting vents detonate bombs on intact vents this tick.
       this.triggerVentBombs(room, elapsedMs);
-      // Hearts each bomb owner took from other players this tick, for bomb_hits (#238). Shields that absorb a hit
-      // and a player's own bombs on themselves don't count.
-      const hitsByOwner = new Map();
-      for (const change of room.combat.advance(room.tick, room.players, (player, bomb, damage) => {
-        const { bombId, ownerPlayerId, ownerSquadId } = bomb;
-        // Combat supplies the credited bomb after resolving overlaps, chains,
-        // and defenses. Use its owner even if the owner is now a ghost or gone.
-        const stats = room.combatStats.get(ownerPlayerId);
-        const lostEnemyHearts = damage > 0 && player.squadId !== ownerSquadId;
-        if (stats && lostEnemyHearts) {
-          stats.damage += damage;
-          if (player.hp === 0) stats.kills++;
-          recordCombatRow(room.combatReports.get(ownerPlayerId)?.targets, player.playerId, damage, player.hp === 0);
+      // Combat resolves the attacker for each hit. Use the same attribution in the
+      // scoreboard, hit feedback and knockout log, even if that attacker has since left.
+      const hitsByAttacker = new Map();
+      for (const change of room.combat.advance(room.tick, room.players, (player, source, damage, kickedOtherBomb) => {
+        const { ownerPlayerId: attackerId } = source;
+        if (damage > 0 && player.playerId !== attackerId) {
+          const killed = player.hp === 0;
+          const stats = room.combatStats.get(attackerId);
+          if (stats) {
+            stats.damage += damage;
+            stats.kills += Number(killed);
+            if (kickedOtherBomb) {
+              // These are a subset of the personal totals. The spectator table only needs the totals.
+              stats.kickedBombs ??= { kills: 0, damage: 0 };
+              stats.kickedBombs.damage += damage;
+              stats.kickedBombs.kills += Number(killed);
+            }
+            room.spectatorStatsRevision++;
+          }
+          recordCombatRow(room.combatReports.get(attackerId)?.targets, player.playerId, damage, killed);
+          recordCombatRow(room.combatReports.get(player.playerId)?.sources, attackerId, damage, killed);
+          if (!hitsByAttacker.has(attackerId)) hitsByAttacker.set(attackerId, new Map());
+          hitsByAttacker.get(attackerId).set(player.playerId, player.hp);
         }
-        const source = { cause: 'bomb', bombId, ownerPlayerId, ownerSquadId };
         this.recordPlayerEvent(room, 'hit', player, { ...source, damage, hp: player.hp });
-        if (damage > 0 && player.playerId !== ownerPlayerId) {
-          recordCombatRow(room.combatReports.get(player.playerId)?.sources, ownerPlayerId, damage, player.hp === 0);
-          // Keyed by player, so a player hit by two of your bombs at once is one entry with the hearts left.
-          if (!hitsByOwner.has(ownerPlayerId)) hitsByOwner.set(ownerPlayerId, new Map());
-          hitsByOwner.get(ownerPlayerId).set(player.playerId, player.hp);
-        }
         if (player.hp === 0) this.recordPlayerEvent(room, 'knockout', player, source);
       })) {
         tileChanges.set(change.y * this.map.width + change.x, change);
@@ -1342,7 +1369,7 @@ export class Game {
       }
       // Landing uses settled combat tiles and only runs while the match is still playing.
       for (const client of room.members) this.updateGhostAfterCombat(client);
-      this.snapshot(room, room.members, { tileChanges: [...tileChanges.values()], hitsByOwner });
+      this.snapshot(room, room.members, { tileChanges: [...tileChanges.values()], hitsByAttacker });
     }
   }
   // Takes a knocked-out player's power-ups once per match (#270), where they fell, and puts the player, and so

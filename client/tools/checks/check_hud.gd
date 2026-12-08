@@ -36,6 +36,9 @@ func _initialize() -> void:
 	await _check_hearts()
 	await _check_player_count_and_controls()
 	await _check_combat_stats()
+	_check_kick_breakdown_protocol()
+	_check_combat_report_protocol()
+	_check_spectator_protocol()
 	await _check_countdown_and_final_stage()
 	await _check_without_timer_fields()
 	await _check_late_arrival()
@@ -116,25 +119,154 @@ func _check_combat_stats() -> void:
 	var view := await _start_match("stats", {})
 	var hud := _hud(view)
 	var live: Control = hud._combat_stats
+	var player_card: Control = view._results._spectator_card
+	var screen: Control = view._results._screen
+	var kicked: Control = screen.get_node("%KickedBombStats")
+	var report: Control = screen.get_node("%CombatReport")
 	_check(not live.visible, "combat stats: hidden until the server supplies totals")
 	_apply(view, "stats", 1, [_player(YOU, 3), _player(2, 3)], {"combatStats": {"kills": 0, "damage": 0}})
 	_check(live.visible and live._kills_value.text == "0" and live._damage_value.text == "0",
 		"combat stats: both counters show their initial zero")
-	_apply(view, "stats", 2, [_player(YOU, 0), _player(2, 3)], {"combatStats": {"kills": 1, "damage": 2}})
+	_check(not kicked.is_visible_in_tree(), "kick breakdown: hidden during play")
+	_check(not report.is_visible_in_tree(), "combat report: hidden during play")
+	var rival := _player(2, 2)
+	rival["powerUps"] = {"bombs": 2, "range": 1, "speed": 0, "kick": false, "shield": true, "remote": true, "pierce": false}
+	_apply(view, "stats", 2, [_player(YOU, 0), rival], {"combatStats": {"kills": 1, "damage": 2}})
+	hud.show_feedback("You hit rival")
 	view._results.get_node("%Spectate").button_pressed = true
-	_check(live.visible and live._kills_value.text == "1" and live._damage_value.text == "2",
-		"combat stats: spectating shows your own totals")
-	_apply(view, "stats", 3, [_player(YOU, 0), _player(2, 3)], {
+	view._process(0.016)
+	view.apply_bomb_hits({"matchId": "stats", "hits": [{"playerId": 2, "hp": 2}]})
+	_check(hud.feedback_texts().is_empty(), "spectator HUD: personal hit notices stay out of the watched view")
+	_check(not live.visible and not hud._hearts.visible and not hud._power_ups.visible
+		and player_card.get_node("%Hearts").tooltip_text == "2 / 3 hearts" and player_card.get_node("%Kills").text == "—",
+		"spectator card: old server supplies watched hearts and items while kill totals are unavailable")
+	_apply(view, "stats", 3, [_player(YOU, 0), rival], {
+		"combatStats": {"kills": 1, "damage": 2}, "spectatorStats": {2: {"kills": 5, "damage": 7}},
+	})
+	_check(player_card.visible and player_card.get_node("%Kills").text == "5" and player_card.get_node("%Damage").text == "7",
+		"spectator card: both counters belong to the watched player")
+	_check(player_card.get_node("%Items/Remote").is_visible_in_tree() and not hud._controls_hint.visible,
+		"spectator card: remote item is shown without a detonate key prompt")
+	_apply(view, "stats", 4, [_player(YOU, 0), rival], {
 		"result": {"winnerSquadId": 2, "reason": "last_squad"},
 		"squadRank": 2,
-		"combatStats": {"kills": 2, "damage": 3},
+		"combatStats": {
+			"kills": 2, "damage": 3, "kickedBombs": {"kills": 1, "damage": 2},
+			"targets": [{"playerId": 3, "damage": 1, "killed": true}, {"playerId": 2, "damage": 2, "killed": true}],
+			"sources": [{"playerId": 2, "damage": 1, "killed": true}, {"playerId": 5, "damage": 2, "killed": false}],
+		},
+		"standings": [{"squadId": 2, "rank": 1}, {"squadId": 1, "rank": 2}],
+		"spectatorStats": {2: {"kills": 6, "damage": 8}},
 	})
-	var results: Control = view._results._screen
-	_check(results.is_visible_in_tree() and results.get_node("%KillsValue").text == "2" and results.get_node("%DamageValue").text == "3",
+	var results: Control = screen.get_node("%Metrics")
+	_check(results.is_visible_in_tree() and screen.get_node("%KillsValue").text == "2" and screen.get_node("%DamageValue").text == "3",
 		"combat stats: results include changes from the final tick")
+	_check(screen.get_node("%KillsIcon").is_visible_in_tree() and screen.get_node("%DamageIcon").is_visible_in_tree(),
+		"combat stats: both result metrics have an icon")
+	_check(kicked.is_visible_in_tree() and kicked.get_node("%Kills").text == "Kills 1"
+		and kicked.get_node("%Damage").text == "Damage 2", "kick breakdown: shows the local player's subset under the totals")
+	var standings: Control = screen.get_node("%StandingsPanel")
+	var table: Tree = report.get_node("%Players")
+	var toggle: Button = report.get_node("%Toggle")
+	_check(report.is_visible_in_tree() and not table.is_visible_in_tree() and standings.is_visible_in_tree(),
+		"combat report: opens the results on squad standings")
+	var dealt: Button = report.get_node("%DamageDealt")
+	var taken: Button = report.get_node("%DamageTaken")
+	_check(not dealt.is_visible_in_tree() and not taken.is_visible_in_tree(), "combat report: directions stay inside the report")
+	toggle.button_pressed = true
+	_check(table.is_visible_in_tree() and not standings.is_visible_in_tree() and toggle.text == "Back to squad standings",
+		"combat report: toggling swaps the report into the standings space")
+	var first: TreeItem = table.get_root().get_first_child()
+	_check(first.get_metadata(0) == 2 and first.get_text(0) == "rival" and first.get_icon(0) != null,
+		"combat report: sorts by damage and uses the match roster's identity and portrait")
+	_check(first.get_text(1) == "2" and first.get_text(2) == "Yes" and first.get_next().get_text(0) == "Player 3",
+		"combat report: shows the local player's totals and falls back when a name is missing")
+	_check(dealt.button_pressed and not taken.button_pressed and dealt.is_visible_in_tree() and taken.is_visible_in_tree(),
+		"combat report: damage dealt is selected when both views have data")
+	taken.pressed.emit()
+	first = table.get_root().get_first_child()
+	var finisher: TreeItem = first.get_next()
+	_check(taken.button_pressed and not dealt.button_pressed and first.get_metadata(0) == 5 and first.get_text(1) == "2"
+		and first.get_text(2) == "—", "combat report: damage taken is grouped by attacker and sorted by hearts lost")
+	_check(finisher.get_metadata(0) == 2 and finisher.get_text(2) == "Yes"
+		and finisher.get_tooltip_text(2) == "This player took your last heart.",
+		"combat report: separately identifies the last attacker")
+	dealt.pressed.emit()
+	_check(table.get_root().get_first_child().get_metadata(0) == 2 and dealt.button_pressed,
+		"combat report: switching to damage dealt restores the original rows")
+	_check(screen.get_node("%ResultPlayAgain").is_visible_in_tree()
+		and screen.get_node("%ResultSpectate").is_visible_in_tree(),
+		"combat report: keeps both match-end actions accessible")
+	toggle.button_pressed = false
+	_check(standings.is_visible_in_tree() and not table.is_visible_in_tree(), "combat report: can return to standings")
 	_restart(view, "stats-2", {})
 	_check(not live.visible and not results.is_visible_in_tree(), "combat stats: reset when a new match starts")
+	_apply(view, "stats-2", 1, [_player(YOU, 3), rival], {
+		"result": {"winnerSquadId": 1, "reason": "time_limit"},
+		"combatStats": {"kills": 1, "damage": 2},
+	})
+	_check(results.is_visible_in_tree() and not kicked.is_visible_in_tree(),
+		"kick breakdown: totals still show when there is no breakdown for this match")
+	_check(not report.is_visible_in_tree() and table.get_root() == null, "combat report: a new match clears old rows")
+	_restart(view, "stats-3", {})
+	_apply(view, "stats-3", 1, [_player(YOU, 0), rival], {
+		"result": {"winnerSquadId": 2, "reason": "time_limit"},
+		"combatStats": {"kills": 0, "damage": 0, "sources": [{"playerId": 2, "damage": 3, "killed": true}]},
+	})
+	toggle.button_pressed = true
+	_check(report.is_visible_in_tree() and taken.is_visible_in_tree() and taken.button_pressed and not dealt.is_visible_in_tree(),
+		"combat report: defaults to damage taken if you dealt none")
+	_check(table.get_root().get_first_child().get_text(1) == "3", "combat report: displays damage on a match with zero kills")
 	view.free()
+
+
+func _check_kick_breakdown_protocol() -> void:
+	var base := {"v": 0, "type": "combat_stats", "matchId": "stats", "tick": 4, "kills": 2, "damage": 4}
+	_check(ProtocolV0.decode_fields(base, MAP_SIZE), "kick breakdown protocol: accepts older totals")
+	var message := base.merged({"kickedBombs": {"kills": 0.0, "damage": 1.0}})
+	_check(ProtocolV0.decode_fields(message, MAP_SIZE) and message.kickedBombs.damage is int,
+		"kick breakdown protocol: a hit without a kill is valid and counters decode as integers")
+	for invalid: Variant in [null, [], {"kills": 1}, {"kills": 0, "damage": -1}, {"kills": 3, "damage": 3},
+			{"kills": 1, "damage": 0}, {"kills": 0, "damage": 5}, {"kills": 0, "damage": 4}]:
+		_check(not ProtocolV0.decode_fields(base.merged({"kickedBombs": invalid}), MAP_SIZE),
+			"kick breakdown protocol: rejects totals that cannot be a subset of personal stats")
+
+
+func _check_combat_report_protocol() -> void:
+	var base := {"v": 0, "type": "combat_stats", "matchId": "stats", "tick": 9, "kills": 1, "damage": 3}
+	var first := {"playerId": 2, "damage": 1, "killed": false}
+	var second := {"playerId": 3, "damage": 2, "killed": true}
+	var message: Dictionary = JSON.parse_string(JSON.stringify(base.merged({"targets": [first, second]})))
+	_check(ProtocolV0.decode_fields(message, MAP_SIZE) and message.targets[1].playerId is int,
+		"combat report protocol: reads valid JSON rows")
+	for invalid: Variant in [{}, [first, first], [first], [first, {"playerId": 2, "damage": 2, "killed": true}],
+			[{"playerId": 0, "damage": 1, "killed": false}, second],
+			[{"playerId": 2, "damage": 0, "killed": false}, second],
+			[first, {"playerId": 3, "damage": 2, "killed": 1}],
+			[first, {"playerId": 3, "damage": 2, "killed": false}]]:
+		_check(not ProtocolV0.decode_fields(base.merged({"targets": invalid}), MAP_SIZE),
+			"combat report protocol: rejects invalid rows or totals")
+	var received := {"v": 0, "type": "combat_stats", "matchId": "stats", "tick": 9, "kills": 0, "damage": 0}
+	message = JSON.parse_string(JSON.stringify(received.merged({"sources": [first, second]})))
+	_check(ProtocolV0.decode_fields(message, MAP_SIZE) and message.sources[1].damage is int,
+		"combat report protocol: incoming hearts do not depend on the player's outgoing stats")
+	_check(not ProtocolV0.decode_fields(received.merged({"sources": [first, first]}), MAP_SIZE),
+		"combat report protocol: rejects duplicate attackers")
+	_check(not ProtocolV0.decode_fields(received.merged({"sources": [
+		{"playerId": 2, "damage": 1, "killed": true}, second,
+	]}), MAP_SIZE), "combat report protocol: rejects more than one attacker credited for the last heart")
+
+
+func _check_spectator_protocol() -> void:
+	var envelope := {"v": 0, "type": "spectator_stats", "matchId": "m", "tick": 1}
+	var rival := {"playerId": 2, "kills": 3, "damage": 5}
+	for players: Array in [[], [rival]]:
+		var message: Dictionary = JSON.parse_string(JSON.stringify(envelope.merged({"players": players})))
+		_check(ProtocolV0.decode_fields(message, MAP_SIZE), "spectator protocol: accepts valid sparse tables")
+	for players: Array in [[rival, rival], [{"playerId": 2, "kills": 3, "damage": 1}],
+			[{"playerId": 2, "kills": 0, "damage": 0}], [{"playerId": -2, "kills": 1, "damage": 1}]]:
+		_check(not ProtocolV0.decode_fields(envelope.merged({"players": players}), MAP_SIZE),
+			"spectator protocol: rejects impossible totals or duplicate/invalid player IDs")
 
 
 func _check_countdown_and_final_stage() -> void:

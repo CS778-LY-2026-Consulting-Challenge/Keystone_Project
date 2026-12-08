@@ -97,10 +97,9 @@ disconnects and combat.
   still block entry. Sliding bombs pass through active ghosts. If the current
   floor collapses, the server uses the same nearest-floor search as for a fallback landing.
 - Ghosts have zero hearts and take no damage from their own or other players’
-  bombs. A knockout [drops every power-up
-  on the floor](power-ups.md#dropping-on-knockout-270), so a ghost has the
-  starting values: one bomb, range 1, normal speed and no kick, remote or
-  pierce. Only
+  bombs. A knockout [drops every power-up on the floor](power-ups.md#dropping-on-knockout-270).
+  Ghosts have the starting bomb capacity and range, and can kick bombs by walking
+  into them without the Kick pickup. Only
   living players can collect a power-up or use a healing tile. A ghost can
   walk or land on a healing tile without putting it on cooldown.
 - Use **WASD** or the arrow keys to move and **Space** to place a bomb. The

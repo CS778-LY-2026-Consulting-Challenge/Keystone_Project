@@ -10,6 +10,7 @@ const OUTCOME_STYLES := {"win": &"WinTitle", "loss": &"LossTitle", "draw": &"Dra
 const StandingRow = preload("res://screens/results/result_standing_row.gd")
 const STANDING_ROW_SCENE = preload("res://screens/results/result_standing_row.tscn")
 const CombatReport = preload("res://screens/results/combat_report.gd")
+const KickedBombStats = preload("res://screens/results/kicked_bomb_stats.gd")
 
 @onready var _title: Label = %ResultTitle
 @onready var _rank: Label = %Rank
@@ -20,6 +21,7 @@ const CombatReport = preload("res://screens/results/combat_report.gd")
 @onready var _metrics: HBoxContainer = %Metrics
 @onready var _kills_value: Label = %KillsValue
 @onready var _damage_value: Label = %DamageValue
+@onready var _kicked_bomb_stats: KickedBombStats = %KickedBombStats
 @onready var _combat_report: CombatReport = %CombatReport
 @onready var _details: PanelContainer = %Details
 @onready var _details_heading: Label = %DetailsHeading
@@ -48,6 +50,7 @@ func _sync_motion() -> void:
 func reset() -> void:
 	hide()
 	_metrics.hide()
+	_kicked_bomb_stats.hide()
 	_combat_report.reset()
 	_clear_standings()
 
@@ -71,6 +74,7 @@ func set_result(
 	_metrics.visible = not combat_stats.is_empty()
 	_kills_value.text = str(combat_stats.get("kills", 0))
 	_damage_value.text = str(combat_stats.get("damage", 0))
+	_kicked_bomb_stats.set_totals(combat_stats.get("kickedBombs", {}))
 	_combat_report.set_rows(combat_report.get("dealt", []), combat_report.get("taken", []), not standings.is_empty())
 	_set_standings(standings)
 	_refresh_details()

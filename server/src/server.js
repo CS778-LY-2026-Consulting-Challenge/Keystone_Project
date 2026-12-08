@@ -119,6 +119,7 @@ export function createGameServer({ movementSpeed = 5, countdownMs, playAgainCoun
     // bomb_hits messages tell bomb owners whom they hit (#238).
     const hitFeedback = query.get('hits') === '1';
     const combatStats = query.get('combatStats') === '1';
+    const spectatorStats = query.get('spectatorStats') === '1';
     const binarySnapshots = collapseSnapshots || snapshotFormat === 'binary';
     let stopping = false;
     const close = (code) => {
@@ -136,7 +137,7 @@ export function createGameServer({ movementSpeed = 5, countdownMs, playAgainCoun
       const payload = Buffer.isBuffer(fields) ? fields : JSON.stringify({ v: 0, type, ...fields });
       socket.send(payload);
     }, { binarySnapshots, collapseSnapshots, rankedSnapshots, standingsSnapshots, powerUpSnapshots, healSnapshots,
-      coastlineCollapse, ghostControls, shortGhostCooldown, ghostDeadline, hitFeedback, combatStats, close });
+      coastlineCollapse, ghostControls, shortGhostCooldown, ghostDeadline, hitFeedback, combatStats, spectatorStats, close });
     let tokens = burst, last = performance.now(), alive = true;
     const admission = setTimeout(() => { if (!client.room) close(1008); }, admissionMs);
     const heartbeat = setInterval(() => {

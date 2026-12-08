@@ -1,0 +1,117 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://screens/results/spectator_player_picker.gd" id="1_picker"]
+
+[sub_resource type="StyleBoxFlat" id="SearchBackground"]
+content_margin_left = 10.0
+content_margin_top = 6.0
+content_margin_right = 10.0
+content_margin_bottom = 6.0
+bg_color = Color(0.103, 0.163, 0.244, 1)
+border_width_left = 1
+border_width_top = 1
+border_width_right = 1
+border_width_bottom = 1
+border_color = Color(0.25, 0.41, 0.52, 1)
+corner_radius_top_left = 6
+corner_radius_top_right = 6
+corner_radius_bottom_left = 6
+corner_radius_bottom_right = 6
+
+[sub_resource type="StyleBoxFlat" id="SearchFocus"]
+draw_center = false
+border_width_left = 1
+border_width_top = 1
+border_width_right = 1
+border_width_bottom = 1
+border_color = Color(0.53, 0.78, 0.88, 1)
+corner_radius_top_left = 6
+corner_radius_top_right = 6
+corner_radius_bottom_left = 6
+corner_radius_bottom_right = 6
+
+[sub_resource type="StyleBoxFlat" id="ListBox"]
+content_margin_left = 7.0
+content_margin_top = 6.0
+content_margin_right = 7.0
+content_margin_bottom = 6.0
+bg_color = Color(0.075, 0.119, 0.194, 1)
+corner_radius_top_left = 6
+corner_radius_top_right = 6
+corner_radius_bottom_left = 6
+corner_radius_bottom_right = 6
+
+[sub_resource type="StyleBoxFlat" id="SelectedPlayer"]
+bg_color = Color(0.18, 0.28, 0.37, 1)
+corner_radius_top_left = 4
+corner_radius_top_right = 4
+corner_radius_bottom_left = 4
+corner_radius_bottom_right = 4
+
+[sub_resource type="Theme" id="PlayerPickerTheme"]
+Button/font_sizes/font_size = 20
+ItemList/constants/icon_margin = 8
+ItemList/constants/v_separation = 4
+ItemList/font_sizes/font_size = 19
+ItemList/styles/panel = SubResource("ListBox")
+ItemList/styles/selected = SubResource("SelectedPlayer")
+ItemList/styles/selected_focus = SubResource("SelectedPlayer")
+Label/colors/font_color = Color(0.72, 0.82, 0.90, 1)
+Label/font_sizes/font_size = 18
+LineEdit/colors/font_color = Color(0.94, 0.97, 1, 1)
+LineEdit/colors/font_placeholder_color = Color(0.65, 0.76, 0.85, 1)
+LineEdit/font_sizes/font_size = 18
+LineEdit/styles/focus = SubResource("SearchFocus")
+LineEdit/styles/normal = SubResource("SearchBackground")
+
+[node name="SpectatorPlayerPicker" type="VBoxContainer"]
+mouse_filter = 2
+texture_filter = 1
+theme = SubResource("PlayerPickerTheme")
+theme_override_constants/separation = 6
+script = ExtResource("1_picker")
+
+[node name="Actions" type="HBoxContainer" parent="."]
+layout_mode = 2
+mouse_filter = 2
+theme_override_constants/separation = 6
+
+[node name="ReturnGhost" type="Button" parent="Actions"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
+theme_type_variation = &"PrimaryButton"
+tooltip_text = "Return before ghost play ends. Land beside the watched player if a tile is open, or near your last position."
+text = "Return as a ghost"
+
+[node name="PlayersToggle" type="Button" parent="Actions"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
+toggle_mode = true
+text = "Show players"
+
+[node name="Search" type="LineEdit" parent="."]
+unique_name_in_owner = true
+visible = false
+custom_minimum_size = Vector2(0, 36)
+layout_mode = 2
+placeholder_text = "Find a player"
+max_length = 24
+clear_button_enabled = true
+
+[node name="SpectatorPlayers" type="ItemList" parent="."]
+unique_name_in_owner = true
+visible = false
+custom_minimum_size = Vector2(0, 172)
+layout_mode = 2
+fixed_icon_size = Vector2i(30, 30)
+
+[node name="NoMatches" type="Label" parent="."]
+unique_name_in_owner = true
+visible = false
+custom_minimum_size = Vector2(0, 48)
+layout_mode = 2
+horizontal_alignment = 1
+vertical_alignment = 1
+text = "No matching players"

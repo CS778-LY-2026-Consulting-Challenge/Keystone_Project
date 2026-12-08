@@ -2,6 +2,7 @@
 extends Node2D
 
 const ArtStyle = preload("res://match/art_style.gd")
+const SELF_ARROW_SCENE := preload("res://match/player/self_arrow.tscn")
 ## Facings a snapshot can send. Every character's SpriteFrames has idle_<facing> and walk_<facing>
 ## for each of them. How many frames each one has, and how fast it plays, is up to that SpriteFrames.
 const FACINGS: Array[String] = ["down", "left", "right", "up"]
@@ -16,8 +17,6 @@ const RING_RADIUS := 8.0
 const RING_OUTLINE_WIDTH := 1.0
 const RING_COLOR_WIDTH := 2.5
 const RING_SQUASH := 0.375
-const ARROW_HALF_WIDTH := 4.0
-const ARROW_HEIGHT := 5.0
 const ARROW_GAP := 1.5
 ## The body is lifted so the feet stand in the ring instead of hiding it.
 const BODY_LIFT := 3.0
@@ -60,6 +59,8 @@ var _side: int = ArtStyle.Side.OTHER_SQUAD
 var _has_side := false
 ## How many TileSet pixels one pixel of 16 px art covers: 1 for 16 px tiles, 6 for the 96 px placeholders.
 var _art_scale := 1.0
+var _self_arrow: Node2D
+var _self_arrow_enabled := true
 
 ## Your animations.
 @export var me: SpriteFrames:
@@ -124,6 +125,12 @@ func set_side(side: int, tile_size: float, camera_zoom: float) -> void:
 	_side = side
 	_has_side = true
 	_art_scale = tile_size / float(ArtStyle.TILE_SIZE)
+	if side == ArtStyle.Side.SELF and _self_arrow == null:
+		_self_arrow = SELF_ARROW_SCENE.instantiate() as Node2D
+		add_child(_self_arrow, false, INTERNAL_MODE_BACK)
+	if _self_arrow != null:
+		_self_arrow.scale = Vector2.ONE * _art_scale
+		_update_self_arrow_visibility()
 	_update_body_position()
 	var label_scale := 1.0 / camera_zoom
 	_name_label.scale = Vector2.ONE * label_scale
@@ -135,6 +142,18 @@ func set_side(side: int, tile_size: float, camera_zoom: float) -> void:
 
 func get_side() -> int:
 	return _side
+
+
+## The round ends even for players who are still alive in the final snapshot.
+func set_self_arrow_enabled(enabled: bool) -> void:
+	_self_arrow_enabled = enabled
+	_update_self_arrow_visibility()
+
+
+func _update_self_arrow_visibility() -> void:
+	if _self_arrow != null:
+		_self_arrow.visible = _self_arrow_enabled and _side == ArtStyle.Side.SELF \
+				and not _ghost_gone and (not _knocked_out or _ghost)
 
 
 ## Apply the grey knockout appearance at ArtStyle.KNOCKED_OUT_OPACITY under the living players.
@@ -158,6 +177,7 @@ func set_knocked_out(knocked_out: bool) -> void:
 		_walk_left = 0.0
 		_show_state()
 	_update_z_index()
+	_update_self_arrow_visibility()
 	queue_redraw()
 
 
@@ -244,6 +264,7 @@ func set_ghost_state(active: bool, gone: bool, hide_immediately := false) -> voi
 		_body.material = _grey() if _knocked_out else null
 		_apply_living_or_ko_modulate()
 	_update_z_index()
+	_update_self_arrow_visibility()
 
 
 ## Blinks for the given seconds, the invulnerability left after losing a heart. 0 or less stops the blink.
@@ -328,6 +349,7 @@ func _apply_frames() -> void:
 			_body.play()
 		return
 	_show_state()
+	_update_self_arrow_position()
 	queue_redraw()
 
 
@@ -360,6 +382,12 @@ func _update_body_position() -> void:
 	if _ghost:
 		lift += (sin(_ghost_bob_time * GHOST_BOB_SPEED) * 0.5 + 0.5) * GHOST_BOB_AMPLITUDE
 	_body.position.y = -lift * _art_scale
+	_update_self_arrow_position()
+
+
+func _update_self_arrow_position() -> void:
+	if _self_arrow != null:
+		_self_arrow.position.y = _body.position.y - _body_height() / 2.0 - ARROW_GAP * _art_scale
 
 
 ## Dims Body in the first half of each BLINK_PERIOD while invulnerable, so a hit shows at once.
@@ -464,18 +492,6 @@ func _draw() -> void:
 	draw_circle(Vector2.ZERO, (RING_RADIUS - RING_OUTLINE_WIDTH) * s, color)
 	draw_circle(Vector2.ZERO, (RING_RADIUS - RING_OUTLINE_WIDTH - RING_COLOR_WIDTH) * s, ArtStyle.MARKER_OUTLINE_COLOR)
 	draw_set_transform(Vector2.ZERO)
-
-	if _side == ArtStyle.Side.SELF:
-		var body_top := _body.position.y - _body_height() / 2.0
-		var tip := Vector2(0.0, body_top - ARROW_GAP * s)
-		var arrow := PackedVector2Array([
-			tip + Vector2(-ARROW_HALF_WIDTH, -ARROW_HEIGHT) * s,
-			tip + Vector2(ARROW_HALF_WIDTH, -ARROW_HEIGHT) * s,
-			tip,
-		])
-		draw_colored_polygon(arrow, color)
-		arrow.append(arrow[0])
-		draw_polyline(arrow, ArtStyle.MARKER_OUTLINE_COLOR, RING_OUTLINE_WIDTH * s)
 
 
 func _body_height() -> float:

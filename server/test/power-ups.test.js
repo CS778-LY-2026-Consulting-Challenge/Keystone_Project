@@ -136,9 +136,10 @@ test('a shield takes one hit instead of a heart', () => {
 
 test('a kicked bomb slides until a wall, another bomb or a player stops it', () => {
   const combat = new Combat(makeMap(['#........#']), TICK_MS);
+  const kicker = makePlayer(3, 1, 0);
   combat.placeBomb(makePlayer(1, 2, 0), 0);
-  assert.equal(combat.kickBomb(2, 0, directions.right, 0), true);
-  assert.equal(combat.kickBomb(2, 0, directions.right, 0), false, 'a sliding bomb cannot be kicked again');
+  assert.equal(combat.kickBomb(2, 0, directions.right, 0, kicker), true);
+  assert.equal(combat.kickBomb(2, 0, directions.right, 0, kicker), false, 'a sliding bomb cannot be kicked again');
   const blocker = makePlayer(9, 6, 0);
   for (let tick = 1; tick <= 20; tick++) combat.slideBombs(tick, [blocker]);
   assert.deepEqual([...combat.bombs.keys()], [5]);
@@ -146,7 +147,7 @@ test('a kicked bomb slides until a wall, another bomb or a player stops it', () 
   assert.equal(bomb.slide, undefined);
 
   // With nobody in the way it goes on to the wall.
-  combat.kickBomb(5, 0, directions.right, 20);
+  combat.kickBomb(5, 0, directions.right, 20, kicker);
   for (let tick = 21; tick <= 40; tick++) combat.slideBombs(tick, []);
   assert.deepEqual([...combat.bombs.keys()], [8]);
 
@@ -154,17 +155,52 @@ test('a kicked bomb slides until a wall, another bomb or a player stops it', () 
   const twoBombs = new Combat(makeMap(['#........#']), TICK_MS);
   twoBombs.placeBomb(makePlayer(1, 1, 0), 0);
   twoBombs.placeBomb(makePlayer(2, 6, 0), 0);
-  twoBombs.kickBomb(1, 0, directions.right, 0);
+  twoBombs.kickBomb(1, 0, directions.right, 0, kicker);
   for (let tick = 1; tick <= 20; tick++) twoBombs.slideBombs(tick, []);
   assert.deepEqual([...twoBombs.bombs.keys()].sort((a, b) => a - b), [5, 6]);
+});
+
+test('only a kick that moves the bomb can replace the credited attacker', () => {
+  const combat = new Combat(makeMap(['#......#']), TICK_MS);
+  const placer = makePlayer(1, 2, 0);
+  const first = makePlayer(2, 1, 0);
+  const second = makePlayer(3, 4, 0);
+  const blocker = makePlayer(4, 4, 0);
+  const victim = makePlayer(5, 2, 0, { hp: 1 });
+  assert.ok(combat.placeBomb(placer, 0));
+  const [bomb] = combat.bombs.values();
+
+  assert.ok(combat.kickBomb(2, 0, directions.right, 0, first));
+  assert.equal(bomb.lastKicker, undefined);
+  combat.slideBombs(2, [blocker]);
+  combat.slideBombs(4, [blocker]);
+  assert.equal(bomb.x, 3);
+  assert.deepEqual(bomb.lastKicker, { playerId: first.playerId, squadId: first.squadId });
+  assert.ok(combat.kickBomb(3, 0, directions.left, 4, second));
+  combat.slideBombs(6, [victim]);
+  assert.deepEqual(bomb.lastKicker, { playerId: first.playerId, squadId: first.squadId });
+
+  assert.ok(combat.kickBomb(3, 0, directions.left, 6, second));
+  combat.slideBombs(8, []);
+  assert.equal(bomb.x, 2);
+  assert.deepEqual(bomb.lastKicker, { playerId: second.playerId, squadId: second.squadId });
+  assert.equal(combat.kickBomb(2, 0, directions.right, 9, first), false, 'a moving bomb cannot be kicked');
+  combat.slideBombs(10, [first]);
+  // The fuse expires before this attempt has a chance to move the bomb.
+  assert.ok(combat.kickBomb(2, 0, directions.right, FUSE_TICKS - 1, first));
+  combat.slideBombs(FUSE_TICKS, []);
+  detonate(combat, [victim]);
+  assert.equal(victim.knockout.ownerPlayerId, second.playerId);
+  assert.equal(victim.knockout.ownerSquadId, second.squadId);
 });
 
 test('a kick past the edge of a map with no border does nothing, instead of wrapping to another row', () => {
   const combat = new Combat(makeMap(['...', '...']), TICK_MS);
   combat.placeBomb(makePlayer(1, 0, 1), 0);
   // (3, 0) is off the right edge; without the bounds check it would be tile 3, the bomb at (0, 1).
-  assert.equal(combat.kickBomb(3, 0, directions.right, 0), false);
-  assert.equal(combat.kickBomb(-1, 1, directions.left, 0), false);
+  const kicker = makePlayer(2, 2, 0);
+  assert.equal(combat.kickBomb(3, 0, directions.right, 0, kicker), false);
+  assert.equal(combat.kickBomb(-1, 1, directions.left, 0, kicker), false);
   assert.equal(combat.bombs.get(3).slide, undefined);
 });
 
@@ -172,7 +208,7 @@ test('a kicked bomb stays put while a living player is standing on it', () => {
   const combat = new Combat(makeMap(['.....']), TICK_MS);
   const owner = makePlayer(1, 1, 0);
   assert.ok(combat.placeBomb(owner, 0));
-  assert.ok(combat.kickBomb(1, 0, directions.right, 0));
+  assert.ok(combat.kickBomb(1, 0, directions.right, 0, makePlayer(4, 0, 0)));
   combat.slideBombs(2, [owner]);
 
   const bomb = combat.bombs.get(1);
@@ -186,7 +222,7 @@ test('a kicked bomb slides through an active ghost and stops before a living pla
   const ghost = makePlayer(2, 2, 0, { hp: 0, ghostMode: 'ghost' });
   const blocker = makePlayer(3, 4, 0);
   assert.ok(combat.placeBomb(makePlayer(1, 1, 0), 0));
-  assert.ok(combat.kickBomb(1, 0, directions.right, 0));
+  assert.ok(combat.kickBomb(1, 0, directions.right, 0, makePlayer(4, 0, 0)));
   const players = [ghost, blocker];
   combat.slideBombs(2, players);
   const bomb = combat.bombs.get(2);
@@ -238,7 +274,7 @@ for (const isGhost of [false, true]) {
     // The bomb can be kicked again once the runner has completed the step.
     while (room.tick < 8) game.tick();
     assert.equal(bomb.x, 6);
-    assert.ok(room.combat.kickBomb(6, 6, directions.right, room.tick));
+    assert.ok(room.combat.kickBomb(6, 6, directions.right, room.tick, kicker.player));
     game.tick();
     game.tick();
     assert.equal(bomb.x, 7);

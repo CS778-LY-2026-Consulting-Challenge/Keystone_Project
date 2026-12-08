@@ -52,7 +52,7 @@ const POWER_UP_TOOLTIPS := {
 	"bombs": "Bombs: how many you can have out at once",
 	"range": "Range: how far your blasts reach",
 	"speed": "Speed: you move faster",
-	"kick": "Kick: walk into a bomb to send it sliding",
+	"kick": "Kick: walk into a bomb to slide it. The last player to kick it into motion gets credit for its hits.",
 	"shield": "Shield: the next hit costs no heart",
 	"remote": "Remote: press E to set off all your bombs",
 	"pierce": "Pierce: your blasts go through crates",
@@ -140,8 +140,8 @@ func set_player_count(alive: int, total: int) -> void:
 	_player_count.visible = total > 0
 
 
-func set_combat_stats(stats: Dictionary) -> void:
-	_combat_stats.show_totals(stats)
+func set_combat_stats(stats: Dictionary, animate := true) -> void:
+	_combat_stats.show_totals(stats, animate)
 
 
 func set_controls_visible(active: bool) -> void:
@@ -159,14 +159,12 @@ func start(match_duration_ms: int, final_stage_at_ms: int) -> void:
 	_final_stage.hide()
 	_timer.theme_type_variation = &"HudTimer"
 	_timer.text = _format_time(0)
+	_hearts.show()
 	_hearts.reset()
-	clear_feedback()
+	clear_combat_feedback()
 	_streak = 0
 	_banner_names.clear()
 	_last_knockout_msec = -STREAK_WINDOW_MSEC
-	if _banner_tween != null:
-		_banner_tween.kill()
-	_banner.hide()
 	set_power_ups({})
 	_controls_hint.show()
 	_player_count.hide()
@@ -328,6 +326,13 @@ func feedback_texts() -> PackedStringArray:
 	return texts
 
 
+func clear_combat_feedback() -> void:
+	if _banner_tween != null:
+		_banner_tween.kill()
+	_banner.hide()
+	clear_feedback()
+
+
 func clear_feedback() -> void:
 	for child in _feedback.get_children():
 		_feedback.remove_child(child)
@@ -335,8 +340,12 @@ func clear_feedback() -> void:
 
 
 ## Your hearts from the latest snapshot. Losing or gaining one makes it flash.
-func set_hearts(hearts: int) -> void:
-	_hearts.hearts = hearts
+func set_hearts(hearts: int, animate := true) -> void:
+	_hearts.visible = hearts >= 0
+	if _hearts.visible:
+		_hearts.hearts = hearts
+		if not animate:
+			_hearts.stop_flash()
 
 
 ## The snapshot's elapsedMs: the timer shows the time left, or the time since the start when match_start gave no

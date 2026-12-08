@@ -1,0 +1,16 @@
+[gd_scene format=3]
+
+[node name="SelfArrow" type="Node2D"]
+z_index = 11
+z_as_relative = false
+
+[node name="Fill" type="Polygon2D" parent="."]
+color = Color(1, 0.847059, 0.290196, 1)
+polygon = PackedVector2Array(-2, -6, 2, -6, 2, -4, 4.5, -4, 0, 0, -4.5, -4, -2, -4)
+
+[node name="Outline" type="Line2D" parent="."]
+points = PackedVector2Array(-2, -6, 2, -6, 2, -4, 4.5, -4, 0, 0, -4.5, -4, -2, -4)
+closed = true
+width = 1.25
+default_color = Color(0.105882, 0.094118, 0.14902, 1)
+antialiased = true

@@ -1,0 +1,416 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://screens/results/spectator_player_card.gd" id="1_card"]
+[ext_resource type="Texture2D" path="res://assets/player/player_remote.png" id="2_default"]
+[ext_resource type="Texture2D" path="res://assets/sprites/bonihe/heart.png" id="3_hearts"]
+[ext_resource type="Texture2D" path="res://assets/power_ups/power_ups.png" id="4_items"]
+
+[sub_resource type="AtlasTexture" id="DefaultPortrait"]
+atlas = ExtResource("2_default")
+region = Rect2(0, 0, 96, 96)
+filter_clip = true
+
+[sub_resource type="AtlasTexture" id="FullHeart"]
+atlas = ExtResource("3_hearts")
+region = Rect2(0, 0, 96, 96)
+filter_clip = true
+
+[sub_resource type="AtlasTexture" id="EmptyHeart"]
+atlas = ExtResource("3_hearts")
+region = Rect2(96, 0, 96, 96)
+filter_clip = true
+
+[sub_resource type="AtlasTexture" id="BombIcon"]
+atlas = ExtResource("4_items")
+region = Rect2(0, 0, 96, 96)
+filter_clip = true
+
+[sub_resource type="AtlasTexture" id="RangeIcon"]
+atlas = ExtResource("4_items")
+region = Rect2(96, 0, 96, 96)
+filter_clip = true
+
+[sub_resource type="AtlasTexture" id="SpeedIcon"]
+atlas = ExtResource("4_items")
+region = Rect2(192, 0, 96, 96)
+filter_clip = true
+
+[sub_resource type="AtlasTexture" id="KickIcon"]
+atlas = ExtResource("4_items")
+region = Rect2(288, 0, 96, 96)
+filter_clip = true
+
+[sub_resource type="AtlasTexture" id="ShieldIcon"]
+atlas = ExtResource("4_items")
+region = Rect2(384, 0, 96, 96)
+filter_clip = true
+
+[sub_resource type="AtlasTexture" id="RemoteIcon"]
+atlas = ExtResource("4_items")
+region = Rect2(576, 0, 96, 96)
+filter_clip = true
+
+[sub_resource type="AtlasTexture" id="PierceIcon"]
+atlas = ExtResource("4_items")
+region = Rect2(672, 0, 96, 96)
+filter_clip = true
+
+[sub_resource type="StyleBoxFlat" id="Dock"]
+content_margin_left = 16.0
+content_margin_top = 15.0
+content_margin_right = 16.0
+content_margin_bottom = 15.0
+bg_color = Color(0.067, 0.102, 0.163, 0.97)
+border_width_left = 1
+border_width_top = 1
+border_width_right = 1
+border_width_bottom = 1
+border_color = Color(0.21, 0.34, 0.46, 1)
+corner_radius_top_left = 16
+corner_radius_top_right = 16
+corner_radius_bottom_left = 16
+corner_radius_bottom_right = 16
+
+[sub_resource type="StyleBoxFlat" id="Card"]
+content_margin_left = 12.0
+content_margin_top = 10.0
+content_margin_right = 12.0
+content_margin_bottom = 10.0
+bg_color = Color(0.103, 0.163, 0.244, 1)
+border_width_left = 1
+border_width_top = 1
+border_width_right = 1
+border_width_bottom = 1
+border_color = Color(0.25, 0.41, 0.52, 1)
+corner_radius_top_left = 12
+corner_radius_top_right = 12
+corner_radius_bottom_left = 12
+corner_radius_bottom_right = 12
+
+[sub_resource type="StyleBoxFlat" id="Portrait"]
+content_margin_left = 3.0
+content_margin_top = 3.0
+content_margin_right = 3.0
+content_margin_bottom = 3.0
+bg_color = Color(0.15, 0.25, 0.362, 1)
+border_width_left = 1
+border_width_top = 1
+border_width_right = 1
+border_width_bottom = 1
+border_color = Color(0.30, 0.49, 0.61, 1)
+corner_radius_top_left = 9
+corner_radius_top_right = 9
+corner_radius_bottom_left = 9
+corner_radius_bottom_right = 9
+
+[sub_resource type="StyleBoxFlat" id="Button"]
+content_margin_left = 6.0
+content_margin_top = 4.0
+content_margin_right = 6.0
+content_margin_bottom = 4.0
+bg_color = Color(0.164, 0.25, 0.35, 1)
+corner_radius_top_left = 6
+corner_radius_top_right = 6
+corner_radius_bottom_left = 6
+corner_radius_bottom_right = 6
+
+[sub_resource type="StyleBoxFlat" id="Hover"]
+content_margin_left = 6.0
+content_margin_top = 4.0
+content_margin_right = 6.0
+content_margin_bottom = 4.0
+bg_color = Color(0.25, 0.37, 0.49, 1)
+corner_radius_top_left = 6
+corner_radius_top_right = 6
+corner_radius_bottom_left = 6
+corner_radius_bottom_right = 6
+
+[sub_resource type="StyleBoxFlat" id="Badge"]
+content_margin_left = 7.0
+content_margin_top = 3.0
+content_margin_right = 7.0
+content_margin_bottom = 3.0
+bg_color = Color(0.075, 0.119, 0.194, 1)
+corner_radius_top_left = 6
+corner_radius_top_right = 6
+corner_radius_bottom_left = 6
+corner_radius_bottom_right = 6
+
+[sub_resource type="FontVariation" id="PlayerNameFont"]
+variation_embolden = 0.65
+
+[sub_resource type="Theme" id="SpectatorTheme"]
+default_font_size = 18
+Button/styles/normal = SubResource("Button")
+Button/styles/hover = SubResource("Hover")
+Button/styles/pressed = SubResource("Hover")
+Label/colors/font_color = Color(0.94, 0.97, 1, 1)
+PanelContainer/styles/panel = SubResource("Card")
+PortraitFrame/base_type = &"PanelContainer"
+PortraitFrame/styles/panel = SubResource("Portrait")
+StatsBadge/base_type = &"PanelContainer"
+StatsBadge/styles/panel = SubResource("Badge")
+ViewMode/base_type = &"Label"
+ViewMode/colors/font_color = Color(0.63, 0.79, 0.89, 1)
+ViewMode/font_sizes/font_size = 16
+PlayerName/base_type = &"Label"
+PlayerName/font_sizes/font_size = 24
+PlayerName/fonts/font = SubResource("PlayerNameFont")
+KillsValue/base_type = &"Label"
+KillsValue/colors/font_color = Color(1, 0.84, 0.52, 1)
+DamageValue/base_type = &"Label"
+DamageValue/colors/font_color = Color(0.63, 0.89, 0.99, 1)
+
+[node name="SpectatorPlayerCard" type="PanelContainer"]
+mouse_filter = 2
+size_flags_horizontal = 3
+theme = SubResource("SpectatorTheme")
+texture_filter = 1
+script = ExtResource("1_card")
+dock_style = SubResource("Dock")
+full_heart = SubResource("FullHeart")
+empty_heart = SubResource("EmptyHeart")
+
+[node name="Body" type="VBoxContainer" parent="."]
+layout_mode = 2
+mouse_filter = 2
+theme_override_constants/separation = 9
+
+[node name="Identity" type="HBoxContainer" parent="Body"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_constants/separation = 8
+
+[node name="PortraitFrame" type="PanelContainer" parent="Body/Identity"]
+custom_minimum_size = Vector2(58, 58)
+layout_mode = 2
+mouse_filter = 2
+theme_type_variation = &"PortraitFrame"
+
+[node name="Portrait" type="TextureRect" parent="Body/Identity/PortraitFrame"]
+unique_name_in_owner = true
+layout_mode = 2
+mouse_filter = 2
+texture = SubResource("DefaultPortrait")
+expand_mode = 1
+stretch_mode = 5
+
+[node name="Name" type="VBoxContainer" parent="Body/Identity"]
+layout_mode = 2
+size_flags_horizontal = 3
+size_flags_vertical = 4
+mouse_filter = 2
+theme_override_constants/separation = 0
+
+[node name="ViewMode" type="Label" parent="Body/Identity/Name"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_type_variation = &"ViewMode"
+text = "Watching"
+
+[node name="PlayerName" type="Label" parent="Body/Identity/Name"]
+unique_name_in_owner = true
+layout_mode = 2
+mouse_filter = 1
+theme_type_variation = &"PlayerName"
+text = "Player name"
+text_overrun_behavior = 3
+
+[node name="Navigation" type="HBoxContainer" parent="Body/Identity"]
+layout_mode = 2
+size_flags_vertical = 4
+mouse_filter = 2
+theme_override_constants/separation = 4
+
+[node name="Previous" type="Button" parent="Body/Identity/Navigation"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(42, 38)
+layout_mode = 2
+tooltip_text = "Previous player"
+text = "‹"
+
+[node name="Next" type="Button" parent="Body/Identity/Navigation"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(42, 38)
+layout_mode = 2
+tooltip_text = "Next player"
+text = "›"
+
+[node name="Stats" type="HBoxContainer" parent="Body"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_constants/separation = 8
+
+[node name="Hearts" type="HBoxContainer" parent="Body/Stats"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
+size_flags_vertical = 4
+mouse_filter = 1
+theme_override_constants/separation = 3
+
+[node name="Heart1" type="TextureRect" parent="Body/Stats/Hearts"]
+custom_minimum_size = Vector2(26, 26)
+layout_mode = 2
+mouse_filter = 2
+texture = SubResource("FullHeart")
+expand_mode = 1
+stretch_mode = 5
+
+[node name="Heart2" type="TextureRect" parent="Body/Stats/Hearts"]
+custom_minimum_size = Vector2(26, 26)
+layout_mode = 2
+mouse_filter = 2
+texture = SubResource("FullHeart")
+expand_mode = 1
+stretch_mode = 5
+
+[node name="Heart3" type="TextureRect" parent="Body/Stats/Hearts"]
+custom_minimum_size = Vector2(26, 26)
+layout_mode = 2
+mouse_filter = 2
+texture = SubResource("FullHeart")
+expand_mode = 1
+stretch_mode = 5
+
+[node name="KillsBadge" type="PanelContainer" parent="Body/Stats"]
+layout_mode = 2
+mouse_filter = 2
+theme_type_variation = &"StatsBadge"
+
+[node name="Content" type="HBoxContainer" parent="Body/Stats/KillsBadge"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_constants/separation = 6
+
+[node name="Label" type="Label" parent="Body/Stats/KillsBadge/Content"]
+layout_mode = 2
+text = "Kills"
+
+[node name="Kills" type="Label" parent="Body/Stats/KillsBadge/Content"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_type_variation = &"KillsValue"
+text = "0"
+
+[node name="DamageBadge" type="PanelContainer" parent="Body/Stats"]
+layout_mode = 2
+mouse_filter = 2
+theme_type_variation = &"StatsBadge"
+
+[node name="Content" type="HBoxContainer" parent="Body/Stats/DamageBadge"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_constants/separation = 6
+
+[node name="Label" type="Label" parent="Body/Stats/DamageBadge/Content"]
+layout_mode = 2
+text = "Damage"
+
+[node name="Damage" type="Label" parent="Body/Stats/DamageBadge/Content"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_type_variation = &"DamageValue"
+text = "0"
+
+[node name="Items" type="HBoxContainer" parent="Body"]
+unique_name_in_owner = true
+layout_mode = 2
+mouse_filter = 2
+theme_override_constants/separation = 7
+
+[node name="Bomb" type="HBoxContainer" parent="Body/Items"]
+unique_name_in_owner = true
+layout_mode = 2
+mouse_filter = 1
+tooltip_text = "Bomb capacity"
+theme_override_constants/separation = 1
+
+[node name="Icon" type="TextureRect" parent="Body/Items/Bomb"]
+custom_minimum_size = Vector2(28, 28)
+layout_mode = 2
+mouse_filter = 2
+texture = SubResource("BombIcon")
+expand_mode = 1
+stretch_mode = 5
+
+[node name="BombCount" type="Label" parent="Body/Items/Bomb"]
+unique_name_in_owner = true
+layout_mode = 2
+text = "×1"
+
+[node name="Range" type="HBoxContainer" parent="Body/Items"]
+unique_name_in_owner = true
+layout_mode = 2
+mouse_filter = 1
+tooltip_text = "Blast range"
+theme_override_constants/separation = 1
+
+[node name="Icon" type="TextureRect" parent="Body/Items/Range"]
+custom_minimum_size = Vector2(28, 28)
+layout_mode = 2
+mouse_filter = 2
+texture = SubResource("RangeIcon")
+expand_mode = 1
+stretch_mode = 5
+
+[node name="RangeCount" type="Label" parent="Body/Items/Range"]
+unique_name_in_owner = true
+layout_mode = 2
+text = "×1"
+
+[node name="Speed" type="HBoxContainer" parent="Body/Items"]
+unique_name_in_owner = true
+layout_mode = 2
+mouse_filter = 1
+tooltip_text = "Movement speed bonus"
+theme_override_constants/separation = 1
+
+[node name="Icon" type="TextureRect" parent="Body/Items/Speed"]
+custom_minimum_size = Vector2(28, 28)
+layout_mode = 2
+mouse_filter = 2
+texture = SubResource("SpeedIcon")
+expand_mode = 1
+stretch_mode = 5
+
+[node name="SpeedCount" type="Label" parent="Body/Items/Speed"]
+unique_name_in_owner = true
+layout_mode = 2
+text = "+1"
+
+[node name="Kick" type="TextureRect" parent="Body/Items"]
+custom_minimum_size = Vector2(28, 28)
+layout_mode = 2
+mouse_filter = 1
+tooltip_text = "Kick bombs"
+texture = SubResource("KickIcon")
+expand_mode = 1
+stretch_mode = 5
+
+[node name="Shield" type="TextureRect" parent="Body/Items"]
+custom_minimum_size = Vector2(28, 28)
+layout_mode = 2
+mouse_filter = 1
+tooltip_text = "Shield blocks the next hit"
+texture = SubResource("ShieldIcon")
+expand_mode = 1
+stretch_mode = 5
+
+[node name="Remote" type="TextureRect" parent="Body/Items"]
+custom_minimum_size = Vector2(28, 28)
+layout_mode = 2
+mouse_filter = 1
+tooltip_text = "Remote detonation"
+texture = SubResource("RemoteIcon")
+expand_mode = 1
+stretch_mode = 5
+
+[node name="Pierce" type="TextureRect" parent="Body/Items"]
+custom_minimum_size = Vector2(28, 28)
+layout_mode = 2
+mouse_filter = 1
+tooltip_text = "Blasts pass through crates"
+texture = SubResource("PierceIcon")
+expand_mode = 1
+stretch_mode = 5
