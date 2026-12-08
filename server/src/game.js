@@ -29,7 +29,7 @@ const ARENA_BLOCK_SIZE = 10;
 const COLLAPSE_WARNING_MS = 5_000;
 const COLLAPSE_START_MS = 60_000;
 const COLLAPSE_INTERVAL_MS = 15_000;
-const MATCH_DURATION_MS = 210_000;
+const MATCH_DURATION_MS = 300_000;
 const COLLAPSE_WAVE_COUNT = 9;
 const COLLAPSE_STEP = ARENA_BLOCK_SIZE / 2;
 // A healing tile ('h' in map.terrain) gives one heart, then rests this long.
@@ -58,14 +58,21 @@ function squadHealth(players) {
 }
 
 function finishMatch(room, health, reason) {
-  const standings = Array.from(health, ([squadId, hp]) => ({
-    squadId, hp, tick: Infinity, ...room.squadEliminations.get(squadId)
-  }));
-  standings.sort((a, b) => (a.tick === b.tick ? b.hp - a.hp : b.tick - a.tick));
+  const standings = Array.from(health, ([squadId, hp]) => {
+    const elimination = room.squadEliminations.get(squadId);
+    return {
+      squadId,
+      tick: elimination?.tick ?? Infinity,
+      // At the deadline every surviving squad shares the same rank.
+      // Hearts before elimination still break ties among eliminated squads.
+      rankHearts: elimination?.hp ?? (reason === 'time_limit' ? 0 : hp)
+    };
+  });
+  standings.sort((a, b) => (a.tick === b.tick ? b.rankHearts - a.rankHearts : b.tick - a.tick));
   let rank = 0;
   for (const [index, squad] of standings.entries()) {
     const previous = standings[index - 1];
-    if (!previous || previous.tick !== squad.tick || previous.hp !== squad.hp) rank = index + 1;
+    if (!previous || previous.tick !== squad.tick || previous.rankHearts !== squad.rankHearts) rank = index + 1;
     room.squadRanks.set(squad.squadId, rank);
   }
   room.squadStandings = standings.map(({ squadId }) => ({ squadId, rank: room.squadRanks.get(squadId) }));
@@ -889,6 +896,11 @@ export class Game {
     const x = player.x + dx, y = player.y + dy;
     // Check the destination so players already on a bomb tile can leave it.
     if (room.combat.isOpenFloor(x, y)) {
+      if (player.hp > 0) {
+        // The tile a living player is leaving also blocks sliding bombs until the step ends.
+        player.stepFromTile = player.y * room.combat.width + player.x;
+        player.stepEndsAtTick = movement.nextMoveTick;
+      }
       Object.assign(player, { x, y });
       return true;
     }

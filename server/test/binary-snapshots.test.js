@@ -43,10 +43,10 @@ function setup({ secondBinary = true, secondCollapse = false, secondRanked = fal
 test('binary v2 carries collapse warnings, hole deltas, knockouts and the result after reconnect', () => {
   const { first, second, connect, advance } = setup({ collapseSnapshots: true });
   const start = first.last('match_start');
-  assert.equal(start.matchDurationMs, 210_000);
+  assert.equal(start.matchDurationMs, 300_000);
   assert.equal(start.finalStageAtMs, 175_000);
   assert.equal(first.last()[0], 2);
-  assert.equal(readSnapshot(first.last(), start).remainingMs, 210_000);
+  assert.equal(readSnapshot(first.last(), start).remainingMs, 300_000);
 
   const room = first.client.room;
   const winner = room.players.find(player => player.squadId !== first.client.player.squadId);
@@ -72,7 +72,7 @@ test('binary v2 carries collapse warnings, hole deltas, knockouts and the result
   const resumed = connect(true, true);
   resumed.send({ type: 'resume_match', token: start.resumeToken });
   const resumedStart = resumed.last('match_start');
-  assert.equal(resumedStart.matchDurationMs, 210_000);
+  assert.equal(resumedStart.matchDurationMs, 300_000);
   assert.equal(resumedStart.finalStageAtMs, 175_000);
   assert.deepEqual(resumedStart.roster, start.roster, 'a resumed client sees the same characters');
   const recovered = readSnapshot(resumed.last(), resumedStart);
@@ -80,7 +80,7 @@ test('binary v2 carries collapse warnings, hole deltas, knockouts and the result
   assert.equal(recovered.fullTiles[101], '~');
 });
 
-test('binary v3 preserves the recipient rank and a time-limit winner on recovery', () => {
+test('binary v3 preserves the recipient rank and a time-limit draw on recovery', () => {
   const { first, second, connect, advance } = setup({ secondCollapse: true, collapseSnapshots: true, rankedSnapshots: true });
   const start = first.last('match_start');
   assert.equal(first.last()[0], 3);
@@ -99,14 +99,14 @@ test('binary v3 preserves the recipient rank and a time-limit winner on recovery
   for (const player of room.players) {
     if (player.squadId !== homeSquad && player.squadId !== rival) player.hp = 1;
   }
-  room.tick = 4199;
+  room.tick = 5999;
   advance(50);
   const last = readSnapshot(first.last(), start);
-  assert.deepEqual(last.result, { winnerSquadId: rival, reason: 'time_limit' });
-  assert.equal(last.squadRank, 2);
+  assert.deepEqual(last.result, { winnerSquadId: null, reason: 'time_limit' });
+  assert.equal(last.squadRank, 1);
   assert.equal(last.standings, undefined);
 
-  // Version 2 peers still decode cleanly with winnerRosterIndex masked to 255 for non-last_squad results.
+  // Version 2 peers receive the same draw without the rank field.
   const v2Last = readSnapshot(second.last(), second.last('match_start'));
   assert.deepEqual(v2Last.result, { winnerSquadId: null, reason: 'time_limit' });
   assert.equal(v2Last.squadRank, undefined);
@@ -148,17 +148,17 @@ test('binary v4 preserves full squad standings on recovery while v3 peers stay c
   for (const player of room.players) {
     if (player.squadId !== homeSquad && player.squadId !== rival) player.hp = 1;
   }
-  room.tick = 4199;
+  room.tick = 5999;
   advance(50);
   const last = readSnapshot(first.last(), start);
-  assert.deepEqual(last.result, { winnerSquadId: rival, reason: 'time_limit' });
-  assert.equal(last.squadRank, 2);
+  assert.deepEqual(last.result, { winnerSquadId: null, reason: 'time_limit' });
+  assert.equal(last.squadRank, 1);
   assert.equal(last.standings.length, 33);
-  assert.deepEqual(last.standings.slice(0, 2), [{ squadId: rival, rank: 1 }, { squadId: homeSquad, rank: 2 }]);
+  assert.ok(last.standings.every(entry => entry.rank === 1));
 
   const v3Last = readSnapshot(second.last(), second.last('match_start'));
   assert.deepEqual(v3Last.result, last.result);
-  assert.equal(v3Last.squadRank, 2);
+  assert.equal(v3Last.squadRank, 1);
   assert.equal(v3Last.standings, undefined);
 
   const resumed = connect(true, true, true, true);
