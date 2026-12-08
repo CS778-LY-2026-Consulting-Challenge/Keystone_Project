@@ -66,7 +66,7 @@ Send movement changes and key releases (`move: "none"`). On browser focus loss o
 | `snapshot` | `matchId: string`, `tick: integer >= 0`, `ackSeq: integer >= 0`, `elapsedMs: integer >= 0`, `players: Player[]` | Full current player state, sent to each client. Servers with #101 also send the combat fields below. |
 | `ghost_state` | `matchId: string`, `tick: integer >= 0`, `players: GhostState[]` | Full post-knockout state for human players, sent to clients that opt in. |
 | `bomb_hits` | `matchId: string`, `tick: integer >= 0`, `hits: {playerId: integer >= 1, hp: integer >= 0}[]` | The players the recipient's bombs took a heart from on that tick, sent to clients that opt in. See [Bomb hit feedback](#bomb-hit-feedback-238). |
-| `combat_stats` | `matchId: string`, `tick: integer >= 0`, `kills: integer >= 0`, `damage: integer >= 0` | The recipient's cumulative kills and enemy hearts removed this match, sent to clients that opt in. |
+| `combat_stats` | `matchId: string`, `tick: integer >= 0`, `kills: integer >= 0`, `damage: integer >= 0`, optional `targets` and `sources` with rows `{playerId, damage, killed}[]` | The recipient's cumulative kills and enemy hearts removed this match, sent to clients that opt in. |
 | `error` | `code: string`, `message: string`, `fatal: boolean`, optional `requestId: integer >= 1` | Validation or action error. `requestId` links a failed create/join. Clients branch on `code`, not text. |
 
 `tickRateHz` is `20` and `maxSeats` is `27` in v0; clients read these values from the messages instead of hardcoding them. `maxSeats` counts the people a room admits, and bots fill the match up to 99 players unless bot filling is switched off or capped through the [admin API](../server/ADMIN.md#post-adminapiconfig). `seatCount` is the room-wide occupied seat count during the lobby. The full roster first appears in `match_start`. `lobby_state.squadId` and `squadMembers` describe only the recipient’s squad. `squads` lists every squad of the room in a fixed order, the recipient's and empty ones included, each with its members in the order they joined that squad. Clients number squads by their place in this list. Older servers omit `squads`; a client then shows `squadMembers` only. Send every member of the room an update when anyone in the room joins, leaves, switches squad or changes readiness.
@@ -173,6 +173,22 @@ add nothing. When bombs chain or overlap, use the same bomb owner as the
 resolved damage. Bombs placed as a ghost count toward the same match totals.
 The values persist through spectating and resume and start at zero in a new
 match. If the server sends no stats, the UI omits the counters.
+
+The final personal stats include `targets` for damage the recipient dealt and
+`sources` for damage the recipient took from another player. The server sends
+only the nonempty arrays and sends the report before the final snapshot even if
+the recipient's offensive totals did not change on that tick. Resume and full
+sync on a finished match include the same report.
+
+Each array contains up to 98 entries with unique `playerId` values from the
+match roster, a positive integer `damage`, and a boolean `killed`. In `targets`,
+the damage is hearts the recipient took from the listed player and `killed`
+marks a knockout credited to the recipient. The rows sum to the personal
+damage and kill totals. In `sources`, the damage is hearts the listed player
+took from the recipient, with at most one row marked `killed` for the player
+credited with taking the last heart. Environmental damage, self-hits and
+shield blocks are outside both arrays. The report fields are sent at match end.
+The combat details button is available when at least one array has rows.
 
 ### Ghost play (#111)
 

@@ -40,11 +40,7 @@ static func decode_fields(message: Dictionary, map_size: Vector2i) -> bool:
 		"bomb_hits":
 			valid = _read_bomb_hits(message)
 		"combat_stats":
-			valid = (
-				_non_empty_string(message.get("matchId"))
-				and _read_ints(message, ["tick", "kills", "damage"])
-				and message.kills <= message.damage
-			)
+			valid = _read_combat_stats(message)
 		"error":
 			valid = (
 				_non_empty_string(message.get("code"))
@@ -57,6 +53,32 @@ static func decode_fields(message: Dictionary, map_size: Vector2i) -> bool:
 	if not valid:
 		push_warning("Connection: ignored a malformed %s message." % type)
 	return valid
+
+
+static func _read_combat_stats(message: Dictionary) -> bool:
+	if not _non_empty_string(message.get("matchId")) or not _read_ints(message, ["tick", "kills", "damage"]) \
+			or message.kills > message.damage:
+		return false
+	if message.has("targets") and not _read_combat_rows(message.targets, message):
+		return false
+	return not message.has("sources") or _read_combat_rows(message.sources)
+
+
+## Dealt rows match your totals. Taken rows can contain at most one player who knocked you out.
+static func _read_combat_rows(rows: Variant, totals: Dictionary = {}) -> bool:
+	if not rows is Array or rows.size() > 98:
+		return false
+	var seen: Dictionary[int, bool] = {}
+	var damage := 0
+	var kills := 0
+	for row: Variant in rows:
+		if not row is Dictionary or not _read_ints(row, ["playerId", "damage"], 1) \
+				or not row.get("killed") is bool or seen.has(row.playerId):
+			return false
+		seen[row.playerId] = true
+		damage += int(row.damage)
+		kills += int(row.killed)
+	return kills <= 1 if totals.is_empty() else damage == totals.damage and kills == totals.kills
 
 
 static func _read_joined(message: Dictionary) -> bool:

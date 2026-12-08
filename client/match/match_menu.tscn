@@ -1,0 +1,145 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://match/match_menu.gd" id="1_match_menu"]
+[ext_resource type="Theme" path="res://screens/ui/ui_theme.tres" id="2_theme"]
+[ext_resource type="Script" path="res://screens/ui/action_button.gd" id="3_action_button"]
+[ext_resource type="PackedScene" path="res://screens/ui/volume_control.tscn" id="4_volume_control"]
+
+[node name="MatchMenu" type="CanvasLayer"]
+layer = 15
+script = ExtResource("1_match_menu")
+
+[node name="Overlay" type="Control" parent="."]
+layout_mode = 3
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+theme = ExtResource("2_theme")
+
+[node name="Backdrop" type="ColorRect" parent="Overlay"]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+color = Color(0.105882354, 0.09411765, 0.14901961, 0.6)
+
+[node name="Center" type="CenterContainer" parent="Overlay"]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+
+[node name="Card" type="PanelContainer" parent="Overlay/Center"]
+custom_minimum_size = Vector2(680, 0)
+layout_mode = 2
+theme_type_variation = &"SettingsWindow"
+
+[node name="Pages" type="VBoxContainer" parent="Overlay/Center/Card"]
+layout_mode = 2
+
+[node name="MenuPage" type="VBoxContainer" parent="Overlay/Center/Card/Pages"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_constants/separation = 20
+
+[node name="MenuTitle" type="Label" parent="Overlay/Center/Card/Pages/MenuPage"]
+layout_mode = 2
+theme_type_variation = &"WindowTitle"
+text = "Match menu"
+horizontal_alignment = 1
+
+[node name="MenuNote" type="Label" parent="Overlay/Center/Card/Pages/MenuPage"]
+layout_mode = 2
+theme_type_variation = &"Hint"
+text = "The match continues while this menu is open."
+horizontal_alignment = 1
+autowrap_mode = 3
+
+[node name="Sound" type="PanelContainer" parent="Overlay/Center/Card/Pages/MenuPage"]
+layout_mode = 2
+theme_type_variation = &"Inset"
+
+[node name="Margin" type="MarginContainer" parent="Overlay/Center/Card/Pages/MenuPage/Sound"]
+layout_mode = 2
+theme_override_constants/margin_left = 28
+theme_override_constants/margin_top = 22
+theme_override_constants/margin_right = 28
+theme_override_constants/margin_bottom = 22
+
+[node name="Column" type="VBoxContainer" parent="Overlay/Center/Card/Pages/MenuPage/Sound/Margin"]
+layout_mode = 2
+theme_override_constants/separation = 10
+
+[node name="Label" type="Label" parent="Overlay/Center/Card/Pages/MenuPage/Sound/Margin/Column"]
+layout_mode = 2
+theme_type_variation = &"FieldLabel"
+text = "VOLUME"
+
+[node name="VolumeControl" parent="Overlay/Center/Card/Pages/MenuPage/Sound/Margin/Column" instance=ExtResource("4_volume_control")]
+unique_name_in_owner = true
+layout_mode = 2
+
+[node name="ResumeButton" type="Button" parent="Overlay/Center/Card/Pages/MenuPage"]
+unique_name_in_owner = true
+layout_mode = 2
+mouse_default_cursor_shape = 2
+theme_type_variation = &"PrimaryButton"
+text = "Resume"
+script = ExtResource("3_action_button")
+
+[node name="LeaveButton" type="Button" parent="Overlay/Center/Card/Pages/MenuPage"]
+unique_name_in_owner = true
+layout_mode = 2
+mouse_default_cursor_shape = 2
+theme_type_variation = &"SecondaryButton"
+text = "Leave match"
+script = ExtResource("3_action_button")
+
+[node name="ConfirmPage" type="VBoxContainer" parent="Overlay/Center/Card/Pages"]
+unique_name_in_owner = true
+visible = false
+layout_mode = 2
+theme_override_constants/separation = 20
+
+[node name="ConfirmTitle" type="Label" parent="Overlay/Center/Card/Pages/ConfirmPage"]
+layout_mode = 2
+theme_type_variation = &"WindowTitle"
+text = "Leave match?"
+horizontal_alignment = 1
+
+[node name="ConfirmBody" type="Label" parent="Overlay/Center/Card/Pages/ConfirmPage"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_type_variation = &"StatusText"
+text = "You will not be able to rejoin this match."
+horizontal_alignment = 1
+autowrap_mode = 3
+
+[node name="ConfirmActions" type="HBoxContainer" parent="Overlay/Center/Card/Pages/ConfirmPage"]
+layout_mode = 2
+theme_override_constants/separation = 16
+
+[node name="CancelButton" type="Button" parent="Overlay/Center/Card/Pages/ConfirmPage/ConfirmActions"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
+mouse_default_cursor_shape = 2
+theme_type_variation = &"SecondaryButton"
+text = "Cancel"
+script = ExtResource("3_action_button")
+
+[node name="ConfirmLeaveButton" type="Button" parent="Overlay/Center/Card/Pages/ConfirmPage/ConfirmActions"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
+mouse_default_cursor_shape = 2
+theme_type_variation = &"DangerButton"
+text = "Leave match"
+script = ExtResource("3_action_button")
