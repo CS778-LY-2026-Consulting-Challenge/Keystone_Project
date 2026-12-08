@@ -1,6 +1,6 @@
 # Admin API
 
-The admin API lets the team check and control the server during playtests and load tests. It lives under `/admin/api/` on the game server. The admin page at `/admin` (#75) uses the same API.
+The admin API lets the team check and control the server during playtests and load tests. It lives under `/admin/api/` on the game server. The [admin page](#the-admin-page-75) at `/admin` (#75) uses the same API from a browser.
 
 | Endpoint | Issue | What it does |
 |---|---|---|
@@ -11,6 +11,21 @@ The admin API lets the team check and control the server during playtests and lo
 | `GET /admin/api/events` | #116 | Read recent events from memory |
 | `GET /admin/api/log` | #116 | Download the JSONL event log |
 | `POST /admin/api/config` | #111 | Update ghost settings for matches that start after the request |
+
+## The admin page (#75)
+
+Open `/admin` on the server in a browser, for example https://cs778.gaoharry.com/admin or, on your machine, http://127.0.0.1:3000/admin. Paste the admin token once: the page keeps it in the browser's `localStorage`, sends it in the `Authorization` header and asks for it again after a `401`. The page itself holds no secrets, so the server sends it without the token.
+
+The page polls `GET /state` and `GET /events?limit=200` every 2 seconds. It has four tabs, and the open tab is in the URL hash, for example `/admin#rooms`:
+
+- **Overview**: totals for rooms in each phase, humans, bots, alive players and ghosts, then the uptime and server metrics, including memory and reconnects. Tick time turns amber from 10 ms and red from 25 ms (a tick has 50 ms); CPU turns amber from 50 % and red from 80 %. Below them, the last 10 results from `match_end` events. The page keeps results it has seen while it stays open, so they stay listed after the server's 200 in-memory events have moved on.
+- **Rooms**: one card per room with its phase, countdown or time left, counts and result. **Start** forces a lobby to start. **Reset** and **End** ask for confirmation in a dialog first. A message in the corner says whether a command worked.
+- **Settings**: a form for the next match's ghost settings, the only ones `POST /config` accepts, with the cooldown in seconds. Beside it, every setting of the next match next to those of a running match; pick the room when several matches run. Values that differ are highlighted.
+- **Events**: the latest 50 events, newest first. The filter hides `hit` events by default, because bots in a full match send many; it can show all events or one type. **Download the log** saves the JSONL from `GET /log`.
+
+The button in the top bar switches the page between English and Chinese, and the browser remembers the choice. The first visit uses Chinese when the browser's language is Chinese. Event types, event details and finish reasons stay as the server writes them, so they match the downloaded log. A new piece of text on the page needs an entry in both languages in `STRINGS` in `admin-page.js`. **Sign out** removes the token from the browser.
+
+The page is plain HTML, CSS and JavaScript in [`src/admin-page/`](src/admin-page/), with no framework and no build step. The server reads the three files at start-up and sends them with `Cache-Control: no-store` and a Content Security Policy that lets the page load only its own files and call only this server.
 
 ## The admin token
 

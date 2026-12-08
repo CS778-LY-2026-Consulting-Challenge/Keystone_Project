@@ -260,13 +260,14 @@ test('paths outside the admin api keep JSON answers without Express headers', as
   assert.equal(health.status, 200);
   assert.deepEqual(await health.json(), { status: 'ok' });
   // /admin/apiary is not under /admin/api/, so it neither needs the token nor reaches the admin routes.
-  for (const path of ['/admin/apiary', '/admin', '/nothing', '/ws']) {
+  // /admin itself is the admin page (#75); other paths under /admin are not.
+  for (const path of ['/admin/apiary', '/admin/missing.js', '/nothing', '/ws']) {
     const response = await admin(path, { token: null });
     assert.equal(response.status, 404, path);
     assert.match(response.headers.get('content-type'), /^application\/json/);
     assert.deepEqual(await response.json(), { error: 'not found' });
   }
-  for (const response of [health, await admin('/admin/api/state')]) {
+  for (const response of [health, await admin('/admin/api/state'), await admin('/admin', { token: null })]) {
     assert.equal(response.headers.get('x-powered-by'), null);
     assert.equal(response.headers.get('etag'), null);
   }
@@ -482,4 +483,31 @@ test('admin state follows a match through a disconnect, an expired seat and the 
     reason: 'last_squad', winnerSquadId: squadId, elapsedMs: finished.elapsedMs,
     humans: 2, connected: 1, bots: 97, alive: 2, ghosts: 0
   });
+});
+
+test('the admin page is served at /admin without the token, with no-store and a strict CSP', async t => {
+  const { admin } = await fixture(t, { adminToken: undefined });
+  for (const [path, type, text] of [
+    ['/admin', 'text/html', '<title>Keystone admin</title>'],
+    ['/admin/', 'text/html', '<title>Keystone admin</title>'],
+    ['/admin/admin-page.js', 'text/javascript', 'const POLL_MS = 2000;'],
+    ['/admin/admin-page.css', 'text/css', '.panel']
+  ]) {
+    const response = await admin(path, { token: null });
+    assert.equal(response.status, 200, path);
+    assert.match(response.headers.get('content-type'), new RegExp(`^${type}; charset=utf-8$`), path);
+    assert.equal(response.headers.get('cache-control'), 'no-store', path);
+    assert.match(response.headers.get('content-security-policy'), /^default-src 'none';.*frame-ancestors 'none'/, path);
+    assert.equal(response.headers.get('x-content-type-options'), 'nosniff', path);
+    assert.ok((await response.text()).includes(text), path);
+  }
+  // Only those files: nothing else under /admin, and the API stays closed without a token.
+  for (const [path, status] of [['/admin/index.html', 404], ['/admin/../package.json', 404], ['/admin/api/state', 503]]) {
+    const response = await admin(path, { token: null });
+    assert.equal(response.status, status, path);
+    await response.body?.cancel();
+  }
+  const post = await admin('/admin', { token: null, method: 'POST' });
+  assert.equal(post.status, 404);
+  await post.body?.cancel();
 });
