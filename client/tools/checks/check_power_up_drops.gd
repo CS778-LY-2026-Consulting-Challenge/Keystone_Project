@@ -17,6 +17,7 @@ var _failures := 0
 func _initialize() -> void:
 	await _check_drops()
 	await _check_pick_up_in_flight()
+	await _check_shield_dropped()
 	if _failures == 0:
 		print("All %d power-up drop checks passed." % _checks)
 	quit(1 if _failures > 0 else 0)
@@ -99,6 +100,27 @@ func _check_pick_up_in_flight() -> void:
 				break
 			effect.call("_step", 0.1)
 		_check(effect.flying() == 0, "the spill finishes after its map icon is gone")
+	view.queue_free()
+	await process_frame
+
+
+## A knockout drops your shield intact, so it must not say the shield broke. A shield that takes a hit still does.
+func _check_shield_dropped() -> void:
+	var view := await _start()
+	var me := _player(1, 1, 3, 3)
+	me["powerUps"] = {"bombs": 1, "range": 1, "speed": 0, "kick": false, "shield": true, "remote": false, "pierce": false}
+	var rival := _player(2, 2, 8, 8)
+	_check(view.apply_snapshot(_snapshot(1, [me, rival], [])), "snapshot with your shield applied")
+	me.erase("powerUps")
+	me["hp"] = 0
+	me["knockout"] = {"cause": "collapse", "tick": 2}
+	_check(view.apply_snapshot(_snapshot(2, [me, rival], [{"x": 3, "y": 3, "tile": "p"}])), "your collapse knockout applied")
+	var words: Array[String] = []
+	for child in view.get_children():
+		if child is Label:
+			words.append(child.text)
+	_check(not words.has("Shield broke"), "a knockout that drops your shield does not say it broke")
+	_check(_effects(view).size() == 1, "your own shield spills out of you")
 	view.queue_free()
 	await process_frame
 

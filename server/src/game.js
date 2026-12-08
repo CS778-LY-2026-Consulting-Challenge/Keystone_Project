@@ -719,6 +719,8 @@ export class Game {
     room.collapseShape = room.combat.islandDistSq ? 'coastline' : 'rectangle';
     room.fullTiles = this.map.tiles;
     room.pendingTiles = new Map();
+    // Power-ups taken from knocked-out players, placed on the map at the end of the next tick (#270).
+    room.pendingDrops = [];
     room.mapChanges = new Map();
     room.lastMapChangeTick = -1;
     room.collapseWave = 0;
@@ -1298,18 +1300,26 @@ export class Game {
       this.snapshot(room, room.members, { tileChanges: [...tileChanges.values()], hitsByOwner });
     }
   }
-  // Knocked-out players drop the power-ups they picked up, once, in playerId order (#270). This covers bomb,
-  // collapse, vent and disconnect knockouts, including a leave between ticks. The player, and so their ghost,
-  // goes back to the start. Bombs already placed keep the range and pierce they had.
+  // Takes a knocked-out player's power-ups once per match (#270), where they fell, and puts the player, and so
+  // their ghost, back to the start. Bombs already placed keep the range and pierce they had. A disconnect knockout
+  // calls this at once, even between ticks, so a ghost resumed before the next tick never uses them.
+  takePowerUps(room, player) {
+    if (player.droppedPowerUps) return;
+    player.droppedPowerUps = true;
+    const tiles = droppedPowerUps(player, { ...START, range: this.startRange });
+    Object.assign(player, { maxBombs: START.bombs, blastRange: this.startRange, speed: START.speed, kick: START.kick,
+      shield: START.shield, remote: START.remote, pierce: START.pierce });
+    if (tiles.length) room.pendingDrops.push({ playerId: player.playerId, x: player.x, y: player.y, tiles });
+  }
+  // At the end of each tick: knocked-out players drop the power-ups they picked up, in playerId order (#270). This
+  // covers bomb, collapse, vent and disconnect knockouts, including a leave or a timed-out grace between ticks.
   dropPowerUps(room) {
+    for (const player of room.players) if (player.hp === 0) this.takePowerUps(room, player);
     const changes = [];
-    const fallen = room.players.filter(player => player.hp === 0 && !player.droppedPowerUps);
-    for (const player of fallen.sort((a, b) => a.playerId - b.playerId)) {
-      player.droppedPowerUps = true;
-      changes.push(...room.combat.drop(player.x, player.y, droppedPowerUps(player, { ...START, range: this.startRange })));
-      Object.assign(player, { maxBombs: START.bombs, blastRange: this.startRange, speed: START.speed, kick: START.kick,
-        shield: START.shield, remote: START.remote, pierce: START.pierce });
+    for (const { x, y, tiles } of room.pendingDrops.sort((a, b) => a.playerId - b.playerId)) {
+      changes.push(...room.combat.drop(x, y, tiles));
     }
+    room.pendingDrops = [];
     return changes;
   }
   settleDisconnectedPlayer(client) {
@@ -1322,6 +1332,7 @@ export class Game {
       player.hp = 0;
       player.knockout = { cause: 'disconnect', tick: room.tick };
       this.recordPlayerEvent(room, 'knockout', player, { cause: 'disconnect' });
+      this.takePowerUps(room, player);
     }
     // An explicit spectator choice survives a drop.
     if (player.ghostMode === 'spectating') return;

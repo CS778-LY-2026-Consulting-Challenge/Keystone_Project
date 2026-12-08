@@ -733,7 +733,8 @@ func _react_to_local_changes(hp: int, power_ups: Dictionary) -> void:
 		words.append("+1 Heart")
 		_play_heal_effect()
 		_play_sfx(&"play_heal")
-	var shield_broke: bool = before.get("shield", false) and not power_ups.get("shield", false)
+	# A knockout drops an intact shield on the floor (#270): only a living player can have one broken.
+	var shield_broke: bool = hp > 0 and before.get("shield", false) and not power_ups.get("shield", false)
 	if shield_broke:
 		words.append("Shield broke")
 	if hp < _local_hp or shield_broke:

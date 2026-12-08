@@ -13,14 +13,24 @@ function makeMap(rows) {
   return { width: rows[0].length, height: rows.length, tiles: rows.join('') };
 }
 
-// A match on an open 100×100 floor with no hidden power-ups. Bots stand still in a far corner.
-function match(humans = 1) {
-  const game = new Game({ map: makeMap(Array(SIZE).fill('.'.repeat(SIZE))), now: () => 0, powerUpShare: 0 });
+// A match on an open 100×100 floor with no hidden power-ups. Bots stand still in a far corner. `clock.now` is the
+// game's clock, and `terrain` and `ghosts` set up vents and ghost play. With `binary`, every human but the host
+// gets binary snapshots and so a resume token.
+function match(humans = 1, { terrain, ghosts = false, binary = false } = {}) {
+  const clock = { now: 0 };
+  const game = new Game({ map: { ...makeMap(Array(SIZE).fill('.'.repeat(SIZE))), terrain }, now: () => clock.now,
+    powerUpShare: 0 });
+  if (ghosts) game.configureGhosts({ ghostsEnabled: true });
+  const connect = (binarySnapshots = false) => {
+    const messages = [];
+    const client = game.connect((type, fields) => messages.push({ type, ...fields }), { powerUpSnapshots: true,
+      ghostControls: true, binarySnapshots, collapseSnapshots: binarySnapshots });
+    client.messages = messages;
+    return client;
+  };
   const clients = [];
   for (let i = 0; i < humans; i++) {
-    const messages = [];
-    const client = game.connect((type, fields) => messages.push({ type, ...fields }), { powerUpSnapshots: true });
-    client.messages = messages;
+    const client = connect(binary && i > 0);
     if (i === 0) game.handle(client, { type: 'create_room', requestId: 1, displayName: 'Host' });
     else game.handle(client, { type: 'join_room', requestId: 1, displayName: `P${i}`, inviteCode: clients[0].room.inviteCode });
     clients.push(client);
@@ -31,8 +41,10 @@ function match(humans = 1) {
   const room = clients[0].room;
   room.botControllers.clear();
   for (const player of room.players) Object.assign(player, { x: 99, y: 99 });
-  return { game, room, clients };
+  return { game, room, clients, clock, connect };
 }
+
+const STRONG = Object.freeze({ maxBombs: 3, blastRange: 4, speed: 2, kick: true, remote: true, pierce: true });
 
 test('each power-up above the start drops as one tile, and heal never drops', () => {
   assert.deepEqual(droppedPowerUps({ ...START, maxBombs: START.bombs, blastRange: START.range }), []);
@@ -149,4 +161,65 @@ test('a ghost has no power-ups after the drop, and its bombs use the start value
   const snapshot = host.messages.findLast(message => message.type === 'snapshot');
   assert.equal(snapshot.players.find(entry => entry.playerId === player.playerId).powerUps, undefined,
     'snapshots show the start values');
+});
+
+test('players knocked out on the same tick drop in playerId order, the lower one first', () => {
+  const { game, room } = match();
+  const [low, high] = room.bots.slice(0, 2).sort((a, b) => a.playerId - b.playerId);
+  const knockout = { cause: 'collapse', tick: room.tick };
+  // The lower playerId has 5 drops, so it fills its own tile, the four next to it, and the higher one's tile.
+  Object.assign(low, { x: 20, y: 20, hp: 0, knockout, maxBombs: 4, blastRange: 3 });
+  Object.assign(high, { x: 21, y: 20, hp: 0, knockout, kick: true });
+  game.tick();
+  assert.deepEqual([at(room, 20, 20), at(room, 20, 19), at(room, 19, 20), at(room, 21, 20), at(room, 20, 21)],
+    ['b', 'b', 'b', 'r', 'r']);
+  assert.equal(at(room, 21, 19), 'k', 'the higher playerId takes the nearest tile left');
+});
+
+test('a vent knockout drops power-ups', () => {
+  const terrain = '.'.repeat(50 * SIZE + 50) + 'v' + '.'.repeat(SIZE * SIZE - 50 * SIZE - 51);
+  const { game, room, clients: [host] } = match(1, { terrain });
+  Object.assign(host.player, { x: 50, y: 50, hp: 1, kick: true });
+  room.tick = 199; // The first eruption starts at 10 s.
+  game.tick();
+  assert.equal(host.player.knockout?.cause, 'vent');
+  assert.equal(at(room, 50, 50), 'k');
+});
+
+test('a disconnect grace that runs out on a tick drops power-ups where the player was', () => {
+  const { game, room, clients: [host, dropped], clock } = match(2);
+  Object.assign(dropped.player, { x: 30, y: 30, ...STRONG });
+  game.disconnect(dropped);
+  clock.now += 9_999;
+  game.tick();
+  assert.equal(dropped.player.hp, 3, 'still in the grace period');
+  assert.equal(at(room, 30, 30), '.');
+  clock.now += 1;
+  game.tick();
+  assert.equal(dropped.player.knockout.cause, 'disconnect');
+  assert.equal(at(room, 30, 30), 'b');
+  assert.equal(dropped.player.maxBombs, START.bombs);
+  assert.ok(host.room);
+});
+
+test('resuming at the grace deadline gives a ghost no power-ups, even before the next tick', () => {
+  const { game, room, clients: [, dropped], clock, connect } = match(2, { ghosts: true, binary: true });
+  const player = dropped.player;
+  Object.assign(player, { x: 50, y: 50, ...STRONG });
+  const token = dropped.messages.findLast(message => message.type === 'match_start').resumeToken;
+  game.disconnect(dropped);
+  clock.now += 10_000;
+  const resumed = connect(true);
+  game.handle(resumed, { type: 'resume_match', token });
+  assert.equal(player.ghostMode, 'ghost');
+  const { maxBombs, blastRange, speed, kick, remote, pierce } = player;
+  assert.deepEqual({ maxBombs, blastRange, speed, kick, remote, pierce },
+    { maxBombs: START.bombs, blastRange: START.range, speed: START.speed, kick: false, remote: false, pierce: false });
+
+  game.handle(resumed, { type: 'input', seq: 1, move: 'right', placeBomb: true });
+  game.tick();
+  assert.equal(at(room, 50, 50), 'b', 'the drops start where the player was knocked out');
+  const bomb = [...room.combat.bombs.values()].find(entry => entry.ownerPlayerId === player.playerId);
+  assert.ok(bomb, 'the ghost placed a bomb');
+  assert.deepEqual([bomb.range, bomb.pierce], [START.range, false], 'with the start range and no pierce');
 });
