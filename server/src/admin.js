@@ -117,11 +117,17 @@ export function adminRouter({ game, metrics, eventLog, saveGhostConfig, token })
     .all(methodNotAllowed('POST'));
   router.route('/events')
     .get((req, res) => {
-      const { limit = '50' } = req.query;
+      const { limit = '50', matchId } = req.query;
       if (typeof limit !== 'string' || !/^\d+$/.test(limit) || Number(limit) < 1 || Number(limit) > EVENT_LIMIT) {
         return res.status(400).json({ error: `limit must be an integer from 1 to ${EVENT_LIMIT}` });
       }
-      res.json({ events: eventLog.recent(Number(limit)) });
+      if (matchId === undefined) return res.json({ events: eventLog.recent(Number(limit)) });
+      if (typeof matchId !== 'string' || !matchId.trim()) {
+        return res.status(400).json({ error: 'matchId must be a single non-empty string' });
+      }
+      const room = [...game.rooms.values()].find(room => room.matchId === matchId);
+      if (!room) return res.status(404).json({ error: 'match not found' });
+      res.json({ events: eventLog.recentForMatch(room, Number(limit)) });
     })
     .all(methodNotAllowed('GET, HEAD'));
   router.route('/log')
