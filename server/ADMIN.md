@@ -195,4 +195,6 @@ Send either field or both. `ghostsEnabled` is a boolean and `ghostBombCooldownMs
 
 For the live server, use `https://cs778.gaoharry.com/admin/api/config` in the same command. Collapse timing uses separate settings for the first wave and time between waves, so this endpoint accepts only the two ghost fields.
 
-Updates last until the process restarts. The startup defaults are in [ghost-config.json](src/ghost-config.json).
+The server saves both ghost settings before returning success and reloads them on restart. The runtime file is `server/data/ghost-config.json` locally and `/app/data/ghost-config.json` in Docker. Docker keeps it in the same named volume as the event log, including when a deploy replaces the container. `GHOST_CONFIG_PATH` overrides the runtime file path.
+
+If the file is missing, the server uses the defaults in [ghost-config.json](src/ghost-config.json). An unreadable or invalid runtime file prevents startup and the error identifies the file. If a save fails, the API returns `500` and keeps the previous settings.

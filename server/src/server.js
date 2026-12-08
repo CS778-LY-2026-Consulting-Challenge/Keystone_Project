@@ -2,14 +2,24 @@ import { createServer } from 'node:http';
 import { WebSocket, WebSocketServer } from 'ws';
 import { Game, TICK_RATE } from './game.js';
 import { EventLog } from './event-log.js';
+import { readGhostConfig, writeGhostConfig } from './ghost-config-store.js';
 import { createHttpApp } from './http-app.js';
 import { decode, MATCH_LEFT_CLOSE_CODE } from './protocol.js';
 
 export function createGameServer({ movementSpeed = 5, countdownMs, playAgainCountdownMs, inviteBaseUrl, roomCapacity,
-  collapseStartMs, collapseIntervalMs, matchDurationMs, map, powerUpShare, adminToken, eventLogPath, admissionMs = 30000, pingMs = 30000,
+  collapseStartMs, collapseIntervalMs, matchDurationMs, map, powerUpShare, adminToken, eventLogPath, ghostConfigPath,
+  admissionMs = 30000, pingMs = 30000,
   burst = 240, rate = 60, maxPayload = 4096, maxBuffered = 262144, onError = (error) => console.error('Server error:', error) } = {}) {
   const game = new Game({ movementSpeed, countdownMs, playAgainCountdownMs, inviteBaseUrl, roomCapacity, collapseStartMs, collapseIntervalMs, matchDurationMs, map,
     powerUpShare });
+  let saveGhostConfig;
+  if (ghostConfigPath) {
+    const saved = readGhostConfig(ghostConfigPath);
+    if (saved !== undefined && !game.configureGhosts(saved)) {
+      throw new Error(`Invalid ghost settings in ${ghostConfigPath}`);
+    }
+    saveGhostConfig = config => writeGhostConfig(ghostConfigPath, config);
+  }
   const eventLog = new EventLog(eventLogPath, onError);
   game.onEvent = event => eventLog.record(event);
   const http = createServer();
@@ -24,7 +34,7 @@ export function createGameServer({ movementSpeed = 5, countdownMs, playAgainCoun
     get connections() { return wss.clients.size; },
     get reconnects() { return game.reconnects; }
   };
-  http.on('request', createHttpApp({ game, metrics, adminToken, eventLog, onError }));
+  http.on('request', createHttpApp({ game, metrics, adminToken, eventLog, saveGhostConfig, onError }));
 
   const sockets = new Set();
   let closedSocketBytes = 0;
