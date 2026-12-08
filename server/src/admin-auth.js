@@ -1,10 +1,11 @@
-import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
+import { createCipheriv, createDecipheriv, createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import express from 'express';
 
 const CALLBACK_PATH = '/admin/auth/github/callback';
 const SESSION_MS = 8 * 60 * 60 * 1000;
 const FLOW_MS = 10 * 60 * 1000;
 const RANDOM_VALUE = /^[A-Za-z0-9_-]{43}$/;
+const SEALED_VALUE = /^[A-Za-z0-9_-]{64,2048}$/; // iv + tag + an encrypted flow is always longer
 const digest = value => createHash('sha256').update(value).digest();
 const equal = (left, right) => timingSafeEqual(digest(left), digest(right));
 const random = () => randomBytes(32).toString('base64url');
@@ -38,26 +39,31 @@ function githubConfig(value) {
   };
 }
 
-// Read only our opaque cookies. Ambiguous or malformed credentials never select a session.
-function cookies(req, names) {
+// Read only our cookies, each in its expected format. Ambiguous or malformed credentials never select a session.
+function cookies(req, formats) {
   const result = {};
   for (const part of (req.get('Cookie') ?? '').split(';')) {
     const separator = part.indexOf('=');
     const name = (separator < 0 ? part : part.slice(0, separator)).trim();
-    if (!names.includes(name)) continue;
+    if (!Object.hasOwn(formats, name)) continue;
     const value = separator < 0 ? '' : part.slice(separator + 1).trim();
-    if (Object.hasOwn(result, name) || !RANDOM_VALUE.test(value)) return null;
+    if (Object.hasOwn(result, name) || !formats[name].test(value)) return null;
     result[name] = value;
   }
   return result;
 }
 
 // GitHub tokens exist only during the callback. Sessions hold a minimal identity and CSRF secret.
+// A sign-in that has not reached the callback lives only in its browser's encrypted cookie, so
+// anonymous requests to start sign-ins have no server store to fill or evict others from.
+// The server tracks a flow only from its callback: while exchanging with GitHub (bounded by
+// maxExchanges, refusing more instead of evicting) and once finished, so a replay is refused.
 // Small injectable limits/durations keep expiry, resource limits and provider failures testable.
 export function createAdminAuth({ token, github, githubFetch = fetch, now = Date.now,
-  sessionMs = SESSION_MS, flowMs = FLOW_MS, maxPending = 1000, maxSessions = 1000, fetchTimeoutMs = 5000 } = {}) {
+  sessionMs = SESSION_MS, flowMs = FLOW_MS, maxExchanges = 100, maxFinished = 10000, maxSessions = 1000,
+  fetchTimeoutMs = 5000 } = {}) {
   const config = githubConfig(github);
-  for (const limit of [sessionMs, flowMs, maxPending, maxSessions, fetchTimeoutMs]) {
+  for (const limit of [sessionMs, flowMs, maxExchanges, maxFinished, maxSessions, fetchTimeoutMs]) {
     if (!Number.isSafeInteger(limit) || limit <= 0) throw new Error('Admin auth limits must be positive safe integers');
   }
   const expected = typeof token === 'string' && token.trim() ? digest(token.trim()) : null;
@@ -65,9 +71,11 @@ export function createAdminAuth({ token, github, githubFetch = fetch, now = Date
   const prefix = config?.secure ? '__Host-keystone_admin_' : 'keystone_admin_dev_';
   const sessionCookie = `${prefix}session`;
   const flowCookie = `${prefix}oauth`;
-  const names = [sessionCookie, flowCookie];
+  const formats = { [sessionCookie]: RANDOM_VALUE, [flowCookie]: SEALED_VALUE };
   const cookieOptions = { httpOnly: true, secure: Boolean(config?.secure), sameSite: 'lax', path: '/' };
-  const pending = new Map();
+  const flowKey = randomBytes(32); // Per process: a restart ends sign-ins in progress, like sessions.
+  const exchanges = new Map(); // flow id -> { sessionId, cancelled } while talking to GitHub
+  const finished = new Map(); // flow id -> { expiresAt } for flows already used or cancelled
   const sessions = new Map();
   const router = express.Router();
 
@@ -81,8 +89,32 @@ export function createAdminAuth({ token, github, githubFetch = fetch, now = Date
     store.set(key, value);
   };
   const clearCookie = (res, name) => res.clearCookie(name, cookieOptions);
+  // AES-256-GCM keeps the state and PKCE verifier secret and detects any change to the cookie.
+  const seal = flow => {
+    const iv = randomBytes(12);
+    const cipher = createCipheriv('aes-256-gcm', flowKey, iv);
+    const body = Buffer.concat([cipher.update(JSON.stringify(flow)), cipher.final()]);
+    return Buffer.concat([iv, cipher.getAuthTag(), body]).toString('base64url');
+  };
+  const unseal = value => {
+    try {
+      const raw = Buffer.from(value, 'base64url');
+      if (raw.length <= 28) return null;
+      const decipher = createDecipheriv('aes-256-gcm', flowKey, raw.subarray(0, 12));
+      decipher.setAuthTag(raw.subarray(12, 28));
+      const flow = JSON.parse(Buffer.concat([decipher.update(raw.subarray(28)), decipher.final()]).toString());
+      return [flow?.id, flow?.state, flow?.verifier].every(part => typeof part === 'string' && RANDOM_VALUE.test(part))
+        && Number.isSafeInteger(flow.expiresAt) && (flow.sessionId === null || RANDOM_VALUE.test(flow.sessionId)) ? flow : null;
+    } catch { return null; }
+  };
+  // Evicting a finished flow is safe: its GitHub code is single-use, so a replay still fails.
+  const closeFlow = flow => {
+    insert(finished, flow.id, { expiresAt: flow.expiresAt }, maxFinished);
+    const exchange = exchanges.get(flow.id);
+    if (exchange) exchange.cancelled = true;
+  };
   const cancelFlows = sessionId => {
-    if (sessionId) for (const [key, flow] of pending) if (flow.sessionId === sessionId) pending.delete(key);
+    if (sessionId) for (const exchange of exchanges.values()) if (exchange.sessionId === sessionId) exchange.cancelled = true;
   };
   const unauthorized = res => res.status(401).set('WWW-Authenticate', 'Bearer').json({ error: 'unauthorized' });
   const unavailable = res => res.status(503).json({ error: 'admin api is off: set ADMIN_TOKEN or GitHub admin login' });
@@ -94,7 +126,7 @@ export function createAdminAuth({ token, github, githubFetch = fetch, now = Date
       const sent = /^Bearer +(.+)$/i.exec(authorization)?.[1].trim();
       return expected && sent && timingSafeEqual(digest(sent), expected) ? { method: 'token', user: null } : null;
     }
-    const values = cookies(req, names);
+    const values = cookies(req, formats);
     const session = values && sessions.get(values[sessionCookie]);
     return session ? { method: 'github', ...session } : null;
   };
@@ -123,20 +155,18 @@ export function createAdminAuth({ token, github, githubFetch = fetch, now = Date
   });
   router.get('/github', (req, res) => {
     if (!config) return res.status(503).json({ error: 'GitHub admin login is not configured' });
-    const values = cookies(req, names);
+    const values = cookies(req, formats);
     if (!values) return unauthorized(res);
-    if (values[flowCookie]) pending.delete(values[flowCookie]);
+    const previous = values[flowCookie] && unseal(values[flowCookie]);
+    if (previous) closeFlow(previous);
     cancelFlows(values[sessionCookie]);
     prune(sessions);
     const sessionId = sessions.has(values[sessionCookie]) ? values[sessionCookie] : null;
-    const browser = random();
-    const state = random();
-    const verifier = random();
-    insert(pending, browser, { state, verifier, sessionId, expiresAt: now() + flowMs }, maxPending);
-    res.cookie(flowCookie, browser, { ...cookieOptions, maxAge: flowMs });
+    const flow = { id: random(), state: random(), verifier: random(), sessionId, expiresAt: now() + flowMs };
+    res.cookie(flowCookie, seal(flow), { ...cookieOptions, maxAge: flowMs });
     const url = new URL('https://github.com/login/oauth/authorize');
-    url.search = new URLSearchParams({ client_id: config.clientId, redirect_uri: config.callbackUrl,
-      scope: '', state, code_challenge: digest(verifier).toString('base64url'), code_challenge_method: 'S256' });
+    url.search = new URLSearchParams({ client_id: config.clientId, redirect_uri: config.callbackUrl, scope: '',
+      state: flow.state, code_challenge: digest(flow.verifier).toString('base64url'), code_challenge_method: 'S256' });
     res.redirect(303, url.href);
   });
 
@@ -160,24 +190,25 @@ export function createAdminAuth({ token, github, githubFetch = fetch, now = Date
   router.get('/github/callback', async (req, res) => {
     if (!config) return res.status(503).json({ error: 'GitHub admin login is not configured' });
     const finish = error => res.redirect(303, error ? `/admin?login_error=${error}` : '/admin');
-    const values = cookies(req, names);
-    const browser = values?.[flowCookie];
-    const flow = browser && pending.get(browser);
+    const values = cookies(req, formats);
+    const flow = values?.[flowCookie] ? unseal(values[flowCookie]) : null;
     const { state, code, error } = req.query;
-    if (flow?.used) return finish('invalid_state');
+    prune(finished);
+    if (flow && (finished.has(flow.id) || exchanges.has(flow.id))) return finish('invalid_state');
     clearCookie(res, flowCookie);
     if (!flow) return finish('invalid_state');
-    // Consume synchronously, but keep the entry so logout/new login can cancel an in-flight exchange.
-    flow.used = true;
+    // Consume synchronously, so a replay or a second tab cannot use this flow again.
+    insert(finished, flow.id, { expiresAt: flow.expiresAt }, maxFinished);
     if (flow.expiresAt <= now() || typeof state !== 'string' || !RANDOM_VALUE.test(state)
-      || !equal(state, flow.state)) {
-      pending.delete(browser);
-      return finish('invalid_state');
-    }
+      || !equal(state, flow.state)) return finish('invalid_state');
     if (error !== undefined || typeof code !== 'string' || !code || code.length > 1024) {
-      pending.delete(browser);
       return finish(error === 'access_denied' ? 'denied' : 'failed');
     }
+    // Refuse rather than evict: an exchange already under way is never dropped for a new one.
+    if (exchanges.size >= maxExchanges) return finish('failed');
+    // Logout or a new sign-in marks the exchange cancelled while GitHub answers.
+    const exchange = { sessionId: flow.sessionId, cancelled: false };
+    exchanges.set(flow.id, exchange);
     try {
       const grant = await providerJson('https://github.com/login/oauth/access_token', {
         method: 'POST', headers: { Accept: 'application/json', 'Content-Type': 'application/x-www-form-urlencoded' },
@@ -194,7 +225,7 @@ export function createAdminAuth({ token, github, githubFetch = fetch, now = Date
       if (!id || !config.allowedUserIds.has(id)) return finish('not_allowed');
       if (typeof identity?.login !== 'string' || !identity.login.trim()) return finish('failed');
       prune(sessions);
-      if (pending.get(browser) !== flow || flow.expiresAt <= now()
+      if (exchange.cancelled || flow.expiresAt <= now()
         || (flow.sessionId && !sessions.has(flow.sessionId))) return finish('invalid_state');
       // Rotate a prior browser session only after identity verification succeeds.
       if (values[sessionCookie]) sessions.delete(values[sessionCookie]);
@@ -204,13 +235,14 @@ export function createAdminAuth({ token, github, githubFetch = fetch, now = Date
       res.cookie(sessionCookie, sessionId, { ...cookieOptions, maxAge: sessionMs });
       return finish();
     } catch { return finish('failed'); }
-    finally { if (pending.get(browser) === flow) pending.delete(browser); }
+    finally { exchanges.delete(flow.id); }
   });
   router.post('/logout', authorize, (req, res) => {
-    const values = cookies(req, names);
+    const values = cookies(req, formats);
     if (values) {
       sessions.delete(values[sessionCookie]);
-      pending.delete(values[flowCookie]);
+      const flow = values[flowCookie] && unseal(values[flowCookie]);
+      if (flow) closeFlow(flow);
       cancelFlows(values[sessionCookie]);
     }
     clearCookie(res, sessionCookie);

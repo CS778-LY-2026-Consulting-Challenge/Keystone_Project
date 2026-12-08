@@ -262,13 +262,52 @@ test('a rejected account cannot replace the browser\'s existing authorized sessi
   assert.deepEqual(session.user, USER);
 });
 
+test('anonymous sign-in starts cannot push out a sign-in in progress', async t => {
+  const { calls, begin, callback } = await fixture(t, { maxExchanges: 1, maxFinished: 1 });
+  const admin = await begin();
+  for (let i = 0; i < 1001; i++) await begin(); // More than the 1000 pending flows the old store held.
+  assert.equal((await callback(admin)).headers.get('location'), '/admin');
+  assert.equal(calls.length, 2);
+});
+
+test('a full exchange limit refuses new callbacks without dropping the one under way', async t => {
+  let release;
+  let started;
+  const awaitingProvider = new Promise(resolve => { started = resolve; });
+  let hold = true;
+  const provider = async url => {
+    if (url === 'https://api.github.com/user') return Response.json(USER);
+    if (hold) { hold = false; started(); await new Promise(resolve => { release = resolve; }); }
+    return Response.json({ access_token: 'provider-only-token' });
+  };
+  const { begin, callback, calls } = await fixture(t, { provider, maxExchanges: 1 });
+  const first = await begin();
+  const second = await begin();
+  const firstDone = callback(first);
+  await awaitingProvider;
+  assert.equal((await callback(second)).headers.get('location'), '/admin?login_error=failed');
+  release();
+  assert.equal((await firstDone).headers.get('location'), '/admin');
+  assert.equal(calls.length, 2);
+});
+
+test('a changed or foreign sign-in cookie is refused before contacting GitHub', async t => {
+  const { calls, begin, callback } = await fixture(t);
+  const flow = await begin();
+  const [name, value] = flow.cookie.split('=');
+  const flipped = value.slice(0, -2) + (value.at(-2) === 'A' ? 'B' : 'A') + value.at(-1);
+  const tampered = { ...flow, cookie: `${name}=${flipped}` };
+  assert.equal((await callback(tampered)).headers.get('location'), '/admin?login_error=invalid_state');
+  const other = await fixture(t);
+  const foreign = await other.begin();
+  assert.equal((await callback({ ...foreign, cookie: `${name}=${foreign.cookie.split('=')[1]}` })).headers.get('location'),
+    '/admin?login_error=invalid_state');
+  assert.equal(calls.length, 0);
+});
+
 test('absolute session expiry and bounded stores fail closed without extending authentication on reads', async t => {
   let time = 1000;
-  const { request, login, begin, callback } = await fixture(t, { now: () => time, sessionMs: 100, maxSessions: 1, maxPending: 1 });
-  const evictedFlow = await begin();
-  const latestFlow = await begin();
-  assert.equal((await callback(evictedFlow)).headers.get('location'), '/admin?login_error=invalid_state');
-  assert.equal((await callback(latestFlow)).headers.get('location'), '/admin');
+  const { request, login } = await fixture(t, { now: () => time, sessionMs: 100, maxSessions: 1 });
   const first = await login();
   const second = await login();
   assert.equal((await request('/admin/api/state', { headers: { Cookie: first.cookie } })).status, 401);
