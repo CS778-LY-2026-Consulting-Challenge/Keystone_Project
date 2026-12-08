@@ -25,7 +25,7 @@ export function createGameServer({ movementSpeed = 5, countdownMs, playAgainCoun
     saveGhostConfig = config => writeGhostConfig(ghostConfigPath, config);
   }
   const eventLog = new EventLog(eventLogPath, onError);
-  game.onEvent = event => eventLog.record(event);
+  game.onEvent = (event, room) => eventLog.record(event, room);
   const http = createServer();
   const wss = new WebSocketServer({ server: http, path: '/ws', maxPayload, perMessageDeflate: false });
   const initialMemory = process.memoryUsage();
