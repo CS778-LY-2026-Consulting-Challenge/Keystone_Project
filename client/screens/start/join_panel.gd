@@ -1,66 +1,23 @@
 extends PanelContainer
 ## The card that asks for an invite code. It pops up next to Join Room, or by itself when the game is
-## opened from an invite link with the code already filled in.
+## opened from an invite link with the code already filled in. start.tscn keeps it hidden until then.
 
 signal join_pressed(code: String)
 signal closed
 
-const StartArt = preload("res://screens/start/start_art.gd")
-const ActionButton = preload("res://screens/start/action_button.gd")
 const CodeInput = preload("res://screens/start/code_input.gd")
 
-var code_input: CodeInput
-var join_button: Button
-var close_button: Button
+@onready var code_input: CodeInput = %CodeInput
+@onready var join_button: Button = %Join
+@onready var close_button: Button = %Close
 
-var _error: Label
+@onready var _error: Label = %Error
 var _tween: Tween
 ## True while the closing animation runs, so opening again in the middle of it stays open.
 var _closing := false
 
 
-func _init() -> void:
-	add_theme_stylebox_override("panel", StartArt.panel_box(30))
-	var column := VBoxContainer.new()
-	column.add_theme_constant_override("separation", 14)
-	add_child(column)
-
-	var header := HBoxContainer.new()
-	column.add_child(header)
-	var title := Label.new()
-	title.text = "Join a room"
-	title.size_flags_horizontal = SIZE_EXPAND_FILL
-	title.add_theme_font_override("font", StartArt.font(0.9, 1))
-	title.add_theme_font_size_override("font_size", 40)
-	header.add_child(title)
-	close_button = ActionButton.make_icon("close", "Close (Esc)", 48.0, 4.0)
-	close_button.name = "Close"
-	close_button.focus_mode = FOCUS_NONE
-	header.add_child(close_button)
-
-	var hint := Label.new()
-	hint.text = "Type the 6-character code a friend shared."
-	hint.add_theme_color_override("font_color", StartArt.MUTED)
-	hint.add_theme_font_size_override("font_size", 22)
-	column.add_child(hint)
-
-	code_input = CodeInput.new()
-	column.add_child(code_input)
-
-	_error = Label.new()
-	_error.add_theme_color_override("font_color", StartArt.RED)
-	_error.add_theme_font_size_override("font_size", 22)
-	_error.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_error.custom_minimum_size = Vector2(0, 30)
-	column.add_child(_error)
-
-	join_button = ActionButton.make("Join room", "primary", 30, Vector2(28, 12))
-	join_button.name = "Join"
-	column.add_child(join_button)
-
-
 func _ready() -> void:
-	hide()
 	join_button.pressed.connect(_submit)
 	code_input.submitted.connect(func(_code: String) -> void: _submit())
 	close_button.pressed.connect(close)

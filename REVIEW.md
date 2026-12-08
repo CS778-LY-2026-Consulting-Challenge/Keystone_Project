@@ -48,6 +48,10 @@ For a question, write `**[Q]**` and then the question.
 - **P2 and P3:** raise it only when you are sure. Leave out the ones you aren't sure about, so the important findings don't get lost.
 - **Evidence for P0 and P1:** give the steps to reproduce it, when it happens, or the exact line.
 
+## Client screens
+
+Open each new or changed screen in the Godot editor. If the scene is empty or half built because a script makes the nodes, raise a P2 Maintainability finding. Screens are laid out in their scene, as [Working with Godot](client/README.md#working-with-godot) explains.
+
 ## Findings from AI tools
 
 You can use AI tools in your review. Check each of their findings yourself, give it a level from this guide, and post it as your own. Leave out findings you can't confirm. You set the level, not the tool.

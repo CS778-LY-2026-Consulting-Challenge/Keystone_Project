@@ -34,6 +34,7 @@ Instructions for AI coding agents working in this repo. CONTRIBUTING.md applies 
 - People move, rename and delete files in Godot's FileSystem panel, which fixes the links for them. When you do it from the shell, move or delete the file's `.uid` and `.import` files with it, and update every `res://` path that points to it.
 - Name new files and folders in `client/` in snake_case, and commit the `.uid` and `.import` files that Godot makes next to them.
 - Every file in `client/assets/` needs a row in the [asset register](client/assets/README.md). Change sprites through `client/tools/sprites/make_sprites.gd`, not by editing the PNGs.
+- Lay out screens and other UI in their scene, as [Working with Godot](client/README.md#working-with-godot) explains: opening the `.tscn` in the editor must show the screen, and its look goes in a theme. Do not build the nodes a player sees from a script, except things there are many of or that come from the server. A control that draws itself gets `@tool`.
 
 ### Specs and docs
 

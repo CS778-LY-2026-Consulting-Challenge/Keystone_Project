@@ -623,8 +623,10 @@ export class Game {
     });
   }
   lobby(room, countdownMs) {
+    // Each member's picked character, if any, so the lobby can show it on their seat.
     const squads = Array.from(room.squads, ([squadId, members]) => ({ squadId,
-      members: Array.from(members, ({ player: { playerId, displayName }, ready }) => ({ playerId, displayName, ready })) }));
+      members: Array.from(members, ({ player: { playerId, displayName, chosenCharacter }, ready }) => ({
+        playerId, displayName, ready, ...(chosenCharacter ? { character: chosenCharacter } : {}) })) }));
     const state = { roomId: room.roomId, phase: 'lobby', seatCount: room.members.size, maxSeats: this.roomCapacity,
       countdownMs, hostPlayerId: lobbyHost(room).player.playerId };
     for (const client of room.members) {

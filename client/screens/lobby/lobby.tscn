@@ -1,23 +1,28 @@
 [gd_scene format=3]
 
 [ext_resource type="Script" path="res://screens/lobby/lobby.gd" id="1_lobby"]
-[ext_resource type="Theme" path="res://screens/squad_theme.tres" id="2_theme"]
+[ext_resource type="Theme" path="res://screens/ui/ui_theme.tres" id="2_theme"]
+[ext_resource type="Script" path="res://screens/ui/island_background.gd" id="3_background"]
+[ext_resource type="Script" path="res://screens/ui/code_boxes.gd" id="4_code_boxes"]
+[ext_resource type="Script" path="res://screens/ui/action_button.gd" id="5_action_button"]
 
-[sub_resource type="StyleBoxFlat" id="InvitePanel"]
-content_margin_left = 28.0
-content_margin_top = 20.0
-content_margin_right = 28.0
-content_margin_bottom = 20.0
-bg_color = Color(0.09, 0.15, 0.17, 1)
-border_width_left = 1
-border_width_top = 1
-border_width_right = 1
-border_width_bottom = 1
-border_color = Color(0.22, 0.34, 0.35, 1)
-corner_radius_top_left = 18
-corner_radius_top_right = 18
-corner_radius_bottom_left = 18
-corner_radius_bottom_right = 18
+[sub_resource type="Gradient" id="TopShadeGradient"]
+offsets = PackedFloat32Array(0, 0.28)
+colors = PackedColorArray(0.105882354, 0.09411765, 0.14901961, 0.75, 0.105882354, 0.09411765, 0.14901961, 0)
+
+[sub_resource type="GradientTexture2D" id="TopShadeTexture"]
+gradient = SubResource("TopShadeGradient")
+fill_from = Vector2(0.5, 0)
+fill_to = Vector2(0.5, 1)
+
+[sub_resource type="Gradient" id="BottomShadeGradient"]
+offsets = PackedFloat32Array(0.78, 1)
+colors = PackedColorArray(0.105882354, 0.09411765, 0.14901961, 0, 0.105882354, 0.09411765, 0.14901961, 0.8)
+
+[sub_resource type="GradientTexture2D" id="BottomShadeTexture"]
+gradient = SubResource("BottomShadeGradient")
+fill_from = Vector2(0.5, 0)
+fill_to = Vector2(0.5, 1)
 
 [node name="Lobby" type="Control"]
 layout_mode = 3
@@ -29,7 +34,8 @@ grow_vertical = 2
 theme = ExtResource("2_theme")
 script = ExtResource("1_lobby")
 
-[node name="Background" type="ColorRect" parent="."]
+[node name="Background" type="Control" parent="."]
+clip_contents = true
 layout_mode = 1
 anchors_preset = 15
 anchor_right = 1.0
@@ -37,7 +43,42 @@ anchor_bottom = 1.0
 grow_horizontal = 2
 grow_vertical = 2
 mouse_filter = 2
-color = Color(0.051, 0.09, 0.106, 1)
+script = ExtResource("3_background")
+focus = Vector2(0.5, 0.55)
+
+[node name="Dim" type="ColorRect" parent="."]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+color = Color(0.105882354, 0.09411765, 0.14901961, 0.45)
+
+[node name="TopShade" type="TextureRect" parent="."]
+texture_filter = 2
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+texture = SubResource("TopShadeTexture")
+expand_mode = 1
+
+[node name="BottomShade" type="TextureRect" parent="."]
+texture_filter = 2
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+texture = SubResource("BottomShadeTexture")
+expand_mode = 1
 
 [node name="Margin" type="MarginContainer" parent="."]
 layout_mode = 1
@@ -46,89 +87,120 @@ anchor_right = 1.0
 anchor_bottom = 1.0
 grow_horizontal = 2
 grow_vertical = 2
-theme_override_constants/margin_left = 72
-theme_override_constants/margin_top = 40
-theme_override_constants/margin_right = 72
-theme_override_constants/margin_bottom = 36
+mouse_filter = 2
+theme_override_constants/margin_left = 64
+theme_override_constants/margin_top = 28
+theme_override_constants/margin_right = 64
+theme_override_constants/margin_bottom = 28
 
 [node name="Layout" type="VBoxContainer" parent="Margin"]
 layout_mode = 2
-theme_override_constants/separation = 24
+theme_override_constants/separation = 14
 
 [node name="Header" type="HBoxContainer" parent="Margin/Layout"]
 layout_mode = 2
-theme_override_constants/separation = 40
+theme_override_constants/separation = 32
 
 [node name="Heading" type="VBoxContainer" parent="Margin/Layout/Header"]
 layout_mode = 2
 size_flags_horizontal = 3
 size_flags_vertical = 4
-theme_override_constants/separation = 6
+theme_override_constants/separation = 0
 
 [node name="Title" type="Label" parent="Margin/Layout/Header/Heading"]
 layout_mode = 2
-theme_type_variation = &"Title"
+theme_type_variation = &"ScreenTitle"
 text = "Room lobby"
 
 [node name="Subtitle" type="Label" parent="Margin/Layout/Header/Heading"]
 layout_mode = 2
-theme_type_variation = &"Muted"
-autowrap_mode = 3
-text = "Pick a squad below. Three seats per squad."
+theme_type_variation = &"Tagline"
+text = "PICK A SQUAD · THREE SEATS EACH"
 
 [node name="Invite" type="PanelContainer" parent="Margin/Layout/Header"]
+unique_name_in_owner = true
 layout_mode = 2
 size_flags_vertical = 4
-theme_override_styles/panel = SubResource("InvitePanel")
+theme_type_variation = &"InviteCard"
 
 [node name="InviteContent" type="HBoxContainer" parent="Margin/Layout/Header/Invite"]
 layout_mode = 2
 theme_override_constants/separation = 28
 
-[node name="CodeRow" type="HBoxContainer" parent="Margin/Layout/Header/Invite/InviteContent"]
+[node name="CodeColumn" type="VBoxContainer" parent="Margin/Layout/Header/Invite/InviteContent"]
 layout_mode = 2
-theme_override_constants/separation = 20
+theme_override_constants/separation = 6
 
-[node name="InviteLabel" type="Label" parent="Margin/Layout/Header/Invite/InviteContent/CodeRow"]
+[node name="CodeLabel" type="Label" parent="Margin/Layout/Header/Invite/InviteContent/CodeColumn"]
 layout_mode = 2
-theme_type_variation = &"Muted"
-text = "Invite code"
+theme_type_variation = &"FieldLabel"
+text = "INVITE CODE"
 
-[node name="InviteCode" type="Label" parent="Margin/Layout/Header/Invite/InviteContent/CodeRow"]
-unique_name_in_owner = true
+[node name="CodeRow" type="HBoxContainer" parent="Margin/Layout/Header/Invite/InviteContent/CodeColumn"]
 layout_mode = 2
-size_flags_horizontal = 3
-theme_type_variation = &"Metric"
-text = "—"
-
-[node name="Copy" type="Button" parent="Margin/Layout/Header/Invite/InviteContent/CodeRow"]
-unique_name_in_owner = true
-custom_minimum_size = Vector2(176, 0)
-layout_mode = 2
-size_flags_vertical = 4
-text = "Copy code"
-
-[node name="InviteLinkRow" type="HBoxContainer" parent="Margin/Layout/Header/Invite/InviteContent"]
-unique_name_in_owner = true
-visible = false
-layout_mode = 2
-size_flags_vertical = 4
 theme_override_constants/separation = 12
 
-[node name="InviteLink" type="LineEdit" parent="Margin/Layout/Header/Invite/InviteContent/InviteLinkRow"]
+[node name="InviteCode" type="Control" parent="Margin/Layout/Header/Invite/InviteContent/CodeColumn/CodeRow"]
 unique_name_in_owner = true
-custom_minimum_size = Vector2(340, 0)
+custom_minimum_size = Vector2(294, 54)
 layout_mode = 2
-size_flags_horizontal = 3
+mouse_filter = 2
+script = ExtResource("4_code_boxes")
+code = "K7QX2M"
+box = Vector2(44, 54)
+gap = 6.0
+font_size = 30
+
+[node name="Copy" type="Button" parent="Margin/Layout/Header/Invite/InviteContent/CodeColumn/CodeRow"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_vertical = 4
+tooltip_text = "Copy the invite code"
+mouse_default_cursor_shape = 2
+theme_type_variation = &"SmallButton"
+text = "Copy"
+script = ExtResource("5_action_button")
+
+[node name="InviteLinkRow" type="VBoxContainer" parent="Margin/Layout/Header/Invite/InviteContent"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_constants/separation = 6
+
+[node name="LinkLabel" type="Label" parent="Margin/Layout/Header/Invite/InviteContent/InviteLinkRow"]
+layout_mode = 2
+theme_type_variation = &"FieldLabel"
+text = "INVITE LINK"
+
+[node name="LinkRow" type="HBoxContainer" parent="Margin/Layout/Header/Invite/InviteContent/InviteLinkRow"]
+layout_mode = 2
+size_flags_vertical = 3
+theme_override_constants/separation = 12
+
+[node name="InviteLink" type="LineEdit" parent="Margin/Layout/Header/Invite/InviteContent/InviteLinkRow/LinkRow"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(300, 0)
+layout_mode = 2
+size_flags_vertical = 4
 tooltip_text = "Copy this link to invite friends"
+theme_type_variation = &"LinkEdit"
+text = "https://cs778.gaoharry.com/dev/?invite=K7QX2M"
 editable = false
 select_all_on_focus = true
 
-[node name="CopyLink" type="Button" parent="Margin/Layout/Header/Invite/InviteContent/InviteLinkRow"]
+[node name="CopyLink" type="Button" parent="Margin/Layout/Header/Invite/InviteContent/InviteLinkRow/LinkRow"]
 unique_name_in_owner = true
-custom_minimum_size = Vector2(176, 0)
 layout_mode = 2
+size_flags_vertical = 4
+tooltip_text = "Copy the invite link"
+mouse_default_cursor_shape = 2
+theme_type_variation = &"SmallButton"
 text = "Copy link"
+script = ExtResource("5_action_button")
+
+[node name="SoundControlsSpace" type="Control" parent="Margin/Layout/Header"]
+custom_minimum_size = Vector2(194, 0)
+layout_mode = 2
+mouse_filter = 2
 
 [node name="Squads" type="ScrollContainer" parent="Margin/Layout"]
 layout_mode = 2
@@ -140,13 +212,13 @@ unique_name_in_owner = true
 layout_mode = 2
 size_flags_horizontal = 3
 size_flags_vertical = 3
-theme_override_constants/h_separation = 24
-theme_override_constants/v_separation = 20
+theme_override_constants/h_separation = 20
+theme_override_constants/v_separation = 12
 columns = 3
 
 [node name="Footer" type="HBoxContainer" parent="Margin/Layout"]
 layout_mode = 2
-theme_override_constants/separation = 56
+theme_override_constants/separation = 48
 
 [node name="Seats" type="VBoxContainer" parent="Margin/Layout/Footer"]
 layout_mode = 2
@@ -154,14 +226,14 @@ theme_override_constants/separation = 0
 
 [node name="Label" type="Label" parent="Margin/Layout/Footer/Seats"]
 layout_mode = 2
-theme_type_variation = &"Muted"
-text = "Players"
+theme_type_variation = &"FieldLabel"
+text = "PLAYERS"
 
 [node name="SeatCount" type="Label" parent="Margin/Layout/Footer/Seats"]
 unique_name_in_owner = true
 layout_mode = 2
-theme_type_variation = &"Metric"
-text = "—"
+theme_type_variation = &"StatValue"
+text = "8 / 27"
 
 [node name="Countdown" type="VBoxContainer" parent="Margin/Layout/Footer"]
 layout_mode = 2
@@ -169,13 +241,13 @@ theme_override_constants/separation = 0
 
 [node name="Label" type="Label" parent="Margin/Layout/Footer/Countdown"]
 layout_mode = 2
-theme_type_variation = &"Muted"
-text = "Match countdown"
+theme_type_variation = &"FieldLabel"
+text = "MATCH STARTS"
 
 [node name="CountdownValue" type="Label" parent="Margin/Layout/Footer/Countdown"]
 unique_name_in_owner = true
 layout_mode = 2
-theme_type_variation = &"Metric"
+theme_type_variation = &"StatValue"
 text = "Waiting"
 
 [node name="Status" type="Label" parent="Margin/Layout/Footer"]
@@ -183,7 +255,7 @@ unique_name_in_owner = true
 layout_mode = 2
 size_flags_horizontal = 3
 size_flags_vertical = 4
-theme_type_variation = &"Muted"
+theme_type_variation = &"StatusText"
 autowrap_mode = 3
 
 [node name="Buttons" type="HBoxContainer" parent="Margin/Layout/Footer"]
@@ -193,16 +265,17 @@ theme_override_constants/separation = 16
 
 [node name="Leave" type="Button" parent="Margin/Layout/Footer/Buttons"]
 unique_name_in_owner = true
-custom_minimum_size = Vector2(200, 64)
 layout_mode = 2
+mouse_default_cursor_shape = 2
+theme_type_variation = &"SecondaryButton"
 text = "Leave room"
+script = ExtResource("5_action_button")
 
 [node name="StartMatch" type="Button" parent="Margin/Layout/Footer/Buttons"]
 unique_name_in_owner = true
-visible = false
-custom_minimum_size = Vector2(280, 64)
 layout_mode = 2
 tooltip_text = "Start once everyone in the room is ready."
+mouse_default_cursor_shape = 2
 theme_type_variation = &"PrimaryButton"
-disabled = true
 text = "Start Match"
+script = ExtResource("5_action_button")

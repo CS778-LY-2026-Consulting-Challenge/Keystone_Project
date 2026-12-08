@@ -1,60 +1,23 @@
 extends HBoxContainer
 ## The player's name, ready to edit: click it or the pencil to type a new one, or roll the dice for a
 ## random one. An empty name goes back to the last good one. Every change is saved (see Profile).
+## Its field and buttons are its children in start.tscn.
 
 signal name_changed(display_name: String)
 
-const StartArt = preload("res://screens/start/start_art.gd")
 const Profile = preload("res://screens/start/profile.gd")
-const ActionButton = preload("res://screens/start/action_button.gd")
 
-var edit: LineEdit
-var dice: Button
-var pencil: Button
+@onready var edit: LineEdit = $DisplayName
+@onready var pencil: Button = $Rename
+@onready var dice: Button = $RandomName
 
 var _rng := RandomNumberGenerator.new()
 var _committed := ""
 
 
-func _init(font_size := 40, button_side := 56.0) -> void:
-	add_theme_constant_override("separation", 10)
-	_rng.randomize()
-	edit = LineEdit.new()
-	edit.name = "DisplayName"
-	edit.max_length = Profile.MAX_LENGTH
-	edit.size_flags_horizontal = SIZE_EXPAND_FILL
-	edit.select_all_on_focus = true
-	edit.caret_blink = true
-	edit.placeholder_text = "Your name"
-	edit.add_theme_font_override("font", StartArt.font(0.8, 1))
-	edit.add_theme_font_size_override("font_size", font_size)
-	edit.add_theme_color_override("font_color", StartArt.TEXT)
-	edit.add_theme_color_override("caret_color", StartArt.YELLOW)
-	edit.add_theme_color_override("selection_color", Color(StartArt.YELLOW, 0.35))
-	edit.add_theme_color_override("font_placeholder_color", StartArt.DISABLED_TEXT)
-	var field := StartArt.box(StartArt.FIELD, StartArt.FIELD, 0, 0, 4)
-	field.content_margin_left = 14
-	field.content_margin_right = 14
-	field.content_margin_top = 4
-	field.content_margin_bottom = 4
-	edit.add_theme_stylebox_override("normal", field)
-	var focus := StartArt.box(Color(0, 0, 0, 0), Color(0, 0, 0, 0), 0, 3, 4)
-	focus.hollow = true
-	focus.outline = StartArt.YELLOW
-	edit.add_theme_stylebox_override("focus", focus)
-	add_child(edit)
-
-	pencil = ActionButton.make_icon("pencil", "Change your name", button_side, 4.0)
-	pencil.name = "Rename"
-	pencil.focus_mode = FOCUS_NONE
-	add_child(pencil)
-	dice = ActionButton.make_icon("dice", "Pick a random name", button_side, 4.0)
-	dice.name = "RandomName"
-	dice.focus_mode = FOCUS_NONE
-	add_child(dice)
-
-
 func _ready() -> void:
+	_rng.randomize()
+	edit.max_length = Profile.MAX_LENGTH
 	_committed = Profile.load_name(_rng)
 	edit.text = _committed
 	edit.text_changed.connect(_on_text_changed)

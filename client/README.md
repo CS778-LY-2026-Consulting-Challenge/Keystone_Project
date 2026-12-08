@@ -15,9 +15,10 @@ Each part of the game has its own folder. The folder holds the part's scenes (`.
 |---|---|
 | `main/` | The first scene that runs when the game starts. Its script switches between the screens and shows the match connection notices (#114, #148). |
 | `screens/start/` | The start screen: the game's name over a living island, the player's name and character, and Create Room, Join Room, Find Match, How to Play, Settings and Quit. See [Start screen](#start-screen-266). |
+| `screens/ui/` | What every menu screen shares: the palette, the theme, pixel boxes, buttons, icons and the living island. See [Menu style](#menu-style). |
 | `network/` | The connection to the server (#96) and reading its messages (#103). Scripts only, no scenes. They run as autoloads, so they keep running when the screen changes. |
 | `audio/` | Sound effects player (#143). Scripts only, no scenes; runs as an autoload so any screen or match part can trigger sounds. |
-| `screens/lobby/` | The lobby (#100) |
+| `screens/lobby/` | The lobby (#100): the invite code, a card for each squad with the players' characters, the countdown and Start Match. See [Lobby](#lobby-100). |
 | `screens/results/` | Knockout notice, spectating controls and squad results (#109) |
 | `match/` | The match view, which holds the parts below (#97), the keyboard controls (#98) and the art style values (#117) |
 | `match/map/` | The tiles (#97), and the flash before a tile collapses (#108) |
@@ -27,7 +28,7 @@ Each part of the game has its own folder. The folder holds the part's scenes (`.
 | `match/knockout/` | The burst where a player your bomb knocks out falls (#238) |
 | `assets/` | Art, fonts and sounds (#83). Log every file in the [asset register](assets/README.md) (#120). |
 | `sandbox/` | Practice scenes (#95) and experiments. Put yours in `sandbox/<your-github-name>/`, in lowercase, for example `sandbox/huiyugao26/`. This folder is not part of the game, so the web build leaves it out. |
-| `tools/` | Scripts that build files for the game, run by hand. `tools/sprites/` builds and checks the map tiles, player, bomb, explosion and power-up sprites (#118, #119, #121, #145). `tools/web/` writes the web build's licence notices (#222). `tools/checks/` checks the start screen, the lobby's squad board, how the match view shows players (#104), local movement prediction and remote snapshot interpolation (#252), the HUD (#106), the in-match Esc menu (#241), collapse warnings (#108), the reconnecting notice (#114), the island map (#121), volcanic vents (#290), power-ups (#145), ghosts (#112) and the feedback for your bomb hits (#238). Each tool folder has a `.gdignore`, so Godot doesn't import it and the web build leaves it out. |
+| `tools/` | Scripts that build files for the game, run by hand. `tools/sprites/` builds and checks the map tiles, player, bomb, explosion and power-up sprites (#118, #119, #121, #145). `tools/web/` writes the web build's licence notices (#222). `tools/preview/` saves a picture of a scene as the editor shows it or as it runs. `tools/checks/` checks the start screen, the menu style's palette and theme, the lobby's squad board, how the match view shows players (#104), local movement prediction and remote snapshot interpolation (#252), the HUD (#106), the in-match Esc menu (#241), collapse warnings (#108), the reconnecting notice (#114), the island map (#121), volcanic vents (#290), power-ups (#145), ghosts (#112) and the feedback for your bomb hits (#238). Each tool folder has a `.gdignore`, so Godot doesn't import it and the web build leaves it out. |
 | `web/` | The page around the web build, with the loading screen (#92). See [Web build](#web-build-92). |
 
 If your work needs a folder that is not listed here, add the folder and a row in this table in the same PR.
@@ -40,7 +41,16 @@ Git cannot merge Godot scene files (`.tscn`) well. So each scene has one owner, 
 |---|---|---|
 | `main/main.tscn` | #90 | HuiyuGao26 |
 | `screens/start/start.tscn` | #266 | HuiyuGao26 |
+| `screens/start/join_panel.tscn` | #266 | HuiyuGao26 |
+| `screens/start/status_banner.tscn` | #266 | HuiyuGao26 |
+| `screens/start/character_panel.tscn` | #266 | HuiyuGao26 |
+| `screens/start/settings_panel.tscn` | #266 | HuiyuGao26 |
+| `screens/start/game_rules_panel.tscn` | #276 | BoniHe |
+| `screens/ui/ui_theme.tres` | #266 | HuiyuGao26 |
+| `screens/ui/ui_palette.tres` | #266 | HuiyuGao26 |
 | `screens/lobby/lobby.tscn` | #100 | chenjunxi424 |
+| `screens/lobby/squad_card.tscn` | #100 | HuiyuGao26 |
+| `screens/lobby/seat.tscn` | #100 | HuiyuGao26 |
 | `screens/squad_theme.tres` | #100 | chenjunxi424 |
 | `screens/results/results.tscn` | #109 | chenjunxi424 |
 | `match/match.tscn` | #97 | chenjunxi424 |
@@ -69,6 +79,9 @@ Git cannot merge Godot scene files (`.tscn`) well. So each scene has one owner, 
 - **Name files and folders in snake_case**, for example `ghost_bomb.tscn`. The web build treats `Player.tscn` and `player.tscn` as different files, but Windows and macOS do not. A wrong capital letter can work on your machine and break online.
 - **Try your own scene with Run Current Scene** (F6, or Cmd+R on macOS). Do not change the main scene in Project Settings just to try a scene.
 - **Keep scenes small.** Make each part its own scene. Add things there are many of, such as players and bombs, from a script. Then fewer people need to edit the same scene.
+- **Lay out screens in their scene.** Everything a player sees on a screen before anything happens is a node in its `.tscn`, with its place, size and text, and its look comes from a theme (`.tres`) that the scene uses. Then the editor shows the screen when you open the scene, and anyone can move or restyle a part of it there. Scripts connect the signals and change what changes while the game runs. They add nodes only for things there are many of or that come from the server, such as players, bombs and list rows. A card or window that opens later is a scene of its own, which the screen's scene keeps hidden, so you can open it by itself to look at it. The [start screen](#start-screen-266) and the [lobby](#lobby-100) work this way.
+- **Controls that draw themselves** with `_draw()` need `@tool` on the first line of their script, or the editor shows nothing there. With `@tool`, `_ready()` and `_process()` run in the editor too, so keep the game's own work, such as signals, animations and timers, behind `if not Engine.is_editor_hint()`. Have the script set only what follows from its exported values, such as its minimum size: the editor saves whatever the script sets into the scene.
+- **Check it in the editor.** Open the scene and look: the checks and F6 run your scripts, so they cannot show that the editor opens an empty scene. If you ever need a picture of that view without the editor, [`tools/preview/screenshot.gd`](tools/preview/screenshot.gd) with `--editor` saves one. It opens a window while it draws, so it is not part of the usual checks.
 - **Screen size.** The game is laid out at 1920×1080 and scales to fit the browser window, with the same view for every player. Build screens and the HUD at that size.
 
 ## Web build (#92)
@@ -204,6 +217,18 @@ When several direction keys are held, the last one pressed that is still held wi
 
 `InputHandler` is created as a child of `MatchView` in `match.gd`, and `MatchView.start_match()` calls its `start()`, so other code does not need to. Call `suspend()` to immediately send `"none"` and pause input while an overlay such as the in-match menu (#241) is open, then call `start()` to resume. Call `stop()` when the match ends but `MatchView` stays on screen, for example behind the results screen (#109). If `MatchView` is freed, the handler is freed with it.
 
+## Menu style
+
+The menu screens, the start screen and the lobby, share one look, kept in [`screens/ui/`](screens/ui) so that one change reaches every screen.
+
+- **Colours.** [`ui_palette.tres`](screens/ui/ui_palette.tres) holds every colour by name: `ink`, `text`, `yellow`, `panel` and so on. Open it in the Inspector and change one, and every screen follows at once, in the editor too. Pictures keep their own colours: the logo, the island and the characters.
+- **Styles.** [`ui_theme.tres`](screens/ui/ui_theme.tres) holds the fonts, text sizes and the styles of buttons, cards and fields, as types such as `PrimaryButton`, `IconButton`, `MenuItem` and `NameCard`. A node picks one with **Theme Type Variation** in the Inspector, and a change to a type changes every node that uses it. Change sizes, margins and fonts in the theme editor, but not colours: the theme takes them from the palette. Its `colors` list says which palette colour each text colour uses.
+- **Boxes.** The chunky cards and buttons are [`pixel_box.gd`](screens/ui/pixel_box.gd), a StyleBox with an outline, cut corners and a raised side. Its `fill`, `edge` and `outline` are palette names, picked from a list, and `opacity` makes a card see-through.
+- **Drawn in code.** Icons, arrows and the like come from [`ui_art.gd`](screens/ui/ui_art.gd), which reads the palette too, as in `UiArt.palette.yellow`. Read colours there rather than writing a colour into a script.
+- **Shared parts.** [`action_button.gd`](screens/ui/action_button.gd) is a button that can show a pixel icon, [`pixel_icon.gd`](screens/ui/pixel_icon.gd) one icon on its own, [`code_boxes.gd`](screens/ui/code_boxes.gd) an invite code in letter boxes, and [`island_background.gd`](screens/ui/island_background.gd) the living island behind the menus.
+
+To check that every colour in the theme comes from the palette, run [`check_menu_style.gd`](tools/checks/check_menu_style.gd) as its first lines explain.
+
 ## Start screen (#266)
 
 [`screens/start/start.tscn`](screens/start/start.tscn) is the first screen. [`main.gd`](main/main.gd) shows it when the game opens and whenever the player leaves a lobby or a match. The menu runs down the left, and your character and name are on the right. The old home form it replaced is in `sandbox/chenjunxi424/old_home/`, for reference only.
@@ -216,15 +241,18 @@ When several direction keys are held, the last one pressed that is still held wi
 - **Find Match** is locked and says it is coming soon. **Settings** opens a window with one tab, Controls, which is a placeholder for key bindings. **Quit** closes the desktop build. The web build has no Quit, because a page cannot close its own tab.
 - **Keys.** W A S D move between buttons like the arrow keys, as in the match menu (#241), in the menu, the invite code card, Settings and the character list. Enter or Space presses the chosen button and Esc shuts a card or window. Left and right do nothing in the menu, so A or D cannot jump into the name field. While the name or the invite code is being typed, the keys are letters.
 - **Connecting.** While the client connects, the buttons, the name and the character lock, and a strip at the bottom says **Connecting…** with a Cancel button. If it fails, the strip says why.
-- **The background.** [`start_background.gd`](screens/start/start_background.gd) drifts slowly over the island map. Random characters walk its paths, drop bombs and set them off, and pixel clouds float over it. It uses the match art and draws everything else in code: the logo, the buttons, the icons and the clouds. Nothing in it talks to the server.
+- **The background.** [`island_background.gd`](screens/ui/island_background.gd) drifts slowly over the island map. Random characters walk its paths, drop bombs and set them off, and pixel clouds float over it. It uses the match art, and the logo, the icons and the clouds are drawn in code. Nothing in it talks to the server.
+- **Where things are.** [`start.tscn`](screens/start/start.tscn) lays out the screen. The invite code card, the status strip and the windows are scenes of their own next to it, `join_panel.tscn`, `status_banner.tscn`, `character_panel.tscn`, `settings_panel.tscn` and `game_rules_panel.tscn` (How to Play), and `start.tscn` keeps them hidden until they open. Its look comes from the shared [menu style](#menu-style). The logo, your character, the island, the invite code boxes, the icons and the How to Play item demo draw themselves in `@tool` scripts, so the editor shows them standing still. The character list fills itself the first time it opens, so its grid is empty in the editor.
 
-To check it without a server, run [`check_start.gd`](tools/checks/check_start.gd) as its first lines explain. To look at it, open `start.tscn` and press **F6**.
+To check it without a server, run [`check_start.gd`](tools/checks/check_start.gd) as its first lines explain. To look at it, open `start.tscn` or one of its cards and windows in the editor, and press **F6** to see it move.
 
 ## Lobby (#100)
 
 The [start screen](#start-screen-266) creates and joins rooms; this section is about the lobby they lead to.
 
-The lobby fills the screen. The header shows the invite code and the shareable invite link. Below it, a 3×3 board shows the room's nine squads from `lobby_state.squads`, one [`SquadCard`](screens/lobby/squad_card.gd) each, with three seats per card: your squad has a blue border, your name is yellow, and the host is marked. Every other squad with a free seat has a **Join** button, which sends `switch_squad`; if the squad filled up first, the server answers `SQUAD_FULL` and the lobby says so. Join is disabled once the match is starting. Older servers send no `squads`, so the board shows only your own squad from `squadMembers`. The footer shows the room-wide seat count out of the room capacity and the countdown. To check the board without a server, run [`check_lobby.gd`](tools/checks/check_lobby.gd) as its first lines explain. Players can copy either the code or the link, with automatic fallback for manual copying if clipboard access is unavailable.
+The lobby fills the screen over the living island, in the shared [menu style](#menu-style). The header shows the invite code in letter boxes and the shareable invite link, and keeps clear of the sound controls in the top-right corner. Below it, a 3×3 board shows the room's nine squads from `lobby_state.squads`, one [`SquadCard`](screens/lobby/squad_card.gd) each. Each card stands its three seats side by side: a player's character on a ring, with their name, HOST and YOU badges and a tick once they are ready, or an empty spot for an open seat. Your squad's card has a yellow outline, and your ring and name are yellow. A player whose `lobby_state` member has no `character` shows an empty ring. Every other squad with a free seat has a **Join** button, which sends `switch_squad`; if the squad filled up first, the server answers `SQUAD_FULL` and the lobby says so. Join is disabled once the match is starting. Older servers send no `squads`, so the board shows only your own squad from `squadMembers`. The footer shows the room-wide seat count out of the room capacity and the countdown. To check the board without a server, run [`check_lobby.gd`](tools/checks/check_lobby.gd) as its first lines explain. Players can copy either the code or the link, with automatic fallback for manual copying if clipboard access is unavailable.
+
+[`lobby.tscn`](screens/lobby/lobby.tscn) lays out the screen, [`squad_card.tscn`](screens/lobby/squad_card.tscn) one squad and [`seat.tscn`](screens/lobby/seat.tscn) one seat; open them in the editor to see and change them. The board itself is empty in the editor, because the cards come from the server's squads. While the lobby is hidden, as during a match, nothing in it runs.
 
 The room's host (`lobby_state.hostPlayerId`) sees **Start Match**, which is enabled once everyone in the room is ready, however many people there are. Clicking it sends `start_match` to start immediately; if the server rejects it with `INVALID_ACTION` (for example, because another player joined or unreadied before the start tick), the button unlocks so the host can retry once everyone is ready. When the room is full and everyone is ready, the server starts its 10-second countdown automatically.
 
