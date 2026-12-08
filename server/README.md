@@ -127,6 +127,8 @@ Lobby changes are coalesced to at most one `lobby_state` broadcast per room per 
 
 `createGameServer().metrics` is the in-memory object that [`GET /admin/api/state`](ADMIN.md) reports (#115, #152). CPU, memory and outbound throughput update about once per second using the actual time between samples; memory is also sampled once at server startup.
 
+The [admin Overview](ADMIN.md#the-admin-page-75) charts the last five minutes of tick p95 and outbound throughput (#158). `metrics.history` provides the samples for `metricHistory` in the state response.
+
 | Field | Meaning |
 |---|---|
 | `tickDurationMs` | Time spent inside the most recent game tick across all rooms, including snapshot generation and queuing sends. |

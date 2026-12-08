@@ -29,6 +29,10 @@ export function createGameServer({ movementSpeed = 5, countdownMs, playAgainCoun
   const http = createServer();
   const wss = new WebSocketServer({ server: http, path: '/ws', maxPayload, perMessageDeflate: false });
   const initialMemory = process.memoryUsage();
+  const metricSampleMs = 1000;
+  const metricWindowMs = 5 * 60 * 1000;
+  const metricSamples = [];
+  const tickDurations = [];
   const metrics = {
     tickDurationMs: 0,
     cpuPercent: 0,
@@ -36,7 +40,15 @@ export function createGameServer({ movementSpeed = 5, countdownMs, playAgainCoun
     memoryRssBytes: initialMemory.rss,
     memoryHeapUsedBytes: initialMemory.heapUsed,
     get connections() { return wss.clients.size; },
-    get reconnects() { return game.reconnects; }
+    get reconnects() { return game.reconnects; },
+    get history() {
+      const endMs = Math.round(performance.now());
+      return {
+        endMs,
+        windowMs: metricWindowMs,
+        samples: metricSamples.filter(([atMs]) => atMs >= endMs - metricWindowMs)
+      };
+    }
   };
   http.on('request', createHttpApp({ game, metrics, adminToken, eventLog, saveGhostConfig, onError }));
 
@@ -69,10 +81,19 @@ export function createGameServer({ movementSpeed = 5, countdownMs, playAgainCoun
     metrics.outgoingBytesPerSecond = 1000 * Math.max(0, bytes - previousBytes) / elapsedMs;
     metrics.memoryRssBytes = memory.rss;
     metrics.memoryHeapUsedBytes = memory.heapUsed;
+
+    tickDurations.sort((a, b) => a - b);
+    const p95 = tickDurations[Math.ceil(0.95 * tickDurations.length) - 1];
+    // Compact [atMs, tickP95Ms, outgoingBytesPerSecond] samples keep poll responses small.
+    metricSamples.push([Math.round(now), p95 === undefined ? null : Math.round(p95 * 1000) / 1000,
+      Math.round(metrics.outgoingBytesPerSecond)]);
+    if (metricSamples.length > metricWindowMs / metricSampleMs) metricSamples.shift();
+    tickDurations.length = 0;
+
     previousSampleAt = now;
     previousCpu = cpu;
     previousBytes = bytes;
-  }, 1000);
+  }, metricSampleMs);
   // ws forwards HTTP errors; report each error once and retain both listeners.
   const reported = new WeakSet();
   const reportError = (error) => {
@@ -148,6 +169,7 @@ export function createGameServer({ movementSpeed = 5, countdownMs, playAgainCoun
     const start = performance.now();
     game.tick();
     metrics.tickDurationMs = performance.now() - start;
+    tickDurations.push(metrics.tickDurationMs);
   }, 1000 / TICK_RATE);
   return { http, game, metrics,
     listen(port = 3000, host = '127.0.0.1') { return new Promise((resolve, reject) => {
