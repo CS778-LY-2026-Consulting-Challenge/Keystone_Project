@@ -1,6 +1,6 @@
 # Ghost rules after knockout (#111)
 
-For a walkthrough of the player choices, bomb timer and final warning, see [Ghosts and spectating](game-rules.md#ghosts-and-spectating).
+For a walkthrough of the player choices, bomb timer and ghost deadline, see [Ghosts and spectating](game-rules.md#ghosts-and-spectating).
 
 ## Knockout and state changes
 
@@ -13,13 +13,13 @@ Only players with hearts count as alive for squad standings or the match result.
 | Knocked out while ghost play is available | Choose **Become a ghost**, **Spectate**, **Play again**, or **Leave match**. Movement and bomb input are disabled until a choice takes effect. |
 | Knocked out with ghost play unavailable | Spectate, **Play again**, or leave. |
 | Playing as a ghost | Move, use bombs, choose **Spectate**, **Play again**, or leave. The ghost fades out when it switches to spectating or plays again. |
-| Spectating before the final warning, with ghosts enabled | Follow a living player, choose **Return as a ghost**, **Play again**, or leave. A player can switch between ghost and spectator more than once. |
-| Spectating from the final warning onward | Follow a living player, **Play again**, or leave. When the match ends, the results are available. |
+| Spectating before the ghost deadline, with ghosts enabled | Follow a living player, choose **Return as a ghost**, **Play again**, or leave. A player can switch between ghost and spectator more than once. |
+| Spectating after the ghost deadline | Follow a living player, **Play again**, or leave. When the match ends, the results are available. |
 | Playing again (#147) | Leave the current match without waiting for it to end and enter an auto-starting play-again lobby on the same connection. |
 | Leaving intentionally | Return to Home. The connection closes with code `4001` and the player's resume token is invalidated. |
 
 Ghost choices require a playing match with ghosts enabled, a client that supports
-ghost controls, and a simulation time below `finalStageAtMs`. The server clears
+ghost controls, and a simulation time below `ghostPlayEndsAtMs`. The server clears
 held movement and queued inputs on a mode change. Godot waits for the server's
 mode update and requires fresh key presses when it restores ghost controls.
 Knocked-out bots stop participating.
@@ -56,7 +56,7 @@ confirms that ghost controls are active and shows the remaining bomb cooldown.
    floor has collapsed, the server uses the nearest open floor by Manhattan
    distance. Ties go to the topmost tile, then to the leftmost. If no floor is
    available, the player spectates.
-4. If the final warning begins or the match ends on that tick, the server
+4. If the ghost deadline is reached or the match ends on that tick, the server
    rejects the return. The spectator's tile and ghost history stay as they were.
 
 For example, if a survivor moves right to `(75, 60)` on the return tick and
@@ -78,12 +78,12 @@ continues with their current hearts and position. Replacing a socket the server
 still considers open also preserves a living player. The replacement owns the
 seat before the server closes the old socket and starts a fresh input sequence.
 
-Before the final warning, a disconnected player who is knocked out or still
+Before the ghost deadline, a disconnected player who is knocked out or still
 choosing automatically becomes a ghost if the match enables ghosts and the
 player has a binary resume seat. Ghost controls require a resumed connection
 that supports them. An existing ghost keeps its mode, bomb cooldown and remaining
 movement delay. Players who chose to spectate keep that choice and can return as
-a ghost while eligible. The final warning and match results end ghost play.
+a ghost while eligible. The ghost deadline and match results end ghost play.
 
 During play, **Leave match** opens a confirmation. Confirming releases the
 seat immediately and knocks out a living player. If multiple squads lose their last living player
@@ -119,17 +119,26 @@ See [Bomb rules](bomb-rules.md) and [Power-ups](power-ups.md) for combat details
 
 ## Final collapse and match configuration
 
-At `finalStageAtMs`, the start of the final collapse warning, active ghosts
+At `ghostPlayEndsAtMs`, active ghosts
 and players still choosing switch to spectating before the server processes
 movement, bomb placement or remote detonation for that tick. Ghosts disappear
-from the arena and minimap on the warning snapshot or on an earlier result.
+from the arena and minimap on that snapshot or on an earlier result.
 Grey knockout markers disappear when their tile collapses, at the final warning,
-or when the match ends early. The dock explains
-that ghost play has ended for players who were still choosing, playing as a
-ghost, or able to return while spectating. With the default
-schedule on a 100 × 100 map, the warning starts at 175 seconds and the final
-wave removes tiles at 180 seconds. A result reached earlier also ends ghost
-play. A bomb that knocks out a living player can finish the whole match by
+or when the match ends early. A warning under the match timer counts down
+the last ten seconds of ghost play for players who are still choosing,
+playing as a ghost, or able to return while spectating. At the cutoff it
+confirms the switch to spectating for four seconds.
+
+With current clients, ghost play ends at **1:00 remaining**, which is 240
+seconds into a five-minute match. The final collapse warning still starts at
+175 seconds and the last wave removes tiles at 180 seconds. If the starting
+lobby includes an older client with ghost controls, every player in the room
+uses the final collapse warning as the ghost deadline. The server freezes
+that choice at match start. An older build that later resumes a room with a
+different deadline can continue while alive and spectate after knockout.
+Ghost play is unavailable in matches with a time limit of one minute or less.
+
+A bomb that knocks out a living player can finish the whole match by
 leaving only one squad standing, even when the blast also covers a ghost.
 Bombs left by ghosts follow the normal fuse, chain reaction and collapse rules
 while the match is still running.

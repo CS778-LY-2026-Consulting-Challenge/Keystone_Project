@@ -408,6 +408,8 @@ func _open_socket() -> void:
 		url += ("&" if url.contains("?") else "?") + "ghosts=1"
 	if not url.contains("ghostCooldown5s="):
 		url += ("&" if url.contains("?") else "?") + "ghostCooldown5s=1"
+	if not url.contains("ghostDeadline="):
+		url += ("&" if url.contains("?") else "?") + "ghostDeadline=1"
 	# bomb_hits messages say whom your bombs hit (#238).
 	if not url.contains("hits="):
 		url += ("&" if url.contains("?") else "?") + "hits=1"

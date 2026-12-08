@@ -71,7 +71,7 @@ A coloured outline on the item identifies Remote and Pierce. Together those two 
 
 ### After you are knocked out
 
-If ghost play is enabled and the final warning has yet to begin, the knockout panel gives you four choices.
+While ghost play is available, the knockout panel gives you four choices.
 
 | Choose | What happens |
 |---|---|

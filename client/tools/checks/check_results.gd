@@ -21,6 +21,7 @@ func _initialize() -> void:
 	await _check_long_standings_wrap_and_space_safety()
 	await _check_ghost_actions()
 	await _check_disabled_ghosts_keep_knockout_reason()
+	await _check_ghost_cutoff_countdown()
 	await _check_final_warning_with_ghost_menu_open()
 	await _check_final_warning_without_becoming_a_ghost()
 	await _check_play_again_connection_reuse()
@@ -700,13 +701,55 @@ func _check_disabled_ghosts_keep_knockout_reason() -> void:
 	await process_frame
 
 
+func _check_ghost_cutoff_countdown() -> void:
+	var roster: Array[Dictionary] = [
+		{"playerId": 1, "squadId": 1, "displayName": "Me"},
+		{"playerId": 2, "squadId": 2, "displayName": "Rival"},
+	]
+	var timing := {
+		"ghostControls": true, "ghostsEnabled": true, "matchDurationMs": 300_000,
+		"finalStageAtMs": 175_000, "ghostPlayEndsAtMs": 240_000,
+	}
+	var view := await _start_match(1, roster, timing)
+	var notice: PanelContainer = view._results._ghost_cutoff_notice
+	var message: Label = notice.get_node("%Message")
+	var rival := _player(2, 2, 2, 1, 3)
+	var snapshot := {
+		"matchId": "check", "tick": 4_599, "elapsedMs": 229_950, "tileChanges": [],
+		"players": [_player(1, 1, 1, 1, 0, {"cause": "collapse", "tick": 4_599}), rival],
+		"ghostStates": {1: {"mode": "choosing"}},
+	}
+	_check(view.apply_snapshot(snapshot) and not notice.visible,
+		"ghost countdown: players with the option wait until the ten-second window")
+	snapshot.merge({"tick": 4_600, "elapsedMs": 230_000}, true)
+	_check(view.apply_snapshot(snapshot) and notice.is_visible_in_tree() and message.text == "Ghost play ends in 10s",
+		"ghost countdown: a player who is still choosing sees the warning at ten seconds")
+	_check(view._map_overlay._area_notice_suppressed,
+		"ghost countdown: the area name yields the slot beneath the main clock")
+
+	snapshot.merge({
+		"tick": 4_799, "elapsedMs": 239_950, "ghostStates": {1: {"mode": "ghost", "wasGhost": true}},
+	}, true)
+	_check(view.apply_snapshot(snapshot) and message.text == "Ghost play ends in 1s",
+		"ghost countdown: the last fractional second rounds up")
+
+	snapshot.merge({"tick": 4_800, "elapsedMs": 240_000}, true)
+	_check(view.apply_snapshot(snapshot) and view._results.is_spectating()
+		and message.text == "Ghost play ended · Now spectating",
+		"ghost countdown: the deadline confirms spectating even if the ghost state is stale")
+	snapshot.merge({"tick": 4_801, "elapsedMs": 240_050, "result": {"winnerSquadId": 2, "reason": "last_squad"}}, true)
+	_check(view.apply_snapshot(snapshot) and not notice.visible and not view._map_overlay._area_notice_suppressed,
+		"ghost countdown: the results dismiss the confirmation")
+	view.free()
+
+
 func _check_final_warning_with_ghost_menu_open() -> void:
 	var view := await _start_match(1, [
 		{"playerId": 1, "squadId": 1, "displayName": "Me"},
 		{"playerId": 2, "squadId": 2, "displayName": "Rival"},
 	], {"ghostControls": true, "ghostsEnabled": true, "finalStageAtMs": 1000})
 	var results: CanvasLayer = view._results
-	var return_button: Button = results.find_child("BecomeGhost", true, false)
+	var return_button: Button = results._become_ghost
 	var local := _player(1, 1, 1, 1, 0, {"cause": "collapse", "tick": 1})
 	var snapshot := {
 		"matchId": "check", "tick": 19, "elapsedMs": 950, "tileChanges": [],
@@ -733,9 +776,9 @@ func _check_final_warning_with_ghost_menu_open() -> void:
 		"ghost cutoff: closing the menu cannot restore ghost controls")
 	_check(results.is_spectating() and not return_button.visible,
 		"ghost cutoff: spectator view remains available without Return")
-	var cause: Label = results.get_node("%Cause")
-	_check(cause.text.begins_with("The final collapse warning ended ghost play."),
-		"ghost cutoff: the spectator dock explains why ghost play ended")
+	var notice: PanelContainer = results._ghost_cutoff_notice
+	_check(notice.is_visible_in_tree() and notice.get_node("%Message").text == "Ghost play ended · Now spectating",
+		"ghost cutoff: the notice under the clock explains why ghost play ended")
 	await create_timer(0.45).timeout
 	_check(is_zero_approx(view._player_views[1].modulate.a), "ghost cutoff: the active ghost fades out")
 
@@ -746,7 +789,7 @@ func _check_final_warning_with_ghost_menu_open() -> void:
 	}, true)
 	_check(view.apply_snapshot(snapshot), "ghost cutoff: result snapshot applies")
 	await process_frame
-	_check(results.get_node("%Screen").visible and not view._match_menu.is_open(),
+	_check(results._screen.visible and not view._match_menu.is_open(),
 		"ghost cutoff: the result closes the open menu")
 	_check(not view._input_handler._in_match and not return_button.visible,
 		"ghost cutoff: the result leaves controls and Return disabled")
@@ -769,8 +812,9 @@ func _check_final_warning_without_becoming_a_ghost() -> void:
 	for start_mode: String in ["choosing", "spectating"]:
 		var view := await _start_match(1, roster, settings)
 		var results: CanvasLayer = view._results
-		var ghost_button: Button = results.find_child("BecomeGhost", true, false)
-		var cause: Label = results.get_node("%Cause")
+		var ghost_button: Button = results._become_ghost
+		var notice: PanelContainer = results._ghost_cutoff_notice
+		var message: Label = notice.get_node("%Message")
 		var snapshot := {
 			"matchId": "check", "tick": 19, "elapsedMs": 950, "tileChanges": [],
 			"players": [eliminated, rival],
@@ -778,6 +822,8 @@ func _check_final_warning_without_becoming_a_ghost() -> void:
 		}
 		_check(view.apply_snapshot(snapshot) and ghost_button.visible,
 			"final warning: %s can choose ghost play before the cutoff" % start_mode)
+		_check(notice.visible and message.text == "Ghost play ends in 1s",
+			"final warning: %s sees the warning while ghost play is still an option" % start_mode)
 
 		snapshot.merge({
 			"tick": 20, "elapsedMs": 1000, "finalStage": true,
@@ -785,12 +831,21 @@ func _check_final_warning_without_becoming_a_ghost() -> void:
 		}, true)
 		_check(view.apply_snapshot(snapshot) and results.is_spectating() and not ghost_button.visible,
 			"final warning: %s loses the option and can still watch" % start_mode)
-		_check(cause.text.begins_with("The final collapse warning ended ghost play."),
+		_check(notice.visible and message.text == "Ghost play ended · Now spectating",
 			"final warning: %s gets the reason without wasGhost" % start_mode)
 
 		snapshot.merge({"tick": 21, "elapsedMs": 1050}, true)
-		_check(view.apply_snapshot(snapshot) and cause.text.begins_with("The final collapse warning ended ghost play."),
+		_check(view.apply_snapshot(snapshot) and notice.visible and message.text == "Ghost play ended · Now spectating",
 			"final warning: %s keeps the reason on later snapshots" % start_mode)
+		var timer: Timer = notice.get_node("%FinishedTimer")
+		timer.start(0.04)
+		await timer.timeout
+		await process_frame
+		_check(not notice.visible and not view._map_overlay._area_notice_suppressed,
+			"final warning: %s clears the temporary explanation and frees the area-name slot" % start_mode)
+		snapshot.merge({"tick": 22, "elapsedMs": 1100}, true)
+		_check(view.apply_snapshot(snapshot) and not notice.visible,
+			"final warning: %s does not replay the confirmation after it expires" % start_mode)
 		view.queue_free()
 		await process_frame
 
@@ -805,7 +860,7 @@ func _check_final_warning_without_becoming_a_ghost() -> void:
 		"ghostStates": {1: {"mode": "spectating"}},
 	}), "late knockout: goes straight to spectating")
 	var late_cause: Label = late_view._results.get_node("%Cause")
-	_check(late_cause.text.begins_with("The ground collapsed beneath you."),
+	_check(late_cause.text.begins_with("The ground collapsed beneath you.") and not late_view._results._ghost_cutoff_notice.visible,
 		"late knockout: explains the knockout because ghost play was never offered")
 	late_view.queue_free()
 	await process_frame
