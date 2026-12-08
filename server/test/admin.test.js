@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
-import { mkdir, mkdtemp, readFile, rm, rmdir } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, rmdir, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { WebSocket } from 'ws';
@@ -441,6 +441,38 @@ test('a failed ghost settings save leaves the previous settings active', async t
   await assertNoStore(await admin('/admin/api/config', post({ ghostsEnabled: true })), 500);
   assert.deepEqual((await state()).nextMatchSettings, before);
   assert.equal(errors.length, 1);
+});
+
+test('invalid saved ghost settings leave the server available with defaults', async t => {
+  const cases = [
+    ['truncated JSON', '{"ghostsEnabled":'],
+    ['invalid cooldown', '{"ghostsEnabled":true,"ghostBombCooldownMs":1}']
+  ];
+  for (const [name, contents] of cases) {
+    await t.test(name, async t => {
+      const directory = await mkdtemp(join(tmpdir(), 'keystone-ghost-config-'));
+      const ghostConfigPath = join(directory, 'ghost-config.json');
+      t.after(async () => {
+        await rm(ghostConfigPath, { force: true });
+        await rmdir(directory);
+      });
+      await writeFile(ghostConfigPath, contents);
+      const errors = [];
+      const { admin, state } = await fixture(t, { ghostConfigPath, onError: error => errors.push(error) });
+      assert.equal((await admin('/health', { token: null })).status, 200);
+      const { ghostsEnabled, ghostBombCooldownMs } = (await state()).nextMatchSettings;
+      assert.deepEqual({ ghostsEnabled, ghostBombCooldownMs }, { ghostsEnabled: false, ghostBombCooldownMs: 10_000 });
+      assert.equal(await readFile(ghostConfigPath, 'utf8'), contents);
+      assert.equal(errors.length, 1);
+      assert.ok(errors[0].message.includes(ghostConfigPath));
+
+      await assertNoStore(await admin('/admin/api/config', post({ ghostBombCooldownMs: 1 })), 400);
+      assert.equal(await readFile(ghostConfigPath, 'utf8'), contents);
+      await assertNoStore(await admin('/admin/api/config', post({ ghostsEnabled: true })), 200);
+      assert.deepEqual(JSON.parse(await readFile(ghostConfigPath, 'utf8')),
+        { ghostsEnabled: true, ghostBombCooldownMs: 10_000 });
+    });
+  }
 });
 
 test('admin state shows the lobby countdown', async t => {

@@ -14,9 +14,13 @@ export function createGameServer({ movementSpeed = 5, countdownMs, playAgainCoun
     powerUpShare });
   let saveGhostConfig;
   if (ghostConfigPath) {
-    const saved = readGhostConfig(ghostConfigPath);
-    if (saved !== undefined && !game.configureGhosts(saved)) {
-      throw new Error(`Invalid ghost settings in ${ghostConfigPath}`);
+    try {
+      const saved = readGhostConfig(ghostConfigPath);
+      if (saved !== undefined && !game.configureGhosts(saved)) {
+        throw new Error('Invalid ghost settings');
+      }
+    } catch (error) {
+      onError(new Error(`Cannot load ghost settings from ${ghostConfigPath}. Using defaults.`, { cause: error }));
     }
     saveGhostConfig = config => writeGhostConfig(ghostConfigPath, config);
   }

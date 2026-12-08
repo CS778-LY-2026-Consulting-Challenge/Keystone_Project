@@ -7,7 +7,7 @@ export function readGhostConfig(path) {
     return JSON.parse(readFileSync(path, 'utf8'));
   } catch (error) {
     if (error.code === 'ENOENT') return undefined;
-    throw new Error(`Cannot load ghost settings from ${path}`, { cause: error });
+    throw error;
   }
 }
 

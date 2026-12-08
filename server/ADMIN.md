@@ -197,4 +197,4 @@ For the live server, use `https://cs778.gaoharry.com/admin/api/config` in the sa
 
 The server saves both ghost settings before returning success and reloads them on restart. The runtime file is `server/data/ghost-config.json` locally and `/app/data/ghost-config.json` in Docker. Docker keeps it in the same named volume as the event log, including when a deploy replaces the container. `GHOST_CONFIG_PATH` overrides the runtime file path.
 
-If the file is missing, the server uses the defaults in [ghost-config.json](src/ghost-config.json). An unreadable or invalid runtime file prevents startup and the error identifies the file. If a save fails, the API returns `500` and keeps the previous settings.
+If the file is missing, the server uses the defaults in [ghost-config.json](src/ghost-config.json). If the runtime file is unreadable or invalid, the server logs the error, leaves the file in place, and starts with those defaults. The next successful admin update replaces the file. If a save fails, the API returns `500` and keeps the previous settings.
