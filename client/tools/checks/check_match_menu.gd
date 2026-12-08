@@ -92,6 +92,36 @@ func _check_open_resume_and_confirm_leave() -> void:
 	root.push_input(_key_event(KEY_DOWN, true))
 	await process_frame
 	_check(menu._leave_button.has_focus(), "menu nav: Down arrow moves focus to Leave match")
+
+	# The volume sits above Resume: Down from Leave match wraps round to it, left and right turn it, and Enter there
+	# presses nothing. None of these keys reach the match.
+	var sound := root.get_node("SoundEffects")
+	var slider: HSlider = menu._volume.slider
+	sound.set_volume(0.5)
+	root.push_input(_key_event(KEY_DOWN, true))
+	await process_frame
+	_check(slider.has_focus(), "menu nav: Down from Leave match wraps round to the volume")
+	root.push_input(_key_event(KEY_A, true))
+	await process_frame
+	_check(is_equal_approx(sound.get_volume(), 0.45) and not sound.is_muted(),
+		"menu volume: A turns the volume down, and unmutes")
+	root.push_input(_key_event(KEY_RIGHT, true))
+	root.push_input(_key_event(KEY_RIGHT, true))
+	await process_frame
+	_check(is_equal_approx(sound.get_volume(), 0.55), "menu volume: Right turns the volume up")
+	root.push_input(_key_event(KEY_ENTER, true))
+	root.push_input(_key_event(KEY_ENTER, false))
+	await process_frame
+	_check(menu.is_open() and not menu.is_confirming_leave() and slider.has_focus() and leave_count[0] == 0,
+		"menu volume: Enter on the volume presses nothing")
+	_check(not input_handler._in_match and input_handler._held_keys.is_empty(), "menu volume: the keys stay in the menu")
+	sound.set_muted(true)
+	root.push_input(_key_event(KEY_S, true))
+	await process_frame
+	_check(menu._resume_button.has_focus(), "menu nav: S from the volume reaches Resume")
+	root.push_input(_key_event(KEY_S, true))
+	await process_frame
+	_check(menu._leave_button.has_focus(), "menu nav: S from Resume reaches Leave match")
 	root.push_input(_key_event(KEY_ENTER, true))
 	root.push_input(_key_event(KEY_ENTER, false))
 	await process_frame

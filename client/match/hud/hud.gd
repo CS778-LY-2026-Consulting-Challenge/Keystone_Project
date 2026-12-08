@@ -1,5 +1,8 @@
 extends CanvasLayer
-## The match HUD (#106): your hearts, your power-ups (#145), the match timer and the notice when the final stage starts.
+## The match HUD (#106): your hearts, your power-ups (#145), the match timer and the notice when the final stage starts,
+## the match counters, the notices for your hits and knockouts (#238) and the controls hint. It is laid out in hud.tscn
+## in the shared menu style (screens/ui), and its look comes from ui_theme.tres. This script adds only what comes from
+## the server: power-up icons, combat stats, notices and the power-up rows of the controls hint.
 ## MatchView adds it from match.gd, calls start() with match_start and feeds it from each snapshot.
 ## It is a CanvasLayer, so it stays put on screen while the match camera moves.
 
@@ -13,17 +16,12 @@ const FINAL_STAGE_NOTICE_TIME := 3.0
 const NOTICE_POP_SCALE := 1.4
 const NOTICE_POP_TIME := 0.25
 const NOTICE_FADE_TIME := 0.5
-const TIMER_COLOR := Color("f4f1e8")
-## The timer turns this colour once the final stage starts. The notice uses it too.
-const FINAL_STAGE_COLOR := Color("ff6b57")
-## Notices for your bomb hits (#238) sit in the top-right corner under the match counters and the volume control
-## (audio_controls.gd, which ends at 152), right-aligned, so they keep clear of the timer, the area name, the collapse
-## warning and the final stage notice in the middle. A long name is cut short with "…" to stay in FEEDBACK_WIDTH.
-## Newest at the bottom, at most FEEDBACK_MAX at a time. Each stays FEEDBACK_TIME seconds and fades out over the last
-## FEEDBACK_FADE_TIME.
-const FEEDBACK_RIGHT := 32.0
+## Notices for your bomb hits (#238) sit in the top-right corner under the match counters (which end at 76),
+## right-aligned, so they keep clear of the timer, the area name, the collapse warning and the final stage notice in
+## the middle. Each is as wide as its text, up to FEEDBACK_WIDTH (the width of Feedback in hud.tscn); a longer name
+## is cut short with "…". Newest at the bottom, at most FEEDBACK_MAX at a time. Each stays FEEDBACK_TIME seconds and
+## fades out over the last FEEDBACK_FADE_TIME.
 const FEEDBACK_WIDTH := 400.0
-const FEEDBACK_TOP := 168.0
 const FEEDBACK_MAX := 3
 const FEEDBACK_TIME := 2.5
 const FEEDBACK_FADE_TIME := 0.5
@@ -31,8 +29,6 @@ const FEEDBACK_FADE_TIME := 0.5
 ## and your player in the middle of the screen, so it also clears the knockout dock at the bottom. Knockouts less
 ## than STREAK_WINDOW_MSEC apart make a streak, and the title names it. Knockouts while the banner is up add their
 ## names, up to BANNER_NAMES_MAX and then "+N", cut short with "…" past the banner's width.
-const BANNER_TOP_SHARE := 0.31
-const BANNER_WIDTH := 1200.0
 const BANNER_NAMES_MAX := 3
 const BANNER_POP_SCALE := 1.9
 const BANNER_POP_TIME := 0.22
@@ -40,17 +36,13 @@ const BANNER_TIME := 1.6
 const BANNER_FADE_TIME := 0.35
 const STREAK_WINDOW_MSEC := 4000
 const STREAK_TITLES: Array[String] = ["KNOCKOUT!", "DOUBLE KNOCKOUT!", "TRIPLE KNOCKOUT!", "QUAD KNOCKOUT!"]
-const FEEDBACK_HIT_COLOR := Color("f4f1e8")
-const FEEDBACK_KNOCKOUT_COLOR := Color("ffd166")
 ## Power-up icons (#145), one 96 px tile each in the order of map.gd's POWER_UP_TILES: bomb, blast, speed, kick, shield, heal,
 ## remote, pierce.
 const POWER_UPS_TEX := preload("res://assets/power_ups/power_ups.png")
 const POWER_UP_ICON_SIZE := 44
-## The controls hint in the bottom-left corner: its distance from the screen edges, and its size with the three rows
-## it starts with.
-const CONTROLS_HINT_LEFT := 32.0
-const CONTROLS_HINT_BOTTOM := 32.0
-const CONTROLS_HINT_SIZE := Vector2(346, 164)
+## The width of the keys in a row of the controls hint, as in hud.tscn, and the size of a power-up icon there.
+const HINT_KEYS_WIDTH := 162
+const HINT_ICON_SIZE := 36
 ## Icon tiles in POWER_UPS_TEX.
 const KICK_ICON := 3
 const REMOTE_ICON := 6
@@ -77,160 +69,69 @@ var _match_duration_ms := -1
 var _final_stage_at_ms := -1
 var _in_final_stage := false
 var _notice_tween: Tween
-var _controls_hint: PanelContainer
-var _hint_rows: VBoxContainer
 ## The controls hint rows for power-ups you hold, by key in POWER_UP_HINT_ROWS.
 var _power_up_hint_rows := {}
-var _player_count: Label
-var _power_ups: HBoxContainer
 var _combat_stats: CombatStatsView
-var _feedback: VBoxContainer
-var _banner: VBoxContainer
-var _banner_title: Label
-var _banner_name: Label
 var _banner_tween: Tween
 var _streak := 0
 var _banner_names := PackedStringArray()
 var _last_knockout_msec := -STREAK_WINDOW_MSEC
+## The controls hint's place in hud.tscn, which fits the three rows it starts with. It grows from there.
+var _hint_offset_top := 0.0
+var _hint_offset_right := 0.0
 
 @onready var _hearts: Hearts = $Hearts
 @onready var _timer: Label = $Timer
 @onready var _final_stage: Label = $FinalStage
+@onready var _player_count: Label = %PlayerCount
+@onready var _power_ups: HBoxContainer = $PowerUps
+@onready var _feedback: VBoxContainer = $Feedback
+@onready var _banner: VBoxContainer = $KnockoutBanner
+@onready var _banner_title: Label = %Title
+@onready var _banner_name: Label = %Names
+@onready var _controls_hint: PanelContainer = $ControlsHint
+@onready var _hint_rows: VBoxContainer = %Rows
 
 
 func _ready() -> void:
-	var counters := HBoxContainer.new()
-	counters.name = "MatchCounters"
-	counters.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	counters.alignment = BoxContainer.ALIGNMENT_END
-	counters.add_theme_constant_override("separation", 24)
-	add_child(counters)
-	counters.set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT)
-	counters.grow_horizontal = Control.GROW_DIRECTION_BEGIN
-	counters.offset_left = -32
-	counters.offset_right = -32
-	counters.offset_top = 32
-	counters.offset_bottom = 76
-
-	_player_count = Label.new()
-	_player_count.name = "PlayerCount"
-	_player_count.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_player_count.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	_player_count.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	_player_count.add_theme_font_size_override("font_size", 30)
-	_player_count.add_theme_color_override("font_color", TIMER_COLOR)
-	_player_count.add_theme_color_override("font_outline_color", Color("1b1826"))
-	_player_count.add_theme_constant_override("outline_size", 8)
-	counters.add_child(_player_count)
+	# Sharing a row with the alive count leaves the space below for the hit notices.
+	_combat_stats = CombatStatsView.new(true)
+	$MatchCounters.add_child(_combat_stats)
+	$MatchCounters.move_child(_combat_stats, 0)
+	_hint_offset_top = _controls_hint.offset_top
+	_hint_offset_right = _controls_hint.offset_right
+	# hud.tscn shows the alive count, so the editor shows it. In a match it waits for the roster.
 	_player_count.hide()
 
-	# Sharing a row with the alive count leaves the space below for audio controls.
-	_combat_stats = CombatStatsView.new(true)
-	counters.add_child(_combat_stats)
-	counters.move_child(_combat_stats, 0)
 
-	# Under the hearts. Empty, and so hidden, until you pick up your first power-up.
-	_power_ups = HBoxContainer.new()
-	_power_ups.name = "PowerUps"
-	_power_ups.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_power_ups.add_theme_constant_override("separation", 14)
-	add_child(_power_ups)
-	_power_ups.position = Vector2(32, 84)
-	_power_ups.hide()
-
-	_feedback = VBoxContainer.new()
-	_feedback.name = "Feedback"
-	_feedback.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_feedback.add_theme_constant_override("separation", 2)
-	add_child(_feedback)
-	_feedback.set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT)
-	_feedback.grow_horizontal = Control.GROW_DIRECTION_BEGIN
-	_feedback.offset_left = -FEEDBACK_RIGHT - FEEDBACK_WIDTH
-	_feedback.offset_right = -FEEDBACK_RIGHT
-	_feedback.offset_top = FEEDBACK_TOP
-
-	_banner = VBoxContainer.new()
-	_banner.name = "KnockoutBanner"
-	_banner.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_banner.add_theme_constant_override("separation", -12)
-	add_child(_banner)
-	_banner.set_anchors_preset(Control.PRESET_CENTER_TOP)
-	_banner.anchor_top = BANNER_TOP_SHARE
-	_banner.anchor_bottom = BANNER_TOP_SHARE
-	_banner.grow_horizontal = Control.GROW_DIRECTION_BOTH
-	_banner.offset_left = -BANNER_WIDTH / 2.0
-	_banner.offset_right = BANNER_WIDTH / 2.0
-	_banner.offset_top = 0
-	_banner.offset_bottom = 150
-	_banner.pivot_offset = Vector2(BANNER_WIDTH / 2.0, 60)
-	_banner_title = _outlined_label(64, FEEDBACK_KNOCKOUT_COLOR, 14)
-	_banner.add_child(_banner_title)
-	_banner_name = _outlined_label(28, FEEDBACK_HIT_COLOR, 8)
-	_banner_name.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-	_banner.add_child(_banner_name)
-	_banner.hide()
-
-	_controls_hint = PanelContainer.new()
-	_controls_hint.name = "ControlsHint"
-	_controls_hint.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	var background := StyleBoxFlat.new()
-	background.bg_color = Color(0.055, 0.09, 0.12, 0.85)
-	background.set_corner_radius_all(8)
-	background.content_margin_left = 16
-	background.content_margin_right = 16
-	background.content_margin_top = 12
-	background.content_margin_bottom = 12
-	_controls_hint.add_theme_stylebox_override("panel", background)
-	add_child(_controls_hint)
-	_controls_hint.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_LEFT)
-	_controls_hint.grow_vertical = Control.GROW_DIRECTION_BEGIN
-	_controls_hint.offset_left = CONTROLS_HINT_LEFT
-	_controls_hint.offset_top = -CONTROLS_HINT_BOTTOM - CONTROLS_HINT_SIZE.y
-	_controls_hint.offset_right = CONTROLS_HINT_LEFT + CONTROLS_HINT_SIZE.x
-	_controls_hint.offset_bottom = -CONTROLS_HINT_BOTTOM
-
-	_hint_rows = VBoxContainer.new()
-	_hint_rows.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_hint_rows.add_theme_constant_override("separation", 10)
-	_controls_hint.add_child(_hint_rows)
-	_add_hint_row(PackedStringArray(["W", "A", "S", "D"]), 36, "Move")
-	_add_hint_row(PackedStringArray(["Space"]), 162, "Place bomb")
-	_add_hint_row(PackedStringArray(["Esc"]), 68, "Menu")
-
-
-## A row of the controls hint: keycaps, or a power-up icon when icon is set, then what they do.
+## A row of the controls hint, as the rows in hud.tscn: keycaps, or a power-up icon when icon is set, then what they do.
 func _add_hint_row(caps: PackedStringArray, key_width: int, action: String, icon := -1) -> HBoxContainer:
 	var row := HBoxContainer.new()
 	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	row.add_theme_constant_override("separation", 6)
+	row.add_theme_constant_override("separation", 14)
 	_hint_rows.add_child(row)
 	var keys_box := HBoxContainer.new()
 	keys_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	keys_box.custom_minimum_size = Vector2(162, 38)
+	keys_box.custom_minimum_size.x = HINT_KEYS_WIDTH
 	keys_box.add_theme_constant_override("separation", 6)
 	row.add_child(keys_box)
 	if icon >= 0:
-		keys_box.add_child(_power_up_icon(icon, 38))
+		keys_box.add_child(_power_up_icon(icon, HINT_ICON_SIZE))
 	for cap: String in caps:
-		var keycap := _hint_label(cap)
-		keycap.custom_minimum_size = Vector2(key_width, 38)
+		var keycap := _label(cap, &"HudKeyCap")
+		keycap.custom_minimum_size.x = key_width
 		keycap.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		var style := StyleBoxFlat.new()
-		style.bg_color = Color("2c4148")
-		style.set_corner_radius_all(4)
-		keycap.add_theme_stylebox_override("normal", style)
 		keys_box.add_child(keycap)
-	row.add_child(_hint_label("  " + action))
+	row.add_child(_label(action, &"HudKeyAction"))
 	return row
 
 
-func _hint_label(text: String) -> Label:
+func _label(text: String, type: StringName) -> Label:
 	var label := Label.new()
 	label.text = text
+	label.theme_type_variation = type
 	label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	label.add_theme_font_size_override("font_size", 22)
-	label.add_theme_color_override("font_color", TIMER_COLOR)
 	return label
 
 
@@ -256,7 +157,7 @@ func start(match_duration_ms: int, final_stage_at_ms: int) -> void:
 	if _notice_tween != null:
 		_notice_tween.kill()
 	_final_stage.hide()
-	_timer.add_theme_color_override("font_color", TIMER_COLOR)
+	_timer.theme_type_variation = &"HudTimer"
 	_timer.text = _format_time(0)
 	_hearts.reset()
 	clear_feedback()
@@ -320,8 +221,8 @@ func _set_power_up_hints(power_ups: Dictionary) -> void:
 	# Grow upwards and to the right for the new rows, and shrink back when they go. Never smaller than the
 	# three rows the hint starts with.
 	var fit := _controls_hint.get_combined_minimum_size()
-	_controls_hint.offset_right = CONTROLS_HINT_LEFT + maxf(CONTROLS_HINT_SIZE.x, fit.x)
-	_controls_hint.offset_top = -CONTROLS_HINT_BOTTOM - maxf(CONTROLS_HINT_SIZE.y, fit.y)
+	_controls_hint.offset_right = maxf(_hint_offset_right, _controls_hint.offset_left + fit.x)
+	_controls_hint.offset_top = minf(_hint_offset_top, _controls_hint.offset_bottom - fit.y)
 
 
 ## The text of the controls hint, one line per row, for the checks.
@@ -359,10 +260,7 @@ func _add_power_up(kind: int, text: String, key: String) -> void:
 	icon.mouse_filter = Control.MOUSE_FILTER_PASS
 	row.add_child(icon)
 	if not text.is_empty():
-		var label := _hint_label(text)
-		label.add_theme_color_override("font_outline_color", Color("1b1826"))
-		label.add_theme_constant_override("outline_size", 6)
-		row.add_child(label)
+		row.add_child(_label(text, &"HudValue"))
 	_power_ups.add_child(row)
 
 
@@ -373,16 +271,16 @@ func show_feedback(text: String) -> void:
 		var oldest := _feedback.get_child(0)
 		_feedback.remove_child(oldest)
 		oldest.queue_free()
-	var label := Label.new()
-	label.text = text
-	label.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	var label := _label(text, &"HudNotice")
+	label.size_flags_horizontal = Control.SIZE_SHRINK_END
 	label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-	label.add_theme_font_size_override("font_size", 28)
-	label.add_theme_color_override("font_color", FEEDBACK_HIT_COLOR)
-	label.add_theme_color_override("font_outline_color", Color("1b1826"))
-	label.add_theme_constant_override("outline_size", 8)
 	_feedback.add_child(label)
+	# A label that can trim its text asks for no width, so give it the width of its text and its box, up to the
+	# width of the column.
+	var font_size := label.get_theme_font_size("font_size")
+	var text_width := label.get_theme_font("font").get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size).x
+	var box_width := label.get_theme_stylebox("normal").get_minimum_size().x
+	label.custom_minimum_size.x = minf(ceilf(text_width + box_width) + 2.0, FEEDBACK_WIDTH)
 	var tween := label.create_tween()
 	tween.tween_interval(FEEDBACK_TIME - FEEDBACK_FADE_TIME)
 	tween.tween_property(label, "modulate:a", 0.0, FEEDBACK_FADE_TIME)
@@ -422,17 +320,6 @@ static func _names_text(names: PackedStringArray) -> String:
 	return "%s +%d" % [", ".join(names.slice(0, BANNER_NAMES_MAX)), names.size() - BANNER_NAMES_MAX]
 
 
-func _outlined_label(font_size: int, color: Color, outline: int) -> Label:
-	var label := Label.new()
-	label.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	label.add_theme_font_size_override("font_size", font_size)
-	label.add_theme_color_override("font_color", color)
-	label.add_theme_color_override("font_outline_color", Color("1b1826"))
-	label.add_theme_constant_override("outline_size", outline)
-	return label
-
-
 ## The texts of the notices on screen, oldest first, for the checks.
 func feedback_texts() -> PackedStringArray:
 	var texts := PackedStringArray()
@@ -459,7 +346,7 @@ func set_elapsed(elapsed_ms: int) -> bool:
 	if _final_stage_at_ms < 0 or _in_final_stage or elapsed_ms < _final_stage_at_ms:
 		return false
 	_in_final_stage = true
-	_timer.add_theme_color_override("font_color", FINAL_STAGE_COLOR)
+	_timer.theme_type_variation = &"HudTimerFinal"
 	# A client that comes in late, for example after a resume, shows only what is left of the notice.
 	var notice_left := FINAL_STAGE_NOTICE_TIME - (elapsed_ms - _final_stage_at_ms) / 1000.0
 	if notice_left <= 0.0:

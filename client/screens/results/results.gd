@@ -9,7 +9,8 @@ signal spectate_player_requested(player_id: int)
 signal ghost_notice_visibility_changed(shown: bool)
 
 const ArtStyle = preload("res://match/art_style.gd")
-const CombatStatsView = preload("res://match/hud/combat_stats.gd")
+const MatchResults = preload("res://screens/results/match_results.gd")
+const MATCH_RESULTS_SCENE = preload("res://screens/results/match_results.tscn")
 const GhostDock = preload("res://screens/results/ghost_dock.gd")
 const GhostCutoffNotice = preload("res://screens/results/ghost_cutoff_notice.gd")
 const GHOST_CUTOFF_SCENE = preload("res://screens/results/ghost_cutoff_notice.tscn")
@@ -26,11 +27,7 @@ const TRANSITION_NOTICE_SECONDS := 4.0
 const GHOST_HINT_CHOOSING := "Move at 80% speed and place bombs with Space to help your squad."
 
 var _heading := ""
-var _rank := 0
 var _cause := ""
-var _summary := ""
-var _local_members: PackedStringArray = []
-var _standings: Array[Dictionary] = []
 var _watching := ""
 var _watching_index := 0
 var _watching_total := 0
@@ -48,21 +45,8 @@ var _spectator_list: ItemList
 var _ghost_cutoff_notice: GhostCutoffNotice
 var _ghost_hint: Label
 var _ghost_dock: GhostDock
-var _combat_stats: CombatStatsView
+var _screen: MatchResults
 
-@onready var _screen: Control = %Screen
-@onready var _result_title: Label = %ResultTitle
-@onready var _rank_label: Label = %Rank
-@onready var _your_squad_label: Label = %YourSquad
-@onready var _summary_label: Label = %Summary
-@onready var _result_cause: Label = %ResultCause
-@onready var _standings_separator: HSeparator = %StandingsSeparator
-@onready var _standings_label: Label = %StandingsLabel
-@onready var _standings_panel: PanelContainer = %StandingsPanel
-@onready var _standings_scroll: ScrollContainer = %StandingsScroll
-@onready var _standings_list: VBoxContainer = %Standings
-@onready var _result_play_again: Button = %ResultPlayAgain
-@onready var _result_spectate: Button = %ResultSpectate
 @onready var _dock: CenterContainer = %Dock
 @onready var _dock_card: PanelContainer = _dock.get_node("Card")
 @onready var _prev_target: Button = %PrevTarget
@@ -74,14 +58,17 @@ var _combat_stats: CombatStatsView
 
 
 func _ready() -> void:
-	_combat_stats = CombatStatsView.new(false)
-	var result_content := _rank_label.get_parent()
-	result_content.add_child(_combat_stats)
-	result_content.move_child(_combat_stats, _rank_label.get_index() + 1)
+	# Swap in the standalone final screen while retaining the existing match dock.
+	var legacy_screen: Control = %Screen
+	remove_child(legacy_screen)
+	legacy_screen.queue_free()
+	_screen = MATCH_RESULTS_SCENE.instantiate() as MatchResults
+	add_child(_screen)
+	_screen.reset()
+	_screen.play_again_requested.connect(play_again_requested.emit)
+	_screen.spectate_requested.connect(_toggle_spectate_from_results)
 
 	_play_again.pressed.connect(func() -> void: play_again_requested.emit())
-	_result_play_again.pressed.connect(func() -> void: play_again_requested.emit())
-	_result_spectate.pressed.connect(_toggle_spectate_from_results)
 	_prev_target.pressed.connect(func() -> void: spectate_prev_requested.emit())
 	_next_target.pressed.connect(func() -> void: spectate_next_requested.emit())
 	_spectate.toggled.connect(_on_spectate_toggled)
@@ -174,7 +161,7 @@ func _create_spectator_list() -> void:
 func reset() -> void:
 	_ghost_cutoff_notice.clear()
 	hide()
-	_combat_stats.hide()
+	_screen.reset()
 	_finished = false
 	_ghost_mode = ""
 	_can_return_as_ghost = false
@@ -186,18 +173,13 @@ func reset() -> void:
 	_ghost_dock.set_transition_notice("")
 	_ghost_dock.hide()
 	_heading = ""
-	_rank = 0
 	_cause = ""
-	_summary = ""
-	_local_members = []
-	_standings = []
 	_watching = ""
 	_watching_index = 0
 	_watching_total = 0
 	_spectate.set_pressed_no_signal(false)
 	_spectator_list.clear()
 	_refresh_spectator_list()
-	_clear_standings()
 	_update_dock_focus()
 	_screen.hide()
 	_dock.hide()
@@ -206,11 +188,7 @@ func reset() -> void:
 func show_knockout(cause: String) -> void:
 	_finished = false
 	_heading = "Knocked out"
-	_rank = 0
 	_cause = cause
-	_summary = ""
-	_local_members = []
-	_standings = []
 	_refresh()
 	show()
 	_release_own_focus()
@@ -262,9 +240,12 @@ func show_result(
 		rank: int,
 		cause: String,
 		summary: String = "",
-		local_members: PackedStringArray = PackedStringArray(),
+		local_members: Array = [],
 		standings: Array[Dictionary] = [],
-		combat_stats: Dictionary = {}
+		combat_stats: Dictionary = {},
+		combat_report: Dictionary = {},
+		character: String = "",
+		outcome: String = "draw"
 ) -> void:
 	_ghost_cutoff_notice.clear()
 	_finished = true
@@ -273,17 +254,12 @@ func show_result(
 	_clear_transition_notice()
 	_ghost_play_ended = false
 	_heading = heading
-	_rank = rank
 	_cause = cause
-	_summary = summary
-	_local_members = local_members
-	_standings = standings
-	_combat_stats.show_totals(combat_stats)
+	_screen.set_result(heading, rank, cause, summary, local_members, standings, combat_stats, combat_report, character, outcome)
 	_watching = ""
 	_watching_index = 0
 	_watching_total = 0
 	_spectate.set_pressed_no_signal(false)
-	_populate_standings()
 	_refresh()
 	show()
 	_update_dock_focus()
@@ -378,32 +354,6 @@ func _request_choice(choice: String) -> void:
 	knockout_choice_requested.emit(choice)
 
 
-func _clear_standings() -> void:
-	for child: Node in _standings_list.get_children():
-		_standings_list.remove_child(child)
-		child.queue_free()
-
-
-func _populate_standings() -> void:
-	_clear_standings()
-	_standings_scroll.scroll_vertical = 0
-	for i in range(_standings.size()):
-		var entry: Dictionary = _standings[i]
-		var entry_rank := int(entry.get("rank", i + 1))
-		var is_local := bool(entry.get("is_local", false))
-		var members: PackedStringArray = entry.get("members", PackedStringArray())
-		var squad_label := "Your squad" if is_local else "Squad %d" % (i + 1)
-		var text := "#%d  %s — %s" % [entry_rank, squad_label, ", ".join(members)] if not members.is_empty() else "#%d  %s" % [entry_rank, squad_label]
-		var row := Label.new()
-		row.text = text
-		row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		row.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		row.add_theme_font_size_override("font_size", 24)
-		if is_local:
-			row.add_theme_color_override("font_color", LOCAL_SQUAD_COLOR)
-		_standings_list.add_child(row)
-
-
 ## Spectators have their own corner so the centre of the map stays in view.
 ## Restore the scene's original layout when returning to ghost play or results.
 func _set_spectator_layout(compact: bool) -> void:
@@ -442,20 +392,6 @@ func _refresh() -> void:
 	_play_again.visible = true
 	_play_again.theme_type_variation = &"PrimaryButton" if not _become_ghost.visible else &""
 	_spectate.visible = _ghost_mode != "spectating"
-
-	_result_title.text = _heading
-	_rank_label.text = "Squad rank #%d" % _rank
-	_rank_label.visible = _rank > 0
-	_your_squad_label.text = "Your squad: %s" % ", ".join(_local_members)
-	_your_squad_label.visible = not _local_members.is_empty()
-	_summary_label.text = _summary
-	_summary_label.visible = not _summary.is_empty()
-	_result_cause.text = _cause
-	_result_cause.visible = not _cause.is_empty()
-	var has_standings := not _standings.is_empty()
-	_standings_separator.visible = has_standings
-	_standings_label.visible = has_standings
-	_standings_panel.visible = has_standings
 
 	_title.text = _heading
 	_prev_target.visible = spectating and _watching_total > 1

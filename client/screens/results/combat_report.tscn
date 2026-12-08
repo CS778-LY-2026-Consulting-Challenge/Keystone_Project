@@ -1,0 +1,72 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://screens/results/combat_report.gd" id="1_report"]
+[ext_resource type="Theme" path="res://screens/results/match_results_theme.tres" id="2_theme"]
+
+[ext_resource type="Theme" path="res://screens/ui/ui_theme.tres" id="3_menu_theme"]
+[ext_resource type="Script" path="res://screens/ui/action_button.gd" id="4_button"]
+
+[sub_resource type="ButtonGroup" id="ReportDirection"]
+
+[node name="CombatReport" type="VBoxContainer"]
+theme = ExtResource("2_theme")
+theme_override_constants/separation = 12
+script = ExtResource("1_report")
+
+[node name="Toolbar" type="HBoxContainer" parent="."]
+layout_mode = 2
+theme_override_constants/separation = 12
+
+[node name="Toggle" type="Button" parent="Toolbar"]
+unique_name_in_owner = true
+layout_mode = 2
+toggle_mode = true
+theme = ExtResource("3_menu_theme")
+theme_type_variation = &"SmallButton"
+mouse_default_cursor_shape = 2
+script = ExtResource("4_button")
+text = "Show combat details"
+
+[node name="Directions" type="HBoxContainer" parent="Toolbar"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_constants/separation = 8
+alignment = 2
+
+[node name="DamageDealt" type="Button" parent="Toolbar/Directions"]
+unique_name_in_owner = true
+layout_mode = 2
+toggle_mode = true
+button_pressed = true
+button_group = SubResource("ReportDirection")
+theme = ExtResource("3_menu_theme")
+theme_type_variation = &"SmallButton"
+mouse_default_cursor_shape = 2
+script = ExtResource("4_button")
+text = "Damage dealt"
+
+[node name="DamageTaken" type="Button" parent="Toolbar/Directions"]
+unique_name_in_owner = true
+layout_mode = 2
+toggle_mode = true
+button_group = SubResource("ReportDirection")
+theme = ExtResource("3_menu_theme")
+theme_type_variation = &"SmallButton"
+mouse_default_cursor_shape = 2
+script = ExtResource("4_button")
+text = "Damage taken"
+
+[node name="Players" type="Tree" parent="."]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 316)
+layout_mode = 2
+columns = 3
+column_titles_visible = true
+hide_root = true
+hide_folding = true
+texture_filter = 1
+theme_override_constants/icon_margin = 10
+theme_override_constants/v_separation = 5
+theme_override_font_sizes/font_size = 23
+theme_override_font_sizes/title_button_font_size = 20
