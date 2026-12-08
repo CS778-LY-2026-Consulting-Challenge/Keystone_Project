@@ -111,11 +111,13 @@ test('admin commands isolate rooms, reload settings, restart clients and publish
   await guest.wait(m => m.type === 'snapshot' && m.matchId === restarted.matchId && m.tick === 0);
   assert.equal((await stateUntil(({ rooms }) => rooms.find(room => room.roomId === otherId))).phase, 'lobby');
 
-  // Leave one squad ahead on hearts, but keep the match running until the command.
+  // Leave one squad ahead on hearts. All squads are still alive when the admin ends the match.
   for (const player of room.players) if (player.squadId !== squadId) player.hp = 1;
   const ended = await assertNoStore(await command('end'), 200);
-  assert.deepEqual(ended.result, { winnerSquadId: squadId, reason: 'time_limit' });
-  await host.wait(m => m.type === 'snapshot' && m.matchId === restarted.matchId && m.result?.winnerSquadId === squadId);
+  assert.deepEqual(ended.result, { winnerSquadId: null, reason: 'time_limit' });
+  const final = await host.wait(m => m.type === 'snapshot' && m.matchId === restarted.matchId && m.result?.reason === 'time_limit');
+  assert.deepEqual(final.result, ended.result);
+  assert.equal(final.squadRank, 1);
   await assertNoStore(await command('end'), 409);
 
   // Resetting a finished room starts a new match without emitting a second match_end for the finished match.
@@ -134,7 +136,7 @@ test('admin commands isolate rooms, reload settings, restart clients and publish
   ]);
   assert.equal(matchEvents[0].settings.ghostsEnabled, true);
   assert.equal(matchEvents[2].settings.ghostsEnabled, false);
-  assert.equal(matchEvents[3].winnerSquadId, squadId);
+  assert.equal(matchEvents[3].winnerSquadId, null);
   assert.equal(matchEvents[3].elapsedMs, ended.elapsedMs);
   assert.equal(matchEvents[3].humans + matchEvents[3].bots, 99);
 });

@@ -24,6 +24,7 @@ const HISTORY_TICKS := 8.0
 var _clock: ServerClock
 var _tick_rate_hz := MovementSim.DEFAULT_TICK_RATE_HZ
 var _move_interval := float(MovementSim.DEFAULT_TICK_RATE_HZ) / MovementSim.DEFAULT_MOVEMENT_SPEED
+var _terrain_at: Callable = Callable()
 var _buffer := 1.0
 var _buffer_target := 1.0
 var _buffer_at_ms := -1.0
@@ -34,11 +35,12 @@ var _render_tick := 0.0
 var _players: Dictionary[int, Dictionary] = {}
 
 
-func reset(tick_rate_hz: int, movement_speed: float, clock: ServerClock) -> void:
+func reset(tick_rate_hz: int, movement_speed: float, clock: ServerClock, terrain_at: Callable = Callable()) -> void:
 	_clock = clock
 	_tick_rate_hz = maxi(1, tick_rate_hz)
 	var speed := movement_speed if is_finite(movement_speed) and movement_speed > 0.0 else MovementSim.DEFAULT_MOVEMENT_SPEED
 	_move_interval = float(_tick_rate_hz) / speed
+	_terrain_at = terrain_at
 	_buffer = 1.0
 	_buffer_target = 1.0
 	_buffer_at_ms = -1.0
@@ -75,7 +77,7 @@ func push_snapshot(tick: int, players: Array, local_player_id: int, ghost_states
 		var is_ghost := ghost_state is Dictionary and str(ghost_state.get("mode", "")) == "ghost"
 		var power_ups: Variant = state.get("powerUps", {})
 		var speed := int(power_ups.get("speed", 0)) if power_ups is Dictionary else 0
-		var step_ticks := MovementSim.step_interval_ticks(_move_interval, speed, is_ghost)
+		var step_ticks := MovementSim.step_interval_ticks(_move_interval, speed, is_ghost, _terrain_of(tile))
 
 		var known: Variant = _players.get(player_id)
 		var offset := Vector2i.ZERO if known == null else tile - Vector2i(known.tile)
@@ -94,9 +96,9 @@ func push_snapshot(tick: int, players: Array, local_player_id: int, ghost_states
 			if not slides.is_empty() and float(slides.back().end) > float(tick):
 				# The server stepped again sooner than the last slide assumed: finish that one by now.
 				slides.back().end = maxf(float(tick), float(slides.back().start))
-			# The step length in force when the server stepped: the speed before this snapshot.
+			# The step length in force when the server stepped: the speed and terrain before this snapshot.
 			slides.append({"start": float(tick), "end": float(tick) + float(player.step_ticks),
-				"from": Vector2i(player.tile), "to": tile})
+				"duration": float(player.step_ticks), "from": Vector2i(player.tile), "to": tile})
 			player.tile = tile
 		var turns: Array = player.turns
 		var last_facing: String = turns.back().facing if not turns.is_empty() else str(player.facing)
@@ -118,6 +120,7 @@ func sample(player_id: int, now_ms: float) -> Dictionary:
 	var render := _render_tick_at(now_ms)
 	var slides: Array = player.slides
 	var position := Vector2(player.tile)
+	var step_ticks := float(player.step_ticks)
 	if not slides.is_empty():
 		position = Vector2(slides[0].from)
 		for slide: Dictionary in slides:
@@ -126,6 +129,8 @@ func sample(player_id: int, now_ms: float) -> Dictionary:
 			var length := float(slide.end) - float(slide.start)
 			var t := 1.0 if length <= 0.0 else clampf((render - float(slide.start)) / length, 0.0, 1.0)
 			position = Vector2(slide.from).lerp(Vector2(slide.to), t)
+			if render <= float(slide.end):
+				step_ticks = minf(step_ticks, float(slide.get("duration", step_ticks)))
 		while slides.size() > 1 and float(slides[0].end) < render - HISTORY_TICKS:
 			slides.pop_front()
 		if slides.size() == 1 and float(slides[0].end) < render - HISTORY_TICKS:
@@ -133,7 +138,11 @@ func sample(player_id: int, now_ms: float) -> Dictionary:
 	var turns: Array = player.turns
 	while not turns.is_empty() and float(turns[0].tick) <= render:
 		player.facing = turns.pop_front().facing
-	return {"position": position, "facing": str(player.facing), "speed": float(_tick_rate_hz) / float(player.step_ticks)}
+	return {"position": position, "facing": str(player.facing), "speed": float(_tick_rate_hz) / step_ticks}
+
+
+func _terrain_of(tile: Vector2i) -> String:
+	return str(_terrain_at.call(tile)) if _terrain_at.is_valid() else "."
 
 
 ## The tick players are drawn at: the clock minus the buffer, which follows the measured jitter slowly.

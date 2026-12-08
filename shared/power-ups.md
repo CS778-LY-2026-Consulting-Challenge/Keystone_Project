@@ -21,7 +21,7 @@ A player starts with 1 bomb, range 1, speed 0, and no kick, shield, remote or pi
 
 ## Hiding and uncovering
 
-- When a match starts, each breakable wall hides a power-up with a chance of 35% (the server's `POWER_UP_SHARE`). The kind is drawn at random with these weights: bomb 24, range 24, speed 14, kick 10, shield 12, heal 16, remote 4, pierce 4. Remote and pierce are rare: about one power-up in 14 is one of them. The client draws them with a coloured outline. Nobody can see a hidden power-up.
+- When a match starts, each breakable wall has an 80% chance to hide a power-up (the server's `POWER_UP_SHARE`). The kind is drawn at random with these weights: bomb 24, range 24, speed 14, kick 10, shield 12, heal 16, remote 4, pierce 4. About one power-up in 14 is a remote or pierce. The client draws them with a coloured outline. Nobody can see a hidden power-up.
 - A blast that breaks a wall turns it into its power-up, or into floor if it hid none. The tile change says which.
 - A blast burns the power-ups already lying in it: they become floor. A power-up uncovered by a blast in the same tick is not burned.
 - A tile that collapses takes its power-up, hidden or not, with it.
@@ -34,7 +34,7 @@ After movement and sliding bombs each tick, every living player standing on a po
 ## Kicking
 
 - A player with kick who tries to step into a tile with a bomb sends that bomb sliding in the direction of the step. The player stays where they are. A bomb that is already sliding cannot be kicked again until it stops.
-- A sliding bomb moves one tile every 2 ticks (10 tiles a second). It stops before a tile that is not floor, before another bomb and before a living player. It keeps its fuse, owner and range, and blows up where it is when the fuse runs out or a blast hits it.
+- A sliding bomb moves one tile every 2 ticks (10 tiles a second). It stops before a blocked tile, another bomb or a living player. Both cells of a living player's step block the bomb until the step ends. A bomb under a living player stays in that tile. Sliding bombs pass through ghosts. A stopped bomb keeps its fuse, owner and range and can be kicked again once the path clears.
 - Sliding bombs move after players and before placement requests, in ascending bomb ID order.
 
 ## Tick order

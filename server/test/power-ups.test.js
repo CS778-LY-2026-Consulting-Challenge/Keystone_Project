@@ -42,6 +42,17 @@ test('each power-up kind can be picked and the share decides how many walls hide
   assert.equal(all.hiddenPowerUps.size, 8);
 });
 
+test('new matches hide a power-up when a wall roll is below the default 80% threshold', () => {
+  const map = makeMap(['++' + '.'.repeat(14), ...Array(15).fill('.'.repeat(16))]);
+  const rolls = [0.799, 0, 0.8];
+  const game = new Game({ map, now: () => 0, powerUpRandom: () => rolls.shift() });
+  const host = game.connect(() => {});
+  game.handle(host, { type: 'create_room', requestId: 1, displayName: 'Host' });
+  assert.ok(game.controlMatch(host.room, 'start'));
+  assert.deepEqual([...host.room.combat.hiddenPowerUps], [[0, 'b']]);
+  assert.deepEqual(rolls, []);
+});
+
 test('blowing up a wall uncovers its power-up, and a later blast burns it', () => {
   const combat = combatWith(['#####', '#.+.#', '#####'], 'r');
   const owner = makePlayer(1, 1, 1);
@@ -156,6 +167,83 @@ test('a kick past the edge of a map with no border does nothing, instead of wrap
   assert.equal(combat.kickBomb(-1, 1, directions.left, 0), false);
   assert.equal(combat.bombs.get(3).slide, undefined);
 });
+
+test('a kicked bomb stays put while a living player is standing on it', () => {
+  const combat = new Combat(makeMap(['.....']), TICK_MS);
+  const owner = makePlayer(1, 1, 0);
+  assert.ok(combat.placeBomb(owner, 0));
+  assert.ok(combat.kickBomb(1, 0, directions.right, 0));
+  combat.slideBombs(2, [owner]);
+
+  const bomb = combat.bombs.get(1);
+  assert.ok(bomb);
+  assert.equal(bomb.slide, undefined);
+  assert.equal(combat.snapshot(2).bombs[0].fuseRemainingMs, FUSE_MS - 2 * TICK_MS);
+});
+
+test('a kicked bomb slides through an active ghost and stops before a living player', () => {
+  const combat = new Combat(makeMap(['......']), TICK_MS);
+  const ghost = makePlayer(2, 2, 0, { hp: 0, ghostMode: 'ghost' });
+  const blocker = makePlayer(3, 4, 0);
+  assert.ok(combat.placeBomb(makePlayer(1, 1, 0), 0));
+  assert.ok(combat.kickBomb(1, 0, directions.right, 0));
+  const players = [ghost, blocker];
+  combat.slideBombs(2, players);
+  const bomb = combat.bombs.get(2);
+  assert.ok(bomb, 'the bomb can share the ghost tile');
+  combat.slideBombs(4, players);
+  combat.slideBombs(6, players);
+  assert.equal(combat.bombs.get(3), bomb);
+  assert.equal(bomb.slide, undefined);
+  assert.equal(combat.snapshot(6).bombs[0].fuseRemainingMs, FUSE_MS - 6 * TICK_MS);
+});
+
+for (const isGhost of [false, true]) {
+  const expected = isGhost ? 'slides through a moving ghost’s starting tile' : 'stops before a moving player’s starting tile';
+  test(`a kicked bomb ${expected}`, () => {
+    const game = new Game({ map: makeMap(Array(16).fill('.'.repeat(16))), now: () => 0 });
+    const kicker = game.connect(() => {});
+    const runner = game.connect(() => {}, { ghostControls: true });
+    game.handle(kicker, { type: 'create_room', requestId: 1, displayName: 'Kicker' });
+    const room = kicker.room;
+    game.handle(runner, { type: 'join_room', requestId: 1, displayName: 'Runner', inviteCode: room.inviteCode });
+    assert.ok(game.controlMatch(room, 'start'));
+    room.botControllers.clear();
+    for (const bot of room.bots) Object.assign(bot, { x: 14, y: 14 });
+    Object.assign(kicker.player, { x: 4, y: 6, kick: true });
+    Object.assign(runner.player, { x: 7, y: 6 });
+    if (isGhost) Object.assign(runner.player, { hp: 0, ghostMode: 'ghost', knockout: { cause: 'collapse', tick: 0 } });
+    assert.ok(room.combat.placeBomb({ ...kicker.player, x: 5, y: 6 }, room.tick));
+
+    game.handle(kicker, { type: 'input', seq: 1, move: 'right', placeBomb: false });
+    game.tick();
+    game.handle(kicker, { type: 'input', seq: 2, move: 'none', placeBomb: false });
+    while (room.tick < 3) game.tick();
+    const [bomb] = room.combat.bombs.values();
+    assert.equal(bomb.x, 6);
+
+    game.handle(runner, { type: 'input', seq: 1, move: 'down', placeBomb: false });
+    game.tick();
+    game.handle(runner, { type: 'input', seq: 2, move: 'none', placeBomb: false });
+    assert.deepEqual([runner.player.x, runner.player.y], [7, 7]);
+    game.tick();
+    if (isGhost) {
+      assert.equal(bomb.x, 7);
+      assert.ok(bomb.slide);
+      return;
+    }
+    assert.equal(bomb.x, 6);
+    assert.equal(bomb.slide, undefined);
+
+    // The bomb can be kicked again once the runner has completed the step.
+    while (room.tick < 8) game.tick();
+    assert.equal(bomb.x, 6);
+    assert.ok(room.combat.kickBomb(6, 6, directions.right, room.tick));
+    game.tick();
+    game.tick();
+    assert.equal(bomb.x, 7);
+  });
+}
 
 test('in a match, speed shortens steps and kick moves the bomb instead of blocking', () => {
   const game = new Game({ map: makeMap(['.'.repeat(100), ...Array(99).fill('.'.repeat(100))]), now: () => 0, powerUpShare: 0 });
@@ -320,14 +408,14 @@ test('only clients that ask for power-ups see them; others see floor', () => {
   assert.deepEqual(jsonMe.powerUps, { bombs: 2, range: 2, speed: 0, kick: false, shield: false, remote: false, pierce: false });
 });
 
-test('bombs start with a range of 1 and a 2.5-second fuse, and three range power-ups reach the limit', () => {
-  assert.equal(FUSE_MS, 2500);
+test('bombs start with a range of 1 and detonate after 2 seconds, and three range power-ups reach the limit', () => {
   assert.equal(START.range, 1);
   const combat = combatWith(['......', '......'], 'r');
   const player = makePlayer(1, 0, 0);
   combat.placeBomb(player, 0);
   const [bomb] = combat.snapshot(0).bombs;
-  assert.equal(bomb.fuseDurationMs, 2500);
+  assert.equal(bomb.fuseDurationMs, 2000);
+  assert.equal(bomb.fuseRemainingMs, 2000);
   assert.equal(bomb.blastCells.length, 3); // Itself, one to the right and the one below.
   for (let i = 0; i < 4; i++) {
     combat.tiles[0] = 'r';
@@ -335,6 +423,13 @@ test('bombs start with a range of 1 and a 2.5-second fuse, and three range power
   }
   assert.equal(player.blastRange, START.range + 3);
   assert.equal(MAX.range, START.range + 3);
+
+  combat.advance(FUSE_TICKS - 1, []);
+  assert.equal(combat.snapshot(FUSE_TICKS - 1).bombs[0].fuseRemainingMs, TICK_MS);
+  assert.equal(combat.snapshot(FUSE_TICKS - 1).explosions.length, 0);
+  combat.advance(FUSE_TICKS, []);
+  assert.equal(combat.snapshot(FUSE_TICKS).bombs.length, 0);
+  assert.equal(combat.snapshot(FUSE_TICKS).explosions.length, 1);
 });
 
 test('the power-up share must be from 0 to 1', () => {
