@@ -60,7 +60,6 @@ const STRINGS = {
 		speedCol: 'Speed',
 		noBots: 'No bot matches the filter.',
 		botsSummary: (alive, total, counts) => `${alive} of ${total} alive · ${counts}`,
-		'tier.mixed': 'Mixed (default)',
 		'tier.beginner': 'Beginner',
 		'tier.regular': 'Regular',
 		'tier.advanced': 'Advanced',
@@ -230,7 +229,6 @@ const STRINGS = {
 		speedCol: '速度',
 		noBots: '没有符合条件的机器人。',
 		botsSummary: (alive, total, counts) => `存活 ${alive} / ${total} · ${counts}`,
-		'tier.mixed': '混合（默认）',
 		'tier.beginner': '简单',
 		'tier.regular': '普通',
 		'tier.advanced': '困难',
@@ -672,7 +670,11 @@ function roomCard(room) {
 	);
 	if (!lobby) {
 		buttons.append(button(t('botsButton'), false, () => {
-			botsRoomId = room.roomId;
+			if (botsRoomId !== room.roomId) {
+				botsRoomId = room.roomId;
+				botsData = null; // Hide the last room's bots until this room's arrive.
+				render();
+			}
 			location.hash = 'bots';
 		}, 'push'));
 	}
@@ -892,7 +894,7 @@ function saveMixNext(event) {
 	act(t('done.mixNext'), () => api('POST', '/admin/api/config', { botMix: mix }));
 }
 
-// The form edits the two ghost settings, the only ones POST /admin/api/config takes. It is
+// The form edits the two ghost settings; the bot mix for the next match is on the Bot mix tab. It is
 // refilled only when the server's next match settings change, so a poll never throws away
 // what someone is typing. The table beside it compares one match's settings with the next.
 function showSettings(state) {

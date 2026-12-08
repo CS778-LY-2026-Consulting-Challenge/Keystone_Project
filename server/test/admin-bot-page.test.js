@@ -32,6 +32,7 @@ function harness(overrides = {}) {
     render() { effects.push('render'); },
     setStatus(key) { effects.push(key); },
     askForToken() { effects.push('sign-out'); },
+    loadMatchEvents() {},
     t: key => key, toast() { effects.push('toast'); }, mixText: () => '',
     readMix: () => ({ beginner: 1, regular: 0, advanced: 0 }),
     mixTotal: mix => Object.values(mix).reduce((a, b) => a + b, 0),
@@ -62,6 +63,7 @@ for (const outcome of ['success', 'failure', 'unauthorized']) {
     const older = context.poll();
     await context.poll();
     const before = [...effects];
+    assert.deepEqual(before, ['render', 'live', 'schedule'], 'the latest poll must succeed cleanly');
     if (outcome === 'success') held.resolve(reply({ rooms: [room('A')] }));
     else held.reject(outcome === 'unauthorized' ? new Unauthorized() : new Error('old network error'));
     await older;
@@ -192,9 +194,9 @@ for (const changed of ['session', 'draft']) {
     });
     context.applyMixNow({ preventDefault() {} });
     if (changed === 'session') context.session++;
-    context.mixNowFilledFor = 'new-draft';
+    else context.mixNowFilledFor = 'new-draft';
     held.resolve();
     await pending;
-    assert.equal(context.mixNowFilledFor, 'new-draft');
+    assert.equal(context.mixNowFilledFor, changed === 'session' ? 'match-A' : 'new-draft');
   });
 }
