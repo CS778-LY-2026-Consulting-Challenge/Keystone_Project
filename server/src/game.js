@@ -1,6 +1,6 @@
 import { randomInt, randomUUID } from 'node:crypto';
 import { BotController, forecastDanger } from './bots.js';
-import { Combat, FUSE_MS, MAX_HEARTS } from './combat.js';
+import { Combat, FUSE_MS, INVULNERABILITY_MS, MAX_HEARTS } from './combat.js';
 import ghostDefaults from './ghost-config.json' with { type: 'json' };
 import { POWER_UP_SHARE, POWER_UP_TILES, START, hasDefaultPowerUps, powerUpState } from './power-ups.js';
 import { directions } from './protocol.js';
@@ -38,6 +38,19 @@ const MIN_GHOST_BOMB_COOLDOWN_MS = 10_000;
 const GHOST_MOVEMENT_FACTOR = 0.8;
 // Stepping away from an ice tile ('i' in map.terrain) takes two-thirds as many ticks (rounded, minimum 1).
 const ICE_STEP_FACTOR = 2 / 3;
+// Volcanic vents ('v' in map.terrain) cycle deterministically on elapsedMs: calm -> warning -> erupting (#290).
+export const VENT_CALM_MS = 8_000;
+export const VENT_WARNING_MS = 2_000;
+export const VENT_ERUPT_MS = 2_000;
+export const VENT_CYCLE_MS = VENT_CALM_MS + VENT_WARNING_MS + VENT_ERUPT_MS;
+
+export function ventPhaseAt(elapsedMs) {
+  if (elapsedMs < 0) return 'calm';
+  const offset = elapsedMs % VENT_CYCLE_MS;
+  if (offset < VENT_CALM_MS) return 'calm';
+  if (offset < VENT_CALM_MS + VENT_WARNING_MS) return 'warning';
+  return 'erupting';
+}
 // Map coordinates grow to the right and down. Use a fixed order for adjacent landings.
 const GHOST_LANDING_OFFSETS = [directions.up, directions.left, directions.right, directions.down];
 
@@ -274,6 +287,12 @@ export class Game {
       return neighbors.filter(neighbor => map.tiles[neighbor] === '.').length >= 2 ? [index] : [];
     });
     if (this.spawnTiles.length < MAX_SEATS) throw new Error('Invalid match map');
+    this.ventTiles = [];
+    if (this.map.terrain) {
+      for (let i = 0; i < this.map.terrain.length; i++) {
+        if (this.map.terrain[i] === 'v') this.ventTiles.push(i);
+      }
+    }
     this.rooms = new Map();
     this.resumeSeats = new Map();
     this.reconnects = 0;
@@ -758,7 +777,8 @@ export class Game {
       const { playerId, squadId, x, y, facing, hp, invulnerableUntilMs, knockout } = player;
       return { playerId, squadId, x, y, facing, hp, invulnerableUntilMs,
         // Legacy snapshots use the non-bomb knockout form. ghost_state adds the disconnect reason.
-        ...(knockout && { knockout: knockout.cause === 'disconnect' ? { ...knockout, cause: 'collapse' } : knockout }),
+        ...(knockout && { knockout: knockout.cause === 'disconnect' || knockout.cause === 'vent'
+          ? { ...knockout, cause: 'collapse' } : knockout }),
         ...(!hasDefaultPowerUps(player, { ...START, range: this.startRange }) && { powerUps: powerUpState(player) }) };
     });
     // Clients that did not ask for power-ups see them as floor.
@@ -871,6 +891,57 @@ export class Game {
     const { width, height, terrain } = this.map;
     if (!terrain || x < 0 || y < 0 || x >= width || y >= height) return '.';
     return terrain[y * width + x] ?? '.';
+  }
+  // Intact volcanic vent tile ('v' in map.terrain). Collapsed tiles ('~') stop erupting (#290).
+  isIntactVent(x, y, combat = null) {
+    const collapsed = combat?.inBounds(x, y) && combat.tiles[y * this.map.width + x] === '~';
+    return !collapsed && this.terrainAt(x, y) === 'v';
+  }
+  ventDangerForBots(room, elapsedMs) {
+    if (!this.ventTiles.length) return null;
+    const phase = ventPhaseAt(elapsedMs);
+    if (phase === 'calm') return null;
+    const cells = new Set();
+    for (const index of this.ventTiles) {
+      if (room.combat.tiles[index] !== '~') cells.add(index);
+    }
+    if (!cells.size) return null;
+    if (phase === 'erupting') return { cells, atTick: room.tick };
+    const offset = elapsedMs % VENT_CYCLE_MS;
+    const msUntilErupt = VENT_CALM_MS + VENT_WARNING_MS - offset;
+    return { cells, atTick: room.tick + Math.ceil(msUntilErupt / TICK_MS) };
+  }
+  // During an eruption, bombs on intact volcanic vents detonate immediately on this tick (#290).
+  triggerVentBombs(room, elapsedMs) {
+    if (!this.ventTiles.length || ventPhaseAt(elapsedMs) !== 'erupting') return;
+    for (const bomb of room.combat.bombs.values()) {
+      if (this.isIntactVent(bomb.x, bomb.y, room.combat)) {
+        bomb.detonateAtMs = Math.min(bomb.detonateAtMs, elapsedMs);
+      }
+    }
+  }
+  // During an eruption, living non-invulnerable players on intact volcanic vents take 1 heart of damage (or lose shield) (#290).
+  applyVentDamage(room, elapsedMs) {
+    if (!this.ventTiles.length || ventPhaseAt(elapsedMs) !== 'erupting') return;
+    for (const player of room.players) {
+      if (player.hp === 0 || player.invulnerableUntilMs > elapsedMs) continue;
+      if (!this.isIntactVent(player.x, player.y, room.combat)) continue;
+      if (player.shield) {
+        player.shield = false;
+        player.invulnerableUntilMs = elapsedMs + INVULNERABILITY_MS;
+        this.recordPlayerEvent(room, 'hit', player, { cause: 'vent', damage: 0, hp: player.hp });
+        continue;
+      }
+      player.hp--;
+      if (player.hp === 0) {
+        player.knockout = { cause: 'vent', tick: room.tick };
+        this.recordPlayerEvent(room, 'hit', player, { cause: 'vent', damage: 1, hp: 0 });
+        this.recordPlayerEvent(room, 'knockout', player, { cause: 'vent' });
+      } else {
+        player.invulnerableUntilMs = elapsedMs + INVULNERABILITY_MS;
+        this.recordPlayerEvent(room, 'hit', player, { cause: 'vent', damage: 1, hp: player.hp });
+      }
+    }
   }
   // How long a step away from a tile takes. Stepping away from an intact ice tile ('i') shortens the step.
   // Keep the result a whole number of ticks. Each speed power-up makes steps about a quarter quicker.
@@ -992,7 +1063,7 @@ export class Game {
       }
       const nextWave = this.collapseWaves[room.collapseWave];
       const warnedWave = nextWave && elapsedMs >= nextWave.atMs - COLLAPSE_WARNING_MS ? nextWave : null;
-      const dangerAt = forecastDanger(room.combat, warnedWave);
+      const dangerAt = forecastDanger(room.combat, warnedWave, this.ventDangerForBots(room, elapsedMs));
       const activeBots = [];
       for (const [bot, controller] of room.botControllers) {
         if (bot.hp === 0 || room.tick < controller.nextMoveTick) continue;
@@ -1038,6 +1109,8 @@ export class Game {
       }
       // After the collapse, so a tile that just sank no longer heals; before blasts, so a heart can absorb one.
       this.heal(room, arrivals, elapsedMs);
+      // After collapse and before combat.advance(), so erupting vents detonate bombs on intact vents this tick.
+      this.triggerVentBombs(room, elapsedMs);
       // Hearts each bomb owner took from other players this tick, for bomb_hits (#238). Shields that absorb a hit
       // and a player's own bombs on themselves don't count.
       const hitsByOwner = new Map();
@@ -1062,6 +1135,8 @@ export class Game {
       })) {
         tileChanges.set(change.y * this.map.width + change.x, change);
       }
+      // After bomb blasts, so bomb knockouts keep bomb attribution and at most one heart is lost per tick.
+      this.applyVentDamage(room, elapsedMs);
       for (const index of tileChanges.keys()) room.mapChanges.set(index, room.tick);
       if (tileChanges.size) {
         room.fullTiles = null;
