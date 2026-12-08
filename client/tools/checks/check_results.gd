@@ -540,11 +540,11 @@ func _check_ghost_actions() -> void:
 	)
 	results.leave_requested.connect(func() -> void: leave_requests[0] += 1)
 	results.play_again_requested.connect(func() -> void: play_again_requests[0] += 1)
-	for button: Button in [leave_match, spectate, play_again]:
-		button.grab_focus()
-		root.push_input(_key_event(KEY_SPACE, true))
-		root.push_input(_key_event(KEY_SPACE, false))
-	_check(bomb_requests[0] == 3, "ghost: Space still requests a bomb with the dock visible")
+	_check(leave_match.focus_mode == Control.FOCUS_NONE and spectate.focus_mode == Control.FOCUS_NONE
+		and play_again.focus_mode == Control.FOCUS_NONE, "ghost: dock buttons cannot steal gameplay key presses")
+	root.push_input(_key_event(KEY_SPACE, true))
+	root.push_input(_key_event(KEY_SPACE, false))
+	_check(bomb_requests[0] == 1, "ghost: Space still requests a bomb with the dock visible")
 	_check(leave_requests[0] == 0 and play_again_requests[0] == 0 and actions == ["ghost"] and not view._match_menu.is_open(),
 		"ghost: Space cannot activate Leave match, Spectate or Play again")
 
