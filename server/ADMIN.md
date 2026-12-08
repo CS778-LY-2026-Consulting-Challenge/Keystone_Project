@@ -10,17 +10,22 @@ The admin API lets the team check and control the server during playtests and lo
 | `POST /admin/api/match/end` | #116 | End a running match and publish its result |
 | `GET /admin/api/events` | #116 | Read recent events from memory |
 | `GET /admin/api/log` | #116 | Download the JSONL event log |
-| `POST /admin/api/config` | #111 | Update ghost settings for matches that start after the request |
+| `POST /admin/api/config` | #111, #285 | Update ghost settings and the bot mix for matches that start after the request |
+| `GET /admin/api/bots` | #285 | List the bots of a match with their difficulty, hearts and position |
+| `POST /admin/api/bots/difficulty` | #285 | Change the difficulty of one bot or all bots in a running match |
+| `POST /admin/api/bots/mix` | #285 | Set how many bots of a running match have each difficulty |
 
 ## The admin page (#75)
 
 Open `/admin` on the server in a browser, for example https://cs778.gaoharry.com/admin or, on your machine, http://127.0.0.1:3000/admin. Paste the admin token once: the page keeps it in the browser's `localStorage`, sends it in the `Authorization` header and asks for it again after a `401`. The page itself holds no secrets, so the server sends it without the token.
 
-The page polls `GET /state` and `GET /events?limit=200` every 2 seconds. It has four tabs, and the open tab is in the URL hash, for example `/admin#rooms`:
+The page polls `GET /state` and `GET /events?limit=200` every 2 seconds, and `GET /bots` while either **Bots** or **Bot mix** is open. It has six tabs, and the open tab is in the URL hash, for example `/admin#rooms`:
 
 - **Overview**: totals for rooms in each phase, humans, bots, alive players and ghosts, then the uptime and server metrics, including memory and reconnects. Tick time turns amber from 10 ms and red from 25 ms (a tick has 50 ms); CPU turns amber from 50 % and red from 80 %. Below them, the last 10 match results from `recentResults` in `GET /state`.
-- **Rooms**: one card per room with its phase, countdown or time left, counts and result. **Start** forces a lobby to start. **Reset** and **End** ask for confirmation in a dialog first, and send the `matchId` the card showed, so a confirmation cannot act on a match that has replaced it. A message in the corner says whether a command worked.
-- **Settings**: a form for the next match's ghost settings, the only ones `POST /config` accepts, with the cooldown in seconds. Beside it, every setting of the next match next to those of a running match; pick the room when several matches run. Values that differ are highlighted.
+- **Rooms**: one card per room with its phase, countdown or time left, counts and result, and a **Bots** button once the match has started. **Start** forces a lobby to start. **Reset** and **End** ask for confirmation in a dialog first, and send the `matchId` the card showed, so a confirmation cannot act on a match that has replaced it. A message in the corner says whether a command worked.
+- **Bots** (#285): the bots of one match, picked in the list or with the **Bots** button on a room card. It shows how many are alive and how many have each difficulty, buttons that set every bot to one difficulty, and a table of bots with their squad, hearts, position and power-ups. Each row has its own difficulty buttons. The table can be filtered by difficulty, by alive bots and by name. A finished match can be viewed but not changed.
+- **Bot mix** (#285): how many bots have each difficulty. For a running match, three counts that must add up to its bots, with buttons to split them evenly or give them all one tier. For the next match, either the usual split or three percentages that add up to 100, since the number of bots depends on how many people join.
+- **Settings**: a form for the next match's ghost settings, the ghost fields `POST /config` accepts, with the cooldown in seconds. Beside it, every setting of the next match next to those of a running match; pick the room when several matches run. Values that differ are highlighted.
 - **Events**: the latest 50 events, newest first. The filter hides `hit` events by default, because bots in a full match send many; it can show all events or one type. **Download the log** saves the JSONL from `GET /log`.
 
 The button in the top bar switches the page between English and Chinese, and the browser remembers the choice. The first visit uses Chinese when the browser's language is Chinese. Event types, event details and finish reasons stay as the server writes them, so they match the downloaded log. A new piece of text on the page needs an entry in both languages in `STRINGS` in `admin-page.js`. **Sign out** removes the token from the browser and clears everything the page showed. After a token is pasted, the dashboard appears only once the server has accepted it, and answers to requests made with an earlier token are dropped.
@@ -124,6 +129,8 @@ Each event includes `type`, UTC timestamp `at`, `roomId`, `matchId`, and simulat
 | `hit` | Player and bomb owner IDs, bomb ID, damage and remaining hearts. A shielded hit has `damage: 0`. |
 | `knockout` | Player and cause (`bomb`, `collapse` or `disconnect`). Bomb knockouts identify the bomb and its owner. After a dropped connection, a `disconnect` knockout is recorded only if the player is still alive when the 10-second grace period expires. |
 | `ghost_bomb` | Player and position of a successful ghost bomb placement. |
+| `bot_difficulty` | `difficulty` and the number of `bots` changed through the admin API. `playerId` names the bot when only one changed. |
+| `bot_mix` | The `beginner`, `regular` and `advanced` counts set through `POST /admin/api/bots/mix`. |
 | `match_start` | Start reason (`lobby`, `play_again`, `admin_start` or `admin_reset`), effective settings, and human and bot counts. |
 | `match_end` | Finish reason, `winnerSquadId` (null for no winner), elapsed simulation time in `elapsedMs`, and human, bot, connected, alive and active ghost counts at the end. A room removed after its last seat leaves or expires ends with `abandoned`. A running match still retained at server shutdown ends with `server_shutdown`. |
 
@@ -148,7 +155,7 @@ The server runs many rooms at once: each invite link has its own room of up to 2
     "map": { "name": "island", "width": 100, "height": 100 },
     "movementSpeed": 5, "countdownMs": 10000, "matchDurationMs": 300000,
     "collapseStartMs": 60000, "collapseIntervalMs": 15000, "finalStageAtMs": 175000,
-    "ghostsEnabled": false, "ghostBombCooldownMs": 10000
+    "ghostsEnabled": false, "ghostBombCooldownMs": 10000, "botMix": null
   },
   "totals": { "rooms": 2, "lobby": 1, "playing": 1, "finished": 0, "humans": 2, "bots": 98, "alive": 99, "ghosts": 0 },
   "rooms": [
@@ -170,7 +177,7 @@ The server runs many rooms at once: each invite link has its own room of up to 2
 |---|---|
 | `uptimeSeconds` | Seconds since the server process started. It drops to 0 after a deploy or restart. |
 | `metrics` | The server metrics from #115 and #152. The [server README](README.md#server-metrics-115) explains each field. |
-| `nextMatchSettings` | The settings the next match starts with. `POST /admin/api/config` updates the ghost settings. |
+| `nextMatchSettings` | The settings the next match starts with. `POST /admin/api/config` updates ghost settings and the next-match bot mix. |
 | `totals` | `rooms` and the number of rooms in each phase, then `humans`, `bots`, `alive` and `ghosts` added up over all rooms. |
 | `rooms` | One entry per room, oldest first. |
 | `recentResults` | The last 10 finished matches, newest first, kept apart from the event log so other events cannot push them out. Each has `at`, `roomId`, `inviteCode`, `matchId` and the fields of its `match_end` event: `reason`, `winnerSquadId`, `elapsedMs`, `humans`, `bots`, `connected`, `alive` and `ghosts`. The list starts empty when the server starts. |
@@ -186,6 +193,7 @@ Match settings:
 | `collapseStartMs`, `collapseIntervalMs` | When the first collapse wave hits, and the time between waves. |
 | `finalStageAtMs` | When the final stage starts, as in `match_start`. |
 | `ghostsEnabled`, `ghostBombCooldownMs` | Ghost toggle and minimum time between ghost bombs, in milliseconds. |
+| `botMix` | `null` for the usual split between bot tiers ([server README](README.md#bot-difficulty)), or `{ "beginner", "regular", "advanced" }` with the whole percentage of bots in each tier. |
 
 Each room:
 
@@ -210,14 +218,36 @@ Each room:
 ```sh
 curl -fsS -H "Authorization: Bearer $ADMIN_TOKEN" \
   -H 'Content-Type: application/json' \
-  --data '{"ghostsEnabled":true,"ghostBombCooldownMs":10000}' \
+  --data '{"ghostsEnabled":true,"ghostBombCooldownMs":10000,"botMix":{"beginner":50,"regular":40,"advanced":10}}' \
   http://127.0.0.1:3000/admin/api/config
 ```
 
-Send either field or both. `ghostsEnabled` is a boolean and `ghostBombCooldownMs` is an integer of at least `10000`. Unknown fields and empty objects are rejected. The response contains the updated `nextMatchSettings`. Settings take effect when a room starts a match, including rooms already in the lobby. A running match keeps its original settings, including on reconnect.
+Send any of the three fields. `ghostsEnabled` is a boolean, `ghostBombCooldownMs` is an integer of at least `10000`, and `botMix` is `null` or an object with exactly `beginner`, `regular` and `advanced`, each a whole number from 0, adding up to 100. A match splits its bots by these percentages; leftover bots from rounding go to the tiers with the largest remainders, so 98 bots at 50/40/10 become 49/39/10. Unknown fields and empty objects are rejected. The response contains the updated `nextMatchSettings`. Settings take effect when a room starts a match, including rooms already in the lobby. A running match keeps its original settings, including on reconnect.
 
-For the live server, use `https://cs778.gaoharry.com/admin/api/config` in the same command. Collapse timing uses separate settings for the first wave and time between waves, so this endpoint accepts only the two ghost fields.
+For the live server, use `https://cs778.gaoharry.com/admin/api/config` in the same command. Collapse timing uses separate settings for the first wave and time between waves, so this endpoint accepts only the ghost fields and the bot mix.
 
 The server saves both ghost settings before returning success and reloads them on restart. The runtime file is `server/data/ghost-config.json` locally and `/app/data/ghost-config.json` in Docker. Docker keeps it in the same named volume as the event log, including when a deploy replaces the container. `GHOST_CONFIG_PATH` overrides the runtime file path.
 
 If the file is missing, the server uses the defaults in [ghost-config.json](src/ghost-config.json). If the runtime file is unreadable or invalid, the server logs the error, leaves the file in place, and starts with those defaults. The next successful admin update replaces the file. If a save fails, the API returns `500` and keeps the previous settings.
+
+`botMix` is kept in memory and starts as `null` after a restart.
+
+## Bot controls (#285)
+
+For playtests and debugging bot behaviour. `POST /admin/api/config` with `botMix` sets the share of each tier in the next match, as above. While a match runs, the bots can be listed and changed:
+
+```sh
+curl -fsS -H "Authorization: Bearer $ADMIN_TOKEN" "$ADMIN_API/bots?roomId=$ROOM_ID"
+curl -fsS -H "Authorization: Bearer $ADMIN_TOKEN" -H 'Content-Type: application/json' \
+  -d "{\"roomId\":\"$ROOM_ID\",\"matchId\":\"$MATCH_ID\",\"difficulty\":\"advanced\"}" "$ADMIN_API/bots/difficulty"
+```
+
+`GET /bots` answers `{ "roomId", "matchId", "phase", "bots": [...] }` for a playing or finished match, and `409` for a lobby, which has no bots yet. Each bot has `playerId`, `displayName`, `squadId`, `difficulty`, `hp`, `alive`, its tile `x` and `y`, and its power-up levels `maxBombs`, `blastRange` and `speed`.
+
+`POST /bots/difficulty` takes `roomId`, `matchId`, `difficulty` (`beginner`, `regular` or `advanced`) and, to change one bot only, its numeric `playerId`. It works only while the match is playing (`409` otherwise) and answers `{ "changed", "bots" }`. Bots read their difficulty on every decision, so the change applies from the next tick. The event log records each change as `bot_difficulty`.
+
+`POST /bots/mix` takes `roomId`, `matchId` and whole counts `beginner`, `regular` and `advanced` that add up to the match's bots, dead ones included (`400` otherwise). The server hands the tiers out to the bots in a random order and answers `{ "bots" }`. It works only while the match is playing, and the event log records it as `bot_mix` with the three counts.
+
+Both writes require the `matchId` returned with the displayed bot list. If the room now holds another match, they return `409` with the current `phase` and `matchId` before changing any bot. Set `MATCH_ID` from `GET /bots` for the example above.
+
+A reset or a new match assigns difficulties from `botMix` again.

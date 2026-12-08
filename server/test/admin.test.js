@@ -310,7 +310,7 @@ test('admin state reports settings, metrics, lobbies and matches', async t => {
   assert.deepEqual(empty.nextMatchSettings, {
     map: { name: null, width: 100, height: 100 }, movementSpeed: 5, countdownMs: 150, matchDurationMs: 210_000,
     collapseStartMs: 60_000, collapseIntervalMs: 15_000, finalStageAtMs: server.game.finalStageMs,
-    ghostsEnabled: false, ghostBombCooldownMs: 10_000
+    ghostsEnabled: false, ghostBombCooldownMs: 10_000, botMix: null
   });
 
   // One room stays in the lobby, the other starts a match.
@@ -360,7 +360,10 @@ test('admin ghost settings validate updates and stay fixed once a match starts',
   assert.equal(getConfig.headers.get('allow'), 'POST');
   for (const config of [{}, [], { ghostsEnabled: 'true' }, { ghostBombCooldownMs: 9999 },
     { ghostBombCooldownMs: 10000.5 }, { ghostsEnabled: true, movementSpeed: 20 },
-    { collapseStartMs: 5000 }, { collapseIntervalMs: 5000 }]) {
+    { collapseStartMs: 5000 }, { collapseIntervalMs: 5000 }, { botMix: 'advanced' },
+    { botMix: { beginner: 50, regular: 50 } }, { botMix: { beginner: 50, regular: 40, advanced: 9 } },
+    { botMix: { beginner: 50.5, regular: 39.5, advanced: 10 } }, { botMix: { beginner: -10, regular: 100, advanced: 10 } },
+    { botMix: { beginner: 50, regular: 40, advanced: 10, expert: 0 } }, { ghostsEnabled: true, botMix: [] }]) {
     await assertNoStore(await configure(config), 400);
   }
   const defaults = (await state()).nextMatchSettings;
@@ -441,9 +444,13 @@ test('a failed ghost settings save leaves the previous settings active', async t
     await rmdir(directory);
   });
   const before = (await state()).nextMatchSettings;
-  await assertNoStore(await admin('/admin/api/config', post({ ghostsEnabled: true })), 500);
+  await assertNoStore(await admin('/admin/api/config', post({ ghostsEnabled: true, botMix: { beginner: 100, regular: 0, advanced: 0 } })), 500);
   assert.deepEqual((await state()).nextMatchSettings, before);
   assert.equal(errors.length, 1);
+  const botMix = { beginner: 100, regular: 0, advanced: 0 };
+  await assertNoStore(await admin('/admin/api/config', post({ botMix })), 200);
+  assert.deepEqual((await state()).nextMatchSettings, { ...before, botMix });
+  assert.equal(errors.length, 1, 'bot-only updates do not attempt to save ghost settings');
 });
 
 test('invalid saved ghost settings leave the server available with defaults', async t => {
@@ -558,6 +565,122 @@ test('admin state follows a match through a disconnect, an expired seat and the 
     reason: 'last_squad', winnerSquadId: squadId, elapsedMs: finished.elapsedMs,
     humans: 2, connected: 1, bots: 97, alive: 2, ghosts: 0
   });
+});
+
+test('admin bot controls set the next match difficulty, list bots and change them during a match', async t => {
+  const { server, admin, connect, state } = await fixture(t);
+  let matchId = 'not-started';
+  const send = (path, body) => admin(path, post(path.startsWith('/admin/api/bots/') ? { matchId, ...body } : body));
+  const host = await connect();
+  host.send({ type: 'create_room', displayName: 'Host', requestId: 1 });
+  const { roomId } = await host.wait(m => m.type === 'joined');
+
+  // Bots join when the match starts, so a lobby has none to list or change.
+  await assertNoStore(await admin(`/admin/api/bots?roomId=${roomId}`), 409);
+  await assertNoStore(await send('/admin/api/bots/difficulty', { roomId, difficulty: 'beginner' }), 409);
+  await assertNoStore(await admin('/admin/api/bots'), 400);
+  await assertNoStore(await admin('/admin/api/bots?roomId=nope'), 404);
+  await assertNoStore(await admin('/admin/api/bots/difficulty'), 405);
+
+  // 100 % of one tier gives every bot of the next match that tier, and the log keeps the setting.
+  const allAdvanced = { beginner: 0, regular: 0, advanced: 100 };
+  await assertNoStore(await send('/admin/api/config', { botMix: allAdvanced }), 200);
+  assert.deepEqual((await state()).nextMatchSettings.botMix, allAdvanced);
+  ({ matchId } = await assertNoStore(await send('/admin/api/match/start', { roomId }), 200));
+  const listed = await assertNoStore(await admin(`/admin/api/bots?roomId=${roomId}`), 200);
+  assert.equal(listed.phase, 'playing');
+  assert.equal(listed.matchId, matchId);
+  assert.equal(listed.bots.length, 98);
+  assert.ok(listed.bots.every(bot => bot.difficulty === 'advanced' && bot.alive && bot.hp > 0));
+  assert.deepEqual(Object.keys(listed.bots[0]).sort(),
+    ['alive', 'blastRange', 'difficulty', 'displayName', 'hp', 'maxBombs', 'playerId', 'speed', 'squadId', 'x', 'y']);
+  const room = [...server.game.rooms.values()].find(candidate => candidate.roomId === roomId);
+  const game = () => server.game;
+  assert.ok(listed.bots.every(bot => room.players.some(player => player.playerId === bot.playerId && room.botControllers.has(player))));
+
+  // One bot, then all of them. The controllers change, so the next tick uses the new tier.
+  const [first] = listed.bots;
+  const one = await assertNoStore(await send('/admin/api/bots/difficulty', { roomId, difficulty: 'beginner', playerId: first.playerId }), 200);
+  assert.equal(one.changed, 1);
+  assert.equal(one.bots.filter(bot => bot.difficulty === 'beginner').length, 1);
+  const all = await assertNoStore(await send('/admin/api/bots/difficulty', { roomId, difficulty: 'regular' }), 200);
+  assert.equal(all.changed, 98);
+  assert.ok([...room.botControllers.values()].every(controller => controller.difficulty === 'regular'));
+
+  for (const body of [{ roomId, difficulty: 'expert' }, { roomId }, { difficulty: 'regular' },
+    { roomId, difficulty: 'regular', playerId: String(first.playerId) }, { roomId, difficulty: 'regular', extra: true }]) {
+    await assertNoStore(await send('/admin/api/bots/difficulty', body), 400);
+  }
+  await assertNoStore(await send('/admin/api/bots/difficulty', { roomId, difficulty: 'regular', playerId: 1 }), 404);
+  await assertNoStore(await send('/admin/api/bots/difficulty', { roomId: 'nope', difficulty: 'regular' }), 404);
+
+  const events = (await assertNoStore(await admin('/admin/api/events?limit=200'), 200)).events;
+  assert.deepEqual(events.find(event => event.type === 'match_start').settings.botMix, allAdvanced);
+  assert.deepEqual(events.filter(event => event.type === 'bot_difficulty').map(({ difficulty, bots, playerId }) => ({ difficulty, bots, playerId })),
+    [{ difficulty: 'beginner', bots: 1, playerId: first.playerId }, { difficulty: 'regular', bots: 98, playerId: undefined }]);
+
+  // Exact counts for the running match, which must add up to its bots.
+  const tally = bots => Object.fromEntries(['beginner', 'regular', 'advanced'].map(tier => [tier, bots.filter(bot => bot.difficulty === tier).length]));
+  const mixed = await assertNoStore(await send('/admin/api/bots/mix', { roomId, beginner: 60, regular: 30, advanced: 8 }), 200);
+  assert.deepEqual(tally(mixed.bots), { beginner: 60, regular: 30, advanced: 8 });
+  assert.deepEqual(tally(game().botList(room)), { beginner: 60, regular: 30, advanced: 8 });
+  for (const body of [{ roomId, beginner: 60, regular: 30, advanced: 9 }, { roomId, beginner: 60, regular: 38 },
+    { roomId, beginner: 60, regular: 30, advanced: 8, extra: 1 }, { roomId, beginner: -1, regular: 91, advanced: 8 }]) {
+    await assertNoStore(await send('/admin/api/bots/mix', body), 400);
+  }
+  await assertNoStore(await send('/admin/api/bots/mix', { roomId: 'nope', beginner: 98, regular: 0, advanced: 0 }), 404);
+  await assertNoStore(await admin('/admin/api/bots/mix'), 405);
+  const mixEvent = (await assertNoStore(await admin('/admin/api/events?limit=5'), 200)).events.findLast(event => event.type === 'bot_mix');
+  assert.deepEqual({ ...mixEvent, at: undefined, matchId: undefined, tick: undefined },
+    { type: 'bot_mix', at: undefined, roomId, matchId: undefined, tick: undefined, beginner: 60, regular: 30, advanced: 8 });
+
+  // Percentages for the next match: 98 bots at 50/40/10 % round to 49/39/10.
+  await assertNoStore(await send('/admin/api/config', { botMix: { beginner: 50, regular: 40, advanced: 10 } }), 200);
+  ({ matchId } = await assertNoStore(await send('/admin/api/match/reset', { roomId }), 200));
+  assert.deepEqual(tally((await assertNoStore(await admin(`/admin/api/bots?roomId=${roomId}`), 200)).bots),
+    { beginner: 49, regular: 39, advanced: 10 });
+
+  // null brings back the usual split.
+  await assertNoStore(await send('/admin/api/config', { botMix: null }), 200);
+  assert.equal((await state()).nextMatchSettings.botMix, null);
+  ({ matchId } = await assertNoStore(await send('/admin/api/match/reset', { roomId }), 200));
+  const usual = tally((await assertNoStore(await admin(`/admin/api/bots?roomId=${roomId}`), 200)).bots);
+  assert.ok(usual.advanced >= 5 && usual.advanced <= 10, `advanced bots: ${usual.advanced}`);
+  await assertNoStore(await send('/admin/api/match/end', { roomId }), 200);
+  await assertNoStore(await send('/admin/api/bots/mix', { roomId, beginner: 98, regular: 0, advanced: 0 }), 409);
+});
+
+test('bot mutations require the displayed match and leave a replacement match untouched', async t => {
+  const { admin, connect } = await fixture(t);
+  const send = (path, body) => admin(path, post(body));
+  const host = await connect();
+  host.send({ type: 'create_room', displayName: 'Host', requestId: 1 });
+  const { roomId } = await host.wait(m => m.type === 'joined');
+  await assertNoStore(await send('/admin/api/match/start', { roomId }), 200);
+  const displayed = await assertNoStore(await admin(`/admin/api/bots?roomId=${roomId}`), 200);
+  const replacement = await assertNoStore(await send('/admin/api/match/reset', { roomId }), 200);
+  assert.notEqual(displayed.matchId, replacement.matchId);
+  const before = await assertNoStore(await admin(`/admin/api/bots?roomId=${roomId}`), 200);
+  const mutations = [
+    ['/admin/api/bots/difficulty', { difficulty: 'advanced' }],
+    ['/admin/api/bots/difficulty', { difficulty: 'beginner', playerId: displayed.bots[0].playerId }],
+    ['/admin/api/bots/mix', { beginner: before.bots.length, regular: 0, advanced: 0 }],
+  ];
+  for (const [path, fields] of mutations) {
+    for (const matchId of [undefined, null, 123, '']) {
+      await assertNoStore(await send(path, { roomId, matchId, ...fields }), 400);
+    }
+    const stale = await assertNoStore(await send(path, { roomId, matchId: displayed.matchId, ...fields }), 409);
+    assert.deepEqual(stale, { error: 'the room has moved on to another match', phase: 'playing', matchId: replacement.matchId });
+  }
+  const after = await assertNoStore(await admin(`/admin/api/bots?roomId=${roomId}`), 200);
+  assert.equal(after.matchId, replacement.matchId);
+  assert.deepEqual(after.bots.map(bot => [bot.playerId, bot.difficulty]), before.bots.map(bot => [bot.playerId, bot.difficulty]));
+  const { events } = await assertNoStore(await admin('/admin/api/events?limit=200'), 200);
+  assert.ok(!events.some(event => ['bot_difficulty', 'bot_mix'].includes(event.type)), 'rejected writes emit no bot mutation events');
+  await assertNoStore(await send('/admin/api/bots/mix', { roomId, matchId: after.matchId, beginner: 0, regular: 0, advanced: after.bots.length }), 200);
+  const current = await assertNoStore(await admin(`/admin/api/bots?roomId=${roomId}`), 200);
+  assert.ok(current.bots.every(bot => bot.difficulty === 'advanced'));
 });
 
 test('the admin page is served at /admin without the token, with no-store and a strict CSP', async t => {
