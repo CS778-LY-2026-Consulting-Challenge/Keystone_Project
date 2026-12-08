@@ -25,19 +25,35 @@ function markBlast(combat, bomb, tick, danger, seen) {
   }
 }
 
-export function forecastDanger(combat, warnedWave) {
+function effectiveDetonationTick(combat, bomb, ventDanger) {
+  const fuseTick = bomb.detonateAtMs / combat.tickMs;
+  if (ventDanger && ventDanger.cells.has(bomb.y * combat.width + bomb.x)) {
+    return Math.min(fuseTick, ventDanger.atTick);
+  }
+  return fuseTick;
+}
+
+export function forecastDanger(combat, warnedWave, ventDanger = null) {
   const blastTicks = new Map();
   const seen = new Set();
   // The first chain to reach a bomb determines its earliest detonation.
-  const bombs = [...combat.bombs.values()].sort((a, b) => a.detonateAtMs - b.detonateAtMs);
-  for (const bomb of bombs) {
-    if (!seen.has(bomb)) markBlast(combat, bomb, bomb.detonateAtMs / combat.tickMs, blastTicks, seen);
+  const bombs = [...combat.bombs.values()]
+    .map(bomb => ({ bomb, tick: effectiveDetonationTick(combat, bomb, ventDanger) }))
+    .sort((a, b) => a.tick - b.tick);
+  for (const { bomb, tick } of bombs) {
+    if (!seen.has(bomb)) markBlast(combat, bomb, tick, blastTicks, seen);
   }
   const safeMask = warnedWave ? combat.collapseSafeMask(warnedWave.inset) : null;
   return (x, y) => {
-    const blastTick = blastTicks.get(y * combat.width + x);
-    if (!warnedWave || combat.isSafeAtInset(x, y, warnedWave.inset, safeMask)) return blastTick;
-    return Math.min(blastTick ?? Infinity, warnedWave.atMs / combat.tickMs);
+    const index = y * combat.width + x;
+    let earliest = blastTicks.get(index);
+    if (warnedWave && !combat.isSafeAtInset(x, y, warnedWave.inset, safeMask)) {
+      earliest = Math.min(earliest ?? Infinity, warnedWave.atMs / combat.tickMs);
+    }
+    if (ventDanger && ventDanger.cells.has(index)) {
+      earliest = Math.min(earliest ?? Infinity, ventDanger.atTick);
+    }
+    return earliest;
   };
 }
 
