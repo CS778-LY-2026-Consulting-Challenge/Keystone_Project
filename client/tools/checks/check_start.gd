@@ -10,7 +10,7 @@ extends SceneTree
 
 const START_SCENE := preload("res://screens/start/start.tscn")
 const Profile = preload("res://screens/start/profile.gd")
-const StartArt = preload("res://screens/start/start_art.gd")
+const UiArt = preload("res://screens/ui/ui_art.gd")
 
 const TEST_PROFILE := "user://check_start_profile.cfg"
 
@@ -61,7 +61,7 @@ func _check_saved_name() -> void:
 
 func _check_saved_character() -> void:
 	var rng := RandomNumberGenerator.new()
-	var characters := StartArt.character_names()
+	var characters := UiArt.character_names()
 	_check(characters.size() >= 4 and characters.has("knight"), "profile: the build lists its characters")
 	var first := Profile.load_character(rng, characters)
 	_check(characters.has(first), "profile: the first visit gets a random character")
@@ -70,7 +70,7 @@ func _check_saved_character() -> void:
 	_check(characters.has(Profile.load_character(rng, characters)), "profile: an unknown saved character is replaced")
 	Profile.save_character("knight")
 	_check(Profile.load_character(rng, characters) == "knight", "profile: a chosen character is kept")
-	_check(StartArt.character_title("ninja_blue_2") == "Ninja Blue 2", "characters: names read like titles")
+	_check(UiArt.character_title("ninja_blue_2") == "Ninja Blue 2", "characters: names read like titles")
 
 
 func _check_screen() -> void:
@@ -109,7 +109,7 @@ func _check_screen() -> void:
 	_check(screen.quit_button != null and screen.quit_button.visible, "%s: Quit shows outside the web build" % tag)
 
 	_check(screen.current_character() == "knight" and screen.hero.character == "knight", "%s: shows the saved character" % tag)
-	var characters := StartArt.character_names()
+	var characters := UiArt.character_names()
 	var knight := characters.find("knight")
 	screen.next_character_button.pressed.emit()
 	var next := characters[(knight + 1) % characters.size()]
@@ -268,7 +268,7 @@ func _check_window_fade(screen: StartScreen, tag: String) -> void:
 	_check(closes[0] == 1 and not screen.settings_panel.visible, "%s: Settings closes once" % tag)
 	screen.settings_panel.closed.disconnect(count)
 
-	var characters := StartArt.character_names()
+	var characters := UiArt.character_names()
 	var picks: Array[String] = []
 	var note := func(character: String) -> void: picks.append(character)
 	screen.character_panel.picked.connect(note)
@@ -302,7 +302,7 @@ func _check_intro(screen: StartScreen, tag: String) -> void:
 
 ## Before its first layout the background has no width; the clouds must not move to NaN.
 func _check_background_without_width() -> void:
-	var background := StartScreen.StartBackground.new()
+	var background := StartScreen.IslandBackground.new()
 	root.add_child(background)
 	background.size = Vector2.ZERO
 	background._process(0.0)
@@ -351,7 +351,7 @@ func _check_keys(screen: StartScreen, tag: String) -> void:
 	_check(screen.create_button.has_focus(), "%s: with nothing chosen, a key starts at Create Room" % tag)
 
 	screen.characters_button.pressed.emit()
-	var characters := StartArt.character_names()
+	var characters := UiArt.character_names()
 	var current := characters.find(screen.current_character())
 	_press(KEY_D)
 	_check(screen.character_panel.cell_for(characters[current + 1]).has_focus(), "%s: D moves right in the character list" % tag)
@@ -364,35 +364,48 @@ func _check_keys(screen: StartScreen, tag: String) -> void:
 
 func _check_game_rules(screen: StartScreen, tag: String) -> void:
 	var guide := screen.game_rules_panel
-	var tabs := guide.tabs
 	screen.game_rules_button.grab_focus()
 	_press(KEY_ENTER)
-	await process_frame
-	_check(guide.is_open() and tabs.get_tab_bar().has_focus(), "%s: How to Play opens and focuses its topics" % tag)
-	_check(tabs.get_tab_count() == 5 and tabs.current_tab == 0, "%s: the guide opens at winning and ranking" % tag)
+	await create_timer(0.3).timeout
+	_check(guide.is_open() and guide.close_button.has_focus(), "%s: How to Play opens and focuses Close" % tag)
 	_check(screen.create_button.get_focus_mode_with_override() == Control.FOCUS_NONE,
 		"%s: the main menu cannot take focus behind the guide" % tag)
+	var controls := guide.find_child("Controls", true, false) as Container
+	var tips := guide.find_child("Tips", true, false) as Container
+	_check(controls.get_child_count() == 3 and tips.get_child_count() == 4, "%s: controls and all four tips open together" % tag)
+	_check(guide.find_children("*", "ScrollContainer", true, false).is_empty()
+		and root.get_visible_rect().encloses(guide.card.get_global_rect()), "%s: the whole quick guide fits on one screen" % tag)
 	_press(KEY_D)
-	_check(tabs.get_tab_title(tabs.current_tab) == "Finding items", "%s: D reaches the pickup rules" % tag)
-	_press(KEY_RIGHT)
-	_check(tabs.get_tab_title(tabs.current_tab) == "Item effects", "%s: right arrow reaches item effects" % tag)
-	await process_frame
-	var item_page := tabs.get_tab_control(tabs.current_tab) as ScrollContainer
 	_press(KEY_S)
-	_check(item_page.scroll_vertical > 0, "%s: S scrolls down the item effects" % tag)
-	_press(KEY_D)
-	_check(tabs.get_tab_title(tabs.current_tab) == "Ghosts & spectating", "%s: D reaches the ghost guide" % tag)
+	_check(guide.close_button.has_focus(), "%s: movement keys keep focus inside the guide" % tag)
+	var items := guide.find_child("ItemsPage", true, false) as Control
+	_check(not items.visible, "%s: the item page stays hidden on opening" % tag)
+
+	_press(KEY_LEFT)
+	_check(guide.page_button.has_focus(), "%s: the Items button is reachable from Close by keyboard" % tag)
+	_press(KEY_ENTER)
 	await process_frame
-	var ghost_page := tabs.get_tab_control(tabs.current_tab) as ScrollContainer
-	_press(KEY_S)
-	_check(ghost_page.scroll_vertical > 0, "%s: S scrolls down the ghost guide" % tag)
-	_press(KEY_D)
-	_check(tabs.get_tab_title(tabs.current_tab) == "Bot difficulty", "%s: D reaches the bot guide" % tag)
+	var list := guide.find_child("ItemButtons", true, false) as GridContainer
+	var demo := guide.find_child("ItemDemo", true, false)
+	_check(items.visible and not tips.is_visible_in_tree() and list.get_child_count() == 8,
+		"%s: all eight items open on their own page" % tag)
+	_check(root.get_visible_rect().encloses(guide.card.get_global_rect()),
+		"%s: the item guide also fits on one screen" % tag)
+	_check(demo.item_code == "b" and demo.is_processing(), "%s: the Bomb preview plays first" % tag)
+	await create_timer(0.1).timeout
+	_check(demo._elapsed > 0.0, "%s: the visible item preview animates" % tag)
+	var remote := list.get_child(6) as Button
+	remote.grab_focus()
+	_press(KEY_ENTER)
+	_check(remote.button_pressed and demo.item_code == "d", "%s: selecting Remote switches its animation" % tag)
+	_press(KEY_ESCAPE)
+	_check(not items.visible and not demo.is_processing() and guide.is_open() and guide.page_button.has_focus(),
+		"%s: Esc returns from Items and suspends the animation" % tag)
 	_press(KEY_ESCAPE)
 	await create_timer(0.3).timeout
 	_check(not guide.visible and screen.game_rules_button.has_focus(), "%s: Esc closes the guide and restores focus" % tag)
 	screen.game_rules_button.pressed.emit()
-	_check(tabs.current_tab == 0, "%s: reopening starts at the first topic again" % tag)
+	_check(not items.visible and guide.close_button.has_focus(), "%s: reopening returns to the quick guide" % tag)
 	screen.hide()
 	_check(not guide.visible, "%s: leaving the start screen dismisses the guide" % tag)
 	screen.show()

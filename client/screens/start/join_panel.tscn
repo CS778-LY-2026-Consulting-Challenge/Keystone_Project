@@ -1,0 +1,74 @@
+[gd_scene format=3]
+
+[ext_resource type="Theme" path="res://screens/ui/ui_theme.tres" id="1_theme"]
+[ext_resource type="Script" path="res://screens/start/join_panel.gd" id="2_join_panel"]
+[ext_resource type="Script" path="res://screens/ui/action_button.gd" id="3_action_button"]
+[ext_resource type="Script" path="res://screens/start/code_input.gd" id="4_code_input"]
+
+[node name="JoinPanel" type="PanelContainer"]
+offset_right = 515.0
+offset_bottom = 397.0
+theme = ExtResource("1_theme")
+theme_type_variation = &"JoinCard"
+script = ExtResource("2_join_panel")
+
+[node name="Column" type="VBoxContainer" parent="."]
+layout_mode = 2
+theme_override_constants/separation = 14
+
+[node name="Header" type="HBoxContainer" parent="Column"]
+layout_mode = 2
+
+[node name="Title" type="Label" parent="Column/Header"]
+layout_mode = 2
+size_flags_horizontal = 3
+theme_type_variation = &"CardTitle"
+text = "Join a room"
+
+[node name="Close" type="Button" parent="Column/Header"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(48, 54)
+layout_mode = 2
+focus_mode = 0
+tooltip_text = "Close (Esc)"
+mouse_default_cursor_shape = 2
+theme_type_variation = &"IconButton"
+script = ExtResource("3_action_button")
+icon_name = "close"
+icon_pixel = 4.0
+
+[node name="Hint" type="Label" parent="Column"]
+layout_mode = 2
+theme_type_variation = &"Hint"
+text = "Type the 6-character code a friend shared."
+
+[node name="CodeInput" type="Control" parent="Column"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(444, 82)
+layout_mode = 2
+script = ExtResource("4_code_input")
+
+[node name="InviteCode" type="LineEdit" parent="Column/CodeInput"]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+theme_type_variation = &"HiddenEdit"
+context_menu_enabled = false
+
+[node name="Error" type="Label" parent="Column"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 30)
+layout_mode = 2
+theme_type_variation = &"ErrorText"
+autowrap_mode = 3
+
+[node name="Join" type="Button" parent="Column"]
+unique_name_in_owner = true
+layout_mode = 2
+mouse_default_cursor_shape = 2
+theme_type_variation = &"PrimaryButton"
+text = "Join room"
+script = ExtResource("3_action_button")

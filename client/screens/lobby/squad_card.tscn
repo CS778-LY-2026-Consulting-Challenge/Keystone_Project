@@ -1,0 +1,105 @@
+[gd_scene format=3]
+
+[ext_resource type="Theme" path="res://screens/ui/ui_theme.tres" id="1_theme"]
+[ext_resource type="Script" path="res://screens/lobby/squad_card.gd" id="2_squad_card"]
+[ext_resource type="Script" path="res://screens/ui/action_button.gd" id="3_action_button"]
+[ext_resource type="PackedScene" path="res://screens/lobby/seat.tscn" id="4_seat"]
+
+[node name="SquadCard" type="PanelContainer"]
+offset_right = 584.0
+offset_bottom = 240.0
+size_flags_horizontal = 3
+size_flags_vertical = 3
+theme = ExtResource("1_theme")
+theme_type_variation = &"OwnSquadCard"
+script = ExtResource("2_squad_card")
+
+[node name="Column" type="VBoxContainer" parent="."]
+layout_mode = 2
+theme_override_constants/separation = 6
+
+[node name="Header" type="HBoxContainer" parent="Column"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_constants/separation = 12
+
+[node name="Title" type="Label" parent="Column/Header"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_type_variation = &"SquadTitle"
+text = "Squad 2"
+vertical_alignment = 1
+
+[node name="Tag" type="Label" parent="Column/Header"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_vertical = 4
+theme_type_variation = &"ChipYellow"
+text = "YOUR SQUAD"
+
+[node name="Spacer" type="Control" parent="Column/Header"]
+layout_mode = 2
+size_flags_horizontal = 3
+mouse_filter = 2
+
+[node name="Join" type="Button" parent="Column/Header"]
+unique_name_in_owner = true
+visible = false
+layout_mode = 2
+size_flags_vertical = 4
+tooltip_text = "Move to this squad."
+mouse_default_cursor_shape = 2
+theme_type_variation = &"SmallButton"
+text = "Join"
+script = ExtResource("3_action_button")
+
+[node name="Seats" type="HBoxContainer" parent="Column"]
+layout_mode = 2
+size_flags_vertical = 3
+theme_override_constants/separation = 8
+
+[node name="Seat1" parent="Column/Seats" instance=ExtResource("4_seat")]
+unique_name_in_owner = true
+layout_mode = 2
+
+[node name="Seat2" parent="Column/Seats" instance=ExtResource("4_seat")]
+unique_name_in_owner = true
+layout_mode = 2
+
+[node name="Avatar" parent="Column/Seats/Seat2" index="0"]
+character = "princess"
+ring = "panel_light"
+
+[node name="Name" parent="Column/Seats/Seat2" index="1"]
+theme_type_variation = &"SeatName"
+text = "Wanwan"
+
+[node name="Host" parent="Column/Seats/Seat2/Badges" index="0"]
+visible = false
+
+[node name="You" parent="Column/Seats/Seat2/Badges" index="1"]
+visible = false
+
+[node name="Seat3" parent="Column/Seats" instance=ExtResource("4_seat")]
+unique_name_in_owner = true
+layout_mode = 2
+
+[node name="Avatar" parent="Column/Seats/Seat3" index="0"]
+character = ""
+open = true
+
+[node name="Name" parent="Column/Seats/Seat3" index="1"]
+theme_type_variation = &"SeatNameOpen"
+text = "Open seat"
+
+[node name="Host" parent="Column/Seats/Seat3/Badges" index="0"]
+visible = false
+
+[node name="You" parent="Column/Seats/Seat3/Badges" index="1"]
+visible = false
+
+[node name="Ready" parent="Column/Seats/Seat3/Badges" index="2"]
+visible = false
+
+[editable path="Column/Seats/Seat2"]
+[editable path="Column/Seats/Seat3"]

@@ -60,6 +60,8 @@ A room accepts up to 27 people via its invite link (`ROOM_CAPACITY` in `src/game
 
 Each match randomly picks 5 to 10 advanced bots, inclusive, and randomly splits the remaining bot seats between beginner and regular bots. Either of those two tiers can have zero bots. The server shuffles the assignments among its `99 - human players` bots and stores difficulty for the match. The roster and snapshots use the same fields for all players.
 
+The admin API can replace this split for the next match with a share of bots for each tier, and change the tiers of bots in a running match. See [bot controls](ADMIN.md#bot-controls-285).
+
 - **Advanced bots** predict chain reactions and warned collapses. They bomb opponents or breakable walls when they can find an escape route, and seek useful power-ups within five safe steps.
 - **Regular bots** react to nearby blasts and collapses in the last five ticks (0.25 seconds) and look for escape routes up to two steps long. They bomb opponents or breakable walls and pick up power-ups they happen to walk over.
 - **Beginner bots** roam randomly and place bombs at random intervals, including on empty tiles. Power-ups they happen to walk over still apply.
@@ -127,6 +129,8 @@ Lobby changes are coalesced to at most one `lobby_state` broadcast per room per 
 ## Server metrics (#115)
 
 `createGameServer().metrics` is the in-memory object that [`GET /admin/api/state`](ADMIN.md) reports (#115, #152). CPU, memory and outbound throughput update about once per second using the actual time between samples; memory is also sampled once at server startup.
+
+The [admin Overview](ADMIN.md#the-admin-page-75) charts the last five minutes of tick p95 and outbound throughput (#158). `metrics.history` provides the samples for `metricHistory` in the state response.
 
 | Field | Meaning |
 |---|---|

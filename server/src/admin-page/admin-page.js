@@ -7,8 +7,8 @@
 // session: signing out clears everything the page has shown and drops answers to
 // requests still on their way, and the dashboard appears only after the first answer.
 //
-// The page has four tabs (overview, rooms, settings, events); the open one is in the
-// URL hash. It shows in English or Chinese: STRINGS holds both, the button in the top
+// The page has six tabs (overview, rooms, bots, bot mix, settings, events); the open one
+// is in the URL hash. It shows in English or Chinese: STRINGS holds both, the button in the top
 // bar switches, and the choice is kept in localStorage. Event types, event details and
 // finish reasons stay as the server writes them, so they match the downloaded log.
 
@@ -21,7 +21,8 @@ const EVENTS_SHOWN = 50;
 const EVENTS_READ = 200;
 const TOKEN_KEY = 'keystone-admin-token';
 const LANGUAGE_KEY = 'keystone-admin-language';
-const VIEWS = ['overview', 'rooms', 'settings', 'events'];
+const VIEWS = ['overview', 'rooms', 'bots', 'mix', 'settings', 'events'];
+const BOT_TIERS = ['beginner', 'regular', 'advanced'];
 // Tick time and CPU above these show amber, then red. A tick has 50 ms at 20 Hz.
 const TICK_WARN_MS = 10;
 const TICK_BAD_MS = 25;
@@ -36,9 +37,34 @@ const STRINGS = {
 		switchTo: '中文',
 		'tab.overview': 'Overview',
 		'tab.rooms': 'Rooms',
+		'tab.bots': 'Bots',
 		'tab.settings': 'Settings',
 		'tab.events': 'Events',
 		signOut: 'Sign out',
+		botsButton: 'Bots',
+		noBotMatch: 'Bots join when a match starts. Start a match to see its bots here.',
+		setAllBots: 'Set every bot in this match to',
+		botsHelp: 'Bots switch on the next tick. A reset or a new match uses the next-match settings in Bot mix again.',
+		matchOver: 'This match has finished, so its bots can no longer change.',
+		difficultyFilter: 'Difficulty filter',
+		allTiers: 'All difficulties',
+		aliveOnly: 'Alive only',
+		searchName: 'Search by name',
+		name: 'Name',
+		squadCol: 'Squad',
+		difficulty: 'Difficulty',
+		hearts: 'Hearts',
+		position: 'Position',
+		bombsCol: 'Bombs',
+		rangeCol: 'Range',
+		speedCol: 'Speed',
+		noBots: 'No bot matches the filter.',
+		botsSummary: (alive, total, counts) => `${alive} of ${total} alive · ${counts}`,
+		'tier.beginner': 'Beginner',
+		'tier.regular': 'Regular',
+		'tier.advanced': 'Advanced',
+		'done.allBots': (tier, count) => `${count} bots are now ${tier}.`,
+		'done.oneBot': (name, tier) => `${name} is now ${tier}.`,
 		tokenHeading: 'Admin token',
 		tokenHelp: 'Paste the token once. It stays in this browser and goes in the Authorization header of every request.',
 		connect: 'Connect',
@@ -59,6 +85,13 @@ const STRINGS = {
 		tickBudget: 'Budget 50 ms',
 		cpu: 'CPU',
 		outgoing: 'Outgoing',
+		metricHistory: 'Last 5 minutes',
+		tickP95: 'Tick time (p95)',
+		outgoingRate: 'Outgoing traffic rate',
+		waitingForSamples: 'Waiting for metric samples…',
+		fiveMinutesAgo: '5 min ago',
+		now: 'Now',
+		latestSample: (value) => `Latest: ${value}`,
 		memory: 'Memory',
 		heapUsed: (size) => `Heap ${size}`,
 		reconnects: 'Reconnects',
@@ -143,15 +176,64 @@ const STRINGS = {
 		'setting.finalStageAtMs': 'Final stage at',
 		'setting.ghostsEnabled': 'Ghosts',
 		'setting.ghostBombCooldownMs': 'Ghost bomb cooldown',
+		'setting.botMix': 'Bot mix',
+		'tab.mix': 'Bot mix',
+		mixNow: 'This match',
+		mixNowHelp: 'Set how many bots have each difficulty. The total must match the bots in this match; the server picks which bots get which difficulty at random.',
+		mixNowOver: 'This match has finished, so its bots can no longer change.',
+		mixEven: 'Split evenly',
+		mixCurrent: 'Back to current',
+		mixApply: 'Apply to this match',
+		mixNext: 'Next match',
+		mixNextHelp: 'The number of bots depends on how many people join, so the next match uses percentages.',
+		mixDefault: 'Usual split',
+		mixDefaultHelp: '5 to 10 advanced bots; the rest split at random between beginner and regular.',
+		mixCustom: 'Custom percentages',
+		mixNowCount: (count) => `now ${count}`,
+		mixTotal: 'Total',
+		mixTotalBots: (total, needed) => `${total} / ${needed} bots`,
+		mixTotalPercent: (total) => `${total} / 100 %`,
+		mixPreview: (counts) => `With 98 bots: ${counts}`,
+		mixNeedTotal: (needed) => `The counts must add up to ${needed}.`,
+		mixNeedHundred: 'The percentages must add up to 100.',
+		'done.mix': (counts) => `Bot mix applied: ${counts}.`,
+		'done.mixNext': 'Saved. The next match uses this bot mix.',
+		usualSplit: 'usual split',
+		unitBots: 'bots',
 	},
 	zh: {
 		title: 'Keystone 管理',
 		switchTo: 'English',
 		'tab.overview': '概览',
 		'tab.rooms': '房间',
+		'tab.bots': '机器人',
 		'tab.settings': '设置',
 		'tab.events': '事件',
 		signOut: '退出',
+		botsButton: '机器人',
+		noBotMatch: '机器人在对局开始时加入。开始一局后，这里会显示它的机器人。',
+		setAllBots: '把这局的所有机器人设为',
+		botsHelp: '下一帧生效。重置或开新局时，会重新按“机器人比例”里的下一局设置分配。',
+		matchOver: '这局已经结束，机器人不能再修改。',
+		difficultyFilter: '难度筛选',
+		allTiers: '全部难度',
+		aliveOnly: '只看存活',
+		searchName: '按名字搜索',
+		name: '名字',
+		squadCol: '小队',
+		difficulty: '难度',
+		hearts: '血量',
+		position: '位置',
+		bombsCol: '炸弹',
+		rangeCol: '范围',
+		speedCol: '速度',
+		noBots: '没有符合条件的机器人。',
+		botsSummary: (alive, total, counts) => `存活 ${alive} / ${total} · ${counts}`,
+		'tier.beginner': '简单',
+		'tier.regular': '普通',
+		'tier.advanced': '困难',
+		'done.allBots': (tier, count) => `${count} 个机器人已设为${tier}。`,
+		'done.oneBot': (name, tier) => `${name} 已设为${tier}。`,
 		tokenHeading: '管理令牌',
 		tokenHelp: '令牌只需粘贴一次。它保存在这个浏览器里，每个请求都会放进 Authorization 请求头。',
 		connect: '连接',
@@ -172,6 +254,13 @@ const STRINGS = {
 		tickBudget: '上限 50 ms',
 		cpu: 'CPU',
 		outgoing: '出站流量',
+		metricHistory: '最近 5 分钟',
+		tickP95: '每帧耗时（p95）',
+		outgoingRate: '出站流量速率',
+		waitingForSamples: '正在等待指标采样…',
+		fiveMinutesAgo: '5 分钟前',
+		now: '现在',
+		latestSample: (value) => `最新采样：${value}`,
 		memory: '内存',
 		heapUsed: (size) => `堆 ${size}`,
 		reconnects: '重连次数',
@@ -255,6 +344,30 @@ const STRINGS = {
 		'setting.finalStageAtMs': '决赛阶段开始于',
 		'setting.ghostsEnabled': '幽灵',
 		'setting.ghostBombCooldownMs': '幽灵炸弹冷却',
+		'setting.botMix': '机器人难度分配',
+		'tab.mix': '难度分配',
+		mixNow: '当前对局',
+		mixNowHelp: '设置每种难度的机器人数量。合计必须等于这局的机器人总数，具体哪个机器人是哪种难度由服务器随机决定。',
+		mixNowOver: '这局已经结束，机器人不能再修改。',
+		mixEven: '平均分配',
+		mixCurrent: '恢复为当前',
+		mixApply: '应用到这局',
+		mixNext: '下一局',
+		mixNextHelp: '机器人数量取决于有多少人加入，所以下一局按百分比分配。',
+		mixDefault: '默认规则',
+		mixDefaultHelp: '5 到 10 个困难机器人，其余随机分成简单和普通。',
+		mixCustom: '自定义比例',
+		mixNowCount: (count) => `当前 ${count}`,
+		mixTotal: '合计',
+		mixTotalBots: (total, needed) => `${total} / ${needed} 个`,
+		mixTotalPercent: (total) => `${total} / 100 %`,
+		mixPreview: (counts) => `以 98 个机器人为例：${counts}`,
+		mixNeedTotal: (needed) => `合计必须等于 ${needed}。`,
+		mixNeedHundred: '百分比合计必须等于 100。',
+		'done.mix': (counts) => `已应用难度分配：${counts}。`,
+		'done.mixNext': '已保存，下一局会使用这个难度分配。',
+		usualSplit: '默认规则',
+		unitBots: '个',
 	},
 };
 
@@ -270,6 +383,11 @@ let matchEvents = null;
 let shownSettings = null; // The nextMatchSettings the form was last filled from.
 let settingsRoomId = null; // The room whose settings fill the "Current match" column.
 let eventFilter = 'noHits';
+let botsRoomId = null; // The match shown on the bots tab.
+let botsData = null; // The last GET /admin/api/bots answer for that match.
+let botTierFilter = 'all';
+let mixNowFilledFor = null; // The match whose counts are in the "this match" form; refilled only when it changes.
+let shownMix; // The nextMatchSettings.botMix the "next match" form was last filled from.
 let status = { key: 'notConnected', values: [], kind: '' }; // Kept as a key so it can be translated.
 let session = 0; // Bumped for each token; answers from an older session are dropped.
 const inviteCodes = new Map(); // roomId -> invite code, kept after a room closes.
@@ -306,29 +424,68 @@ async function api(method, path, body) {
 	return response;
 }
 
+let pollId = 0;
+
+// Commands and tab switches poll at once; only the latest poll schedules the next one.
 async function poll() {
 	clearTimeout(pollTimer);
 	const mine = session;
+	const id = ++pollId;
 	try {
 		const [state, { events }] = await Promise.all([
 			api('GET', '/admin/api/state').then((r) => r.json()),
 			api('GET', `/admin/api/events?limit=${EVENTS_READ}`).then((r) => r.json()),
 		]);
-		if (mine !== session) return; // Signed out, or another token, while this was on its way.
+		if (mine !== session || id !== pollId) return; // A newer poll or session superseded this answer.
 		for (const room of state.rooms) inviteCodes.set(room.roomId, room.inviteCode);
 		lastState = state;
 		lastEvents = events;
+		await loadBots(id, mine);
+		if (mine !== session || id !== pollId) return;
 		render();
-		for (const id of ['dashboard', 'tabs']) $(id).hidden = false;
+		for (const panel of ['dashboard', 'tabs']) $(panel).hidden = false;
 		setStatus('live', [new Date().toLocaleTimeString(locale())], 'live');
 		loadMatchEvents();
 	} catch (error) {
-		if (mine !== session) return;
+		if (mine !== session || id !== pollId) return;
 		if (error instanceof Unauthorized) return askForToken(true);
 		setStatus('unreachable', [error.message], 'error');
 	}
+	if (id !== pollId || !token) return;
 	clearTimeout(pollTimer);
 	pollTimer = setTimeout(poll, POLL_MS);
+}
+
+// Reads bots on either bot tab; only the latest poll for this session and room may apply them.
+async function loadBots(id = pollId, mine = session) {
+	const matches = lastState.rooms.filter((room) => room.phase !== 'lobby');
+	if (!matches.some((room) => room.roomId === botsRoomId)) {
+		botsRoomId = (matches.find((room) => room.phase === 'playing') ?? matches[0])?.roomId ?? null;
+	}
+	if (!['bots', 'mix'].includes(currentView()) || !botsRoomId) {
+		if (!botsRoomId) botsData = null;
+		return;
+	}
+	const roomId = botsRoomId;
+	const current = () => mine === session && id === pollId && roomId === botsRoomId
+		&& ['bots', 'mix'].includes(currentView());
+	try {
+		const data = await api('GET', `/admin/api/bots?roomId=${encodeURIComponent(roomId)}`).then((r) => r.json());
+		if (!current()) return;
+		botsData = data;
+	} catch (error) {
+		if (!current()) return;
+		if (error instanceof Unauthorized) throw error;
+		botsData = null; // The room went back to the lobby or closed between the two requests.
+	}
+}
+
+function setBotDifficulty(difficulty, bot, data = botsData) {
+	if (!data) return;
+	const { roomId, matchId } = data;
+	const tier = t(`tier.${difficulty}`);
+	act(bot ? t('done.oneBot', bot.displayName, tier) : t('done.allBots', tier, data.bots.length),
+		() => api('POST', '/admin/api/bots/difficulty', { roomId, matchId, difficulty, ...(bot && { playerId: bot.playerId }) }));
 }
 
 // Runs a request from a button, shows a message for the result, and polls at once.
@@ -368,6 +525,8 @@ function render() {
 	if (!lastState) return;
 	showOverview(lastState);
 	showRooms(lastState.rooms);
+	showBots(lastState);
+	showMix(lastState);
 	showSettings(lastState);
 	showResults(lastState.recentResults ?? []);
 	if (lastEvents) showEvents(lastEvents);
@@ -389,6 +548,67 @@ function showOverview(state) {
 	$('reconnects').textContent = m.reconnects ?? '–';
 	health($('tick-stat'), m.tickDurationMs, TICK_WARN_MS, TICK_BAD_MS);
 	health($('cpu-stat'), m.cpuPercent, CPU_WARN, CPU_BAD);
+	showMetricCharts(state.metricHistory);
+}
+
+function showMetricCharts(history) {
+	const number = new Intl.NumberFormat(locale());
+	showMetricChart($('tick-chart'), history, 1, 0.1, (value) => `${number.format(value)} ms`);
+	showMetricChart($('outgoing-chart'), history, 2, 100, (value, scale) => {
+		if (scale >= 1e6) return `${number.format(value / 1e6)} MB/s`;
+		if (scale >= 1e3) return `${number.format(value / 1e3)} kB/s`;
+		return `${number.format(value)} B/s`;
+	});
+}
+
+function showMetricChart(chart, history, column, minimum, format) {
+	const samples = history?.samples ?? [];
+	const latest = samples.findLast((sample) => sample[column] != null);
+	const grid = chart.querySelector('.chart-grid');
+	const latestLabel = chart.querySelector('.chart-latest');
+	const canvas = chart.querySelector('canvas');
+	const context = canvas.getContext('2d');
+	context.clearRect(0, 0, canvas.width, canvas.height);
+	grid.hidden = latest === undefined;
+	latestLabel.hidden = grid.hidden;
+	latestLabel.textContent = '';
+	chart.querySelector('.chart-empty').hidden = !grid.hidden;
+	if (!latest) return;
+
+	const peak = Math.max(minimum, ...samples.map((sample) => sample[column] ?? 0));
+	const step = 10 ** Math.floor(Math.log10(peak / 2));
+	const ceiling = Math.ceil(peak / (2 * step)) * 2 * step;
+	const labels = grid.querySelectorAll('.chart-scale span');
+	for (const [index, value] of [ceiling, ceiling / 2, 0].entries()) {
+		labels[index].textContent = format(value, ceiling);
+	}
+	latestLabel.textContent = t('latestSample', format(latest[column], latest[column]));
+
+	const startMs = history.endMs - history.windowMs;
+	const inset = 5;
+	const x = (atMs) => inset + (canvas.width - 2 * inset) * (atMs - startMs) / history.windowMs;
+	const y = (value) => canvas.height - inset - (canvas.height - 2 * inset) * value / ceiling;
+	const color = getComputedStyle(canvas).color;
+	context.strokeStyle = color;
+	context.lineWidth = 3;
+	context.lineJoin = 'round';
+	context.beginPath();
+	let connected = false;
+	for (const sample of samples) {
+		const value = sample[column];
+		if (value == null) {
+			connected = false;
+			continue;
+		}
+		if (connected) context.lineTo(x(sample[0]), y(value));
+		else context.moveTo(x(sample[0]), y(value));
+		connected = true;
+	}
+	context.stroke();
+	context.fillStyle = color;
+	context.beginPath();
+	context.arc(x(latest[0]), y(latest[column]), 4, 0, 2 * Math.PI);
+	context.fill();
 }
 
 function health(element, value, warn, bad) {
@@ -448,11 +668,233 @@ function roomCard(room) {
 		button(t('reset'), lobby || room.connected === 0, () => command(room, 'reset'), 'danger'),
 		button(t('end'), room.phase !== 'playing', () => command(room, 'end'), 'danger'),
 	);
+	if (!lobby) {
+		buttons.append(button(t('botsButton'), false, () => {
+			if (botsRoomId !== room.roomId) {
+				botsRoomId = room.roomId;
+				botsData = null; // Hide the last room's bots until this room's arrive.
+				render();
+			}
+			location.hash = 'bots';
+		}, 'push'));
+	}
 	card.append(buttons);
 	return card;
 }
 
-// The form edits the two ghost settings, the only ones POST /admin/api/config takes. It is
+function showBots(state) {
+	const matches = state.rooms.filter((room) => room.phase !== 'lobby');
+	const options = matches.map((room) => [t('roomOption', room.inviteCode, t(`phase.${room.phase}`)), room.roomId]);
+	if (options.length === 0) options.push([t('noMatch'), '']);
+	setOptions($('bots-room'), options, botsRoomId ?? '');
+	$('bots-room').disabled = matches.length === 0;
+	const data = botsData?.roomId === botsRoomId ? botsData : null;
+	$('bots-empty').hidden = Boolean(data);
+	$('bots-body').hidden = !data;
+	$('bots-summary').textContent = '';
+	if (!data) return;
+
+	const playing = data.phase === 'playing';
+	const counts = BOT_TIERS.map((tier) => [tier, data.bots.filter((bot) => bot.difficulty === tier).length]);
+	const alive = data.bots.filter((bot) => bot.alive).length;
+	$('bots-summary').textContent = t('botsSummary', alive, data.bots.length,
+		counts.map(([tier, count]) => `${t(`tier.${tier}`)} ${count}`).join(' · '));
+	const allSame = counts.find(([, count]) => count === data.bots.length)?.[0];
+	$('bulk-buttons').replaceChildren(...segmented(allSame, !playing, (tier) => setBotDifficulty(tier, undefined, data)).children);
+	$('bulk-buttons').previousElementSibling.querySelector('p').textContent = playing ? t('botsHelp') : t('matchOver');
+
+	setOptions($('bots-filter'), [[t('allTiers'), 'all'], ...BOT_TIERS.map((tier) => [t(`tier.${tier}`), tier])], botTierFilter);
+	const search = $('bots-search').value.trim().toLowerCase();
+	const shown = data.bots.filter((bot) => (botTierFilter === 'all' || bot.difficulty === botTierFilter)
+		&& (!$('bots-alive').checked || bot.alive)
+		&& (!search || bot.displayName.toLowerCase().includes(search)));
+	const rows = $('bot-rows');
+	rows.replaceChildren();
+	for (const bot of shown) {
+		// Squad IDs are long random numbers; the last four digits are enough to tell squads apart.
+		const tr = row([bot.displayName, `…${String(bot.squadId).slice(-4)}`, '', bot.hp, bot.alive ? `${bot.x}, ${bot.y}` : '–',
+			bot.maxBombs, bot.blastRange, bot.speed]);
+		if (!bot.alive) tr.className = 'down';
+		tr.cells[1].title = bot.squadId;
+		const control = segmented(bot.difficulty, !playing || !bot.alive, (tier) => setBotDifficulty(tier, bot, data), 'small');
+		tr.cells[2].append(control);
+		for (const cell of [tr.cells[3], ...[...tr.cells].slice(5)]) cell.className = 'num';
+		rows.append(tr);
+	}
+	if (shown.length === 0) rows.append(emptyRow(8, t('noBots')));
+}
+
+// Three buttons, one per bot tier, with the current tier pressed.
+function segmented(current, disabled, onPick, size = '') {
+	const group = element('div', `segmented ${size}`.trim());
+	group.setAttribute('role', 'group');
+	for (const tier of BOT_TIERS) {
+		const item = button(t(`tier.${tier}`), disabled, () => { if (tier !== current) onPick(tier); });
+		item.setAttribute('aria-pressed', String(tier === current));
+		group.append(item);
+	}
+	return group;
+}
+
+// --- Bot mix ----------------------------------------------------------------
+
+// Builds one row per tier: a slider and a number box that follow each other.
+function buildMixRows(container, max, unit, onChange) {
+	container.replaceChildren();
+	for (const tier of BOT_TIERS) {
+		const line = element('div', 'mix-row');
+		const label = element('label', `tier ${tier}`, t(`tier.${tier}`));
+		label.dataset.tier = tier;
+		const slider = element('input');
+		slider.type = 'range';
+		slider.min = 0;
+		slider.max = max;
+		slider.setAttribute('aria-label', t(`tier.${tier}`));
+		const box = element('input');
+		box.type = 'number';
+		box.min = 0;
+		box.max = max;
+		box.step = 1;
+		box.name = tier;
+		box.setAttribute('aria-label', t(`tier.${tier}`));
+		slider.addEventListener('input', () => { box.value = slider.value; onChange(); });
+		box.addEventListener('input', () => { slider.value = box.value; onChange(); });
+		const field = element('span', 'with-unit');
+		field.append(box, element('span', '', unit));
+		line.append(label, slider, field, element('span', 'now'));
+		container.append(line);
+	}
+}
+
+function readMix(container) {
+	return Object.fromEntries(BOT_TIERS.map((tier) => [tier, Math.max(0, Math.round(Number(container.querySelector(`input[name="${tier}"]`).value) || 0))]));
+}
+
+function writeMix(container, mix) {
+	for (const tier of BOT_TIERS) {
+		const box = container.querySelector(`input[name="${tier}"]`);
+		box.value = mix[tier];
+		box.closest('.mix-row').querySelector('input[type="range"]').value = mix[tier];
+	}
+}
+
+const mixTotal = (mix) => BOT_TIERS.reduce((sum, tier) => sum + mix[tier], 0);
+const mixText = (mix) => BOT_TIERS.map((tier) => `${t(`tier.${tier}`)} ${mix[tier]}`).join(' · ');
+
+function tallyBots(bots) {
+	return Object.fromEntries(BOT_TIERS.map((tier) => [tier, bots.filter((bot) => bot.difficulty === tier).length]));
+}
+
+// The same split the server makes from percentages: floor, then the largest remainders.
+function countsFromPercent(count, mix) {
+	const shares = BOT_TIERS.map((tier) => ({ tier, exact: count * mix[tier] / 100 }));
+	for (const share of shares) share.count = Math.floor(share.exact);
+	let left = count - shares.reduce((sum, share) => sum + share.count, 0);
+	for (const share of [...shares].sort((a, b) => (b.exact - b.count) - (a.exact - a.count))) {
+		if (left-- <= 0) break;
+		share.count++;
+	}
+	return Object.fromEntries(shares.map(({ tier, count: tierCount }) => [tier, tierCount]));
+}
+
+function showMix(state) {
+	const matches = state.rooms.filter((room) => room.phase !== 'lobby');
+	const options = matches.map((room) => [t('roomOption', room.inviteCode, t(`phase.${room.phase}`)), room.roomId]);
+	if (options.length === 0) options.push([t('noMatch'), '']);
+	setOptions($('mix-room'), options, botsRoomId ?? '');
+	$('mix-room').disabled = matches.length === 0;
+
+	// This match
+	const data = botsData?.roomId === botsRoomId ? botsData : null;
+	$('mix-now-body').hidden = !data;
+	$('mix-now-empty').hidden = Boolean(data);
+	if (data) {
+		const total = data.bots.length;
+		const current = tallyBots(data.bots);
+		const rows = $('mix-now-rows');
+		const matchId = data.matchId;
+		const key = `${matchId} ${total}`;
+		if (rows.dataset.key !== key || rows.dataset.language !== language) {
+			const typed = rows.dataset.key === key ? readMix(rows) : null;
+			rows.dataset.key = key;
+			rows.dataset.language = language;
+			buildMixRows(rows, total, t('unitBots'), updateMixNow);
+			writeMix(rows, typed ?? current);
+		}
+		if (mixNowFilledFor !== matchId) {
+			mixNowFilledFor = matchId;
+			writeMix(rows, current);
+		}
+		for (const line of rows.children) line.querySelector('.now').textContent = t('mixNowCount', current[line.firstChild.dataset.tier]);
+		const playing = data.phase === 'playing';
+		$('mix-now-help').textContent = playing ? t('mixNowHelp') : t('mixNowOver');
+		for (const control of $('mix-now').querySelectorAll('#mix-now-body input, #mix-now-body button')) control.disabled = !playing;
+		updateMixNow();
+	}
+
+	// Next match
+	const next = state.nextMatchSettings.botMix;
+	const nextRows = $('mix-next-rows');
+	if (nextRows.dataset.language !== language) {
+		const typed = nextRows.childElementCount ? readMix(nextRows) : null;
+		nextRows.dataset.language = language;
+		buildMixRows(nextRows, 100, '%', updateMixNext);
+		if (typed) writeMix(nextRows, typed);
+		else shownMix = undefined;
+	}
+	if (JSON.stringify(next) !== JSON.stringify(shownMix)) fillMixNext(next);
+	updateMixNext();
+}
+
+function fillMixNext(mix) {
+	shownMix = mix;
+	document.querySelector(`input[name="mix-mode"][value="${mix ? 'custom' : 'default'}"]`).checked = true;
+	writeMix($('mix-next-rows'), mix ?? { beginner: 40, regular: 50, advanced: 10 });
+}
+
+function updateMixNow() {
+	const needed = botsData?.bots.length ?? 0;
+	const total = mixTotal(readMix($('mix-now-rows')));
+	const line = $('mix-now-total');
+	line.replaceChildren(element('span', '', t('mixTotal')), element('span', '', t('mixTotalBots', total, needed)));
+	line.className = `mix-total ${total === needed ? 'ok' : 'bad'}`;
+}
+
+function updateMixNext() {
+	const custom = document.querySelector('input[name="mix-mode"][value="custom"]').checked;
+	$('mix-next-custom').hidden = !custom;
+	const mix = readMix($('mix-next-rows'));
+	const total = mixTotal(mix);
+	const line = $('mix-next-total');
+	line.replaceChildren(element('span', '', t('mixTotalPercent', total)),
+		element('span', 'muted', total === 100 ? t('mixPreview', mixText(countsFromPercent(98, mix))) : ''));
+	line.className = `mix-total ${total === 100 ? 'ok' : 'bad'}`;
+}
+
+function applyMixNow(event) {
+	event.preventDefault();
+	const mix = readMix($('mix-now-rows'));
+	const needed = botsData?.bots.length ?? 0;
+	if (mixTotal(mix) !== needed) return toast(t('mixNeedTotal', needed), true);
+	if (!botsData || botsData.roomId !== botsRoomId || !mixNowFilledFor) return;
+	const { roomId } = botsData;
+	const matchId = mixNowFilledFor; // The match these form values were filled for.
+	const mine = session;
+	act(t('done.mix', mixText(mix)), async () => {
+		await api('POST', '/admin/api/bots/mix', { roomId, matchId, ...mix });
+		if (mine === session && mixNowFilledFor === matchId) mixNowFilledFor = null;
+	});
+}
+
+function saveMixNext(event) {
+	event.preventDefault();
+	const custom = document.querySelector('input[name="mix-mode"][value="custom"]').checked;
+	const mix = custom ? readMix($('mix-next-rows')) : null;
+	if (mix && mixTotal(mix) !== 100) return toast(t('mixNeedHundred'), true);
+	act(t('done.mixNext'), () => api('POST', '/admin/api/config', { botMix: mix }));
+}
+
+// The form edits the two ghost settings; the bot mix for the next match is on the Bot mix tab. It is
 // refilled only when the server's next match settings change, so a poll never throws away
 // what someone is typing. The table beside it compares one match's settings with the next.
 function showSettings(state) {
@@ -620,8 +1062,12 @@ function downloadLog() {
 
 // --- Tabs, dialog and messages -------------------------------------------------
 
+function currentView() {
+	return VIEWS.includes(location.hash.slice(1)) ? location.hash.slice(1) : VIEWS[0];
+}
+
 function showView() {
-	const view = VIEWS.includes(location.hash.slice(1)) ? location.hash.slice(1) : VIEWS[0];
+	const view = currentView();
 	for (const tab of document.querySelectorAll('#tabs [data-view]')) tab.setAttribute('aria-selected', String(tab.dataset.view === view));
 	for (const panel of document.querySelectorAll('main [data-view]')) panel.hidden = panel.dataset.view !== view;
 }
@@ -756,6 +1202,7 @@ function formatSetting(name, value) {
 	if (name === 'map') return `${value.name ?? 'arena'} (${value.width} × ${value.height})`;
 	if (typeof value === 'boolean') return value ? t('on') : t('off');
 	if (name === 'ghostBombCooldownMs') return `${value / 1000} ${t('seconds')}`;
+	if (name === 'botMix') return value ? BOT_TIERS.map((tier) => `${t(`tier.${tier}`)} ${value[tier]}%`).join(' · ') : t('usualSplit');
 	if (name.endsWith('Ms')) return formatDuration(value);
 	return String(value);
 }
@@ -795,11 +1242,26 @@ function clearSession() {
 	settingsRoomId = null;
 	inviteCodes.clear();
 	eventTypes.clear();
+	botsRoomId = null;
+	botsData = null;
+	mixNowFilledFor = null;
+	shownMix = undefined;
+	for (const id of ['bot-rows', 'bulk-buttons', 'mix-now-rows', 'mix-next-rows']) {
+		$(id).replaceChildren();
+		for (const key of ['key', 'language']) delete $(id).dataset[key];
+	}
+	for (const id of ['bots-room', 'bots-filter', 'mix-room']) {
+		$(id).replaceChildren();
+		delete $(id).dataset.options;
+	}
+	$('bots-summary').textContent = '';
+	$('bots-search').value = '';
 	for (const id of ['room-cards', 'result-rows', 'event-rows', 'match-event-rows', 'settings-rows', 'settings-room', 'event-filter']) {
 		$(id).replaceChildren();
 		delete $(id).dataset.options;
 	}
 	for (const value of document.querySelectorAll('.stat .value')) value.textContent = '–';
+	showMetricCharts();
 	for (const id of ['total-phases', 'memory-heap']) $(id).textContent = '';
 	for (const stat of document.querySelectorAll('.stat')) stat.classList.remove('ok', 'warn', 'bad');
 	$('rooms-count').textContent = '0';
@@ -825,7 +1287,27 @@ $('language').addEventListener('click', () => {
 for (const tab of document.querySelectorAll('#tabs [data-view]')) {
 	tab.addEventListener('click', () => { location.hash = tab.dataset.view; });
 }
-window.addEventListener('hashchange', showView);
+window.addEventListener('hashchange', () => {
+	showView();
+	if (['bots', 'mix'].includes(currentView()) && token) poll();
+});
+$('bots-room').addEventListener('change', (event) => { botsRoomId = event.target.value; botsData = null; render(); poll(); });
+$('bots-filter').addEventListener('change', (event) => { botTierFilter = event.target.value; render(); });
+$('bots-alive').addEventListener('change', render);
+$('mix-room').addEventListener('change', (event) => { botsRoomId = event.target.value; botsData = null; render(); poll(); });
+$('mix-now').addEventListener('submit', applyMixNow);
+$('mix-next').addEventListener('submit', saveMixNext);
+$('mix-next').addEventListener('change', (event) => { if (event.target.name === 'mix-mode') updateMixNext(); });
+$('mix-next-undo').addEventListener('click', () => fillMixNext(shownMix ?? null));
+$('mix-current').addEventListener('click', () => { if (botsData) { writeMix($('mix-now-rows'), tallyBots(botsData.bots)); updateMixNow(); } });
+$('mix-even').addEventListener('click', () => {
+	const total = botsData?.bots.length ?? 0;
+	const base = Math.floor(total / BOT_TIERS.length);
+	const mix = Object.fromEntries(BOT_TIERS.map((tier, index) => [tier, base + (index < total % BOT_TIERS.length ? 1 : 0)]));
+	writeMix($('mix-now-rows'), mix);
+	updateMixNow();
+});
+$('bots-search').addEventListener('input', render);
 $('settings-form').addEventListener('submit', saveSettings);
 $('settings-form').addEventListener('input', markChanged);
 $('settings-revert').addEventListener('click', () => { if (shownSettings) fillSettingsForm(shownSettings); });

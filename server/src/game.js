@@ -1,5 +1,5 @@
 import { randomInt, randomUUID } from 'node:crypto';
-import { BotController, forecastDanger } from './bots.js';
+import { BOT_DIFFICULTIES, BotController, forecastDanger } from './bots.js';
 import { Combat, FUSE_MS, INVULNERABILITY_MS, MAX_HEARTS } from './combat.js';
 import ghostDefaults from './ghost-config.json' with { type: 'json' };
 import { POWER_UP_SHARE, POWER_UP_TILES, START, hasDefaultPowerUps, powerUpState } from './power-ups.js';
@@ -71,6 +71,23 @@ function validGhostConfig(config) {
   });
 }
 
+// True for { beginner, regular, advanced } with whole, non-negative values that add up to total.
+export function validBotMix(mix, total) {
+  if (!mix || typeof mix !== 'object' || Array.isArray(mix)) return false;
+  const keys = Object.keys(mix);
+  return keys.length === BOT_DIFFICULTIES.length && BOT_DIFFICULTIES.every(tier => keys.includes(tier)
+    && Number.isSafeInteger(mix[tier]) && mix[tier] >= 0) && BOT_DIFFICULTIES.reduce((sum, tier) => sum + mix[tier], 0) === total;
+}
+
+// The next match settings the admin API may change (#111, bot controls). botMix is null for the
+// usual split between bot tiers (#269), or the percentage of bots in each tier, adding up to 100.
+function validMatchConfig(config) {
+  if (!config || typeof config !== 'object' || Array.isArray(config)) return false;
+  const { botMix, ...ghostConfig } = config;
+  if (botMix !== undefined && botMix !== null && !validBotMix(botMix, 100)) return false;
+  return Object.keys(ghostConfig).length === 0 ? botMix !== undefined : validGhostConfig(ghostConfig);
+}
+
 function squadHealth(players) {
   const totals = new Map();
   for (const { squadId, hp } of players) {
@@ -134,6 +151,32 @@ export const MAP = Object.freeze({
 const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
 const POWER_UP_PATTERN = new RegExp(`^[${POWER_UP_TILES}]$`);
 const POWER_UP_PATTERN_ALL = new RegExp(`[${POWER_UP_TILES}]`, 'g');
+
+// 5 to 10 advanced bots, and the rest split at random between beginner and regular (#269).
+function mixedBotDifficulties(count, random) {
+  const advancedCount = 5 + Math.floor(random() * 6);
+  const remainingCount = count - advancedCount;
+  const beginnerCount = Math.floor(random() * (remainingCount + 1));
+  return shuffle([
+    ...Array(advancedCount).fill('advanced'),
+    ...Array(beginnerCount).fill('beginner'),
+    ...Array(remainingCount - beginnerCount).fill('regular'),
+  ]);
+}
+
+// Splits count bots by the percentages in mix. Rounding gives the leftover bots to the tiers
+// with the largest remainders, so the counts always add up to count.
+export function botDifficultiesFromMix(count, mix) {
+  const shares = BOT_DIFFICULTIES.map(tier => ({ tier, exact: count * mix[tier] / 100 }));
+  for (const share of shares) share.count = Math.floor(share.exact);
+  let left = count - shares.reduce((sum, share) => sum + share.count, 0);
+  for (const share of [...shares].sort((a, b) => (b.exact - b.count) - (a.exact - a.count))) {
+    if (left === 0) break;
+    share.count++;
+    left--;
+  }
+  return shuffle(shares.flatMap(({ tier, count: tierCount }) => Array(tierCount).fill(tier)));
+}
 
 // Set iteration follows admission order, including after a lobby departure.
 // The character a player picked on the start screen, kept on their lobby seat until each match starts (#236).
@@ -283,7 +326,7 @@ export class Game {
     this.settings = Object.freeze({
       map: Object.freeze({ name: this.map.name ?? null, width: map.width, height: map.height }),
       movementSpeed, countdownMs, matchDurationMs, collapseStartMs, collapseIntervalMs, finalStageAtMs: this.finalStageMs,
-      ...ghostDefaults
+      ...ghostDefaults, botMix: null
     });
     this.spawnTiles = Array.from(map.tiles).flatMap((tile, index) => {
       if (tile !== '.') return [];
@@ -341,11 +384,49 @@ export class Game {
   }
   configureGhosts(config, saveGhostConfig) {
     if (!validGhostConfig(config)) return false;
-    const nextSettings = { ...this.settings, ...config };
-    const { ghostsEnabled, ghostBombCooldownMs } = nextSettings;
-    // Publish only after saving, so a failed write leaves the current settings in place.
-    saveGhostConfig?.({ ghostsEnabled, ghostBombCooldownMs });
+    return this.configure(config, saveGhostConfig);
+  }
+  // Updates next-match settings, persisting ghost fields before publishing either change.
+  // botMix stays in memory and starts as null after a restart.
+  configure(config, saveGhostConfig) {
+    if (!validMatchConfig(config)) return false;
+    const botMix = config.botMix ? Object.freeze(Object.fromEntries(BOT_DIFFICULTIES.map(tier => [tier, config.botMix[tier]]))) : config.botMix;
+    const nextSettings = { ...this.settings, ...config, ...(botMix !== undefined && { botMix }) };
+    if (Object.hasOwn(config, 'ghostsEnabled') || Object.hasOwn(config, 'ghostBombCooldownMs')) {
+      const { ghostsEnabled, ghostBombCooldownMs } = nextSettings;
+      saveGhostConfig?.({ ghostsEnabled, ghostBombCooldownMs });
+    }
     this.settings = Object.freeze(nextSettings);
+    return true;
+  }
+  // The bots of a match for the admin API, in roster order.
+  botList(room) {
+    return room.players.filter(player => room.botControllers.has(player)).map(bot => {
+      const { playerId, displayName, squadId, hp, x, y, maxBombs, blastRange, speed } = bot;
+      return { playerId, displayName, squadId, difficulty: room.botControllers.get(bot).difficulty,
+        hp, alive: hp > 0, x, y, maxBombs, blastRange, speed };
+    });
+  }
+  // Sets the difficulty of one bot, or of every bot when playerId is undefined, while the match
+  // runs. Bots read their difficulty every tick, so the change takes effect on the next tick.
+  // Returns the number of bots changed, or null when the room or player cannot take it.
+  setBotDifficulty(room, difficulty, playerId) {
+    if (room.phase !== 'playing' || !BOT_DIFFICULTIES.includes(difficulty)) return null;
+    const bots = [...room.botControllers].filter(([bot]) => playerId === undefined || bot.playerId === playerId);
+    if (bots.length === 0) return null;
+    for (const [, controller] of bots) controller.difficulty = difficulty;
+    this.recordEvent(room, 'bot_difficulty', { difficulty, bots: bots.length,
+      ...(playerId === undefined ? {} : { playerId }) });
+    return bots.length;
+  }
+  // Gives a running match's bots exactly mix.beginner, mix.regular and mix.advanced of each tier,
+  // in a random order. Returns false when the room is not playing or the counts do not add up.
+  setBotMix(room, mix) {
+    if (room.phase !== 'playing' || !validBotMix(mix, room.botControllers.size)) return false;
+    const tiers = shuffle(BOT_DIFFICULTIES.flatMap(tier => Array(mix[tier]).fill(tier)));
+    [...room.botControllers.values()].forEach((controller, index) => { controller.difficulty = tiers[index]; });
+    const { beginner, regular, advanced } = mix;
+    this.recordEvent(room, 'bot_mix', { beginner, regular, advanced });
     return true;
   }
   connect(send, { binarySnapshots = false, collapseSnapshots = false, rankedSnapshots = false, standingsSnapshots = false,
@@ -543,8 +624,10 @@ export class Game {
     });
   }
   lobby(room, countdownMs) {
+    // Each member's picked character, if any, so the lobby can show it on their seat.
     const squads = Array.from(room.squads, ([squadId, members]) => ({ squadId,
-      members: Array.from(members, ({ player: { playerId, displayName }, ready }) => ({ playerId, displayName, ready })) }));
+      members: Array.from(members, ({ player: { playerId, displayName, chosenCharacter }, ready }) => ({
+        playerId, displayName, ready, ...(chosenCharacter ? { character: chosenCharacter } : {}) })) }));
     const state = { roomId: room.roomId, phase: 'lobby', seatCount: room.members.size, maxSeats: this.roomCapacity,
       countdownMs, hostPlayerId: lobbyHost(room).player.playerId };
     for (const client of room.members) {
@@ -654,14 +737,9 @@ export class Game {
     // so a client can opt in on resume and receive the full match totals.
     room.combatStats = new Map(humans.map(({ playerId }) => [playerId, { kills: 0, damage: 0 }]));
     room.bots = fillBots(humans, room.playerIds, MAX_SEATS, SQUAD_SIZE);
-    const advancedCount = 5 + Math.floor(this.botRandom() * 6);
-    const remainingCount = room.bots.length - advancedCount;
-    const beginnerCount = Math.floor(this.botRandom() * (remainingCount + 1));
-    const difficulties = shuffle([
-      ...Array(advancedCount).fill('advanced'),
-      ...Array(beginnerCount).fill('beginner'),
-      ...Array(remainingCount - beginnerCount).fill('regular'),
-    ]);
+    const difficulties = room.settings.botMix
+      ? botDifficultiesFromMix(room.bots.length, room.settings.botMix)
+      : mixedBotDifficulties(room.bots.length, this.botRandom);
     room.botControllers = new Map(room.bots.map((bot, index) => [bot, new BotController(this.botRandom, difficulties[index])]));
     const players = [...humans, ...room.bots];
     const tiles = shuffle([...this.spawnTiles]);
