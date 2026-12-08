@@ -16,12 +16,13 @@ Each kind is one lowercase tile character, next to `.`, `#`, `+` and `~`.
 | `h` | Heal | One heart back. A player with all three hearts leaves it on the floor. | 3 hearts |
 | `d` | Remote (rare) | The detonate key sets off all of the player's bombs on that tick. Fuses still run, so bombs also go off on their own. | Once |
 | `x` | Pierce (rare) | The player's blasts go through breakable walls and break every one they reach. Solid walls still stop them. A bomb keeps the pierce its owner had when placing it. | Once |
+| `w` | Bomb Pass (rare) | Lets living players walk onto tiles containing bombs instead of being blocked by them (#318). When held alongside Kick (`k`), Bomb Pass takes precedence so walking into a bomb steps onto it rather than kicking it. Placing a second bomb on top of an existing bomb is still disallowed. | Once |
 
-A player starts with 1 bomb, range 1, speed 0, and no kick, shield, remote or pierce. Picking up a kind at its limit uses it up and does nothing. A full-health player leaves a heal on the floor, and a bot that has already picked up a speed power-up leaves further speed power-ups on the floor.
+A player starts with 1 bomb, range 1, speed 0, and no kick, shield, remote, pierce or bomb pass. Picking up a kind at its limit uses it up and does nothing. A full-health player leaves a heal on the floor, and a bot that has already picked up a speed power-up leaves further speed power-ups on the floor.
 
 ## Hiding and uncovering
 
-- When a match starts, each breakable wall has an 80% chance to hide a power-up (the server's `POWER_UP_SHARE`). The kind is drawn at random with these weights: bomb 24, range 24, speed 14, kick 10, shield 12, heal 16, remote 4, pierce 4. About one power-up in 14 is a remote or pierce. The client draws them with a coloured outline. Nobody can see a hidden power-up.
+- When a match starts, each breakable wall has an 80% chance to hide a power-up (the server's `POWER_UP_SHARE`). The kind is drawn at random with these weights: bomb 24, range 24, speed 14, kick 10, shield 12, heal 16, remote 4, pierce 4, bomb pass 4. About one power-up in 9 is rare (remote, pierce or bomb pass). The client draws them with a coloured outline. Nobody can see a hidden power-up.
 - A blast that breaks a wall turns it into its power-up, or into floor if it hid none. The tile change says which.
 - A blast burns the power-ups already lying in it: they become floor. A power-up uncovered by a blast in the same tick is not burned.
 - A tile that collapses takes its power-up, hidden or not, with it.

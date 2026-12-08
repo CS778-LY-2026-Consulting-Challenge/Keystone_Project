@@ -231,8 +231,8 @@ A client opts into [power-ups](power-ups.md) with `powerUps=1` in the `/ws` quer
 
 | Location | Added fields | Meaning |
 |---|---|---|
-| `Player` | Optional `powerUps: {bombs: integer 1–4, range: integer 1–4, speed: integer 0–2, kick: boolean, shield: boolean, remote: boolean, pierce: boolean}` | Present only while the player's power-ups differ from the start: 1 bomb, range 1, speed 0, no kick, shield, remote or pierce. |
-| `snapshot` | `tileChanges[].tile` may also be `b`, `r`, `s`, `k`, `p`, `h`, `d` or `x` | A wall broke and left that power-up. |
+| `Player` | Optional `powerUps: {bombs: integer 1–4, range: integer 1–4, speed: integer 0–2, kick: boolean, shield: boolean, remote: boolean, pierce: boolean, optional bombPass: boolean}` | Present only while the player's power-ups differ from the start: 1 bomb, range 1, speed 0, no kick, shield, remote, pierce or bomb pass. `bombPass` is optional so older servers and clients stay compatible (#318). |
+| `snapshot` | `tileChanges[].tile` may also be `b`, `r`, `s`, `k`, `p`, `h`, `d`, `x` or `w` | A wall broke and left that power-up. |
 
 `map.tiles` in `match_start` never shows a power-up, because they are all hidden when a match starts.
 

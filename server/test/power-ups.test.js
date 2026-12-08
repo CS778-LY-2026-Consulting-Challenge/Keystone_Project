@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { on, once } from 'node:events';
 import test from 'node:test';
 import { WebSocket } from 'ws';
+import { BotController } from '../src/bots.js';
 import { Combat, FUSE_MS, MAX_HEARTS } from '../src/combat.js';
 import { Game } from '../src/game.js';
 import { MAX, pickPowerUp, POWER_UP_TILES, START } from '../src/power-ups.js';
@@ -402,10 +403,10 @@ test('only clients that ask for power-ups see them; others see floor', () => {
   assert.equal(room.combat.tiles[0], '.');
   const latest = decode(seen[0]);
   const me = latest.players.find(player => player.playerId === withPowerUps.player.playerId);
-  assert.deepEqual(me.powerUps, { bombs: 2, range: 2, speed: 0, kick: false, shield: false, remote: false, pierce: false });
+  assert.deepEqual(me.powerUps, { bombs: 2, range: 2, speed: 0, kick: false, shield: false, remote: false, pierce: false, bombPass: false });
   assert.equal(decode(seen[1]).players.find(player => player.playerId === withPowerUps.player.playerId).powerUps, undefined);
   const jsonMe = seen[2].findLast(([type]) => type === 'snapshot')[1].players.find(player => player.playerId === withPowerUps.player.playerId);
-  assert.deepEqual(jsonMe.powerUps, { bombs: 2, range: 2, speed: 0, kick: false, shield: false, remote: false, pierce: false });
+  assert.deepEqual(jsonMe.powerUps, { bombs: 2, range: 2, speed: 0, kick: false, shield: false, remote: false, pierce: false, bombPass: false });
 });
 
 test('bombs start with a range of 1 and detonate after 2 seconds, and three range power-ups reach the limit', () => {
@@ -468,7 +469,7 @@ test('the snapshot reader returns null for malformed version 5 power-up sections
   assert.doesNotThrow(() => read(whole));
   assert.equal(read(whole), null);
 
-  // Bombs or range of 0 never happen: both start at 1.
+  // Bombs or range of 0 never happen: both start at 1. Flags above bit 4 (31) are unknown.
   const count = bytes.at(-1);
   const entry = bytes.length - 1 - count * 5;
   for (const offset of [1, 2]) {
@@ -476,6 +477,91 @@ test('the snapshot reader returns null for malformed version 5 power-up sections
     broken[entry + offset] = 0;
     assert.equal(read(broken), null, offset === 1 ? 'bombs 0' : 'range 0');
   }
+  const badFlags = bytes.slice();
+  badFlags[entry + 4] = 32;
+  assert.equal(read(badFlags), null, 'unknown flag bit 5 rejected');
+});
+
+test('bomb pass boots (w) let living players walk through resting bombs and take precedence over kick (#318)', () => {
+  let now = 0;
+  const game = new Game({ now: () => now, powerUpShare: 0, botRandom: () => 0.5 });
+  const seen = [];
+  const client = game.connect((type, fields) => seen.push([type, fields]),
+    { binarySnapshots: true, collapseSnapshots: true, rankedSnapshots: true, standingsSnapshots: true, powerUpSnapshots: true });
+  game.handle(client, { type: 'create_room', requestId: 1, displayName: 'Boots' });
+  game.handle(client, { type: 'client_ready', ready: true });
+  game.handle(client, { type: 'start_match' });
+  game.tick();
+
+  const room = client.room;
+  room.botControllers.clear();
+  for (const bot of room.bots) Object.assign(bot, { x: 98, y: 98 });
+  const me = client.player;
+  // Clear a horizontal corridor at y = 1: (1,1) .. (5,1).
+  for (let x = 1; x <= 5; x++) room.combat.tiles[1 * 100 + x] = '.';
+  Object.assign(me, { x: 1, y: 1, hp: 3, maxBombs: 2, kick: false, bombPass: false });
+
+  // Place a resting bomb at (2, 1): without bombPass, walking right is blocked.
+  room.combat.placeBomb({ playerId: 999999, squadId: 999999, x: 2, y: 1, maxBombs: 1, blastRange: 1 }, room.tick);
+  client.nextMoveTick = room.tick + 1;
+  game.handle(client, { type: 'input', seq: 1, move: 'right', placeBomb: false });
+  game.tick();
+  assert.deepEqual([me.x, me.y], [1, 1], 'resting bomb blocks movement without bombPass');
+
+  // Put a 'w' pickup under the player and collect it; also give kick to test precedence.
+  room.combat.tiles[1 * 100 + 1] = 'w';
+  me.kick = true;
+  game.handle(client, { type: 'input', seq: 2, move: 'none', placeBomb: false });
+  game.tick();
+  assert.equal(me.bombPass, true, 'picking up w sets bombPass');
+  assert.equal(room.combat.tiles[1 * 100 + 1], '.', 'picked-up w clears the tile');
+
+  // Walking right now enters (2, 1) instead of kicking the bomb, and trying to place a second bomb on (2, 1) fails.
+  client.nextMoveTick = room.tick + 1;
+  game.handle(client, { type: 'input', seq: 3, move: 'right', placeBomb: true });
+  game.tick();
+  assert.deepEqual([me.x, me.y], [2, 1], 'bombPass steps directly onto resting bomb even when also holding kick');
+  const bomb = room.combat.bombs.get(1 * 100 + 2);
+  assert.ok(bomb && !bomb.slide, 'bomb was not kicked when stepping onto it with bombPass');
+  assert.equal(room.combat.bombs.size, 1, 'cannot stack a second bomb on top of an existing bomb');
+
+  // Binary v5 snapshot carries bombPass in bit 4 (16).
+  const start = { ...seen.find(([type]) => type === 'match_start')[1], map: { width: 100, height: 100 } };
+  const frame = seen.findLast(([type]) => type === 'snapshot')[1];
+  const decoded = snapshotReader.decodeBinarySnapshot(Uint8Array.from(frame).buffer, start);
+  const decodedMe = decoded.players.find(p => p.playerId === me.playerId);
+  assert.equal(decodedMe.powerUps.bombPass, true);
+  assert.equal(decodedMe.powerUps.kick, true);
+
+  // Active ghosts (hp === 0) do not get bombPass pass-through.
+  Object.assign(me, { x: 1, y: 1, hp: 0, ghostMode: 'ghost' });
+  client.nextMoveTick = room.tick + 1;
+  game.handle(client, { type: 'input', seq: 4, move: 'right', placeBomb: false });
+  game.tick();
+  assert.deepEqual([me.x, me.y], [1, 1], 'ghosts cannot walk through bombs via bombPass');
+});
+
+test('bots seek bomb pass boots (w) and escape through bombs when holding bombPass (#318)', () => {
+  const combat = combatWith([
+    '#####',
+    '#...#',
+    '#####',
+  ]);
+  // Advanced bot at (1, 1) sees 'w' at (3, 1) and walks right toward it.
+  combat.tiles[1 * 5 + 3] = 'w';
+  const bot = makePlayer(1, 1, 1, { bombPass: false });
+  const controller = new BotController(() => 0.5, 'advanced');
+  assert.equal(controller.chooseMove(bot, { combat, tick: 1 }, () => undefined, 4), 'right');
+
+  // Trapped at (1, 1) behind a resting bomb at (2, 1) with safety at (3, 1):
+  // without bombPass cannot escape; with bombPass escapes right through the bomb.
+  combat.tiles[1 * 5 + 3] = '.';
+  combat.placeBomb(makePlayer(99, 2, 1, { blastRange: 1 }), 1);
+  // Make (3, 1) safe from blast by putting a bomb only threatening (1, 1) and (2, 1) via custom dangerAt.
+  const dangerAt = (x, y) => (y === 1 && (x === 1 || x === 2) ? 20 : undefined);
+  assert.equal(controller.chooseMove(bot, { combat, tick: 1 }, dangerAt, 4), 'none', 'blocked by bomb without bombPass');
+  bot.bombPass = true;
+  assert.equal(controller.chooseMove(bot, { combat, tick: 1 }, dangerAt, 4), 'right', 'escapes through bomb with bombPass');
 });
 
 test('collapse clears hidden and uncovered power-ups', () => {

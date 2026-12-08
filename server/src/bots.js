@@ -61,6 +61,7 @@ export function forecastDanger(combat, warnedWave, ventDanger = null) {
 
 function findEscape(combat, player, dangerAt, firstMoveTick, moveInterval, maxSteps) {
   const start = player.y * combat.width + player.x;
+  const bombPass = Boolean(player.bombPass);
   const queue = [{ x: player.x, y: player.y, steps: 0, firstMove: 'none' }];
   const visited = new Set([start]);
   for (const { x, y, steps, firstMove } of queue) {
@@ -70,7 +71,7 @@ function findEscape(combat, player, dangerAt, firstMoveTick, moveInterval, maxSt
     for (const move of moves) {
       const [dx, dy] = directions[move];
       const nextX = x + dx, nextY = y + dy;
-      if (!combat.isOpenFloor(nextX, nextY)) continue;
+      if (!combat.canEnter(nextX, nextY, bombPass)) continue;
       const nextTile = nextY * combat.width + nextX;
       if (visited.has(nextTile)) continue;
       const escapeMove = steps === 0 ? move : firstMove;
@@ -93,11 +94,13 @@ function wantsPowerUp(player, tile) {
     case 'p': return !player.shield;
     case 'h': return player.hp < MAX_HEARTS;
     case 'x': return !player.pierce;
+    case 'w': return !player.bombPass;
     default: return false;
   }
 }
 
 function findPowerUpMove(combat, player, dangerAt) {
+  const bombPass = Boolean(player.bombPass);
   const queue = [{ x: player.x, y: player.y, steps: 0, firstMove: 'none' }];
   const visited = new Set([player.y * combat.width + player.x]);
   for (const { x, y, steps, firstMove } of queue) {
@@ -106,7 +109,7 @@ function findPowerUpMove(combat, player, dangerAt) {
       const [dx, dy] = directions[move];
       const nextX = x + dx, nextY = y + dy;
       const tile = nextY * combat.width + nextX;
-      if (visited.has(tile) || !combat.isOpenFloor(nextX, nextY) || dangerAt(nextX, nextY) !== undefined) continue;
+      if (visited.has(tile) || !combat.canEnter(nextX, nextY, bombPass) || dangerAt(nextX, nextY) !== undefined) continue;
       visited.add(tile);
       const routeMove = steps === 0 ? move : firstMove;
       if (wantsPowerUp(player, combat.tiles[tile])) return routeMove;
@@ -149,10 +152,11 @@ export class BotController {
       }
     }
 
+    const bombPass = Boolean(player.bombPass);
     const safe = move => {
       const [dx, dy] = directions[move];
       const x = player.x + dx, y = player.y + dy;
-      return combat.isOpenFloor(x, y) && !reactsToDanger(x, y);
+      return combat.canEnter(x, y, bombPass) && !reactsToDanger(x, y);
     };
     if (tick < this.nextTurnTick && (this.move === 'none' || safe(this.move))) return this.move;
 

@@ -17,8 +17,8 @@ const MAP_HEADER_BYTES := 9
 const ENTITY_COUNT_BYTES := 6
 const FACINGS := ["up", "down", "left", "right"]
 const TILE_TYPES := {46: ".", 35: "#", 43: "+", 126: "~"}
-## Power-up tiles (#145): extra bomb, longer blast, speed, kick, shield, heal, and the rare remote and pierce.
-const POWER_UP_TILES := "brskphdx"
+## Power-up tiles (#145, #318): extra bomb, longer blast, speed, kick, shield, heal, and the rare remote, pierce and bomb pass.
+const POWER_UP_TILES := "brskphdxw"
 const RESULT_REASONS := ["", "last_squad", "all_eliminated", "time_limit"]
 
 
@@ -155,19 +155,20 @@ static func decode(packet: PackedByteArray, roster: Array[Dictionary], map_size:
 	return snapshot
 
 
-## Sets "powerUps" on each listed player: {bombs, range, speed, kick, shield, remote, pierce}. Players not listed have the starting ones.
+## Sets "powerUps" on each listed player: {bombs, range, speed, kick, shield, remote, pierce, bombPass}. Players not listed have the starting ones.
 static func _read_power_ups(packet: PackedByteArray, offset: int, count: int, players_by_slot: Dictionary) -> bool:
 	var seen := {}
 	for i in range(count):
 		var at := offset + i * POWER_UP_BYTES
 		var slot := packet[at]
 		var flags := packet[at + 4]
-		if not players_by_slot.has(slot) or seen.has(slot) or packet[at + 1] == 0 or packet[at + 2] == 0 or flags > 15:
+		if not players_by_slot.has(slot) or seen.has(slot) or packet[at + 1] == 0 or packet[at + 2] == 0 or flags > 31:
 			return false
 		seen[slot] = true
 		players_by_slot[slot]["powerUps"] = {
 			"bombs": packet[at + 1], "range": packet[at + 2], "speed": packet[at + 3],
 			"kick": flags & 1 != 0, "shield": flags & 2 != 0, "remote": flags & 4 != 0, "pierce": flags & 8 != 0,
+			"bombPass": flags & 16 != 0,
 		}
 	return true
 

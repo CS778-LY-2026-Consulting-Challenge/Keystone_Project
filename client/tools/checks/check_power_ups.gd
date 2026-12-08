@@ -37,7 +37,7 @@ func _check_codec() -> void:
 		return
 	_check(decoded.tileChanges == {5: "k"}, "v5: reads the power-up tile change")
 	var me: Dictionary = decoded.players[0]
-	_check(me.get("powerUps") == {"bombs": 2, "range": 3, "speed": 1, "kick": true, "shield": true, "remote": false, "pierce": false},
+	_check(me.get("powerUps") == {"bombs": 2, "range": 3, "speed": 1, "kick": true, "shield": true, "remote": false, "pierce": false, "bombPass": false},
 		"v5: reads the player's power-ups")
 
 	var plain := SnapshotCodec.decode(_frame(5, ".", []), roster, MAP_SIZE)
@@ -46,10 +46,13 @@ func _check_codec() -> void:
 	_check(SnapshotCodec.decode(_frame(5, "z", []), roster, MAP_SIZE).is_empty(), "v5: rejects an unknown tile")
 	_check(SnapshotCodec.decode(_frame(5, ".", [[1, 1, 1, 0, 0]]), roster, MAP_SIZE).is_empty(),
 		"v5: rejects power-ups for a player not in the frame")
-	_check(SnapshotCodec.decode(_frame(5, ".", [[0, 1, 1, 0, 16]]), roster, MAP_SIZE).is_empty(), "v5: rejects unknown flags")
+	_check(SnapshotCodec.decode(_frame(5, ".", [[0, 1, 1, 0, 32]]), roster, MAP_SIZE).is_empty(), "v5: rejects unknown flags")
 	var rare := SnapshotCodec.decode(_frame(5, "x", [[0, 1, 2, 0, 12]]), roster, MAP_SIZE)
 	_check(not rare.is_empty() and rare.tileChanges == {5: "x"} and rare.players[0].powerUps.remote and rare.players[0].powerUps.pierce,
 		"v5: reads the rare pierce tile and the remote and pierce flags")
+	var boots := SnapshotCodec.decode(_frame(5, "w", [[0, 1, 1, 0, 16]]), roster, MAP_SIZE)
+	_check(not boots.is_empty() and boots.tileChanges == {5: "w"} and boots.players[0].powerUps.bombPass,
+		"v5: reads the rare bomb pass tile and bit 4 flag")
 	_check(SnapshotCodec.decode(_frame(5, ".", [[0, 1, 1, 0, 0], [0, 2, 1, 0, 0]]), roster, MAP_SIZE).is_empty(),
 		"v5: rejects a player listed twice")
 
@@ -62,13 +65,16 @@ func _check_json() -> void:
 			me["powerUps"] = power_ups
 		return {"type": "snapshot", "matchId": "m", "tick": 1, "ackSeq": 0, "elapsedMs": 50, "players": [me],
 			"tileChanges": [{"x": 1, "y": 0, "tile": tile}]}
-	var all_power_ups := {"bombs": 2, "range": 4, "speed": 2, "kick": true, "shield": false, "remote": false, "pierce": true}
+	var all_power_ups := {"bombs": 2, "range": 4, "speed": 2, "kick": true, "shield": false, "remote": false, "pierce": true, "bombPass": true}
 	for tile: String in SnapshotCodec.POWER_UP_TILES:
 		_check(ProtocolV0.decode_fields(snapshot.call(tile, null), MAP_SIZE), "JSON: accepts the %s power-up tile" % tile)
 	_check(ProtocolV0.decode_fields(snapshot.call(".", all_power_ups), MAP_SIZE), "JSON: accepts player.powerUps")
+	var legacy_power_ups := all_power_ups.duplicate()
+	legacy_power_ups.erase("bombPass")
+	_check(ProtocolV0.decode_fields(snapshot.call(".", legacy_power_ups), MAP_SIZE), "JSON: accepts legacy player.powerUps without bombPass")
 	_check(not ProtocolV0.decode_fields(snapshot.call("z", null), MAP_SIZE), "JSON: rejects an unknown tile")
 	_check(not ProtocolV0.decode_fields(snapshot.call("bb", null), MAP_SIZE), "JSON: rejects a two-letter tile")
-	for broken: Dictionary in [{"bombs": 0}, {"range": 5}, {"speed": 3}, {"kick": 1}, {"pierce": null}]:
+	for broken: Dictionary in [{"bombs": 0}, {"range": 5}, {"speed": 3}, {"kick": 1}, {"pierce": null}, {"bombPass": 1}]:
 		var power_ups := all_power_ups.duplicate()
 		power_ups.merge(broken, true)
 		_check(not ProtocolV0.decode_fields(snapshot.call(".", power_ups), MAP_SIZE), "JSON: rejects powerUps %s" % broken)
@@ -255,17 +261,35 @@ func _check_match_view() -> void:
 	var shake: Tween = view.get("_shake_tween")
 	_check(shake != null and shake.is_running(), "feedback: the camera shakes when you are hit")
 
-	me["powerUps"] = {"bombs": 1, "range": 1, "speed": 0, "kick": true, "shield": false, "remote": true, "pierce": true}
-	_check(view.apply_snapshot(_snapshot(5, [me], [])), "snapshot with kick, remote and pierce applied")
+	me["powerUps"] = {"bombs": 1, "range": 1, "speed": 0, "kick": true, "shield": false, "remote": true, "pierce": true, "bombPass": true}
+	var bomb_snap := _snapshot(5, [me], [])
+	bomb_snap["bombs"] = [{"bombId": 1, "x": 2, "y": 1, "fuseRemainingMs": 1500, "fuseDurationMs": 2000, "blastCells": [{"x": 2, "y": 1}]}]
+	_check(view.apply_snapshot(bomb_snap), "snapshot with kick, remote, pierce and bombPass applied")
 	var words := _words(view)
 	_check(words.has("Kick: walk into a bomb") and words.has("Pierce: blasts go through crates")
-		and words.has("Remote: press E"), "feedback: the action power-ups say how they work")
+		and words.has("Remote: press E") and words.has("Bomb Pass: walk through bombs"),
+		"feedback: the action power-ups say how they work")
 	_check(Array(hud.controls_hint_text()).slice(3) == ["Walk into a bomb: kick it", "E Set off your bombs",
-		"Blasts go through crates"], "HUD: the controls hint gets kick, remote and pierce rows in order")
+		"Blasts go through crates", "Walk through bombs"],
+		"HUD: the controls hint gets kick, remote, pierce and bombPass rows in order")
 	await process_frame
 	var hint: Control = hud.get_node("ControlsHint")
 	_check(hint.get_global_rect().end.y <= 1080.0 - 31.0 and hint.size.y >= hint.get_combined_minimum_size().y,
 		"HUD: the controls hint grows upwards and stays on screen")
+	_check(view._can_enter_tile(Vector2i(2, 1)), "prediction: living player with bombPass can enter a bomb tile")
+
+	me["hp"] = 0
+	var ko_snap := _snapshot(6, [me], [])
+	ko_snap["bombs"] = bomb_snap["bombs"]
+	_check(view.apply_snapshot(ko_snap), "knocked-out snapshot with bombPass applied")
+	_check(not view._can_enter_tile(Vector2i(2, 1)), "prediction: knocked-out/ghost player cannot pass bombs via bombPass")
+
+	me["hp"] = 3
+	me.erase("powerUps")
+	var plain_snap := _snapshot(7, [me], [])
+	plain_snap["bombs"] = bomb_snap["bombs"]
+	_check(view.apply_snapshot(plain_snap), "plain snapshot with bomb applied")
+	_check(not view._can_enter_tile(Vector2i(2, 1)), "prediction: living player without bombPass is blocked by a bomb")
 	view.queue_free()
 	await process_frame
 

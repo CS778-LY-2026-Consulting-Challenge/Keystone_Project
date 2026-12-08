@@ -748,7 +748,7 @@ export class Game {
       Object.assign(player, { x: tile % this.map.width, y: Math.floor(tile / this.map.width), facing: 'down',
         hp: MAX_HEARTS, invulnerableUntilMs: 0, character: player.chosenCharacter ?? randomCharacter(), maxBombs: START.bombs,
         blastRange: this.startRange, speed: START.speed, kick: START.kick, shield: START.shield, remote: START.remote,
-        pierce: START.pierce });
+        pierce: START.pierce, bombPass: START.bombPass });
     });
     // Keep participant IDs and wire order independent of human or bot status.
     room.players = shuffle(players);
@@ -1102,8 +1102,9 @@ export class Game {
     }
     const [dx, dy] = directions[move];
     const x = player.x + dx, y = player.y + dy;
-    // Check the destination so players already on a bomb tile can leave it.
-    if (room.combat.isOpenFloor(x, y)) {
+    const canPassBombs = player.hp > 0 && Boolean(player.bombPass);
+    // Check the destination so players already on a bomb tile can leave it, and Bomb Pass lets living players cross bombs (#318).
+    if (room.combat.canEnter(x, y, canPassBombs)) {
       if (player.hp > 0) {
         // The tile a living player is leaving also blocks sliding bombs until the step ends.
         player.stepFromTile = player.y * room.combat.width + player.x;

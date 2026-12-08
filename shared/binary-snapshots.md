@@ -13,12 +13,12 @@ Integers are unsigned, little-endian and packed without padding.
 | Header (14 bytes) | `version: u8` (1 to 6), `tick: u32`, `ackSeq: u64`, `playerCount: u8` |
 | Players (6 bytes each) | `rosterIndex: u8`, `x: u16`, `y: u16`, `facing: u8` (`0` up, `1` down, `2` left, `3` right) |
 | Map header (9 bytes) | `mode: u8` (`0` delta, `1` full), `baseTick: u32`, `tileCount: u32` |
-| Map data | A full map stores one row-major ASCII byte (`.`, `#`, `+`, plus `~` since version 2, plus the power-up tiles `b`, `r`, `s`, `k`, `p`, `h`, `d` and `x` since version 5) per cell. A delta stores `index: u32, tile: u8` per changed cell and assigns the cell's current value. |
+| Map data | A full map stores one row-major ASCII byte (`.`, `#`, `+`, plus `~` since version 2, plus the power-up tiles `b`, `r`, `s`, `k`, `p`, `h`, `d`, `x` and `w` since version 5) per cell. A delta stores `index: u32, tile: u8` per changed cell and assigns the cell's current value. |
 | Combat (at least 6 bytes) | Bomb, explosion and player combat state sections described below. |
 | Match state (11 bytes since version 2) | `remainingMs: u32`, `currentInset: u16`, `nextInset: u16`, `finalStage: u8`, `resultReason: u8`, `winnerRosterIndex: u8`. |
 | Rank (1 byte since version 3) | `squadRank: u8`. Zero while playing, then the recipient's squad rank. |
 | Standings (since version 4) | `standingCount` entries of `(rosterIndex: u8, rank: u8)`, then trailing `standingCount: u8`. `standingCount` is zero while playing; on the final snapshot `standings` lists every squad in rank order. |
-| Power-ups (since version 5) | `powerUpCount` entries of `(rosterIndex: u8, bombs: u8, range: u8, speed: u8, flags: u8)`, then trailing `powerUpCount: u8`. `flags` bit 0 is kick, bit 1 shield, bit 2 remote and bit 3 pierce. Players absent from this list have the starting power-ups: 1 bomb, range 1, speed 0, no kick, shield, remote or pierce. Each snapshot replaces them all. |
+| Power-ups (since version 5) | `powerUpCount` entries of `(rosterIndex: u8, bombs: u8, range: u8, speed: u8, flags: u8)`, then trailing `powerUpCount: u8`. `flags` bit 0 is kick, bit 1 shield, bit 2 remote, bit 3 pierce and bit 4 bomb pass (#318). Players absent from this list have the starting power-ups: 1 bomb, range 1, speed 0, no kick, shield, remote, pierce or bomb pass. Each snapshot replaces them all. |
 | Healing tiles (since version 6) | `healCount` entries of `(x: u16, y: u16, remainingMs: u16)`, then trailing `healCount: u16`. These are the snapshot's `healCooldowns` (#144): healing tiles that are resting, in row order. `remainingMs` is at least 1. Ready tiles are left out, so `healCount` is usually 0. |
 
 The combat section has three consecutive lists. Each starts with a `u16` count.
