@@ -692,25 +692,11 @@ content_margin_top = 10.0
 content_margin_right = 22.0
 content_margin_bottom = 16.0
 script = ExtResource("1_pixel_box")
-fill = "yellow_light"
-edge = "yellow_dark"
-shine = Color(1, 1, 1, 0.3)
+fill = "panel_light"
+shine = Color(1, 1, 1, 0.1)
 depth = 6
 
 [sub_resource type="StyleBox" id="TabButton_pressed"]
-resource_local_to_scene = false
-resource_name = ""
-content_margin_left = 22.0
-content_margin_top = 14.0
-content_margin_right = 22.0
-content_margin_bottom = 12.0
-script = ExtResource("1_pixel_box")
-fill = "yellow_light"
-edge = "yellow_dark"
-depth = 6
-sunk = 4
-
-[sub_resource type="StyleBox" id="TabButton_normal"]
 resource_local_to_scene = false
 resource_name = ""
 content_margin_left = 22.0
@@ -721,6 +707,17 @@ script = ExtResource("1_pixel_box")
 fill = "yellow"
 edge = "yellow_dark"
 shine = Color(1, 1, 1, 0.22)
+depth = 6
+
+[sub_resource type="StyleBox" id="TabButton_normal"]
+resource_local_to_scene = false
+resource_name = ""
+content_margin_left = 22.0
+content_margin_top = 10.0
+content_margin_right = 22.0
+content_margin_bottom = 16.0
+script = ExtResource("1_pixel_box")
+shine = Color(1, 1, 1, 0.06)
 depth = 6
 
 [sub_resource type="FontVariation" id="TaglineFont"]
@@ -833,12 +830,260 @@ opacity = 0.8
 outline_width = 0
 notch = 2
 
+[sub_resource type="StyleBox" id="TabButton_hover_pressed"]
+resource_local_to_scene = false
+resource_name = ""
+content_margin_left = 22.0
+content_margin_top = 10.0
+content_margin_right = 22.0
+content_margin_bottom = 16.0
+script = ExtResource("1_pixel_box")
+fill = "yellow_light"
+edge = "yellow_dark"
+shine = Color(1, 1, 1, 0.3)
+depth = 6
+
+[sub_resource type="StyleBox" id="DangerButton_normal"]
+resource_local_to_scene = false
+resource_name = ""
+content_margin_left = 28.0
+content_margin_top = 12.0
+content_margin_right = 28.0
+content_margin_bottom = 20.0
+script = ExtResource("1_pixel_box")
+fill = "red"
+edge = "red_dark"
+shine = Color(1, 1, 1, 0.22)
+depth = 8
+
+[sub_resource type="StyleBox" id="DangerButton_hover"]
+resource_local_to_scene = false
+resource_name = ""
+content_margin_left = 28.0
+content_margin_top = 12.0
+content_margin_right = 28.0
+content_margin_bottom = 20.0
+script = ExtResource("1_pixel_box")
+fill = "red"
+edge = "red_dark"
+tint = "pink"
+tint_amount = 0.3
+shine = Color(1, 1, 1, 0.3)
+depth = 8
+
+[sub_resource type="StyleBox" id="DangerButton_pressed"]
+resource_local_to_scene = false
+resource_name = ""
+content_margin_left = 28.0
+content_margin_top = 18.0
+content_margin_right = 28.0
+content_margin_bottom = 14.0
+script = ExtResource("1_pixel_box")
+fill = "red"
+edge = "red_dark"
+tint = "pink"
+tint_amount = 0.3
+depth = 8
+sunk = 6
+
+[sub_resource type="StyleBox" id="VolumeSlider_track"]
+resource_local_to_scene = false
+resource_name = ""
+content_margin_left = 0.0
+content_margin_top = 13.0
+content_margin_right = 0.0
+content_margin_bottom = 13.0
+script = ExtResource("1_pixel_box")
+fill = "hole"
+edge = "hole"
+notch = 4
+
+[sub_resource type="StyleBox" id="VolumeSlider_fill"]
+resource_local_to_scene = false
+resource_name = ""
+content_margin_left = 0.0
+content_margin_top = 13.0
+content_margin_right = 0.0
+content_margin_bottom = 13.0
+script = ExtResource("1_pixel_box")
+fill = "yellow"
+edge = "yellow_dark"
+shine = Color(1, 1, 1, 0.22)
+depth = 5
+notch = 4
+
+[sub_resource type="StyleBox" id="VolumeSlider_fill_highlight"]
+resource_local_to_scene = false
+resource_name = ""
+content_margin_left = 0.0
+content_margin_top = 13.0
+content_margin_right = 0.0
+content_margin_bottom = 13.0
+script = ExtResource("1_pixel_box")
+fill = "yellow_light"
+edge = "yellow_dark"
+shine = Color(1, 1, 1, 0.3)
+depth = 5
+notch = 4
+
+[sub_resource type="StyleBox" id="VolumeSlider_knob"]
+resource_local_to_scene = false
+resource_name = ""
+content_margin_left = -1.0
+content_margin_top = -1.0
+content_margin_right = -1.0
+content_margin_bottom = -1.0
+script = ExtResource("1_pixel_box")
+fill = "key"
+edge = "key_dark"
+shine = Color(1, 1, 1, 0.3)
+depth = 6
+notch = 4
+
+[sub_resource type="StyleBox" id="VolumeSlider_knob_highlight"]
+resource_local_to_scene = false
+resource_name = ""
+content_margin_left = -1.0
+content_margin_top = -1.0
+content_margin_right = -1.0
+content_margin_bottom = -1.0
+script = ExtResource("1_pixel_box")
+fill = "yellow_light"
+edge = "yellow_dark"
+shine = Color(1, 1, 1, 0.3)
+depth = 6
+notch = 4
+
+[sub_resource type="Gradient" id="ClearGradient"]
+colors = PackedColorArray(0, 0, 0, 0, 0, 0, 0, 0)
+
+[sub_resource type="GradientTexture2D" id="VolumeSlider_knob_space"]
+gradient = SubResource("ClearGradient")
+width = 28
+height = 44
+
+[sub_resource type="StyleBox" id="HudPanel_panel"]
+resource_local_to_scene = false
+resource_name = ""
+content_margin_left = 18.0
+content_margin_top = 12.0
+content_margin_right = 18.0
+content_margin_bottom = 18.0
+script = ExtResource("1_pixel_box")
+opacity = 0.9
+shine = Color(1, 1, 1, 0.05)
+depth = 6
+
+[sub_resource type="StyleBox" id="HudTimer_normal"]
+resource_local_to_scene = false
+resource_name = ""
+content_margin_left = 22.0
+content_margin_top = 0.0
+content_margin_right = 22.0
+content_margin_bottom = 6.0
+script = ExtResource("1_pixel_box")
+opacity = 0.9
+shine = Color(1, 1, 1, 0.05)
+depth = 6
+
+[sub_resource type="StyleBox" id="HudTimerFinal_normal"]
+resource_local_to_scene = false
+resource_name = ""
+content_margin_left = 22.0
+content_margin_top = 0.0
+content_margin_right = 22.0
+content_margin_bottom = 6.0
+script = ExtResource("1_pixel_box")
+tint = "red"
+tint_amount = 0.3
+opacity = 0.9
+shine = Color(1, 1, 1, 0.05)
+depth = 6
+
+[sub_resource type="StyleBox" id="HudChip_normal"]
+resource_local_to_scene = false
+resource_name = ""
+content_margin_left = 14.0
+content_margin_top = 2.0
+content_margin_right = 14.0
+content_margin_bottom = 6.0
+script = ExtResource("1_pixel_box")
+opacity = 0.9
+depth = 4
+notch = 4
+
+[sub_resource type="StyleBox" id="KillsChip_panel"]
+resource_local_to_scene = false
+resource_name = ""
+content_margin_left = 12.0
+content_margin_top = 2.0
+content_margin_right = 12.0
+content_margin_bottom = 6.0
+script = ExtResource("1_pixel_box")
+fill = "inset"
+tint = "gold"
+tint_amount = 0.12
+opacity = 0.95
+depth = 4
+notch = 4
+
+[sub_resource type="StyleBox" id="DamageChip_panel"]
+resource_local_to_scene = false
+resource_name = ""
+content_margin_left = 12.0
+content_margin_top = 2.0
+content_margin_right = 12.0
+content_margin_bottom = 6.0
+script = ExtResource("1_pixel_box")
+fill = "inset"
+tint = "peach"
+tint_amount = 0.14
+opacity = 0.95
+depth = 4
+notch = 4
+
+[sub_resource type="StyleBox" id="HudKeyCap_normal"]
+resource_local_to_scene = false
+resource_name = ""
+content_margin_left = 8.0
+content_margin_top = 2.0
+content_margin_right = 8.0
+content_margin_bottom = 6.0
+script = ExtResource("1_pixel_box")
+fill = "key"
+edge = "key_dark"
+shine = Color(1, 1, 1, 0.35)
+depth = 4
+outline_width = 2
+notch = 4
+
+[sub_resource type="StyleBox" id="ControlsHint_panel"]
+resource_local_to_scene = false
+resource_name = ""
+content_margin_left = 18.0
+content_margin_top = 12.0
+content_margin_right = 18.0
+content_margin_bottom = 18.0
+script = ExtResource("1_pixel_box")
+opacity = 0.5
+depth = 6
+see_through = true
+
 [sub_resource type="FontVariation" id="DefaultFont"]
 variation_embolden = 0.4
 
 [resource]
 default_font = SubResource("DefaultFont")
 default_font_size = 28
+BannerName/base_type = &"Label"
+BannerName/constants/outline_size = 8
+BannerName/font_sizes/font_size = 30
+BannerName/fonts/font = SubResource("HeavyFont")
+BannerTitle/base_type = &"Label"
+BannerTitle/colors/font_color = Color(1, 0.8235294, 0.4627451, 1)
+BannerTitle/constants/outline_size = 14
+BannerTitle/font_sizes/font_size = 66
+BannerTitle/fonts/font = SubResource("TitleFont")
 CardTitle/base_type = &"Label"
 CardTitle/font_sizes/font_size = 40
 CardTitle/fonts/font = SubResource("HeavyFont")
@@ -884,6 +1129,25 @@ ChipYellow/colors/font_color = Color(0.105882354, 0.09411765, 0.14901961, 1)
 ChipYellow/font_sizes/font_size = 16
 ChipYellow/fonts/font = SubResource("SpacedFont")
 ChipYellow/styles/normal = SubResource("ChipYellow_normal")
+ControlsHint/base_type = &"PanelContainer"
+ControlsHint/styles/panel = SubResource("ControlsHint_panel")
+DamageChip/base_type = &"PanelContainer"
+DamageChip/styles/panel = SubResource("DamageChip_panel")
+DangerButton/base_type = &"Button"
+DangerButton/colors/font_color = Color(0.105882354, 0.09411765, 0.14901961, 1)
+DangerButton/colors/font_disabled_color = Color(0.47843137, 0.45490196, 0.5803922, 1)
+DangerButton/colors/font_focus_color = Color(0.105882354, 0.09411765, 0.14901961, 1)
+DangerButton/colors/font_hover_color = Color(0.105882354, 0.09411765, 0.14901961, 1)
+DangerButton/colors/font_hover_pressed_color = Color(0.105882354, 0.09411765, 0.14901961, 1)
+DangerButton/colors/font_pressed_color = Color(0.105882354, 0.09411765, 0.14901961, 1)
+DangerButton/font_sizes/font_size = 30
+DangerButton/fonts/font = SubResource("ButtonFont")
+DangerButton/styles/disabled = SubResource("PrimaryButton_disabled")
+DangerButton/styles/focus = SubResource("PrimaryButton_focus")
+DangerButton/styles/hover = SubResource("DangerButton_hover")
+DangerButton/styles/hover_pressed = SubResource("DangerButton_pressed")
+DangerButton/styles/normal = SubResource("DangerButton_normal")
+DangerButton/styles/pressed = SubResource("DangerButton_pressed")
 EmptySquadCard/base_type = &"PanelContainer"
 EmptySquadCard/styles/panel = SubResource("EmptySquadCard_panel")
 ErrorText/base_type = &"Label"
@@ -893,6 +1157,11 @@ FieldLabel/base_type = &"Label"
 FieldLabel/colors/font_color = Color(0.7294118, 0.7058824, 0.8117647, 1)
 FieldLabel/font_sizes/font_size = 18
 FieldLabel/fonts/font = SubResource("SpacedFont")
+FinalStageText/base_type = &"Label"
+FinalStageText/colors/font_color = Color(0.9411765, 0.25882354, 0.41960785, 1)
+FinalStageText/constants/outline_size = 20
+FinalStageText/font_sizes/font_size = 96
+FinalStageText/fonts/font = SubResource("TitleFont")
 GuideButton/base_type = &"Button"
 GuideButton/colors/font_color = Color(0.9647059, 0.9490196, 0.9019608, 1)
 GuideButton/colors/font_disabled_color = Color(0.47843137, 0.45490196, 0.5803922, 1)
@@ -928,6 +1197,46 @@ HoveredName/base_type = &"Label"
 HoveredName/colors/font_color = Color(1, 0.84705883, 0.2901961, 1)
 HoveredName/font_sizes/font_size = 28
 HoveredName/fonts/font = SubResource("NameFont")
+HudCount/base_type = &"Label"
+HudCount/font_sizes/font_size = 26
+HudCount/fonts/font = SubResource("HeavyFont")
+HudCount/styles/normal = SubResource("HudChip_normal")
+HudDamage/base_type = &"Label"
+HudDamage/colors/font_color = Color(1, 0.6784314, 0.5294118, 1)
+HudDamage/font_sizes/font_size = 26
+HudDamage/fonts/font = SubResource("HeavyFont")
+HudKeyAction/base_type = &"Label"
+HudKeyAction/constants/outline_size = 6
+HudKeyAction/font_sizes/font_size = 22
+HudKeyAction/fonts/font = SubResource("ButtonFont")
+HudKeyCap/base_type = &"Label"
+HudKeyCap/colors/font_color = Color(0.105882354, 0.09411765, 0.14901961, 1)
+HudKeyCap/font_sizes/font_size = 18
+HudKeyCap/fonts/font = SubResource("BlackFont")
+HudKeyCap/styles/normal = SubResource("HudKeyCap_normal")
+HudKills/base_type = &"Label"
+HudKills/colors/font_color = Color(1, 0.8235294, 0.4627451, 1)
+HudKills/font_sizes/font_size = 26
+HudKills/fonts/font = SubResource("HeavyFont")
+HudNotice/base_type = &"Label"
+HudNotice/font_sizes/font_size = 24
+HudNotice/fonts/font = SubResource("ButtonFont")
+HudNotice/styles/normal = SubResource("HudChip_normal")
+HudPanel/base_type = &"PanelContainer"
+HudPanel/styles/panel = SubResource("HudPanel_panel")
+HudTimer/base_type = &"Label"
+HudTimer/font_sizes/font_size = 44
+HudTimer/fonts/font = SubResource("HeavyFont")
+HudTimer/styles/normal = SubResource("HudTimer_normal")
+HudTimerFinal/base_type = &"Label"
+HudTimerFinal/colors/font_color = Color(0.9411765, 0.25882354, 0.41960785, 1)
+HudTimerFinal/font_sizes/font_size = 44
+HudTimerFinal/fonts/font = SubResource("HeavyFont")
+HudTimerFinal/styles/normal = SubResource("HudTimerFinal_normal")
+HudValue/base_type = &"Label"
+HudValue/constants/outline_size = 6
+HudValue/font_sizes/font_size = 24
+HudValue/fonts/font = SubResource("HeavyFont")
 IconButton/base_type = &"Button"
 IconButton/colors/font_color = Color(0.9647059, 0.9490196, 0.9019608, 1)
 IconButton/colors/font_disabled_color = Color(0.47843137, 0.45490196, 0.5803922, 1)
@@ -978,6 +1287,8 @@ KeyCap/fonts/font = SubResource("BlackFont")
 KeyCap/styles/normal = SubResource("KeyCap_normal")
 KeyWell/base_type = &"PanelContainer"
 KeyWell/styles/panel = SubResource("KeyWell_panel")
+KillsChip/base_type = &"PanelContainer"
+KillsChip/styles/panel = SubResource("KillsChip_panel")
 Label/colors/font_color = Color(0.9647059, 0.9490196, 0.9019608, 1)
 Label/colors/font_outline_color = Color(0.105882354, 0.09411765, 0.14901961, 1)
 LinkEdit/base_type = &"LineEdit"
@@ -989,6 +1300,11 @@ LinkEdit/font_sizes/font_size = 20
 LinkEdit/styles/focus = SubResource("LinkEdit_focus")
 LinkEdit/styles/normal = SubResource("LinkEdit_normal")
 LinkEdit/styles/read_only = SubResource("LinkEdit_normal")
+MatchStatus/base_type = &"Label"
+MatchStatus/colors/font_color = Color(1, 0.84705883, 0.2901961, 1)
+MatchStatus/constants/outline_size = 8
+MatchStatus/font_sizes/font_size = 30
+MatchStatus/fonts/font = SubResource("HeavyFont")
 MenuItem/base_type = &"Button"
 MenuItem/colors/font_color = Color(0.9647059, 0.9490196, 0.9019608, 1)
 MenuItem/colors/font_disabled_color = Color(0.47843137, 0.45490196, 0.5803922, 1)
@@ -1110,11 +1426,14 @@ StatusCard/base_type = &"PanelContainer"
 StatusCard/styles/panel = SubResource("StatusCard_panel")
 StatusText/base_type = &"Label"
 StatusText/font_sizes/font_size = 24
+StatusTitle/base_type = &"Label"
+StatusTitle/font_sizes/font_size = 40
+StatusTitle/fonts/font = SubResource("HeavyFont")
 TabButton/base_type = &"Button"
-TabButton/colors/font_color = Color(0.105882354, 0.09411765, 0.14901961, 1)
+TabButton/colors/font_color = Color(0.9647059, 0.9490196, 0.9019608, 1)
 TabButton/colors/font_disabled_color = Color(0.47843137, 0.45490196, 0.5803922, 1)
-TabButton/colors/font_focus_color = Color(0.105882354, 0.09411765, 0.14901961, 1)
-TabButton/colors/font_hover_color = Color(0.105882354, 0.09411765, 0.14901961, 1)
+TabButton/colors/font_focus_color = Color(0.9647059, 0.9490196, 0.9019608, 1)
+TabButton/colors/font_hover_color = Color(0.9647059, 0.9490196, 0.9019608, 1)
 TabButton/colors/font_hover_pressed_color = Color(0.105882354, 0.09411765, 0.14901961, 1)
 TabButton/colors/font_pressed_color = Color(0.105882354, 0.09411765, 0.14901961, 1)
 TabButton/font_sizes/font_size = 26
@@ -1122,7 +1441,7 @@ TabButton/fonts/font = SubResource("ButtonFont")
 TabButton/styles/disabled = SubResource("TabButton_disabled")
 TabButton/styles/focus = SubResource("TabButton_focus")
 TabButton/styles/hover = SubResource("TabButton_hover")
-TabButton/styles/hover_pressed = SubResource("TabButton_pressed")
+TabButton/styles/hover_pressed = SubResource("TabButton_hover_pressed")
 TabButton/styles/normal = SubResource("TabButton_normal")
 TabButton/styles/pressed = SubResource("TabButton_pressed")
 Tagline/base_type = &"Label"
@@ -1164,11 +1483,21 @@ VScrollBar/styles/grabber = SubResource("VScrollBar_grabber")
 VScrollBar/styles/grabber_highlight = SubResource("VScrollBar_grabber_highlight")
 VScrollBar/styles/grabber_pressed = SubResource("VScrollBar_grabber_highlight")
 VScrollBar/styles/scroll = SubResource("VScrollBar_scroll")
+VolumeSlider/base_type = &"HSlider"
+VolumeSlider/icons/grabber = SubResource("VolumeSlider_knob_space")
+VolumeSlider/icons/grabber_disabled = SubResource("VolumeSlider_knob_space")
+VolumeSlider/icons/grabber_highlight = SubResource("VolumeSlider_knob_space")
+VolumeSlider/styles/grabber_area = SubResource("VolumeSlider_fill")
+VolumeSlider/styles/grabber_area_highlight = SubResource("VolumeSlider_fill_highlight")
+VolumeSlider/styles/knob = SubResource("VolumeSlider_knob")
+VolumeSlider/styles/knob_highlight = SubResource("VolumeSlider_knob_highlight")
+VolumeSlider/styles/slider = SubResource("VolumeSlider_track")
 WindowTitle/base_type = &"Label"
 WindowTitle/font_sizes/font_size = 52
 WindowTitle/fonts/font = SubResource("TitleFont")
 script = ExtResource("2_ui_theme")
 colors = Dictionary[String, String]({
+"BannerTitle/font_color": "gold",
 "CharacterCell/font_color": "text",
 "CharacterCell/font_disabled_color": "faded",
 "CharacterCell/font_focus_color": "text",
@@ -1180,8 +1509,15 @@ colors = Dictionary[String, String]({
 "ChipFaded/font_color": "faded",
 "ChipOrange/font_color": "ink",
 "ChipYellow/font_color": "ink",
+"DangerButton/font_color": "ink",
+"DangerButton/font_disabled_color": "faded",
+"DangerButton/font_focus_color": "ink",
+"DangerButton/font_hover_color": "ink",
+"DangerButton/font_hover_pressed_color": "ink",
+"DangerButton/font_pressed_color": "ink",
 "ErrorText/font_color": "red",
 "FieldLabel/font_color": "muted",
+"FinalStageText/font_color": "red",
 "GuideButton/font_color": "text",
 "GuideButton/font_disabled_color": "faded",
 "GuideButton/font_focus_color": "text",
@@ -1190,6 +1526,10 @@ colors = Dictionary[String, String]({
 "GuideButton/font_pressed_color": "text",
 "Hint/font_color": "muted",
 "HoveredName/font_color": "yellow",
+"HudDamage/font_color": "peach",
+"HudKeyCap/font_color": "ink",
+"HudKills/font_color": "gold",
+"HudTimerFinal/font_color": "red",
 "IconButton/font_color": "text",
 "IconButton/font_disabled_color": "faded",
 "IconButton/font_focus_color": "text",
@@ -1210,6 +1550,7 @@ colors = Dictionary[String, String]({
 "LinkEdit/font_selected_color": "text",
 "LinkEdit/font_uneditable_color": "muted",
 "LinkEdit/selection_color": "yellow 0.35",
+"MatchStatus/font_color": "yellow",
 "MenuItem/font_color": "text",
 "MenuItem/font_disabled_color": "faded",
 "MenuItem/font_focus_color": "yellow",
@@ -1247,10 +1588,10 @@ colors = Dictionary[String, String]({
 "SquadTitleEmpty/font_color": "muted",
 "StatValue/font_color": "text",
 "StatValueLive/font_color": "yellow",
-"TabButton/font_color": "ink",
+"TabButton/font_color": "text",
 "TabButton/font_disabled_color": "faded",
-"TabButton/font_focus_color": "ink",
-"TabButton/font_hover_color": "ink",
+"TabButton/font_focus_color": "text",
+"TabButton/font_hover_color": "text",
 "TabButton/font_hover_pressed_color": "ink",
 "TabButton/font_pressed_color": "ink",
 "Tagline/font_color": "yellow_light",
