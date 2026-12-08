@@ -53,6 +53,7 @@ Git cannot merge Godot scene files (`.tscn`) well. So each scene has one owner, 
 | `screens/lobby/seat.tscn` | #100 | HuiyuGao26 |
 | `screens/squad_theme.tres` | #100 | chenjunxi424 |
 | `screens/results/results.tscn` | #109 | chenjunxi424 |
+| `screens/results/ghost_dock.tscn` | #306 | BoniHe |
 | `match/match.tscn` | #97 | chenjunxi424 |
 | `match/map/map.tscn` | #97 | chenjunxi424 |
 | `match/map/map_tiles.tres` | #97 | chenjunxi424 |
@@ -186,7 +187,7 @@ The knockout panel's **Leave match** action opens the match menu's confirmation 
 
 ### Ghosts (#112)
 
-Enable ghosts for the next match through the [server admin API](../server/ADMIN.md#post-adminapiconfig). After a knockout, the panel explains what ghosts can do and offers **Become a ghost**, **Spectate**, **Play again** and **Leave match** while ghost play is available. Ghosts appear blue and translucent with a gentle hover, move and animate at 80% speed, show in light blue on the minimap, and use Space to place bombs. The dock shows both the countdown text and a progress bar driven by `match_start.ghostBombCooldownMs` from the server. Ghosts can still spectate, play again or leave without waiting for the final stage. If ghost play is unavailable, the client follows a surviving player and keeps the knockout reason visible.
+Enable ghosts for the next match through the [server admin API](../server/ADMIN.md#post-adminapiconfig). After a knockout, the panel explains what ghosts can do and offers **Become a ghost**, **Spectate**, **Play again** and **Leave match** while ghost play is available. Ghosts appear blue and translucent with a gentle hover, move and animate at 80% speed, show in light blue on the minimap, and use Space to place bombs. While you control a ghost, a compact bar along the bottom shows the Space key, bomb readiness and a thin progress bar driven by `match_start.ghostBombCooldownMs`. The same bar keeps **Spectate**, **Play again** and **Leave** available, with room above it for the brief return confirmation. If ghost play is unavailable, the client follows a surviving player and keeps the knockout reason visible.
 
 The spectator dock sits at the lower left so the centre of the map stays in view. The title names the player you follow. The camera starts on a living squadmate when available. Use **Show players** or the arrow keys to switch to any living player. Squadmates are green, other players are neutral, and the rival whose bomb knocked you out is marked in red while still alive.
 

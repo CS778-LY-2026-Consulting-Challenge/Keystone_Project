@@ -1,0 +1,229 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://screens/results/ghost_dock.gd" id="1_dock"]
+[ext_resource type="Texture2D" path="res://assets/sprites/bonihe/ghost.png" id="2_ghost"]
+
+[sub_resource type="AtlasTexture" id="GhostIcon"]
+atlas = ExtResource("2_ghost")
+region = Rect2(0, 0, 96, 96)
+
+[sub_resource type="StyleBoxFlat" id="DockPanel"]
+content_margin_left = 12.0
+content_margin_top = 8.0
+content_margin_right = 8.0
+content_margin_bottom = 8.0
+bg_color = Color(0.071, 0.116, 0.169, 0.96)
+border_width_left = 1
+border_width_top = 2
+border_width_right = 1
+border_width_bottom = 1
+border_color = Color(0.43, 0.64, 0.78, 0.78)
+corner_radius_top_left = 12
+corner_radius_top_right = 12
+corner_radius_bottom_left = 12
+corner_radius_bottom_right = 12
+shadow_color = Color(0.03, 0.05, 0.1, 0.44)
+shadow_size = 4
+shadow_offset = Vector2(0, 2)
+
+[sub_resource type="StyleBoxFlat" id="NoticePanel"]
+content_margin_left = 12.0
+content_margin_top = 4.0
+content_margin_right = 12.0
+content_margin_bottom = 4.0
+bg_color = Color(0.071, 0.116, 0.169, 0.93)
+corner_radius_top_left = 8
+corner_radius_top_right = 8
+corner_radius_bottom_left = 8
+corner_radius_bottom_right = 8
+
+[sub_resource type="StyleBoxFlat" id="ActionNormal"]
+content_margin_left = 8.0
+content_margin_right = 8.0
+bg_color = Color(0.144, 0.218, 0.296, 1)
+corner_radius_top_left = 6
+corner_radius_top_right = 6
+corner_radius_bottom_left = 6
+corner_radius_bottom_right = 6
+
+[sub_resource type="StyleBoxFlat" id="ActionHover"]
+content_margin_left = 8.0
+content_margin_right = 8.0
+bg_color = Color(0.215, 0.337, 0.434, 1)
+corner_radius_top_left = 6
+corner_radius_top_right = 6
+corner_radius_bottom_left = 6
+corner_radius_bottom_right = 6
+
+[sub_resource type="StyleBoxFlat" id="ActionPressed"]
+content_margin_left = 8.0
+content_margin_right = 8.0
+bg_color = Color(0.108, 0.178, 0.249, 1)
+corner_radius_top_left = 6
+corner_radius_top_right = 6
+corner_radius_bottom_left = 6
+corner_radius_bottom_right = 6
+
+[sub_resource type="StyleBoxFlat" id="Keycap"]
+content_margin_left = 7.0
+content_margin_top = 1.0
+content_margin_right = 7.0
+content_margin_bottom = 1.0
+bg_color = Color(0.23, 0.31, 0.41, 1)
+corner_radius_top_left = 5
+corner_radius_top_right = 5
+corner_radius_bottom_left = 5
+corner_radius_bottom_right = 5
+
+[sub_resource type="StyleBoxFlat" id="CooldownTrack"]
+bg_color = Color(0.045, 0.073, 0.112, 1)
+corner_radius_top_left = 2
+corner_radius_top_right = 2
+corner_radius_bottom_left = 2
+corner_radius_bottom_right = 2
+
+[sub_resource type="StyleBoxFlat" id="CooldownFill"]
+bg_color = Color(0.49, 0.86, 0.87, 1)
+corner_radius_top_left = 2
+corner_radius_top_right = 2
+corner_radius_bottom_left = 2
+corner_radius_bottom_right = 2
+
+[sub_resource type="Theme" id="GhostDockTheme"]
+default_font_size = 20
+Button/colors/font_color = Color(0.92, 0.96, 1, 1)
+Button/colors/font_hover_color = Color(1, 1, 1, 1)
+Button/colors/font_pressed_color = Color(0.85, 0.95, 0.99, 1)
+Button/styles/normal = SubResource("ActionNormal")
+Button/styles/hover = SubResource("ActionHover")
+Button/styles/pressed = SubResource("ActionPressed")
+GhostDockCard/base_type = &"PanelContainer"
+GhostDockCard/styles/panel = SubResource("DockPanel")
+GhostDockNotice/base_type = &"PanelContainer"
+GhostDockNotice/styles/panel = SubResource("NoticePanel")
+GhostDockKeycap/base_type = &"Label"
+GhostDockKeycap/font_sizes/font_size = 18
+GhostDockKeycap/styles/normal = SubResource("Keycap")
+GhostDockTitle/base_type = &"Label"
+GhostDockTitle/colors/font_color = Color(0.79, 0.87, 1, 1)
+GhostDockStatus/base_type = &"Label"
+GhostDockStatus/colors/font_color = Color(0.68, 0.92, 0.94, 1)
+ProgressBar/styles/background = SubResource("CooldownTrack")
+ProgressBar/styles/fill = SubResource("CooldownFill")
+
+[node name="GhostDock" type="MarginContainer"]
+anchors_preset = 12
+anchor_top = 1.0
+anchor_right = 1.0
+anchor_bottom = 1.0
+offset_top = -24.0
+offset_bottom = -24.0
+grow_horizontal = 2
+grow_vertical = 0
+mouse_filter = 2
+texture_filter = 1
+theme = SubResource("GhostDockTheme")
+script = ExtResource("1_dock")
+
+[node name="Stack" type="VBoxContainer" parent="."]
+layout_mode = 2
+size_flags_horizontal = 4
+mouse_filter = 2
+theme_override_constants/separation = 8
+
+[node name="Notice" type="PanelContainer" parent="Stack"]
+unique_name_in_owner = true
+visible = false
+layout_mode = 2
+size_flags_horizontal = 4
+mouse_filter = 2
+theme_type_variation = &"GhostDockNotice"
+
+[node name="NoticeText" type="Label" parent="Stack/Notice"]
+unique_name_in_owner = true
+layout_mode = 2
+
+[node name="Card" type="PanelContainer" parent="Stack"]
+layout_mode = 2
+mouse_filter = 2
+theme_type_variation = &"GhostDockCard"
+
+[node name="Row" type="HBoxContainer" parent="Stack/Card"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_constants/separation = 8
+
+[node name="Identity" type="HBoxContainer" parent="Stack/Card/Row"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_constants/separation = 6
+
+[node name="Icon" type="TextureRect" parent="Stack/Card/Row/Identity"]
+custom_minimum_size = Vector2(32, 32)
+layout_mode = 2
+size_flags_vertical = 4
+mouse_filter = 2
+texture = SubResource("GhostIcon")
+expand_mode = 1
+stretch_mode = 5
+
+[node name="Title" type="Label" parent="Stack/Card/Row/Identity"]
+layout_mode = 2
+theme_type_variation = &"GhostDockTitle"
+text = "Ghost"
+
+[node name="Bomb" type="VBoxContainer" parent="Stack/Card/Row"]
+custom_minimum_size = Vector2(114, 0)
+layout_mode = 2
+size_flags_vertical = 4
+mouse_filter = 2
+theme_override_constants/separation = 2
+
+[node name="BombStatus" type="Label" parent="Stack/Card/Row/Bomb"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_type_variation = &"GhostDockStatus"
+text = "Bomb ready"
+
+[node name="Cooldown" type="ProgressBar" parent="Stack/Card/Row/Bomb"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 4)
+layout_mode = 2
+mouse_filter = 2
+max_value = 1.0
+step = 1.0
+value = 1.0
+show_percentage = false
+
+[node name="BombKey" type="Label" parent="Stack/Card/Row"]
+layout_mode = 2
+size_flags_vertical = 4
+theme_type_variation = &"GhostDockKeycap"
+text = "Space"
+
+[node name="Actions" type="HBoxContainer" parent="Stack/Card/Row"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_constants/separation = 6
+
+[node name="Spectate" type="Button" parent="Stack/Card/Row/Actions"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 44)
+layout_mode = 2
+focus_mode = 0
+text = "Spectate"
+
+[node name="PlayAgain" type="Button" parent="Stack/Card/Row/Actions"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 44)
+layout_mode = 2
+focus_mode = 0
+text = "Play again"
+
+[node name="LeaveMatch" type="Button" parent="Stack/Card/Row/Actions"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 44)
+layout_mode = 2
+focus_mode = 0
+tooltip_text = "Leave match"
+text = "Leave"
