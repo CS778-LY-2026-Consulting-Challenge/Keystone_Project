@@ -1,6 +1,7 @@
 import { createHash, timingSafeEqual } from 'node:crypto';
 import express from 'express';
 import { EVENT_LIMIT } from './event-log.js';
+import { BOT_DIFFICULTIES } from './bots.js';
 import { playerCounts, TICK_RATE } from './game.js';
 
 // The admin API, mounted at /admin/api. server/ADMIN.md describes it.
@@ -29,9 +30,10 @@ export function adminRouter({ game, metrics, eventLog, token }) {
   const json = express.json({ limit: '1kb' });
   router.route('/config')
     .post(json, (req, res) => {
-      if (!game.configureGhosts(req.body)) {
+      if (!game.configure(req.body)) {
         return res.status(400).json({
-          error: 'send ghostsEnabled (boolean), ghostBombCooldownMs (integer >= 10000), or both'
+          error: 'send any of ghostsEnabled (boolean), ghostBombCooldownMs (integer >= 10000) and '
+            + 'botMix (null, or whole percentages for beginner, regular and advanced that add up to 100)'
         });
       }
       res.json({ nextMatchSettings: game.settings });
@@ -59,6 +61,52 @@ export function adminRouter({ game, metrics, eventLog, token }) {
       })
       .all(methodNotAllowed('POST'));
   }
+  const findRoom = roomId => typeof roomId === 'string' && roomId
+    ? [...game.rooms.values()].find(room => room.roomId === roomId) : undefined;
+  router.route('/bots')
+    .get((req, res) => {
+      const { roomId } = req.query;
+      if (typeof roomId !== 'string' || !roomId) return res.status(400).json({ error: 'send roomId from GET /admin/api/state' });
+      const room = findRoom(roomId);
+      if (!room) return res.status(404).json({ error: 'room not found' });
+      if (room.phase === 'lobby') return res.status(409).json({ error: 'bots join when the match starts', phase: room.phase });
+      res.json({ roomId, phase: room.phase, bots: game.botList(room) });
+    })
+    .all(methodNotAllowed('GET, HEAD'));
+  router.route('/bots/difficulty')
+    .post(json, (req, res) => {
+      const { roomId, difficulty, playerId, ...rest } = req.body ?? {};
+      if (typeof roomId !== 'string' || !roomId || !BOT_DIFFICULTIES.includes(difficulty)
+        || (playerId !== undefined && !Number.isSafeInteger(playerId)) || Object.keys(rest).length > 0) {
+        return res.status(400).json({
+          error: `send roomId, difficulty (${BOT_DIFFICULTIES.join(', ')}) and optionally one bot's playerId`
+        });
+      }
+      const room = findRoom(roomId);
+      if (!room) return res.status(404).json({ error: 'room not found' });
+      if (room.phase !== 'playing') return res.status(409).json({ error: 'the match is not running', phase: room.phase });
+      const changed = game.setBotDifficulty(room, difficulty, playerId);
+      if (changed === null) return res.status(404).json({ error: 'bot not found' });
+      res.json({ changed, bots: game.botList(room) });
+    })
+    .all(methodNotAllowed('POST'));
+  router.route('/bots/mix')
+    .post(json, (req, res) => {
+      const { roomId, beginner, regular, advanced, ...rest } = req.body ?? {};
+      const mix = { beginner, regular, advanced };
+      if (typeof roomId !== 'string' || !roomId || Object.keys(rest).length > 0
+        || !BOT_DIFFICULTIES.every(tier => Number.isSafeInteger(mix[tier]) && mix[tier] >= 0)) {
+        return res.status(400).json({ error: 'send roomId and whole bot counts for beginner, regular and advanced' });
+      }
+      const room = findRoom(roomId);
+      if (!room) return res.status(404).json({ error: 'room not found' });
+      if (room.phase !== 'playing') return res.status(409).json({ error: 'the match is not running', phase: room.phase });
+      if (!game.setBotMix(room, mix)) {
+        return res.status(400).json({ error: `the counts must add up to the ${room.botControllers.size} bots in this match` });
+      }
+      res.json({ bots: game.botList(room) });
+    })
+    .all(methodNotAllowed('POST'));
   router.route('/events')
     .get((req, res) => {
       const { limit = '50' } = req.query;
