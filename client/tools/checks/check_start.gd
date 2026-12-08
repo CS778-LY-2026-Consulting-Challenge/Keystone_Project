@@ -1,6 +1,6 @@
 ## Checks the start screen: random and saved names and characters, Create Room and Join Room requests,
 ## the invite code card, the character list, the locked state while connecting, error messages,
-## Settings, and that Find Match stays locked. It needs no server, and it keeps its test profile in its
+## Settings, the How to Play guide, and that Find Match stays locked. It needs no server, and keeps its profile in its
 ## own file.
 ## Run from the repo root. The first command is only needed once on a fresh clone, to import the art:
 ##   godot --headless --path client --import
@@ -227,6 +227,7 @@ func _check_screen() -> void:
 	_check(not screen.join_panel.visible and not screen.status_banner.visible, "%s: leaving a room comes back to a clean screen" % tag)
 
 	await _check_keys(screen, tag)
+	await _check_game_rules(screen, tag)
 	await _check_join_card_keys(screen, tag)
 	await _check_window_fade(screen, tag)
 	await _check_intro(screen, tag)
@@ -319,15 +320,18 @@ func _check_keys(screen: StartScreen, tag: String) -> void:
 	_press(KEY_S)
 	_check(screen.join_button.has_focus(), "%s: S moves down the menu" % tag)
 	_press(KEY_S)
-	_check(screen.settings_button.has_focus(), "%s: S skips the locked Find Match" % tag)
+	_check(screen.game_rules_button.has_focus(), "%s: S skips the locked Find Match to How to Play" % tag)
 	_press(KEY_W)
 	_check(screen.join_button.has_focus(), "%s: W moves up the menu" % tag)
+	_press(KEY_DOWN)
+	_check(screen.game_rules_button.has_focus(), "%s: down reaches How to Play" % tag)
 	_press(KEY_DOWN)
 	_check(screen.settings_button.has_focus(), "%s: the arrow keys still work" % tag)
 	var name_before := screen.name_field.current_name()
 	_press(KEY_D)
 	_press(KEY_RIGHT)
 	_press(KEY_A)
+	_press(KEY_W)
 	_press(KEY_W)
 	_check(screen.join_button.has_focus() and screen.name_field.current_name() == name_before,
 		"%s: A and D stay in the menu and never reach the name" % tag)
@@ -356,6 +360,42 @@ func _check_keys(screen: StartScreen, tag: String) -> void:
 	_check(not screen.create_button.has_focus(), "%s: the keys stay inside the character list" % tag)
 	screen.character_panel.close_button.pressed.emit()
 	await create_timer(0.3).timeout
+
+
+func _check_game_rules(screen: StartScreen, tag: String) -> void:
+	var guide := screen.game_rules_panel
+	var tabs := guide.tabs
+	screen.game_rules_button.grab_focus()
+	_press(KEY_ENTER)
+	await process_frame
+	_check(guide.is_open() and tabs.get_tab_bar().has_focus(), "%s: How to Play opens and focuses its topics" % tag)
+	_check(tabs.get_tab_count() == 5 and tabs.current_tab == 0, "%s: the guide opens at winning and ranking" % tag)
+	_check(screen.create_button.get_focus_mode_with_override() == Control.FOCUS_NONE,
+		"%s: the main menu cannot take focus behind the guide" % tag)
+	_press(KEY_D)
+	_check(tabs.get_tab_title(tabs.current_tab) == "Finding items", "%s: D reaches the pickup rules" % tag)
+	_press(KEY_RIGHT)
+	_check(tabs.get_tab_title(tabs.current_tab) == "Item effects", "%s: right arrow reaches item effects" % tag)
+	await process_frame
+	var item_page := tabs.get_tab_control(tabs.current_tab) as ScrollContainer
+	_press(KEY_S)
+	_check(item_page.scroll_vertical > 0, "%s: S scrolls down the item effects" % tag)
+	_press(KEY_D)
+	_check(tabs.get_tab_title(tabs.current_tab) == "Ghosts & spectating", "%s: D reaches the ghost guide" % tag)
+	await process_frame
+	var ghost_page := tabs.get_tab_control(tabs.current_tab) as ScrollContainer
+	_press(KEY_S)
+	_check(ghost_page.scroll_vertical > 0, "%s: S scrolls down the ghost guide" % tag)
+	_press(KEY_D)
+	_check(tabs.get_tab_title(tabs.current_tab) == "Bot difficulty", "%s: D reaches the bot guide" % tag)
+	_press(KEY_ESCAPE)
+	await create_timer(0.3).timeout
+	_check(not guide.visible and screen.game_rules_button.has_focus(), "%s: Esc closes the guide and restores focus" % tag)
+	screen.game_rules_button.pressed.emit()
+	_check(tabs.current_tab == 0, "%s: reopening starts at the first topic again" % tag)
+	screen.hide()
+	_check(not guide.visible, "%s: leaving the start screen dismisses the guide" % tag)
+	screen.show()
 
 
 func _press(keycode: Key) -> void:

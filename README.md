@@ -4,6 +4,10 @@ A browser bomb-battle game for up to 99 players. Up to 27 friends can join one m
 
 Play the latest version at https://cs778.gaoharry.com/dev/. It updates a few minutes after each merge to `main`. The demo build at https://cs778.gaoharry.com/play/ is published by hand and becomes available after the first manual publish.
 
+## How to play
+
+Open **How to Play** from the game's start screen, or read the [player guide](shared/game-rules.md) for match results, power-ups, ghosts and bot difficulty.
+
 ## Repository layout
 
 | Folder | What goes there |
