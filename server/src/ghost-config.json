@@ -1,4 +1,4 @@
 {
   "ghostsEnabled": false,
-  "ghostBombCooldownMs": 10000
+  "ghostBombCooldownMs": 5000
 }

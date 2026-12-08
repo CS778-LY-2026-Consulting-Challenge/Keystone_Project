@@ -20,6 +20,7 @@ const HealEffect = preload("res://match/player/heal_effect.gd")
 const KnockoutEffect = preload("res://match/knockout/knockout_effect.gd")
 const MatchMenu = preload("res://match/match_menu.gd")
 const ResultsView = preload("res://screens/results/results.gd")
+const DEFAULT_GHOST_BOMB_COOLDOWN_MS := 5000
 const PLAYER_SCENE := preload("res://match/player/player.tscn")
 ## Your knockouts punch the camera in by this much for this long (#238).
 const CAMERA_PUNCH_ZOOM := 1.08
@@ -104,6 +105,7 @@ var _ghost_states: Dictionary = {}
 var _local_ghost_mode := ""
 var _ghost_bomb_cooldown_ms := 0
 var _ghost_final_at_ms := -1
+var _final_warning_started := false
 var _can_return_as_ghost := false
 var _ghost_play_ended_at_warning := false
 
@@ -499,8 +501,9 @@ func start_match(match_start: Dictionary, local_player_id: int) -> void:
 	_match_finished = false
 	_ghost_states = {}
 	_local_ghost_mode = ""
-	_ghost_bomb_cooldown_ms = maxi(0, _optional_ms(match_start, "ghostBombCooldownMs", 10000))
+	_ghost_bomb_cooldown_ms = maxi(0, _optional_ms(match_start, "ghostBombCooldownMs", DEFAULT_GHOST_BOMB_COOLDOWN_MS))
 	_ghost_final_at_ms = final_at_ms if match_start.get("ghostControls") == true and match_start.get("ghostsEnabled") == true else -1
+	_final_warning_started = false
 	_can_return_as_ghost = false
 	_ghost_play_ended_at_warning = false
 	_results.reset()
@@ -539,14 +542,19 @@ func apply_snapshot(snapshot: Dictionary, full_map_loaded: bool = false) -> bool
 		_combat_stats = stats
 		_hud.set_combat_stats(_combat_stats)
 	var elapsed_ms := int(snapshot.elapsedMs) if snapshot.has("elapsedMs") else -1
-	var ghost_states: Dictionary = snapshot.get("ghostStates", {})
-	if tick == _last_snapshot_tick and ghost_states == _ghost_states:
+	var final_warning: bool = _final_warning_started or snapshot.get("finalStage") == true \
+		or (_ghost_final_at_ms >= 0 and elapsed_ms >= _ghost_final_at_ms)
+	var ghost_states: Dictionary = snapshot.get("ghostStates", _ghost_states if final_warning else {})
+	if final_warning:
+		ghost_states = _ghost_states_after_final_warning(ghost_states)
+	if tick == _last_snapshot_tick and ghost_states == _ghost_states and final_warning == _final_warning_started:
 		if snapshot.has("fullTiles"):
 			_map.show_collapse_warning(snapshot.get("collapseWarning"), elapsed_ms)
 			_map_overlay.show_collapse_warning(snapshot.get("collapseWarning"))
 		return snapshot.has("fullTiles")
 
 	_last_snapshot_tick = tick
+	_final_warning_started = final_warning
 	_ghost_states = ghost_states
 	var warning: Variant = snapshot.get("collapseWarning")
 	_map.show_collapse_warning(warning, elapsed_ms)
@@ -560,6 +568,20 @@ func apply_snapshot(snapshot: Dictionary, full_map_loaded: bool = false) -> bool
 	_update_warning_cues(warning, final_stage_started)
 	_update_map_overlay(snapshot)
 	return true
+
+
+## The server ends ghost play before the final warning snapshot. The cutoff also wins over
+## a cached ghost mode if a client reaches the warning before receiving the matching mode update.
+func _ghost_states_after_final_warning(states: Dictionary) -> Dictionary:
+	var resolved := states.duplicate()
+	for player_id: int in states:
+		var state: Dictionary = states[player_id]
+		match state.get("mode"):
+			"ghost":
+				resolved[player_id] = state.merged({"mode": "spectating", "wasGhost": true}, true)
+			"choosing":
+				resolved[player_id] = state.merged({"mode": "spectating"}, true)
+	return resolved
 
 
 ## Updates your hearts and the match time. Servers without combat send no hp: 3 hearts.
@@ -788,7 +810,7 @@ func _apply_entities(snapshot: Dictionary) -> void:
 
 		var ghost_state: Dictionary = _ghost_states.get(player_id, {})
 		var is_ghost: bool = ghost_state.get("mode") == "ghost"
-		player.set_ghost_state(is_ghost, not is_ghost and ghost_state.get("wasGhost") == true)
+		player.set_ghost_state(is_ghost, not is_ghost and ghost_state.get("wasGhost") == true, _final_warning_started)
 		var tile := Vector2i(int(state.x), int(state.y))
 		var facing := str(state.facing)
 		# Servers without combat send no hp: 3 hearts, never invulnerable (shared/protocol-v0.md).
@@ -951,20 +973,19 @@ func _update_match_status(snapshot: Dictionary, local_state: Dictionary) -> void
 		_local_ghost_mode = str(ghost_state.get("mode", ""))
 		_show_match_result(snapshot, result, ghost_state.get("wasGhost") == true)
 		return
-	_apply_local_ghost_state(ghost_state, int(snapshot.get("elapsedMs", -1)), snapshot.get("finalStage") == true)
+	_apply_local_ghost_state(ghost_state, int(snapshot.get("elapsedMs", -1)))
 
 
-func _apply_local_ghost_state(ghost_state: Dictionary, elapsed_ms: int, final_stage: bool = false) -> void:
+func _apply_local_ghost_state(ghost_state: Dictionary, elapsed_ms: int) -> void:
 	var mode := str(ghost_state.get("mode", ""))
 	var was_ghost: bool = ghost_state.get("wasGhost") == true
 	var mode_changed := mode != _local_ghost_mode
-	var final_warning_started := final_stage or (_ghost_final_at_ms >= 0 and elapsed_ms >= _ghost_final_at_ms)
 	# At the warning, the spectator keeps their target and loses Return.
-	var can_return := mode == "spectating" and elapsed_ms >= 0 and _ghost_final_at_ms >= 0 and not final_warning_started
+	var can_return := mode == "spectating" and elapsed_ms >= 0 and _ghost_final_at_ms >= 0 and not _final_warning_started
 	# A player can lose the ghost option without ever becoming a ghost. Keep
 	# the reason on later spectator snapshots after the buttons are gone.
 	var had_ghost_option := was_ghost or _local_ghost_mode == "choosing" or _can_return_as_ghost
-	var ghost_play_ended := mode == "spectating" and final_warning_started and (
+	var ghost_play_ended := mode == "spectating" and _final_warning_started and (
 		had_ghost_option or _ghost_play_ended_at_warning
 	)
 	if mode_changed or can_return != _can_return_as_ghost or ghost_play_ended != _ghost_play_ended_at_warning:
@@ -1319,6 +1340,9 @@ func _update_overlaps() -> void:
 	var players_by_spot: Dictionary[Vector2, Array] = {}
 	for player_id: int in _player_views.keys():
 		var player := _player_views[player_id]
+		# The final warning already hid this ghost. Leave it out of overlap visibility and badges.
+		if _final_warning_started and player.is_ghost_gone():
+			continue
 		if player.is_knocked_out():
 			# Knocked-out players lie under the living: always shown, never hiding anyone or counted on a badge.
 			player.visible = true

@@ -34,7 +34,7 @@ const COLLAPSE_WAVE_COUNT = 9;
 const COLLAPSE_STEP = ARENA_BLOCK_SIZE / 2;
 // A healing tile ('h' in map.terrain) gives one heart, then rests this long.
 export const HEAL_COOLDOWN_MS = 20_000;
-const MIN_GHOST_BOMB_COOLDOWN_MS = 10_000;
+export const MIN_GHOST_BOMB_COOLDOWN_MS = 5_000;
 const GHOST_MOVEMENT_FACTOR = 0.8;
 // Map coordinates grow to the right and down. Use a fixed order for adjacent landings.
 const GHOST_LANDING_OFFSETS = [directions.up, directions.left, directions.right, directions.down];

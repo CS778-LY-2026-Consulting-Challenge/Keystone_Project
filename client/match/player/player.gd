@@ -168,16 +168,18 @@ func is_ghost_gone() -> bool:
 	return _ghost_gone
 
 
-## Ghosts keep their character with a blue tint, hover gently at 80% speed, fade while spectating, and reappear if they return.
-func set_ghost_state(active: bool, gone: bool) -> void:
-	if active == _ghost and gone == _ghost_gone:
+## Active ghosts hover. Choosing to spectate fades them out, and the final warning hides them immediately.
+func set_ghost_state(active: bool, gone: bool, hide_immediately := false) -> void:
+	if active == _ghost and gone == _ghost_gone and not (gone and hide_immediately and visible):
 		return
-	var fade := _ghost and gone
+	var fade := _ghost and gone and not hide_immediately
 	_ghost = active
 	_ghost_gone = gone
 	if _ghost_fade != null:
 		_ghost_fade.kill()
 		_ghost_fade = null
+	if not gone:
+		show()
 	if active:
 		_body.material = null
 		_body.speed_scale = GHOST_SPEED_SCALE
@@ -186,7 +188,7 @@ func set_ghost_state(active: bool, gone: bool) -> void:
 		modulate.a = ArtStyle.GHOST_OPACITY
 		_update_body_position()
 		set_process(true)
-	elif fade or gone:
+	elif gone:
 		_body.speed_scale = 1.0
 		_moving = false
 		_walk_left = 0.0
@@ -197,6 +199,8 @@ func set_ghost_state(active: bool, gone: bool) -> void:
 			_ghost_fade.tween_property(self, "modulate:a", 0.0, GHOST_FADE_SEC)
 		else:
 			modulate.a = 0.0
+			if hide_immediately:
+				hide()
 	else:
 		_body.speed_scale = 1.0
 		_update_body_position()

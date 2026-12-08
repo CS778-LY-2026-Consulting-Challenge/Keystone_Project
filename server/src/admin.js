@@ -1,7 +1,7 @@
 import { createHash, timingSafeEqual } from 'node:crypto';
 import express from 'express';
 import { EVENT_LIMIT } from './event-log.js';
-import { playerCounts, TICK_RATE } from './game.js';
+import { MIN_GHOST_BOMB_COOLDOWN_MS, playerCounts, TICK_RATE } from './game.js';
 
 // The admin API, mounted at /admin/api. server/ADMIN.md describes it.
 const digest = (value) => createHash('sha256').update(value).digest();
@@ -31,7 +31,7 @@ export function adminRouter({ game, metrics, eventLog, token }) {
     .post(json, (req, res) => {
       if (!game.configureGhosts(req.body)) {
         return res.status(400).json({
-          error: 'send ghostsEnabled (boolean), ghostBombCooldownMs (integer >= 10000), or both'
+          error: `send ghostsEnabled (boolean), ghostBombCooldownMs (integer >= ${MIN_GHOST_BOMB_COOLDOWN_MS}), or both`
         });
       }
       res.json({ nextMatchSettings: game.settings });
