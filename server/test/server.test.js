@@ -184,7 +184,8 @@ test('two actual WebSockets join, ready, receive 20 Hz state and move together',
   assert.equal((await c.wait(m=>m.type==='error')).code,'MATCH_ALREADY_STARTED');
 });
 test('four WebSockets fill a room as two squads and start one 99-seat match', async t => {
-  const { connect } = await fixture(t, { roomCapacity: 4 });
+  const { server, connect } = await fixture(t, { roomCapacity: 4 });
+  assert.equal(server.game.settings.countdownMs, 150);
   const [a, b, c, d, extra] = await Promise.all([connect(), connect(), connect(), connect(), connect()]);
   a.send({ type: 'create_room', requestId: 1, displayName: 'A' });
   const joined = await a.wait(m => m.type === 'joined');
@@ -206,7 +207,10 @@ test('four WebSockets fill a room as two squads and start one 99-seat match', as
   for (const client of [a, b, c, d]) client.send({ type: 'client_ready', ready: true });
   for (const client of [a, b, c, d]) {
     await client.wait(m => m.type === 'snapshot' && m.tick === 0);
-    const countdown = client.messages.find(m => m.type === 'lobby_state' && m.countdownMs === 150);
+    // The broadcast computes remaining time after starting the timer, so the first
+    // value can already be below 150 ms; floating-point ceil can also add 1 ms.
+    const countdown = client.messages.find(m => m.type === 'lobby_state' && m.countdownMs > 0 && m.countdownMs <= 151);
+    assert.ok(countdown, 'a countdown was broadcast before the initial snapshot');
     assert.equal(countdown.seatCount, 4);
     assert.deepEqual(countdown.squads.map(squad => squad.members.length), [3, 1]);
     const start = client.messages.find(m => m.type === 'match_start');

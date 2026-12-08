@@ -23,6 +23,8 @@
 			<nav id="tabs" role="tablist" hidden>
 				<button type="button" role="tab" data-view="overview" data-i18n="tab.overview">Overview</button>
 				<button type="button" role="tab" data-view="rooms"><span data-i18n="tab.rooms">Rooms</span> <span id="rooms-count" class="count">0</span></button>
+				<button type="button" role="tab" data-view="bots" data-i18n="tab.bots">Bots</button>
+				<button type="button" role="tab" data-view="mix" data-i18n="tab.mix">Bot mix</button>
 				<button type="button" role="tab" data-view="settings" data-i18n="tab.settings">Settings</button>
 				<button type="button" role="tab" data-view="events" data-i18n="tab.events">Events</button>
 			</nav>
@@ -108,6 +110,81 @@
 			<section data-view="rooms" role="tabpanel" hidden>
 				<p class="muted intro" data-i18n="roomsHelp">Start forces a lobby to start now. Reset starts a fresh match with the connected players. End finishes a running match and ranks the squads. Start and Reset use the next match settings.</p>
 				<div id="room-cards" class="cards"></div>
+			</section>
+
+			<!-- Bots -->
+			<section data-view="bots" role="tabpanel" hidden>
+				<div class="toolbar">
+					<select id="bots-room" aria-label="Match" data-i18n-label="pickMatch"></select>
+					<span id="bots-summary" class="muted"></span>
+				</div>
+				<div id="bots-empty" class="empty-state" data-i18n="noBotMatch">Bots join when a match starts. Start a match to see its bots here.</div>
+				<div id="bots-body">
+					<div class="panel bulk">
+						<div>
+							<h2 data-i18n="setAllBots">Set every bot in this match to</h2>
+							<p class="muted" data-i18n="botsHelp">Bots switch on the next tick. A reset or a new match uses the next-match settings in Bot mix again.</p>
+						</div>
+						<div id="bulk-buttons" class="segmented"></div>
+					</div>
+					<div class="toolbar">
+						<select id="bots-filter" aria-label="Difficulty filter" data-i18n-label="difficultyFilter"></select>
+						<label class="check"><input id="bots-alive" type="checkbox"> <span data-i18n="aliveOnly">Alive only</span></label>
+						<input id="bots-search" type="search" placeholder="Search by name" aria-label="Search by name" data-i18n-placeholder="searchName">
+					</div>
+					<div class="panel flush">
+						<div class="scroll">
+							<table>
+								<thead><tr>
+									<th data-i18n="name">Name</th><th data-i18n="squadCol">Squad</th><th data-i18n="difficulty">Difficulty</th>
+									<th class="num" data-i18n="hearts">Hearts</th><th data-i18n="position">Position</th>
+									<th class="num" data-i18n="bombsCol">Bombs</th><th class="num" data-i18n="rangeCol">Range</th><th class="num" data-i18n="speedCol">Speed</th>
+								</tr></thead>
+								<tbody id="bot-rows"></tbody>
+							</table>
+						</div>
+					</div>
+				</div>
+			</section>
+
+			<!-- Bot mix -->
+			<section data-view="mix" role="tabpanel" hidden>
+				<div class="columns even">
+					<form id="mix-now" class="panel">
+						<div class="panel-title">
+							<h2 data-i18n="mixNow">This match</h2>
+							<select id="mix-room" aria-label="Match" data-i18n-label="pickMatch"></select>
+						</div>
+						<p class="muted" id="mix-now-help" data-i18n="mixNowHelp">Set how many bots have each difficulty. The total must match the bots in this match; the server picks which bots get which difficulty at random.</p>
+						<div id="mix-now-body">
+							<div class="mix-rows" id="mix-now-rows"></div>
+							<div class="mix-total" id="mix-now-total"></div>
+							<div class="buttons">
+								<button type="button" id="mix-even" data-i18n="mixEven">Split evenly</button>
+								<button type="button" id="mix-current" data-i18n="mixCurrent">Back to current</button>
+							</div>
+							<div class="buttons">
+								<button type="submit" class="primary" data-i18n="mixApply">Apply to this match</button>
+							</div>
+						</div>
+						<div id="mix-now-empty" class="empty-inline" data-i18n="noBotMatch">Bots join when a match starts. Start a match to see its bots here.</div>
+					</form>
+
+					<form id="mix-next" class="panel">
+						<div class="panel-title"><h2 data-i18n="mixNext">Next match</h2></div>
+						<p class="muted" data-i18n="mixNextHelp">The number of bots depends on how many people join, so the next match uses percentages.</p>
+						<label class="radio"><input type="radio" name="mix-mode" value="default"> <span><b data-i18n="mixDefault">Usual split</b><br><span class="muted" data-i18n="mixDefaultHelp">5 to 10 advanced bots; the rest split at random between beginner and regular.</span></span></label>
+						<label class="radio"><input type="radio" name="mix-mode" value="custom"> <span><b data-i18n="mixCustom">Custom percentages</b></span></label>
+						<div id="mix-next-custom">
+							<div class="mix-rows" id="mix-next-rows"></div>
+							<div class="mix-total" id="mix-next-total"></div>
+						</div>
+						<div class="buttons">
+							<button type="submit" class="primary" data-i18n="save">Save</button>
+							<button type="button" id="mix-next-undo" data-i18n="undo">Undo</button>
+						</div>
+					</form>
+				</div>
 			</section>
 
 			<!-- Settings -->

@@ -818,3 +818,162 @@ dialog p {
 .toast.error {
 	border-left-color: var(--danger);
 }
+
+/* --- Bots ------------------------------------------------------------------------ */
+
+.bulk {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	flex-wrap: wrap;
+	gap: 1rem;
+	margin-bottom: 1rem;
+}
+
+.bulk p {
+	margin: 0.25rem 0 0;
+}
+
+/* A row of buttons that reads as one control; the current choice is filled in. */
+.segmented {
+	display: inline-flex;
+	border: 1px solid var(--line);
+	border-radius: 7px;
+	overflow: hidden;
+}
+
+.segmented button {
+	border: 0;
+	border-radius: 0;
+	border-left: 1px solid var(--line);
+}
+
+.segmented button:first-child {
+	border-left: 0;
+}
+
+.segmented button[aria-pressed="true"] {
+	background: var(--accent);
+	color: #fff;
+}
+
+.segmented.small button {
+	padding: 0.15rem 0.55rem;
+	font-size: 0.8rem;
+}
+
+.check {
+	display: inline-flex;
+	align-items: center;
+	gap: 0.35rem;
+	color: var(--muted);
+}
+
+input[type="search"] {
+	margin-left: auto;
+	min-width: 12rem;
+}
+
+tr.down td {
+	color: var(--muted);
+}
+
+.tier {
+	font-weight: 600;
+}
+
+.tier.beginner {
+	color: var(--ok);
+}
+
+.tier.regular {
+	color: var(--accent);
+}
+
+.tier.advanced {
+	color: var(--danger);
+}
+
+.room .buttons .push {
+	margin-left: auto;
+}
+
+/* --- Bot mix ----------------------------------------------------------------------- */
+
+.columns.even {
+	grid-template-columns: repeat(auto-fit, minmax(22rem, 1fr));
+}
+
+.panel-title {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 1rem;
+	margin-bottom: 0.35rem;
+}
+
+.mix-rows {
+	margin-top: 1rem;
+	border-top: 1px solid var(--line);
+}
+
+.mix-row {
+	display: grid;
+	grid-template-columns: 6.5rem 1fr auto;
+	align-items: center;
+	gap: 0.75rem;
+	padding: 0.6rem 0;
+	border-bottom: 1px solid var(--line);
+}
+
+.mix-row input[type="range"] {
+	width: 100%;
+	padding: 0;
+	border: 0;
+	accent-color: var(--accent);
+}
+
+.mix-row .with-unit input {
+	width: 4.5rem;
+}
+
+.mix-row .now {
+	grid-column: 1 / -1;
+	margin-top: -0.35rem;
+	color: var(--muted);
+	font-size: 0.78rem;
+}
+
+.mix-total {
+	display: flex;
+	justify-content: space-between;
+	padding: 0.6rem 0;
+	font-weight: 600;
+	font-variant-numeric: tabular-nums;
+}
+
+.mix-total.ok {
+	color: var(--ok);
+}
+
+.mix-total.bad {
+	color: var(--danger);
+}
+
+.radio {
+	display: flex;
+	align-items: flex-start;
+	gap: 0.5rem;
+	margin-top: 0.75rem;
+	cursor: pointer;
+}
+
+.radio input {
+	margin-top: 0.25rem;
+}
+
+.empty-inline {
+	padding: 2rem 0 1rem;
+	text-align: center;
+	color: var(--muted);
+}

@@ -3,6 +3,8 @@ import { BOT_SPEED_LIMIT, MAX } from './power-ups.js';
 import { directions } from './protocol.js';
 
 const moves = ['up', 'down', 'left', 'right'];
+// The bot tiers, from easiest to hardest. BotController reads its tier on every decision.
+export const BOT_DIFFICULTIES = Object.freeze(['beginner', 'regular', 'advanced']);
 const ADVANCED_ESCAPE_STEPS = 16;
 const REGULAR_ESCAPE_STEPS = 2;
 const REGULAR_REACTION_TICKS = 5;
