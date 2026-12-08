@@ -71,7 +71,7 @@ The match stores totals by human `playerId`, so ownership survives reconnecting,
 
 For a client that requests stats, the server sends one cumulative update before the snapshot on a scoring tick. It also sends the current totals at match start, resume and snapshot sync. Stats from the last tick go out before the final snapshot. See the [wire format](../shared/protocol-v0.md#personal-combat-stats) and [regression tests](test/combat-stats.test.js).
 
-Both maps are 100×100 tiles with solid and breakable walls. Every spawn has at least two adjacent floor tiles. Bombs have a 2.5-second fuse (3 seconds before #145) and reach 1 tile in each cardinal direction. Each player can have one active bomb and gains 1 second of invulnerability after surviving a hit.
+Both maps are 100×100 tiles with solid and breakable walls. Every spawn has at least two adjacent floor tiles. Bombs have a 2-second fuse and reach 1 tile in each cardinal direction. Each player can have one active bomb and gains 1 second of invulnerability after surviving a hit.
 
 - The server applies movement, attempts placements in ascending `playerId` order, then resolves explosions. Successful placements receive increasing `bombId` values. A floor tile can hold one active bomb, so the eligible player with the lowest `playerId` gets the tile when several players request it in the same tick.
 - Any players already on a tile when a bomb is placed can leave. An active bomb blocks entry to that tile, including re-entry. Bumping into a bomb follows the same facing and movement cooldown rules as bumping into a wall. Players can enter the tile starting on the tick after detonation.
@@ -83,9 +83,9 @@ The [v0 protocol](../shared/protocol-v0.md#combat-fields-101) defines the snapsh
 
 ## Power-ups (#145)
 
-About a third of the breakable walls (35%) hide a power-up: an extra bomb, a longer blast, speed, kick, a shield or a heart, or rarely a remote detonator or blasts that pierce crates. Blowing up the wall leaves it on the floor for a player to pick up. [Power-ups](../shared/power-ups.md) has the rules; [`src/power-ups.js`](src/power-ups.js) has the kinds, weights and limits.
+Each breakable wall has an 80% chance to hide a power-up, such as an extra bomb, a longer blast, speed, kick, a shield or a heart. A remote detonator and blasts that pierce crates are rarer. Blowing up the wall leaves the power-up on the floor for an eligible player to pick up. See the [power-up rules](../shared/power-ups.md) and the [drop weights and limits](src/power-ups.js).
 
-- `POWER_UP_SHARE` sets the share of breakable walls that hide one, from `0` to `1` (default `0.35`). `POWER_UP_SHARE=0 npm start --prefix server` plays without them.
+- `POWER_UP_SHARE` sets the chance for a wall to hide a power-up, from `0` to `1` (default `0.8`). `POWER_UP_SHARE=0 npm start --prefix server` plays without them.
 - A client sees power-ups only if it asks with `powerUps=1` in the `/ws` query, as the Godot client does. Other clients, such as the load tool and the browser smoke page, see power-up tiles as floor and no `powerUps` field, but the rules still apply to them.
 
 ## Browser smoke check

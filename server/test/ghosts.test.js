@@ -538,7 +538,8 @@ test('a ghost knocked out by a collapse gets a playable tile, then stops at the 
   assert.equal(first.last('error').code, 'INVALID_ACTION', 'a former ghost cannot return during the final warning');
   choose(second, 'ghost');
   assert.equal(second.last('error').code, 'INVALID_ACTION');
-  for (let i = 0; i < 59; i++) game.tick();
+  const fuseTicksLeft = warning.bombs[0].fuseRemainingMs / room.combat.tickMs;
+  for (let i = 0; i < fuseTicksLeft; i++) game.tick();
   assert.ok(first.last('snapshot').explosions.some(explosion => explosion.explosionId === bomb.bombId));
   assert.equal(adminState(game, {}).totals.ghosts, 0);
 });

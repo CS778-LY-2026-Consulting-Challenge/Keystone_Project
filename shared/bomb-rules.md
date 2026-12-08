@@ -17,7 +17,7 @@ See [Protocol v0](protocol-v0.md#combat-fields-101) for the message fields and c
 
 ## Detonation and walls
 
-- A bomb detonates after 2.5 seconds (50 ticks; 3 seconds before #145). Any bomb hit by a blast detonates in the same tick and can trigger further bombs. Each bomb detonates once. A bomb can be triggered on the tick it is placed.
+- A bomb detonates after 2 seconds (40 ticks). Remote can trigger it sooner. Any bomb hit by a blast detonates in the same tick and can trigger further bombs. Each bomb detonates once. A bomb can be triggered on the tick it is placed.
 - A blast includes its origin and extends one tile up, down, left and right within the map, or up to four with range power-ups. A bomb keeps the range its owner had when placing it. With no obstruction and range 1, it covers five tiles.
 - A solid wall blocks the blast before its tile. A breakable wall is included in the blast, which stops there. All blasts in the same tick, including chain reactions, use the walls that existed before detonation. The server turns destroyed walls into floor, or into the power-up they hid, after calculating the blasts and reports each changed tile once in that tick's `tileChanges`. Players can enter those tiles starting on the next tick.
 
