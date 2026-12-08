@@ -90,7 +90,7 @@ The [v0 protocol](../shared/protocol-v0.md#combat-fields-101) defines the snapsh
 
 ## Power-ups (#145)
 
-Each breakable wall has an 80% chance to hide a power-up, such as an extra bomb, a longer blast, speed, kick, a shield or a heart. A remote detonator and blasts that pierce crates are rarer. Blowing up the wall leaves the power-up on the floor for an eligible player to pick up. See the [power-up rules](../shared/power-ups.md) and the [drop weights and limits](src/power-ups.js).
+Each breakable wall has an 80% chance to hide a power-up, such as an extra bomb, a longer blast, speed, kick, a shield or a heart. A remote detonator, blasts that pierce crates, and the throw glove (`t`, #319) are rarer. Blowing up the wall leaves the power-up on the floor for an eligible player to pick up. See the [power-up rules](../shared/power-ups.md) and the [drop weights and limits](src/power-ups.js).
 
 - `POWER_UP_SHARE` sets the chance for a wall to hide a power-up, from `0` to `1` (default `0.8`). `POWER_UP_SHARE=0 npm start --prefix server` plays without them.
 - A client sees power-ups only if it asks with `powerUps=1` in the `/ws` query, as the Godot client does. Other clients, such as the load tool and the browser smoke page, see power-up tiles as floor and no `powerUps` field, but the rules still apply to them.

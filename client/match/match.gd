@@ -622,12 +622,13 @@ func _update_hud(snapshot: Dictionary) -> bool:
 ## Pop-up words keep this far from the screen edge, in screen pixels, and have an outline this thick.
 const POP_WORD_MARGIN := 16.0
 const POP_WORD_OUTLINE := 10.0
-## What pops up over your head when you pick up these power-ups. The action ones say how to use them (#246).
+## What pops up over your head when you pick up these power-ups. The action ones say how to use them (#246, #319).
 const POWER_UP_WORDS := {
 	"kick": "Kick: walk into a bomb",
 	"shield": "Shield",
 	"remote": "Remote: press E",
 	"pierce": "Pierce: blasts go through crates",
+	"throwGlove": "Throw Glove: press F",
 }
 
 
@@ -674,7 +675,7 @@ func _react_to_local_changes(hp: int, power_ups: Dictionary) -> void:
 		words.append("+1 Range")
 	if int(power_ups.get("speed", 0)) > int(before.get("speed", 0)):
 		words.append("Speed up")
-	for key: String in ["kick", "shield", "remote", "pierce"]:
+	for key: String in ["kick", "shield", "remote", "pierce", "throwGlove"]:
 		if power_ups.get(key, false) and not before.get(key, false):
 			words.append(POWER_UP_WORDS[key])
 	if not words.is_empty():
@@ -1196,9 +1197,14 @@ func apply_bombs(bombs: Variant) -> void:
 			if audible_rect.has_point(_map.to_global(bomb.position)):
 				spawned_audible_bomb = true
 		elif bomb.get_cell() != cell:
-			bomb.position = _map.tile_center(cell)
+			var from_pos := bomb.position + bomb.get_visual_offset()
+			var from_cell := bomb.get_cell()
+			var next_pos := _map.tile_center(cell)
+			bomb.position = next_pos
 			var next_duration := fuse_duration_ms if fuse_duration_ms > 0.0 else fuse_remaining_ms
 			bomb.configure(cell, fuse_remaining_ms, next_duration, blast_cells, tile_size, camera_zoom)
+			var steps := absi(cell.x - from_cell.x) + absi(cell.y - from_cell.y)
+			bomb.animate_move(from_pos - next_pos, steps)
 		else:
 			bomb.update_state(fuse_remaining_ms, blast_cells, fuse_duration_ms)
 

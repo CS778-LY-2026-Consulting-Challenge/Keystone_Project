@@ -16,12 +16,13 @@ Each kind is one lowercase tile character, next to `.`, `#`, `+` and `~`.
 | `h` | Heal | One heart back. A player with all three hearts leaves it on the floor. | 3 hearts |
 | `d` | Remote (rare) | The detonate key sets off all of the player's bombs on that tick. Fuses still run, so bombs also go off on their own. | Once |
 | `x` | Pierce (rare) | The player's blasts go through breakable walls and break every one they reach. Solid walls still stop them. A bomb keeps the pierce its owner had when placing it. | Once |
+| `t` | Throw Glove (rare) | Press the throw key (**F**) while standing on a bomb or facing an adjacent resting bomb to lob it 3 tiles forward over walls, bombs and players. | Once |
 
-A player starts with 1 bomb, range 1, speed 0, and no kick, shield, remote or pierce. Picking up a kind at its limit uses it up and does nothing. A full-health player leaves a heal on the floor, and a bot that has already picked up a speed power-up leaves further speed power-ups on the floor.
+A player starts with 1 bomb, range 1, speed 0, and no kick, shield, remote, pierce or throw glove. Picking up a kind at its limit uses it up and does nothing. A full-health player leaves a heal on the floor, and a bot that has already picked up a speed power-up leaves further speed power-ups on the floor.
 
 ## Hiding and uncovering
 
-- When a match starts, each breakable wall has an 80% chance to hide a power-up (the server's `POWER_UP_SHARE`). The kind is drawn at random with these weights: bomb 24, range 24, speed 14, kick 10, shield 12, heal 16, remote 4, pierce 4. About one power-up in 14 is a remote or pierce. The client draws them with a coloured outline. Nobody can see a hidden power-up.
+- When a match starts, each breakable wall has an 80% chance to hide a power-up (the server's `POWER_UP_SHARE`). The kind is drawn at random with these weights: bomb 24, range 24, speed 14, kick 10, shield 12, heal 16, remote 4, pierce 4, throw glove 4. About one power-up in 9 is a rare remote, pierce or throw glove. The client draws them with a coloured outline. Nobody can see a hidden power-up.
 - A blast that breaks a wall turns it into its power-up, or into floor if it hid none. The tile change says which.
 - A blast burns the power-ups already lying in it: they become floor. A power-up uncovered by a blast in the same tick is not burned.
 - A tile that collapses takes its power-up, hidden or not, with it.
@@ -37,6 +38,13 @@ After movement and sliding bombs each tick, every living player standing on a po
 - A sliding bomb moves one tile every 2 ticks (10 tiles a second). It stops before a blocked tile, another bomb or a living player. Both cells of a living player's step block the bomb until the step ends. A bomb under a living player stays in that tile. Sliding bombs pass through ghosts. A stopped bomb keeps its fuse, owner and range and can be kicked again once the path clears.
 - Sliding bombs move after players and before placement requests, in ascending bomb ID order.
 
+## Throwing (#319)
+
+- A living player with the throw glove who presses the throw key (`input.throwBomb: true`, bound to **F**) while standing on a resting bomb—or, if not standing on one, facing an adjacent resting bomb—lobs that bomb in the player's facing direction. Ghosts cannot throw bombs, and a bomb that is already sliding cannot be thrown until it stops.
+- The server lobs the bomb 3 tiles ahead (`THROW_DISTANCE`), passing over breakable walls, solid walls, other bombs and players.
+- If the landing tile is blocked (wall, bomb or living player, including both cells of a living player's in-progress step), the bomb bounces forward 1 tile at a time until it finds open, unoccupied floor. A thrown bomb never crosses map bounds or collapsed `~` tiles; if bouncing forward reaches the boundary or a collapsed tile without finding open floor, it drops safely on the furthest open, unoccupied floor tile before the boundary (or stays put if none exists).
+- The thrown bomb keeps its `bombId`, remaining fuse, owner, squad, blast range and pierce properties. Throws resolve after placement requests and before remote detonations, in ascending `playerId` order.
+
 ## Tick order
 
 These steps join the [bomb rules](bomb-rules.md#server-tick-and-snapshots) order between movement and placement:
@@ -44,4 +52,4 @@ These steps join the [bomb rules](bomb-rules.md#server-tick-and-snapshots) order
 1. Apply player movement. A kick starts here.
 2. Move sliding bombs.
 3. Pick up power-ups.
-4. Process placement requests, then detonate-key presses from players with the remote, then timed detonations, wall changes and damage as before.
+4. Process placement requests, then throw-key presses from living players with the throw glove, then detonate-key presses from players with the remote, then timed detonations, wall changes and damage as before.

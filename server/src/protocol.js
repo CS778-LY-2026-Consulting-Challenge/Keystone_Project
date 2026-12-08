@@ -19,7 +19,8 @@ export function decode(data, binary = false) {
   if (type === 'input') {
     if (!positive(message.seq) || typeof message.move !== 'string' ||
         !Object.hasOwn(directions, message.move) || typeof message.placeBomb !== 'boolean' ||
-        (message.detonate !== undefined && typeof message.detonate !== 'boolean')) return fail();
+        (message.detonate !== undefined && typeof message.detonate !== 'boolean') ||
+        (message.throwBomb !== undefined && typeof message.throwBomb !== 'boolean')) return fail();
     return { message };
   }
   if (type === 'start_match') return { message };

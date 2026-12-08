@@ -4,7 +4,7 @@ import test from 'node:test';
 import { WebSocket } from 'ws';
 import { Combat, FUSE_MS, MAX_HEARTS } from '../src/combat.js';
 import { Game } from '../src/game.js';
-import { MAX, pickPowerUp, POWER_UP_TILES, START } from '../src/power-ups.js';
+import { MAX, pickPowerUp, POWER_UP_TILES, RARE_POWER_UPS, START, THROW_DISTANCE } from '../src/power-ups.js';
 import { decode, directions } from '../src/protocol.js';
 import { createGameServer } from '../src/server.js';
 import snapshotReader from '../../shared/snapshot-reader.js';
@@ -402,10 +402,10 @@ test('only clients that ask for power-ups see them; others see floor', () => {
   assert.equal(room.combat.tiles[0], '.');
   const latest = decode(seen[0]);
   const me = latest.players.find(player => player.playerId === withPowerUps.player.playerId);
-  assert.deepEqual(me.powerUps, { bombs: 2, range: 2, speed: 0, kick: false, shield: false, remote: false, pierce: false });
+  assert.deepEqual(me.powerUps, { bombs: 2, range: 2, speed: 0, kick: false, shield: false, remote: false, pierce: false, throwGlove: false });
   assert.equal(decode(seen[1]).players.find(player => player.playerId === withPowerUps.player.playerId).powerUps, undefined);
   const jsonMe = seen[2].findLast(([type]) => type === 'snapshot')[1].players.find(player => player.playerId === withPowerUps.player.playerId);
-  assert.deepEqual(jsonMe.powerUps, { bombs: 2, range: 2, speed: 0, kick: false, shield: false, remote: false, pierce: false });
+  assert.deepEqual(jsonMe.powerUps, { bombs: 2, range: 2, speed: 0, kick: false, shield: false, remote: false, pierce: false, throwGlove: false });
 });
 
 test('bombs start with a range of 1 and detonate after 2 seconds, and three range power-ups reach the limit', () => {
@@ -539,4 +539,160 @@ test('real WebSocket negotiates power-ups with powerUps=1', { timeout: 5000 }, a
   const jsonSnapshot = await next(json, 'snapshot');
   assert.ok(Array.isArray(jsonSnapshot.players), 'powerUps=1 on its own gets JSON snapshots');
   await Promise.all(clients.map(client => client.stream.return()));
+});
+
+test('throw glove (t) is a rare one-time pickup that sets player.throwGlove', () => {
+  assert.ok(RARE_POWER_UPS.includes('t'));
+  const combat = new Combat(makeMap(['t.']), TICK_MS);
+  const player = makePlayer(1, 0, 0);
+  assert.deepEqual(combat.collect(player, MAX_HEARTS), { x: 0, y: 0, tile: '.' });
+  assert.equal(player.throwGlove, true);
+  // Picking up a second one consumes it without changing state.
+  combat.tiles[0] = 't';
+  assert.deepEqual(combat.collect(player, MAX_HEARTS), { x: 0, y: 0, tile: '.' });
+  assert.equal(player.throwGlove, true);
+});
+
+test('throw glove lobs a bomb over walls, bombs and players, preserving fuse, owner, range and pierce', () => {
+  const combat = new Combat(makeMap(['.+#.....']), TICK_MS);
+  const owner = makePlayer(1, 0, 0, { facing: 'right', blastRange: 3, pierce: true, throwGlove: true });
+  const blocker = makePlayer(2, 4, 0);
+  assert.ok(combat.placeBomb(owner, 0));
+  const original = combat.bombs.get(0);
+  assert.equal(combat.throwBomb(owner, 5, [owner, blocker]), true);
+  assert.equal(combat.bombs.has(0), false);
+  const landed = combat.bombs.get(THROW_DISTANCE);
+  assert.equal(landed, original);
+  assert.deepEqual([landed.x, landed.y], [3, 0]);
+  assert.equal(landed.ownerPlayerId, 1);
+  assert.equal(landed.ownerSquadId, 1);
+  assert.equal(landed.range, 3);
+  assert.equal(landed.pierce, true);
+  assert.equal(landed.detonateAtMs, FUSE_MS);
+  assert.equal(combat.snapshot(5).bombs[0].fuseRemainingMs, FUSE_MS - 5 * TICK_MS);
+
+  // Facing an adjacent resting bomb lobs it over another bomb and a living player.
+  const adjacent = new Combat(makeMap(['........']), TICK_MS);
+  const thrower = makePlayer(1, 0, 0, { facing: 'right', throwGlove: true });
+  const otherBombOwner = makePlayer(2, 1, 0, { blastRange: 2 });
+  const obstacleOwner = makePlayer(3, 2, 0);
+  const midPlayer = makePlayer(4, 3, 0);
+  assert.ok(adjacent.placeBomb(otherBombOwner, 0));
+  assert.ok(adjacent.placeBomb(obstacleOwner, 0));
+  otherBombOwner.x = 7;
+  obstacleOwner.x = 7;
+  assert.equal(adjacent.throwBomb(thrower, 1, [thrower, midPlayer, otherBombOwner, obstacleOwner]), true);
+  const thrown = adjacent.bombs.get(1 + THROW_DISTANCE);
+  assert.ok(thrown, 'adjacent bomb landed 3 tiles past its starting cell, over bomb and player');
+  assert.equal(thrown.ownerPlayerId, 2);
+  assert.equal(thrown.range, 2);
+
+  // A sliding bomb cannot be thrown.
+  const sliding = new Combat(makeMap(['........']), TICK_MS);
+  const kicker = makePlayer(1, 0, 0, { facing: 'right', throwGlove: true });
+  assert.ok(sliding.placeBomb(makePlayer(2, 1, 0), 0));
+  assert.ok(sliding.kickBomb(1, 0, directions.right, 0));
+  assert.equal(sliding.throwBomb(kicker, 1, [kicker]), false);
+  assert.ok(sliding.bombs.has(1));
+});
+
+test('a thrown bomb bounces forward 1 tile at a time past walls, bombs and living players', () => {
+  const map = makeMap(['...#+....']);
+  const bounceCombat = new Combat(map, TICK_MS);
+  const p1 = makePlayer(1, 0, 0, { facing: 'right', throwGlove: true });
+  const p2 = makePlayer(2, 5, 0);
+  const p3 = makePlayer(3, 6, 0);
+  const ghost = makePlayer(4, 7, 0, { hp: 0, ghostMode: 'ghost' });
+  assert.ok(bounceCombat.placeBomb(p1, 0));
+  assert.ok(bounceCombat.placeBomb(p2, 0));
+  p2.x = 8;
+  // Tiles: 3='#', 4='+', 5=bomb, 6=living player, 7=ghost (passable open floor!)
+  assert.equal(bounceCombat.throwBomb(p1, 1, [p1, p2, p3, ghost]), true);
+  assert.ok(bounceCombat.bombs.has(7), 'bounced past wall, crate, bomb and living player onto tile 7 (ghost tile)');
+});
+
+test('a thrown bomb stops safely before map bounds and collapsed (~) tiles, or stays put if completely blocked', () => {
+  // Stops safely before collapsed tiles when target distance is collapsed.
+  const collapsed = new Combat(makeMap(['...~~']), TICK_MS);
+  const p1 = makePlayer(1, 0, 0, { facing: 'right', throwGlove: true });
+  assert.ok(collapsed.placeBomb(p1, 0));
+  assert.equal(collapsed.throwBomb(p1, 1, [p1]), true);
+  assert.ok(collapsed.bombs.has(2), 'dropped safely on tile 2 before collapsed tile 3');
+
+  // Bouncing into a wall directly before collapsed tiles falls back to open floor before the wall.
+  const wallBeforeCollapse = new Combat(makeMap(['..+#~~']), TICK_MS);
+  const p2 = makePlayer(1, 0, 0, { facing: 'right', throwGlove: true });
+  assert.ok(wallBeforeCollapse.placeBomb(p2, 0));
+  assert.equal(wallBeforeCollapse.throwBomb(p2, 1, [p2]), true);
+  assert.ok(wallBeforeCollapse.bombs.has(1), 'dropped safely at tile 1 before blocked wall and collapse');
+
+  // Near map edge without border wall: clamps safely inside bounds.
+  const edge = new Combat(makeMap(['...']), TICK_MS);
+  const p3 = makePlayer(1, 0, 0, { facing: 'right', throwGlove: true });
+  assert.ok(edge.placeBomb(p3, 0));
+  assert.equal(edge.throwBomb(p3, 1, [p3]), true);
+  assert.ok(edge.bombs.has(2), 'clamped safely at map edge tile 2');
+
+  // Completely blocked path before collapse/edge leaves the bomb where it is.
+  const blocked = new Combat(makeMap(['.##~']), TICK_MS);
+  const p4 = makePlayer(1, 0, 0, { facing: 'right', throwGlove: true });
+  assert.ok(blocked.placeBomb(p4, 0));
+  assert.equal(blocked.throwBomb(p4, 1, [p4]), false);
+  assert.ok(blocked.bombs.has(0), 'bomb stays put when no safe landing tile exists');
+});
+
+test('input may carry throwBomb as an optional boolean, and game ticks apply it only for living throwGlove holders', () => {
+  const ok = decode(JSON.stringify({ v: 0, type: 'input', seq: 1, move: 'none', placeBomb: false, throwBomb: true }));
+  assert.equal(ok.message.throwBomb, true);
+  assert.ok(decode(JSON.stringify({ v: 0, type: 'input', seq: 1, move: 'none', placeBomb: false })).message);
+  assert.equal(decode(JSON.stringify({ v: 0, type: 'input', seq: 1, move: 'none', placeBomb: false, throwBomb: 'yes' })).error.code,
+    'INVALID_MESSAGE');
+
+  const game = new Game({ map: makeMap(Array(100).fill('.'.repeat(100))), now: () => 0, powerUpShare: 0 });
+  const binaryMessages = [];
+  const client = game.connect((type, fields) => binaryMessages.push([type, fields]), {
+    binarySnapshots: true, collapseSnapshots: true, rankedSnapshots: true, standingsSnapshots: true, powerUpSnapshots: true,
+  });
+  game.handle(client, { type: 'create_room', requestId: 1, displayName: 'Thrower' });
+  game.handle(client, { type: 'client_ready', ready: true });
+  game.handle(client, { type: 'start_match' });
+  game.tick();
+  const room = client.room;
+  room.botControllers.clear();
+  for (const bot of room.bots) Object.assign(bot, { x: 99, y: 99 });
+  const player = client.player;
+  Object.assign(player, { x: 10, y: 10, facing: 'right' });
+  room.combat.tiles[10 * 100 + 12] = '#';
+  room.combat.placeBomb(player, room.tick);
+  let seq = 0;
+
+  // Without throwGlove, throwBomb input has no effect.
+  game.handle(client, { type: 'input', seq: ++seq, move: 'none', placeBomb: false, throwBomb: true });
+  game.tick();
+  assert.ok(room.combat.bombs.has(10 * 100 + 10), 'without throwGlove, bomb stays put');
+
+  // Picking up 't' encodes bit 5 (0x20) in binary v5 snapshots and lets the player throw over the wall.
+  room.combat.tiles[10 * 100 + 10] = 't';
+  game.handle(client, { type: 'input', seq: ++seq, move: 'none', placeBomb: false, throwBomb: true });
+  game.tick();
+  assert.equal(player.throwGlove, true);
+  assert.ok(room.combat.bombs.has(10 * 100 + 13), 'threw bomb 3 tiles right over the solid wall at x=12 on pickup tick');
+
+  const start = binaryMessages.findLast(([type]) => type === 'match_start')[1];
+  const frame = binaryMessages.findLast(([type]) => type === 'snapshot')[1];
+  const decoded = snapshotReader.decodeBinarySnapshot(
+    frame.buffer.slice(frame.byteOffset, frame.byteOffset + frame.byteLength),
+    { ...start, map: { width: 100, height: 100 } }
+  );
+  const me = decoded.players.find(p => p.playerId === player.playerId);
+  assert.equal(me.powerUps.throwGlove, true);
+
+  // Ghosts cannot throw bombs even if they held throwGlove while alive.
+  player.hp = 0;
+  player.ghostMode = 'ghost';
+  Object.assign(player, { x: 20, y: 20, facing: 'right' });
+  room.combat.placeBomb({ playerId: 999, squadId: 999, x: 20, y: 20, blastRange: 1 }, room.tick);
+  game.handle(client, { type: 'input', seq: ++seq, move: 'none', placeBomb: false, throwBomb: true });
+  game.tick();
+  assert.ok(room.combat.bombs.has(20 * 100 + 20), 'ghost cannot throw a bomb');
 });
