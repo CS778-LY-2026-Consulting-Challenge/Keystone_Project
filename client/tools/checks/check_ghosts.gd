@@ -294,7 +294,7 @@ func _check_final_stage_removes_ghost_and_spectates() -> void:
 		"result": {"winnerSquadId": 1, "reason": "last_squad"},
 		"squadRank": 1,
 	}), "match end: result snapshot applies")
-	_check(results.get_node("%Screen").visible and results.get_node("%ResultPlayAgain").visible,
+	_check(results._screen.visible and results._screen.get_node("%ResultPlayAgain").visible,
 		"match end: full results screen shows Play again")
 
 	view.queue_free()

@@ -1,0 +1,24 @@
+[gd_scene format=3]
+
+[ext_resource type="Theme" path="res://screens/results/match_results_theme.tres" id="1_theme"]
+[ext_resource type="Texture2D" path="res://assets/player/player_remote.png" id="2_character"]
+
+[sub_resource type="AtlasTexture" id="DefaultPortrait"]
+atlas = ExtResource("2_character")
+region = Rect2(0, 0, 96, 96)
+filter_clip = true
+
+[node name="ResultMemberPortrait" type="PanelContainer"]
+custom_minimum_size = Vector2(50, 50)
+size_flags_vertical = 4
+mouse_filter = 1
+theme = ExtResource("1_theme")
+theme_type_variation = &"MemberPortrait"
+
+[node name="Portrait" type="TextureRect" parent="."]
+texture_filter = 1
+layout_mode = 2
+mouse_filter = 2
+texture = SubResource("DefaultPortrait")
+expand_mode = 1
+stretch_mode = 5

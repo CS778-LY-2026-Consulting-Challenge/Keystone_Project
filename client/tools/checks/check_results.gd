@@ -4,6 +4,7 @@
 ## It prints each failed check and exits with code 1 if there are any.
 extends SceneTree
 
+const StandingRow = preload("res://screens/results/result_standing_row.gd")
 const ProtocolV0 = preload("res://network/protocol_v0.gd")
 const SnapshotCodec = preload("res://network/snapshot_codec.gd")
 const MATCH_SCENE_PATH := "res://match/match.tscn"
@@ -17,7 +18,7 @@ var _failures := 0
 func _initialize() -> void:
 	await _check_knockout_causes_and_spectate()
 	await _check_survivor_spectate_and_optional_rank()
-	await _check_time_limit_draw()
+	await _check_time_limit_placements()
 	await _check_long_standings_wrap_and_space_safety()
 	await _check_ghost_actions()
 	await _check_disabled_ghosts_keep_knockout_reason()
@@ -35,24 +36,24 @@ func _initialize() -> void:
 
 func _check_knockout_causes_and_spectate() -> void:
 	var view := await _start_match(1, [
-		{"playerId": 1, "squadId": 1, "displayName": "Me"},
+		{"playerId": 1, "squadId": 1, "displayName": "Me", "character": "samurai"},
 		{"playerId": 2, "squadId": 1, "displayName": "Mate1"},
 		{"playerId": 3, "squadId": 1, "displayName": "Mate2"},
 		{"playerId": 4, "squadId": 2, "displayName": "Rival1"},
 		{"playerId": 5, "squadId": 3, "displayName": "Rival2"},
 	])
 	var results: CanvasLayer = view._results
-	var screen: Control = results.get_node("%Screen")
+	var screen: Control = results._screen
 	var dock: Control = results.get_node("%Dock")
-	var result_title: Label = results.get_node("%ResultTitle")
-	var rank: Label = results.get_node("%Rank")
-	var your_squad: Label = results.get_node("%YourSquad")
-	var summary: Label = results.get_node("%Summary")
-	var result_cause: Label = results.get_node("%ResultCause")
-	var standings_panel: PanelContainer = results.get_node("%StandingsPanel")
-	var standings_list: VBoxContainer = results.get_node("%Standings")
-	var result_play_again: Button = results.get_node("%ResultPlayAgain")
-	var result_spectate: Button = results.get_node("%ResultSpectate")
+	var result_title: Label = results._screen.get_node("%ResultTitle")
+	var rank: Label = results._screen.get_node("%Rank")
+	var your_squad: Label = results._screen.get_node("%YourSquad")
+	var summary: Label = results._screen.get_node("%Summary")
+	var result_cause: Label = results._screen.get_node("%ResultCause")
+	var standings_panel: PanelContainer = results._screen.get_node("%StandingsPanel")
+	var standings_list: VBoxContainer = results._screen.get_node("%Standings")
+	var result_play_again: Button = results._screen.get_node("%ResultPlayAgain")
+	var result_spectate: Button = results._screen.get_node("%ResultSpectate")
 	var prev_target: Button = results.get_node("%PrevTarget")
 	var next_target: Button = results.get_node("%NextTarget")
 	var title: Label = results.get_node("%Title")
@@ -221,8 +222,17 @@ func _check_knockout_causes_and_spectate() -> void:
 	_check(summary.visible and summary.text == "Last squad standing.", "results: displays match end reason")
 	_check(result_cause.visible and result_cause.text == "You were hit by a bomb placed by Rival1.", "results: keeps knockout cause")
 	_check(standings_panel.visible and standings_list.get_child_count() == 3, "results: displays all ranked squads")
-	_check((standings_list.get_child(0) as Label).text == "#1  Squad 1 — Rival1", "results: row 1 shows winning squad and member")
-	_check((standings_list.get_child(2) as Label).text == "#3  Your squad — Me, Mate1, Mate2", "results: row 3 shows your squad and members")
+	var winner := standings_list.get_child(0)
+	var own := standings_list.get_child(2)
+	_check(winner.get_node("%Place").text == "#1" and winner.get_node("%Winner").visible,
+		"results: first row identifies the sole winner")
+	_check(own.get_node("%Place").text == "#3" and own.get_node("%Members").text == "Me, Mate1, Mate2",
+		"results: local row preserves placement and member names")
+	var portrait: Control = own.get_node("%RosterPortraits").get_child(0)
+	_check(portrait.theme_type_variation == &"OwnMemberPortrait" and portrait.tooltip_text == "Me"
+		and portrait.get_node("Portrait").texture == StandingRow.portrait_for("samurai"),
+		"results: the local member has the selected skin and gold highlight")
+	_check(screen.get_node("%PlayerSkin").character == "samurai", "results: the hero uses the local skin")
 	_check(result_play_again.visible and result_spectate.visible, "results: Play again and Spectate visible")
 
 	# Clicking Spectate from the results screen temporarily inspects the board, and toggling off returns to results.
@@ -246,10 +256,10 @@ func _check_survivor_spectate_and_optional_rank() -> void:
 		{"playerId": 2, "squadId": 2, "displayName": "Rival"},
 	])
 	var results: CanvasLayer = view._results
-	var screen: Control = results.get_node("%Screen")
-	var result_title: Label = results.get_node("%ResultTitle")
-	var rank: Label = results.get_node("%Rank")
-	var result_cause: Label = results.get_node("%ResultCause")
+	var screen: Control = results._screen
+	var result_title: Label = results._screen.get_node("%ResultTitle")
+	var rank: Label = results._screen.get_node("%Rank")
+	var result_cause: Label = results._screen.get_node("%ResultCause")
 	var title: Label = results.get_node("%Title")
 	var spectate: Button = results.get_node("%Spectate")
 
@@ -272,23 +282,61 @@ func _check_survivor_spectate_and_optional_rank() -> void:
 	view.free()
 
 
-func _check_time_limit_draw() -> void:
-	var view := await _start_match(1, [
-		{"playerId": 1, "squadId": 1, "displayName": "Me"},
-		{"playerId": 2, "squadId": 2, "displayName": "Rival"},
-	])
-	_apply(view, 1, [_player(1, 1, 4, 4, 1), _player(2, 2, 8, 8, 3)],
-		{"winnerSquadId": null, "reason": "time_limit"}, 1, [
-			{"squadId": 1, "rank": 1}, {"squadId": 2, "rank": 1},
-		])
-	var results: CanvasLayer = view._results
-	_check(results.get_node("%ResultTitle").text == "Draw", "time limit: surviving squads draw")
-	_check(results.get_node("%Summary").text == "Time limit reached. First place is shared.",
-		"time limit: explains shared first place")
-	var standings: VBoxContainer = results.get_node("%Standings")
-	_check(standings.get_child_count() == 2 and standings.get_child(0).text.begins_with("#1")
-		and standings.get_child(1).text.begins_with("#1"), "time limit: both squads appear in first place")
-	view.free()
+func _check_time_limit_placements() -> void:
+	var roster: Array[Dictionary] = [
+		{"playerId": 1, "squadId": 1, "displayName": "Zoe"},
+		{"playerId": 2, "squadId": 2, "displayName": "Charlie", "character": "samurai"},
+		{"playerId": 3, "squadId": 3, "displayName": "carl"},
+		{"playerId": 4, "squadId": 4, "displayName": "Aardvark"},
+		{"playerId": 5, "squadId": 2, "displayName": "Bob", "character": "egg_boy"},
+	]
+	var players := [
+		_player(1, 1, 4, 4, 1), _player(2, 2, 8, 8, 3), _player(3, 3, 6, 6, 3),
+		_player(4, 4, 2, 2, 0, {"cause": "collapse", "tick": 1}), _player(5, 2, 7, 7, 3),
+	]
+	var server_standings := [
+		{"squadId": 2, "rank": 1}, {"squadId": 1, "rank": 1}, {"squadId": 3, "rank": 1},
+		{"squadId": 4, "rank": 4},
+	]
+	var expected := {
+		1: ["Zoe", "Bob, Charlie", "carl", "Aardvark"],
+		2: ["Charlie, Bob", "carl", "Zoe", "Aardvark"],
+		3: ["carl", "Bob, Charlie", "Zoe", "Aardvark"],
+		4: ["Bob, Charlie", "carl", "Zoe", "Aardvark"],
+	}
+	for local_id: int in expected:
+		var view := await _start_match(local_id, roster)
+		var own_rank := 4 if local_id == 4 else 1
+		_apply(view, 1, players, {"winnerSquadId": null, "reason": "time_limit"}, own_rank, server_standings)
+		var screen: Control = view._results._screen
+		var title: Label = screen.get_node("%ResultTitle")
+		var expected_title := "First place" if own_rank == 1 else "Squad rank #4"
+		var expected_style := &"WinTitle" if own_rank == 1 else &"DrawTitle"
+		_check(title.text == expected_title and title.theme_type_variation == expected_style
+			and screen.get_node("%Summary").text == "Time limit reached.",
+			"time limit: the heading shows the viewer's placement")
+		_check(not screen.get_node("%Rank").visible, "time limit: the heading is the only rank beside the outcome")
+		var displayed_members: Array[String] = []
+		var standings: VBoxContainer = screen.get_node("%Standings")
+		for index in standings.get_child_count():
+			var row := standings.get_child(index)
+			var place := row.get_node("%Place") as Label
+			displayed_members.append(row.get_node("%Members").text)
+			_check(place.text == "#%d" % (index + 1) and not row.get_node("%Winner").visible,
+				"time limit: display numbers run in order without naming a winner")
+		_check(displayed_members == expected[local_id],
+			"time limit: local leader first, other leaders alphabetical, eliminated squads still below")
+		var bob_and_charlie := "Charlie, Bob" if local_id == 2 else "Bob, Charlie"
+		var squad_row := standings.get_child(displayed_members.find(bob_and_charlie))
+		var first_portrait: PanelContainer = squad_row.get_node("%RosterPortraits").get_child(0)
+		var first_name := "Charlie" if local_id == 2 else "Bob"
+		var first_character := "samurai" if local_id == 2 else "egg_boy"
+		_check(first_portrait.tooltip_text == first_name
+			and first_portrait.get_node("Portrait").texture == StandingRow.portrait_for(first_character),
+			"time limit: a reordered squad's portrait and name still refer to the same player")
+		view.free()
+	_check(server_standings[0].rank == 1 and server_standings[2].rank == 1,
+		"time limit: display order does not mutate the authoritative standings")
 
 
 func _check_long_standings_wrap_and_space_safety() -> void:
@@ -326,14 +374,49 @@ func _check_long_standings_wrap_and_space_safety() -> void:
 	_check(not play_again_fired[0], "results: Space press+release does not trigger Play again")
 
 	# Long 24-character names and standard bot names wrap cleanly inside the scroll container without horizontal clipping.
-	var scroll: ScrollContainer = results.get_node("%StandingsScroll")
-	var standings_list: VBoxContainer = results.get_node("%Standings")
-	var long_row := standings_list.get_child(0) as Label
-	var bot_row := standings_list.get_child(1) as Label
-	_check(long_row.autowrap_mode == TextServer.AUTOWRAP_WORD_SMART, "standings: rows wrap long names")
-	_check(long_row.get_line_count() > 1 and long_row.size.x <= scroll.size.x + 1.0,
+	var scroll: ScrollContainer = results._screen.get_node("%StandingsScroll")
+	var standings_list: VBoxContainer = results._screen.get_node("%Standings")
+	var long_row: PanelContainer = standings_list.get_child(0)
+	var bot_row: PanelContainer = standings_list.get_child(1)
+	var names: Label = long_row.get_node("%Members")
+	_check(names.autowrap_mode == TextServer.AUTOWRAP_WORD_SMART, "standings: rows wrap long names")
+	_check(names.get_line_count() > 1 and long_row.size.x <= scroll.size.x + 1.0,
 		"standings: 3x24-char row wraps inside scroll width without clipping")
 	_check(bot_row.size.x <= scroll.size.x + 1.0, "standings: standard 3-bot row fits inside scroll width")
+	var sheet: Control = results._screen.get_node("%Sheet")
+	var details: Control = results._screen.get_node("%Details")
+	var title: Control = results._screen.get_node("%ResultTitle")
+	var skin: Control = results._screen.get_node("%PlayerSkin")
+	var metrics: Control = results._screen.get_node("%Metrics")
+	_check(root.get_visible_rect().encloses(sheet.get_global_rect()), "results: results sheet stays within the viewport")
+	_check(title.get_global_rect().end.y <= details.get_global_rect().position.y,
+		"results: the outcome sits above the standings")
+	_check(details.get_global_rect().end.x <= skin.get_global_rect().position.x
+		and details.get_global_rect().end.x <= metrics.get_global_rect().position.x,
+		"results: the character and personal stats sit to the right of the standings")
+	var many_squads: Array[Dictionary] = []
+	for index in 24:
+		many_squads.append({
+			"rank": index + 1,
+			"is_local": index == 23,
+			"members": [
+				{"display_name": "Avery", "character": "knight", "is_self": index == 23},
+				{"display_name": "Jules", "character": "villager", "is_self": false},
+				{"display_name": "Morgan", "character": "", "is_self": false},
+			],
+		})
+	results._screen.set_result("Another squad wins", 24, "", "Last squad standing.", [], many_squads, {}, {})
+	await process_frame
+	await process_frame
+	var find_my_squad: Button = results._screen.get_node("%MySquad")
+	_check(find_my_squad.is_visible_in_tree() and scroll.scroll_vertical == 0,
+		"standings: a long list starts on the leading squads")
+	find_my_squad.pressed.emit()
+	await process_frame
+	await process_frame
+	var own_row: Control = standings_list.get_child(23)
+	_check(scroll.scroll_vertical > 0 and scroll.get_global_rect().encloses(own_row.get_global_rect()),
+		"standings: Find my squad brings the local row into view")
 	view.free()
 
 

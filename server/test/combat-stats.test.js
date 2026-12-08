@@ -92,7 +92,8 @@ test('the final damage is sent before results, survives resume and clears for th
   tick();
 
   assert.equal(room.phase, 'finished');
-  const final = { matchId: room.matchId, tick: room.tick, kills: 1, damage: 1 };
+  const final = { matchId: room.matchId, tick: room.tick, kills: 1, damage: 1,
+    targets: [{ playerId: rival.playerId, damage: 1, killed: true }] };
   assert.deepEqual(player.messages.at(-2), { type: 'combat_stats', fields: final });
   assert.equal(player.messages.at(-1).type, 'snapshot');
 
@@ -126,4 +127,42 @@ test('chain damage is credited to the bomb that hit, even when another player se
   assert.deepEqual(player.stats().at(-1), { matchId: room.matchId, tick: room.tick, kills: 2, damage: 2 });
   assert.deepEqual(room.combatStats.get(trigger.playerId), { kills: 0, damage: 0 });
   for (const rival of rivals.slice(0, 2)) assert.equal(rival.knockout.ownerPlayerId, owner.playerId);
+});
+
+test('the final personal report shows damage received even if the player dealt none', () => {
+  const { game, room, player, legacy, connect, tick } = startMatch();
+  const victim = player.client.player;
+  const [first, finisher] = room.bots.filter(bot => bot.squadId !== victim.squadId);
+  Object.assign(victim, { x: 7, y: 6, hp: 2, shield: true });
+
+  const hit = attacker => {
+    assert.ok(room.combat.placeBomb({ ...attacker, x: 6, y: 6 }, room.tick));
+    room.combat.detonateOwn(attacker, room.tick);
+    tick();
+  };
+  // A shield stops the first hit from counting. The next blast takes a heart.
+  hit(finisher);
+  assert.equal(victim.hp, 2);
+  for (let i = 0; i < 20; i++) tick();
+  hit(first);
+  assert.equal(victim.hp, 1);
+  for (let i = 0; i < 20; i++) tick();
+  hit(finisher);
+  assert.equal(victim.knockout.ownerPlayerId, finisher.playerId);
+  assert.deepEqual(player.stats(), [{ matchId: room.matchId, tick: 0, kills: 0, damage: 0 }],
+    'sources are private and kept until the match is over');
+
+  assert.ok(game.controlMatch(room, 'end'));
+  const final = { matchId: room.matchId, tick: room.tick, kills: 0, damage: 0,
+    sources: [{ playerId: first.playerId, damage: 1, killed: false },
+      { playerId: finisher.playerId, damage: 1, killed: true }] };
+  assert.deepEqual(player.stats().at(-1), final);
+  assert.deepEqual(legacy.stats(), []);
+
+  const resumed = connect({ binarySnapshots: true, combatStats: true });
+  game.handle(resumed.client, { type: 'resume_match', token: player.client.resumeToken });
+  game.handle(resumed.client, { type: 'snapshot_sync', tick: room.tick });
+  assert.deepEqual(resumed.stats(), [final, final]);
+  assert.ok(game.controlMatch(room, 'reset'));
+  assert.deepEqual(resumed.stats().at(-1), { matchId: room.matchId, tick: 0, kills: 0, damage: 0 });
 });
