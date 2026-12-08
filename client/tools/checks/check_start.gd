@@ -364,35 +364,25 @@ func _check_keys(screen: StartScreen, tag: String) -> void:
 
 func _check_game_rules(screen: StartScreen, tag: String) -> void:
 	var guide := screen.game_rules_panel
-	var tabs := guide.tabs
 	screen.game_rules_button.grab_focus()
 	_press(KEY_ENTER)
-	await process_frame
-	_check(guide.is_open() and tabs.get_tab_bar().has_focus(), "%s: How to Play opens and focuses its topics" % tag)
-	_check(tabs.get_tab_count() == 5 and tabs.current_tab == 0, "%s: the guide opens at winning and ranking" % tag)
+	await create_timer(0.3).timeout
+	_check(guide.is_open() and guide.close_button.has_focus(), "%s: How to Play opens and focuses Close" % tag)
 	_check(screen.create_button.get_focus_mode_with_override() == Control.FOCUS_NONE,
 		"%s: the main menu cannot take focus behind the guide" % tag)
+	var controls := guide.find_child("Controls", true, false) as Container
+	var tips := guide.find_child("Tips", true, false) as Container
+	_check(controls.get_child_count() == 3 and tips.get_child_count() == 4, "%s: controls and all four tips open together" % tag)
+	_check(guide.find_children("*", "ScrollContainer", true, false).is_empty()
+		and root.get_visible_rect().encloses(guide.card.get_global_rect()), "%s: the whole quick guide fits on one screen" % tag)
 	_press(KEY_D)
-	_check(tabs.get_tab_title(tabs.current_tab) == "Finding items", "%s: D reaches the pickup rules" % tag)
-	_press(KEY_RIGHT)
-	_check(tabs.get_tab_title(tabs.current_tab) == "Item effects", "%s: right arrow reaches item effects" % tag)
-	await process_frame
-	var item_page := tabs.get_tab_control(tabs.current_tab) as ScrollContainer
 	_press(KEY_S)
-	_check(item_page.scroll_vertical > 0, "%s: S scrolls down the item effects" % tag)
-	_press(KEY_D)
-	_check(tabs.get_tab_title(tabs.current_tab) == "Ghosts & spectating", "%s: D reaches the ghost guide" % tag)
-	await process_frame
-	var ghost_page := tabs.get_tab_control(tabs.current_tab) as ScrollContainer
-	_press(KEY_S)
-	_check(ghost_page.scroll_vertical > 0, "%s: S scrolls down the ghost guide" % tag)
-	_press(KEY_D)
-	_check(tabs.get_tab_title(tabs.current_tab) == "Bot difficulty", "%s: D reaches the bot guide" % tag)
+	_check(guide.close_button.has_focus(), "%s: movement keys keep focus inside the guide" % tag)
 	_press(KEY_ESCAPE)
 	await create_timer(0.3).timeout
 	_check(not guide.visible and screen.game_rules_button.has_focus(), "%s: Esc closes the guide and restores focus" % tag)
 	screen.game_rules_button.pressed.emit()
-	_check(tabs.current_tab == 0, "%s: reopening starts at the first topic again" % tag)
+	_check(guide.close_button.has_focus(), "%s: reopening focuses Close again" % tag)
 	screen.hide()
 	_check(not guide.visible, "%s: leaving the start screen dismisses the guide" % tag)
 	screen.show()

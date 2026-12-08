@@ -5,6 +5,7 @@ Stay on the island until your squad is the last one standing. Use **WASD** or th
 Bombs explode **2 seconds** after you plant them. A chain reaction or Remote can set them off sooner.
 
 - [Winning and ranking](#winning-and-ranking)
+- [Island terrain](#island-terrain)
 - [Finding and picking up items](#finding-and-picking-up-items)
 - [What each item does](#what-each-item-does)
 - [Ghosts and spectating](#ghosts-and-spectating)
@@ -30,6 +31,17 @@ Surviving squads always place ahead of eliminated squads. Among eliminated squad
 
 On the default schedule, the first collapse removes tiles one minute after the match starts. Each warning highlights the area that will fall five seconds later. The final warning comes 2 minutes 55 seconds after the start, and the last collapse follows at 3 minutes. Survivors continue playing on the remaining island until the match ends. [Exact timing and standings rules](protocol-v0.md#collapse-and-results-107)
 
+## Island terrain
+
+| Tile | What to expect |
+|---|---|
+| **Ice** | Your next step is faster when you leave an ice tile. |
+| **Mud and quicksand** | Leaving either tile slows your next step. Quicksand slows you more than mud. |
+| **Cover** | Living players are hidden from distant rivals. A nearby rival or active rival ghost can reveal you within two steps. Bombs and explosions stay visible. |
+| **Healing tile** | Step onto a ready tile while missing a heart to heal one heart. The tile recharges after 20 seconds. |
+
+[Terrain rules](protocol-v0.md#ice-tiles-274)
+
 ## Finding and picking up items
 
 1. **Bomb a breakable wall.** When the match starts, each breakable wall has an 80% chance to hide one item. It is invisible until the wall breaks. The item appears exactly where the wall stood. An empty wall leaves ordinary floor.
@@ -40,7 +52,7 @@ An exposed item sits on ordinary floor. Players and sliding bombs can pass over 
 
 ## What each item does
 
-The game's **Item effects** tab shows the same icons you see on the island. A coloured outline identifies Remote and Pierce. Together those two account for about one hidden item in fourteen. The 80% chance applies to finding any item in a wall.
+A coloured outline on the item identifies Remote and Pierce. Together those two account for about one hidden item in fourteen. The 80% chance applies to finding any item in a wall.
 
 | Item | What happens | Limit or example |
 |---|---|---|
