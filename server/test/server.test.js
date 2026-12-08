@@ -30,6 +30,9 @@ test('metrics count connected WebSockets and sample CPU, tick time and closed HT
   const { server, connect, address } = await fixture(t);
   const { metrics } = server;
   assert.equal(metrics.connections, 0);
+  assert.equal(metrics.reconnects, 0);
+  assert.ok(Number.isSafeInteger(metrics.memoryRssBytes) && metrics.memoryRssBytes > 0);
+  assert.ok(Number.isSafeInteger(metrics.memoryHeapUsedBytes) && metrics.memoryHeapUsedBytes > 0);
 
   const serverSockets = [];
   server.http.on('connection', socket => serverSockets.push(socket));
@@ -83,6 +86,82 @@ test('metrics exclude queued TCP writes even when the socket is destroyed before
 
   assert.equal(queuedThroughput, 0, 'pending writes must not count as throughput');
   assert.equal(server.metrics.outgoingBytesPerSecond, 0, 'discarded writes must not make throughput negative');
+});
+
+test('metrics sample memory use at startup and on each interval', async t => {
+  let memory = { rss: 40_000_000, heapUsed: 15_000_000 };
+  t.mock.method(process, 'memoryUsage', () => memory);
+  t.mock.timers.enable({ apis: ['setInterval'] });
+  const { server } = await fixture(t);
+  assert.equal(server.metrics.memoryRssBytes, 40_000_000);
+  assert.equal(server.metrics.memoryHeapUsedBytes, 15_000_000);
+
+  memory = { rss: 52_000_000, heapUsed: 21_000_000 };
+  t.mock.timers.tick(1000);
+  assert.equal(server.metrics.memoryRssBytes, 52_000_000);
+  assert.equal(server.metrics.memoryHeapUsedBytes, 21_000_000);
+});
+
+test('metrics count only successful match reconnects', async t => {
+  const { server, address } = await fixture(t);
+  assert.equal(server.metrics.reconnects, 0);
+
+  const openClient = async (query = '?snapshot=binary') => {
+    const socket = new WebSocket(`ws://127.0.0.1:${address.port}/ws${query}`);
+    const messages = [];
+    socket.on('message', (data, binary) => {
+      if (!binary) messages.push(JSON.parse(data));
+    });
+    await once(socket, 'open');
+    t.after(() => socket.terminate());
+    return {
+      socket,
+      send(message) { socket.send(JSON.stringify({ v: 0, ...message })); },
+      async wait(predicate) {
+        for (let i = 0; i < 200; i++) {
+          const found = messages.find(predicate);
+          if (found) return found;
+          await new Promise(resolve => setTimeout(resolve, 10));
+        }
+        throw new Error('Timed out waiting for message');
+      }
+    };
+  };
+
+  const host = await openClient();
+  host.send({ type: 'create_room', requestId: 1, displayName: 'Host' });
+  await host.wait(m => m.type === 'joined');
+  host.send({ type: 'client_ready', ready: true });
+  await host.wait(m => m.type === 'lobby_state' && m.squadMembers[0].ready);
+  host.send({ type: 'start_match' });
+  const { resumeToken } = await host.wait(m => m.type === 'match_start');
+  assert.equal(server.metrics.reconnects, 0);
+
+  // Unknown token and non-binary clients must not increment the reconnect counter.
+  const badToken = await openClient();
+  badToken.send({ type: 'resume_match', token: '00000000-0000-4000-8000-000000000000' });
+  assert.equal((await badToken.wait(m => m.type === 'error')).code, 'MATCH_RESUME_EXPIRED');
+  const plainClient = await openClient('');
+  plainClient.send({ type: 'resume_match', token: resumeToken });
+  assert.equal((await plainClient.wait(m => m.type === 'error')).code, 'INVALID_ACTION');
+  assert.equal(server.metrics.reconnects, 0);
+
+  // Resume after disconnect counts as one reconnect.
+  const hostClosed = once(host.socket, 'close');
+  host.socket.terminate();
+  await hostClosed;
+  const resumed = await openClient();
+  resumed.send({ type: 'resume_match', token: resumeToken });
+  await resumed.wait(m => m.type === 'match_start');
+  assert.equal(server.metrics.reconnects, 1);
+
+  // Replacing a still-open socket with resume_match also counts.
+  const replaced = once(resumed.socket, 'close');
+  const secondResume = await openClient();
+  secondResume.send({ type: 'resume_match', token: resumeToken });
+  await secondResume.wait(m => m.type === 'match_start');
+  assert.equal((await replaced)[0], 4000);
+  assert.equal(server.metrics.reconnects, 2);
 });
 
 test('two actual WebSockets join, ready, receive 20 Hz state and move together',async t=>{

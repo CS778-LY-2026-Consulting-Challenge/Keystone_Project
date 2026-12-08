@@ -296,7 +296,13 @@ test('admin state reports settings, metrics, lobbies and matches', async t => {
   const empty = await assertNoStore(await admin('/admin/api/state'), 200);
   assert.deepEqual(empty.totals, { rooms: 0, lobby: 0, playing: 0, finished: 0, humans: 0, bots: 0, alive: 0, ghosts: 0 });
   assert.deepEqual(empty.rooms, []);
-  assert.deepEqual(Object.keys(empty.metrics).sort(), ['connections', 'cpuPercent', 'outgoingBytesPerSecond', 'tickDurationMs']);
+  assert.deepEqual(Object.keys(empty.metrics).sort(), [
+    'connections', 'cpuPercent', 'memoryHeapUsedBytes', 'memoryRssBytes',
+    'outgoingBytesPerSecond', 'reconnects', 'tickDurationMs'
+  ]);
+  assert.equal(empty.metrics.reconnects, 0);
+  assert.ok(Number.isSafeInteger(empty.metrics.memoryRssBytes) && empty.metrics.memoryRssBytes > 0);
+  assert.ok(Number.isSafeInteger(empty.metrics.memoryHeapUsedBytes) && empty.metrics.memoryHeapUsedBytes > 0);
   assert.ok(Number.isInteger(empty.uptimeSeconds));
   assert.deepEqual(empty.nextMatchSettings, {
     map: { name: null, width: 100, height: 100 }, movementSpeed: 5, countdownMs: 150, matchDurationMs: 210_000,
@@ -390,7 +396,8 @@ test('admin ghost settings validate updates and stay fixed once a match starts',
   assert.equal(resumedStart.matchId, first.matchId);
   assert.equal(resumedStart.ghostsEnabled, false);
   assert.equal(resumedStart.ghostBombCooldownMs, 10_000);
-  const { rooms } = await state();
+  const { rooms, metrics } = await state();
+  assert.equal(metrics.reconnects, 1);
   assert.deepEqual(rooms.find(room => room.matchId === first.matchId).settings, defaults);
   assert.deepEqual(rooms.find(room => room.matchId === second.matchId).settings, nextMatchSettings);
 });

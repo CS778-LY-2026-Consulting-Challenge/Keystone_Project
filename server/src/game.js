@@ -267,6 +267,7 @@ export class Game {
     if (this.spawnTiles.length < MAX_SEATS) throw new Error('Invalid match map');
     this.rooms = new Map();
     this.resumeSeats = new Map();
+    this.reconnects = 0;
   }
   recordEvent(room, type, fields) {
     this.onEvent?.({ type, at: new Date().toISOString(), roomId: room.roomId,
@@ -682,6 +683,7 @@ export class Game {
     // only release the seat if it still belongs to the connection that left.
     room.members.add(client);
     this.resumeSeats.set(token, client);
+    this.reconnects++;
     this.recordPlayerEvent(room, 'join', player, { resumed: true });
     previous.close?.(MATCH_REPLACED_CLOSE_CODE);
     this.sendMatchStart(client);
