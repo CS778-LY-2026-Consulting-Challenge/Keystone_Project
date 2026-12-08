@@ -1134,6 +1134,23 @@ test('a character picked on the start screen is used in the match, and everyone 
   assert.equal(a.player.chosenCharacter, 'knight', 'the choice stays on the seat for the next match');
 });
 
+test('the lobby shows the character each player picked, and none for a player who picked none', () => {
+  const game = new Game({ now: () => 0 });
+  const messages = [[], []];
+  const [a, b] = messages.map(list => game.connect((type, data) => list.push({ type, ...structuredClone(data) })));
+  game.handle(a, { type: 'create_room', requestId: 1, displayName: 'A', character: 'knight' });
+  game.handle(b, { type: 'join_room', requestId: 1, inviteCode: a.room.inviteCode, displayName: 'B' });
+  game.tick();
+  for (const list of messages) {
+    const state = list.findLast(m => m.type === 'lobby_state');
+    const members = state.squads.flatMap(squad => squad.members);
+    assert.equal(members.find(({ playerId }) => playerId === a.player.playerId).character, 'knight');
+    assert.ok(!('character' in members.find(({ playerId }) => playerId === b.player.playerId)));
+    assert.equal(state.squadMembers.find(({ playerId }) => playerId === a.player.playerId).character, 'knight',
+      'squadMembers carries it too');
+  }
+});
+
 test('every character the server can pick has a sprite sheet in the client', async () => {
   const { existsSync } = await import('node:fs');
   const dir = new URL('../../client/assets/player/characters/', import.meta.url);
