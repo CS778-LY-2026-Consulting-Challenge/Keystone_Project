@@ -7,7 +7,6 @@ extends SceneTree
 
 const ProtocolV0 = preload("res://network/protocol_v0.gd")
 const KnockoutEffect = preload("res://match/knockout/knockout_effect.gd")
-const AudioControls = preload("res://audio/audio_controls.gd")
 const MATCH_SCENE_PATH := "res://match/match.tscn"
 const MAP_SIZE := Vector2i(10, 10)
 const ME := 1
@@ -170,8 +169,6 @@ func _check_layout(view: Node, hud: CanvasLayer) -> void:
 	hud.celebrate_knockout("W".repeat(24), 50_000)
 	hud.celebrate_knockout("W".repeat(24), 50_100)
 	hud.celebrate_knockout("W".repeat(24), 50_200)
-	var audio := Rect2(1920.0 - AudioControls.RESERVED_WIDTH, AudioControls.TOP,
-		AudioControls.RESERVED_WIDTH - AudioControls.MARGIN, AudioControls.BUTTON_SIZE + AudioControls.PANEL_PADDING * 2.0)
 	var dock_states := {
 		"the knockout dock": func() -> void:
 			results.show_knockout("You were hit by a bomb placed by %s, and it took your last heart." % "W".repeat(24)),
@@ -192,7 +189,6 @@ func _check_layout(view: Node, hud: CanvasLayer) -> void:
 			var node: Control = hud.get_node(node_name)
 			var rect := Rect2(node.global_position, node.size)
 			_check(Rect2(0, 0, 1920, 1080).encloses(rect), "layout: %s is on screen with long names" % node_name)
-			_check(not rect.intersects(audio), "layout: %s clears the volume control" % node_name)
 			for other_name: String in others:
 				var other: Control = others[other_name]
 				_check(not other.is_visible_in_tree() or not rect.intersects(Rect2(other.global_position, other.size)),

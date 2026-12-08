@@ -1,6 +1,6 @@
 ## Checks the start screen: random and saved names and characters, Create Room and Join Room requests,
 ## the invite code card, the character list, the locked state while connecting, error messages,
-## Settings, the How to Play guide, and that Find Match stays locked. It needs no server, and keeps its profile in its
+## Settings with the volume, M to mute, the How to Play guide, and that Find Match stays locked. It needs no server, and keeps its profile in its
 ## own file.
 ## Run from the repo root. The first command is only needed once on a fresh clone, to import the art:
 ##   godot --headless --path client --import
@@ -227,6 +227,7 @@ func _check_screen() -> void:
 	_check(not screen.join_panel.visible and not screen.status_banner.visible, "%s: leaving a room comes back to a clean screen" % tag)
 
 	await _check_keys(screen, tag)
+	await _check_settings(screen, tag)
 	await _check_game_rules(screen, tag)
 	await _check_join_card_keys(screen, tag)
 	await _check_window_fade(screen, tag)
@@ -360,6 +361,75 @@ func _check_keys(screen: StartScreen, tag: String) -> void:
 	_check(not screen.create_button.has_focus(), "%s: the keys stay inside the character list" % tag)
 	screen.character_panel.close_button.pressed.emit()
 	await create_timer(0.3).timeout
+
+
+## Settings opens on Sound, whose volume control changes SoundEffects; Controls shows its own page. M mutes and
+## unmutes on the screen, but is a letter in the name field.
+func _check_settings(screen: StartScreen, tag: String) -> void:
+	var sound: Node = root.get_node("SoundEffects")
+	var settings := screen.settings_panel
+	var volume := settings.volume_control
+	var sound_page: Control = settings.get_node("%SoundPage")
+	var controls_page: Control = settings.get_node("%ControlsPage")
+	sound.set_muted(false)
+	sound.set_volume(1.0)
+	screen.settings_button.pressed.emit()
+	await process_frame
+	_check(settings.sound_tab.button_pressed and sound_page.visible and not controls_page.visible,
+		"%s: Settings opens on Sound" % tag)
+	_check(is_equal_approx(volume.slider.value, 1.0) and volume._value_label.text == "100%"
+		and volume.mute_button.icon_name == "speaker", "%s: the slider shows the volume" % tag)
+	volume.slider.value = 0.4
+	_check(is_equal_approx(sound.get_volume(), 0.4) and volume._value_label.text == "40%"
+		and volume.mute_button.icon_name == "speaker_low", "%s: the slider sets the volume" % tag)
+	volume.mute_button.pressed.emit()
+	_check(sound.is_muted() and volume.mute_button.icon_name == "speaker_off" and volume._value_label.text == "Muted",
+		"%s: the speaker button mutes" % tag)
+	volume.slider.value = 0.6
+	_check(not sound.is_muted() and is_equal_approx(sound.get_volume(), 0.6),
+		"%s: turning the volume up from muted unmutes" % tag)
+	volume.slider.grab_focus()
+	_press(KEY_D)
+	_check(volume.slider.has_focus() and is_equal_approx(sound.get_volume(), 0.65), "%s: D turns the volume up" % tag)
+	_press(KEY_LEFT)
+	_press(KEY_A)
+	_check(volume.slider.has_focus() and is_equal_approx(sound.get_volume(), 0.55),
+		"%s: left and A turn the volume down" % tag)
+	sound.set_volume(0.3)
+	_check(is_equal_approx(volume.slider.value, 0.3), "%s: the slider follows the volume set elsewhere" % tag)
+
+	settings.sound_tab.grab_focus()
+	var tab := settings.sound_tab
+	_check(tab.get_theme_stylebox("pressed") == tab.get_theme_stylebox("hover_pressed"),
+		"%s: the chosen tab shows when it has the keyboard focus" % tag)
+	settings.controls_tab.button_pressed = true
+	_check(controls_page.visible and not sound_page.visible and not settings.sound_tab.button_pressed,
+		"%s: Controls shows its own page" % tag)
+	settings.controls_tab.grab_focus()
+	_check(tab.get_theme_stylebox("pressed") != tab.get_theme_stylebox("hover_pressed"),
+		"%s: the tab looks as before once the focus leaves" % tag)
+	_press(KEY_ESCAPE)
+	await create_timer(0.3).timeout
+	_check(not settings.visible and screen.settings_button.has_focus(), "%s: Esc shuts Settings" % tag)
+	screen.settings_button.pressed.emit()
+	_check(sound_page.visible and settings.sound_tab.button_pressed, "%s: Settings opens on Sound again" % tag)
+	settings.close_button.pressed.emit()
+	await create_timer(0.3).timeout
+
+	_press(KEY_M)
+	_check(sound.is_muted(), "%s: M mutes" % tag)
+	_press(KEY_M)
+	_check(not sound.is_muted(), "%s: M unmutes" % tag)
+	var field := screen.name_field.edit
+	var before := field.text
+	field.grab_focus()
+	field.deselect()
+	field.caret_column = before.length()
+	_press(KEY_M)
+	_check(not sound.is_muted() and field.text == before + "m", "%s: M is a letter in the name field" % tag)
+	field.text = before
+	field.release_focus()
+	sound.set_volume(1.0)
 
 
 func _check_game_rules(screen: StartScreen, tag: String) -> void:

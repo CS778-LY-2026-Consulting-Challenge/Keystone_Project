@@ -1,0 +1,48 @@
+[gd_scene format=3]
+
+[ext_resource type="Theme" path="res://screens/ui/ui_theme.tres" id="1_theme"]
+[ext_resource type="Script" path="res://screens/ui/volume_control.gd" id="2_volume_control"]
+[ext_resource type="Script" path="res://screens/ui/action_button.gd" id="3_action_button"]
+[ext_resource type="Script" path="res://screens/ui/pixel_slider.gd" id="4_pixel_slider"]
+
+[node name="VolumeControl" type="HBoxContainer"]
+offset_right = 560.0
+offset_bottom = 62.0
+theme = ExtResource("1_theme")
+theme_override_constants/separation = 20
+script = ExtResource("2_volume_control")
+
+[node name="Mute" type="Button" parent="."]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(76, 62)
+layout_mode = 2
+size_flags_vertical = 4
+focus_mode = 0
+tooltip_text = "Mute (M)"
+mouse_default_cursor_shape = 2
+theme_type_variation = &"IconButton"
+script = ExtResource("3_action_button")
+icon_name = "speaker"
+icon_pixel = 4.0
+
+[node name="Slider" type="HSlider" parent="."]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(300, 44)
+layout_mode = 2
+size_flags_horizontal = 3
+size_flags_vertical = 4
+tooltip_text = "Volume"
+mouse_default_cursor_shape = 2
+theme_type_variation = &"VolumeSlider"
+max_value = 1.0
+step = 0.05
+value = 0.8
+script = ExtResource("4_pixel_slider")
+
+[node name="Value" type="Label" parent="."]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(124, 0)
+layout_mode = 2
+theme_type_variation = &"Heading"
+text = "80%"
+horizontal_alignment = 2

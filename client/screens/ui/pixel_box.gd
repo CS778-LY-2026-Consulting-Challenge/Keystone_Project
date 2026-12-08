@@ -66,6 +66,13 @@ const PALETTE := preload("res://screens/ui/ui_palette.tres")
 	set(value):
 		hollow = value
 		emit_changed()
+## With `opacity` below 1, lets what is under the box show through the face and the side. A box is otherwise
+## filled with its outline colour first, so a see-through face only shows the outline colour under it. Its corners
+## match the solid box when `notch` is 0 or at least `outline_width` + 2.
+@export var see_through := false:
+	set(value):
+		see_through = value
+		emit_changed()
 
 
 func _init() -> void:
@@ -93,14 +100,22 @@ func _draw(to_canvas_item: RID, rect: Rect2) -> void:
 	if hollow:
 		_border(to_canvas_item, outer, o, outline_color)
 		return
+	# A see-through box draws only the parts the face does not cover, so nothing under the face hides the map.
+	var layered := not see_through or outer.size.x <= notch * 2 or outer.size.y <= notch * 2
 	if outline_color.a > 0.0 and o > 0.0:
-		_notched(to_canvas_item, outer, notch, outline_color)
+		if layered:
+			_notched(to_canvas_item, outer, notch, outline_color)
+		else:
+			_ring(to_canvas_item, outer, notch, o, outline_color)
 	var inner := outer.grow(-o)
 	var inner_notch := maxi(notch - outline_width, 2) if notch > 0 else 0
 	var face := inner
 	var side := depth - sunk
 	if side > 0:
-		_notched(to_canvas_item, inner, inner_notch, edge_color)
+		if layered:
+			_notched(to_canvas_item, inner, inner_notch, edge_color)
+		else:
+			_side(to_canvas_item, inner, inner_notch, side, edge_color)
 		face = Rect2(inner.position, inner.size - Vector2(0, side))
 	_notched(to_canvas_item, face, inner_notch, fill_color)
 	if stripes.a > 0.0:
@@ -117,6 +132,26 @@ static func _notched(to: RID, r: Rect2, n: int, color: Color) -> void:
 	RenderingServer.canvas_item_add_rect(to, Rect2(r.position.x + n, r.position.y, r.size.x - n * 2, r.size.y), color)
 	RenderingServer.canvas_item_add_rect(to, Rect2(r.position.x, r.position.y + n, n, r.size.y - n * 2), color)
 	RenderingServer.canvas_item_add_rect(to, Rect2(r.end.x - n, r.position.y + n, n, r.size.y - n * 2), color)
+
+
+## The outline of a notched box without its middle: what is left of the box once the face, `width` in from it,
+## is drawn over it.
+static func _ring(to: RID, r: Rect2, n: int, width: float, color: Color) -> void:
+	var corner := float(n) if n > 0 else width
+	RenderingServer.canvas_item_add_rect(to, Rect2(r.position.x + n, r.position.y, r.size.x - n * 2, width), color)
+	RenderingServer.canvas_item_add_rect(to, Rect2(r.position.x + n, r.end.y - width, r.size.x - n * 2, width), color)
+	RenderingServer.canvas_item_add_rect(to, Rect2(r.position.x, r.position.y + corner, width, r.size.y - corner * 2), color)
+	RenderingServer.canvas_item_add_rect(to, Rect2(r.end.x - width, r.position.y + corner, width, r.size.y - corner * 2), color)
+
+
+## The side under the face of a notched box: its bottom `height` pixels, which the face leaves.
+static func _side(to: RID, r: Rect2, n: int, height: float, color: Color) -> void:
+	RenderingServer.canvas_item_add_rect(to, Rect2(r.position.x + n, r.end.y - height, r.size.x - n * 2, height), color)
+	if n <= 0:
+		return
+	var top := maxf(r.end.y - height - n, r.position.y + n)
+	for x: float in [r.position.x, r.end.x - n]:
+		RenderingServer.canvas_item_add_rect(to, Rect2(x, top, n, r.end.y - n - top), color)
 
 
 static func _border(to: RID, r: Rect2, width: float, color: Color) -> void:

@@ -19,6 +19,8 @@ const HudView = preload("res://match/hud/hud.gd")
 const HealEffect = preload("res://match/player/heal_effect.gd")
 const KnockoutEffect = preload("res://match/knockout/knockout_effect.gd")
 const MatchMenu = preload("res://match/match_menu.gd")
+const MATCH_MENU_SCENE := preload("res://match/match_menu.tscn")
+const UI_THEME := preload("res://screens/ui/ui_theme.tres")
 const ResultsView = preload("res://screens/results/results.gd")
 const PLAYER_SCENE := preload("res://match/player/player.tscn")
 ## Your knockouts punch the camera in by this much for this long (#238).
@@ -158,15 +160,14 @@ func _ready() -> void:
 	var top_center := CenterContainer.new()
 	hud.add_child(top_center)
 	top_center.set_anchors_and_offsets_preset(Control.PRESET_TOP_WIDE)
-	# Sits below the HUD timer (20..84) and the area name (100..150), and above the final stage notice (200..330).
+	# Sits below the HUD timer (20..87) and the area name (100..150), and above the final stage notice (200..330).
 	top_center.offset_top = 156
 	top_center.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_match_status = Label.new()
 	_match_status.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_match_status.add_theme_font_size_override("font_size", 30)
-	_match_status.add_theme_color_override("font_color", Color("ffd84a"))
-	_match_status.add_theme_color_override("font_outline_color", Color("111822"))
-	_match_status.add_theme_constant_override("outline_size", 8)
+	# The menu style's MatchStatus text, as in the HUD (#106).
+	_match_status.theme = UI_THEME
+	_match_status.theme_type_variation = &"MatchStatus"
 	top_center.add_child(_match_status)
 	_results = RESULTS_SCENE.instantiate() as ResultsView
 	add_child(_results)
@@ -176,7 +177,7 @@ func _ready() -> void:
 	_results.spectate_prev_requested.connect(_cycle_spectator.bind(-1))
 	_results.spectate_next_requested.connect(_cycle_spectator.bind(1))
 	_results.spectate_player_requested.connect(_select_spectator_target)
-	_match_menu = MatchMenu.new()
+	_match_menu = MATCH_MENU_SCENE.instantiate()
 	add_child(_match_menu)
 	_match_menu.opened.connect(_on_match_menu_opened)
 	_match_menu.closed.connect(_on_match_menu_closed)
