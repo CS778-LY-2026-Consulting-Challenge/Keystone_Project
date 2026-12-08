@@ -72,7 +72,7 @@ When ghost play is disabled or the final warning is already underway, you can sp
 
 - Move with **WASD** or the arrow keys at 80% of your living speed. Walls and holes still block you. If the ground under you collapses before the final warning, the game moves you to the nearest available floor. If there is no space to land, you spectate. Explosions cannot damage ghosts.
 - Use **Space** to plant a bomb. Ghost bombs can damage enemies, break walls and trigger other bombs. Your blasts spare squadmates, and your bomb slots and upgrades carry over from when you were alive. Damage to enemies and enemy knockouts count toward your personal combat stats.
-- Ghost bombs have a **5-second cooldown** by default.
+- Ghost bombs have a **5-second cooldown** by default. A room with an older client uses at least **10 seconds**. The ghost panel shows the countdown for your match.
 
 ### Watching another player and returning
 

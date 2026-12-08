@@ -164,7 +164,7 @@ match. If the server sends no stats, the UI omits the counters.
 
 ### Ghost play (#111)
 
-`match_start` can carry `ghostsEnabled: boolean` and `ghostBombCooldownMs: integer >= 5000`. The server takes these settings when the match starts and sends the same values again on resume. Older servers may omit these fields, in which case clients should treat ghosts as disabled. Update clients that require at least 10,000 ms before serving them a shorter cooldown.
+`match_start` can carry `ghostsEnabled: boolean` and `ghostBombCooldownMs: integer >= 5000`. The server freezes the match settings at the start. Clients that accept values below 10,000 ms advertise `ghostCooldown5s=1` on `/ws`. A lobby with any client that has not advertised it starts with at least 10,000 ms. A client resuming a short-cooldown match without the capability receives 10,000 ms in `match_start`. The server keeps the original placement rule for that match. Older servers may omit the ghost settings, in which case clients should treat ghosts as disabled.
 
 Clients advertise ghost controls with `ghosts=1` on `/ws` alongside JSON or `snapshot=binary-v2` (including its rank and standings options). The server replies with `ghostControls: true` in `match_start` when it recognizes the capability. Clients without it get the usual knockout appearance and go straight to spectating.
 

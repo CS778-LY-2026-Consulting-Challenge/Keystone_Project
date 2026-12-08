@@ -22,10 +22,12 @@ async function fixture(t, options = {}) {
       ...init,
       headers: { ...headers, ...(authorization !== undefined && { Authorization: authorization }) }
     });
-  const connect = async ({ binary = false } = {}) => {
-    const snapshot = binary === true ? 'binary' : binary;
-    const query = binary ? `?snapshot=${snapshot}${snapshot === 'binary-v2' ? '&squadRank=1' : ''}` : '';
-    const socket = new WebSocket(`ws://127.0.0.1:${port}/ws${query}`);
+  const connect = async ({ binary = false, shortGhostCooldown = true } = {}) => {
+    const query = new URLSearchParams();
+    if (binary) query.set('snapshot', binary === true ? 'binary' : binary);
+    if (binary === 'binary-v2') query.set('squadRank', '1');
+    if (shortGhostCooldown) query.set('ghostCooldown5s', '1');
+    const socket = new WebSocket(`ws://127.0.0.1:${port}/ws?${query}`);
     const messages = [];
     let match;
     socket.on('message', (data, isBinary) => {
@@ -442,6 +444,48 @@ test('admin ghost settings validate updates and stay fixed once a match starts',
   assert.equal(metrics.reconnects, 1);
   assert.deepEqual(rooms.find(room => room.matchId === first.matchId).settings, defaults);
   assert.deepEqual(rooms.find(room => room.matchId === second.matchId).settings, nextMatchSettings);
+});
+
+test('match start keeps older clients compatible with the five-second ghost default', async t => {
+  const { admin, connect, state } = await fixture(t);
+
+  const start = async (shortGhostCooldowns) => {
+    const clients = [];
+    for (const shortGhostCooldown of shortGhostCooldowns) {
+      clients.push(await connect({ binary: 'binary-v2', shortGhostCooldown }));
+    }
+    const [host, guest] = clients;
+    host.send({ type: 'create_room', displayName: 'Host', requestId: 1 });
+    const { roomId, inviteCode } = await host.wait(m => m.type === 'joined');
+    if (guest) {
+      guest.send({ type: 'join_room', displayName: 'Guest', requestId: 1, inviteCode });
+      await guest.wait(m => m.type === 'joined');
+    }
+    await assertNoStore(await admin('/admin/api/match/start', post({ roomId })), 200);
+    const starts = await Promise.all(clients.map(client => client.wait(m => m.type === 'match_start')));
+    return { roomId, starts };
+  };
+
+  const legacy = await start([false]);
+  assert.equal(legacy.starts[0].ghostsEnabled, false);
+  assert.equal(legacy.starts[0].ghostBombCooldownMs, 10_000);
+
+  await assertNoStore(await admin('/admin/api/config', post({ ghostsEnabled: true })), 200);
+  const mixed = await start([true, false]);
+  assert.deepEqual(mixed.starts.map(match => match.ghostBombCooldownMs), [10_000, 10_000]);
+
+  const modern = await start([true, true]);
+  assert.deepEqual(modern.starts.map(match => match.ghostBombCooldownMs), [5_000, 5_000]);
+
+  // A client that uses an older build to resume a short-cooldown match can still read match_start.
+  const resumed = await connect({ binary: 'binary-v2', shortGhostCooldown: false });
+  resumed.send({ type: 'resume_match', token: modern.starts[0].resumeToken });
+  assert.equal((await resumed.wait(m => m.type === 'match_start')).ghostBombCooldownMs, 10_000);
+
+  const current = await state();
+  const cooldownOf = ({ roomId }) => current.rooms.find(room => room.roomId === roomId).settings.ghostBombCooldownMs;
+  assert.deepEqual([cooldownOf(legacy), cooldownOf(mixed), cooldownOf(modern)], [10_000, 10_000, 5_000]);
+  assert.equal(current.nextMatchSettings.ghostBombCooldownMs, 5_000);
 });
 
 test('admin ghost settings are restored by a fresh server', async t => {

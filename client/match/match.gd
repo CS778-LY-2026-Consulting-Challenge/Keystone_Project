@@ -20,7 +20,6 @@ const HealEffect = preload("res://match/player/heal_effect.gd")
 const KnockoutEffect = preload("res://match/knockout/knockout_effect.gd")
 const MatchMenu = preload("res://match/match_menu.gd")
 const ResultsView = preload("res://screens/results/results.gd")
-const DEFAULT_GHOST_BOMB_COOLDOWN_MS := 5000
 const PLAYER_SCENE := preload("res://match/player/player.tscn")
 ## Your knockouts punch the camera in by this much for this long (#238).
 const CAMERA_PUNCH_ZOOM := 1.08
@@ -501,7 +500,7 @@ func start_match(match_start: Dictionary, local_player_id: int) -> void:
 	_match_finished = false
 	_ghost_states = {}
 	_local_ghost_mode = ""
-	_ghost_bomb_cooldown_ms = maxi(0, _optional_ms(match_start, "ghostBombCooldownMs", DEFAULT_GHOST_BOMB_COOLDOWN_MS))
+	_ghost_bomb_cooldown_ms = maxi(0, _optional_ms(match_start, "ghostBombCooldownMs", HudView.ProtocolV0.MIN_GHOST_BOMB_COOLDOWN_MS))
 	_ghost_final_at_ms = final_at_ms if match_start.get("ghostControls") == true and match_start.get("ghostsEnabled") == true else -1
 	_final_warning_started = false
 	_can_return_as_ghost = false

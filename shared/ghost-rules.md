@@ -139,7 +139,9 @@ default and sets a 5-second cooldown. [POST /admin/api/config](../server/ADMIN.m
 accepts `ghostsEnabled` and `ghostBombCooldownMs`. The server rejects a cooldown
 below 5,000 milliseconds. Rooms take the current settings at the transition
 from lobby to playing, then keep them through the result and any reconnect.
-The `match_start` message sends both settings to clients.
+The `match_start` message sends both settings to clients. A room with an older client that
+requires a 10-second cooldown uses at least 10 seconds for everyone in that match.
+This does not change the configured defaults for later rooms.
 
 See [Protocol v0](protocol-v0.md#ghost-play-111) for the messages and
 [the client guide](../client/README.md#ghosts-112) for the Godot controls.

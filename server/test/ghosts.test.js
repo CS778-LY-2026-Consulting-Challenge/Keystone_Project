@@ -13,7 +13,7 @@ function match({ enabled = true, movementSpeed = 5, ghostControls = true, oppone
     const messages = [];
     const client = game.connect((type, fields) => {
       if (!Buffer.isBuffer(fields)) messages.push({ type, ...fields });
-    }, options);
+    }, { shortGhostCooldown: true, ...options });
     return {
       client, messages,
       send: message => game.handle(client, message),

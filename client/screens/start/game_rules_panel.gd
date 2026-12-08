@@ -38,7 +38,7 @@ const GHOSTS := [
 	["Move and place bombs",
 		"Move with WASD or the arrow keys at 80% of your living speed. Walls and holes still block you. "
 		+ "Explosions cannot hurt you. Press Space to plant a bomb. It explodes after 2 seconds and can damage enemies, break walls, and set off other bombs."],
-	["Ghost bomb cooldown", "Ghost bombs have a 5-second cooldown by default."],
+	["Ghost bomb cooldown", "Ghost bombs have a 5-second cooldown by default. Rooms with older clients use at least 10 seconds."],
 	["Spectate and return",
 		"Open Show players to watch any living player, including opponents and bots. "
 		+ "Squadmates have green names. The rival who knocked you out is marked red while still alive. "
