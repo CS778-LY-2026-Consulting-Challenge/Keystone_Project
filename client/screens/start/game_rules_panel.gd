@@ -1,184 +1,291 @@
 extends "res://screens/start/modal_window.gd"
-## The player guide is available before connecting to a room. Keep the examples and
-## numbers here in sync with shared/game-rules.md when the default rules change.
+## A short reference before joining a room. The full player guide lives in shared/game-rules.md.
 
 const ActionButton = preload("res://screens/start/action_button.gd")
+const ItemDemo = preload("res://screens/start/item_guide_demo.gd")
 const MapView = preload("res://match/map/map.gd")
 
-const CARD_SIZE := Vector2(1376, 872)
-const SCROLL_STEP := 72
-const RESULTS := [
-	["What counts as a survivor", "A squad is alive as long as at least one member has a heart. Bot squadmates count. Ghosts and spectators have no hearts. Kills and damage are personal stats and do not decide squad rank."],
-	["Last squad standing", "The game settles knockouts that happen at the same instant together. If only one squad has a living member afterward, it wins immediately. One survivor on one heart is enough."],
-	["When the timer runs out", "The default match limit is 5 minutes. If two or more squads survive to the deadline, they share first place and the result is a draw. For example, squads with one and three hearts both place first. The best eliminated squad places third."],
-	["How eliminated squads are ranked", "Surviving squads come first. Of the eliminated squads, the one that lasted longer places higher. If two squads go out at the same instant, the one that had more total hearts just before that instant places higher. Equal hearts share the rank. The next place skips the tied spots, as in 1, 1, 3."],
-	["If the last squads fall together", "The same elimination rule applies. If collapse takes both final squads at once, a squad with three hearts just before collapse beats one with two. If both had three, they share first and draw."],
+const CARD_WIDTH := 1140.0
+const ICON_FRAME_SIZE := 96
+const CONTROLS := [
+	[["W", "A", "S", "D"], "Move (or arrow keys)"],
+	[["Space"], "Drop bomb"],
+	[["Esc"], "Match menu"],
 ]
-const PICKUPS := [
-	["Find them inside breakable walls", "At the start, each breakable wall has an 80% chance to hide one power-up. Bomb the wall to reveal its item, if any. Remote and Pierce are rare. Together, they make up about one in 14 hidden items."],
-	["Walk over an exposed item", "A living player collects it automatically. Most items are used up even if you already have the maximum. A player with all three hearts leaves Heal on the floor. A bot with one Speed upgrade leaves additional Speed items for others."],
-	["Pick it up before it disappears", "A later explosion burns exposed items in its blast. Items just revealed by a blast survive all blasts at that instant. A collapsing tile removes any item on it, including a hidden one. Exposed items sit on normal floor, so bombs and players can still move there."],
-	["Ghosts keep their earlier upgrades", "Ghosts keep upgrades collected while alive, including Kick and Remote. Picking up new items or using healing tiles requires a living player."],
-]
-const ITEMS := [
-	["b", "Bomb", "Adds one active bomb slot, from one at the start to a maximum of four. After a bomb explodes, that slot opens again."],
-	["r", "Range", "Adds one tile of blast reach in each of the four directions. Reach starts at one tile and caps at four. Your own tile is also in the blast."],
-	["s", "Speed", "Shortens the time it takes to move one tile. Humans can gain two speed upgrades. Bots can gain one."],
-	["k", "Kick", "Walk toward a bomb to slide it away. You stay on your tile. The bomb stops before a living player, another bomb, a wall or a gap. It slides through ghosts. The fuse keeps ticking and a blast can still set it off."],
-	["p", "Shield", "Absorbs the next damaging blast and gives one second of blast protection. You can hold one shield at a time. Collapse can still knock you out."],
-	["h", "Heal", "Restores one heart, up to three. If you already have three, the item stays on the ground."],
-	["d", "Remote (rare)", "Press E to detonate all the bombs you placed that are still active. Those bombs still explode when their fuses run out or a blast hits them."],
-	["x", "Pierce (rare)", "Bombs placed after picking it up blast through breakable walls and break every one they reach. Solid walls and gaps still stop the blast. A bomb already on the ground keeps its original settings."],
-]
-const GHOSTS := [
-	["After you are knocked out",
-		"When ghost play is enabled, choose Become a ghost, Spectate, Play again, or Leave match. "
-		+ "If ghosts are unavailable, you can spectate, play again, or leave. "
-		+ "A ghost can help its squad with bombs. Only players with hearts keep the squad alive."],
-	["Move and place bombs",
-		"Move with WASD or the arrow keys at 80% of your living speed. Walls and holes still block you. "
-		+ "Explosions cannot hurt you. Press Space to plant a bomb. It explodes after 2 seconds and can damage enemies, break walls, and set off other bombs."],
-	["Ghost bomb cooldown", "Ghost bombs have a 5-second cooldown by default."],
-	["Spectate and return",
-		"Open Show players to watch any living player, including opponents and bots. "
-		+ "Squadmates have green names. The rival who knocked you out is marked red while still alive. "
-		+ "Possessing means following someone with the camera. Return as a ghost lands you beside them if there is an open floor tile without a bomb."],
-	["If your connection drops",
-		"Reconnect within ten seconds while you still have hearts to keep playing as a living player. "
-		+ "If you are knocked out while disconnected and rejoin within thirty seconds, the game can bring you back as a ghost while ghost play is open."],
-	["When the final warning begins",
-		"On the default island, the final warning begins 2 minutes 55 seconds after the start, five seconds before the last tiles fall. "
-		+ "Ghosts immediately vanish from the arena and minimap. You switch to spectating and cannot return as a ghost. "
-		+ "Bombs already placed still follow the normal bomb rules."],
-]
-const BOTS := [
-	["How bots fill the match", "Bots fill empty places in human squads and form their own squads for the remaining seats, up to 99 total players. The server picks 5 to 10 Advanced bots, then randomly splits the rest between Beginner and Regular. Bot difficulty is fixed for that match."],
-	["Beginner", "Wanders and drops bombs at random intervals, including on empty tiles. Picks up items along its path. Its movement does not plan ahead for explosions."],
-	["Regular", "Drops bombs near enemies or breakable walls. Looks for an escape up to two steps away when a nearby blast or collapse is about a quarter of a second away. Picks up items along its path."],
-	["Advanced", "Plans around chain reactions and warned collapse tiles. Looks for a safe exit before bombing an enemy or breakable wall. Seeks useful items up to five safe steps away."],
-	["Shared rules", "Bots count as living squad members while they have hearts. A knocked-out bot stops playing. All difficulties can gain one Speed upgrade."],
+const TIPS := [
+	{
+		"heading": "Survive",
+		"text": "Last squad standing wins. Squads still alive at 0:00 tie for first.",
+		"atlas": preload("res://assets/sprites/bonihe/heart.png"),
+		"frame": 0,
+		"accent": Color("ffd276"),
+	},
+	{
+		"heading": "Bomb crates",
+		"text": "Crates can hide items. Move away before the 2-second blast.",
+		"atlas": preload("res://assets/bomb/bomb.png"),
+		"frame": 0,
+		"accent": Color("ffad87"),
+	},
+	{
+		"heading": "Read the island",
+		"text": "Leave flashing tiles. Ice speeds you up. Mud and quicksand slow you down. Cover hides you from distant rivals.",
+		"atlas": preload("res://assets/map/collapse_stages.png"),
+		"frame": 1,
+		"accent": Color("abe8ca"),
+	},
+	{
+		"heading": "After knockout",
+		"text": "Spectate, or become a ghost if ghost play is available.",
+		"atlas": preload("res://assets/sprites/bonihe/ghost.png"),
+		"frame": 0,
+		"accent": Color("d6c4ff"),
+	},
 ]
 
-var tabs: TabContainer
+const ITEMS := [
+	["b", "Bomb"],
+	["r", "Range"],
+	["s", "Speed"],
+	["k", "Kick"],
+	["p", "Shield"],
+	["h", "Heal"],
+	["d", "Remote"],
+	["x", "Pierce"],
+]
+
 var close_button: Button
+var page_button: Button
+var _title: Label
+var _quick_page: VBoxContainer
+var _items_page: HBoxContainer
+var _item_title: Label
+var _demo: ItemDemo
+var _item_buttons: Dictionary[String, Button] = {}
 
 
 func _init() -> void:
 	super(34.0)
-	card.custom_minimum_size = CARD_SIZE
+	card.custom_minimum_size.x = CARD_WIDTH
 	var column := VBoxContainer.new()
-	column.add_theme_constant_override("separation", 18)
+	column.add_theme_constant_override("separation", 22)
 	card.add_child(column)
 
 	var header := HBoxContainer.new()
+	header.add_theme_constant_override("separation", 12)
 	column.add_child(header)
-	var title := Label.new()
-	title.text = "How to Play"
-	title.size_flags_horizontal = SIZE_EXPAND_FILL
-	title.add_theme_font_override("font", StartArt.font(1.0, 2))
-	title.add_theme_font_size_override("font_size", 50)
-	header.add_child(title)
+	_title = Label.new()
+	_title.size_flags_horizontal = SIZE_EXPAND_FILL
+	_title.add_theme_font_override("font", StartArt.font(1.0, 2))
+	_title.add_theme_font_size_override("font_size", 48)
+	header.add_child(_title)
+	page_button = ActionButton.make("Items", "secondary", 23, Vector2(18, 9), 5)
+	page_button.name = "PageButton"
+	page_button.pressed.connect(func() -> void: _show_items(not _items_page.visible))
+	header.add_child(page_button)
 	close_button = ActionButton.make_icon("close", "Close (Esc)", 56.0, 4.0)
 	close_button.name = "Close"
 	close_button.pressed.connect(close)
 	header.add_child(close_button)
 
-	tabs = TabContainer.new()
-	tabs.name = "Topics"
-	tabs.size_flags_vertical = SIZE_EXPAND_FILL
-	tabs.add_theme_font_size_override("font_size", 30)
-	tabs.add_theme_color_override("font_selected_color", StartArt.YELLOW_LIGHT)
-	tabs.add_theme_color_override("font_unselected_color", StartArt.TEXT)
-	column.add_child(tabs)
-	_add_topic("Winning & ranking", RESULTS)
-	_add_topic("Finding items", PICKUPS)
-	_add_topic("Item effects", ITEMS, true)
-	_add_topic("Ghosts & spectating", GHOSTS)
-	_add_topic("Bot difficulty", BOTS)
+	_quick_page = VBoxContainer.new()
+	_quick_page.add_theme_constant_override("separation", 22)
+	column.add_child(_quick_page)
+	_build_quick_page()
+	_items_page = HBoxContainer.new()
+	_items_page.name = "ItemsPage"
+	_items_page.add_theme_constant_override("separation", 14)
+	column.add_child(_items_page)
+	_build_items_page()
+	_set_page(false)
 
-	var shortcuts := Label.new()
-	shortcuts.text = "A / D   Switch topic     W / S   Scroll     Esc   Close"
-	shortcuts.add_theme_font_size_override("font_size", 21)
-	shortcuts.add_theme_color_override("font_color", StartArt.MUTED)
-	column.add_child(shortcuts)
+
+func _build_quick_page() -> void:
+	var controls := HBoxContainer.new()
+	controls.name = "Controls"
+	controls.add_theme_constant_override("separation", 12)
+	_quick_page.add_child(controls)
+	for entry: Array in CONTROLS:
+		_add_control(controls, entry[0], entry[1])
+
+	var tips := GridContainer.new()
+	tips.name = "Tips"
+	tips.columns = 2
+	tips.add_theme_constant_override("h_separation", 12)
+	tips.add_theme_constant_override("v_separation", 12)
+	_quick_page.add_child(tips)
+	for tip: Dictionary in TIPS:
+		_add_tip(tips, tip)
 
 
 func open() -> void:
-	tabs.current_tab = 0
-	var page := tabs.get_tab_control(0) as ScrollContainer
-	page.scroll_vertical = 0
+	_set_page(false)
 	_pop_in()
-	tabs.get_tab_bar().grab_focus()
-
-
-func _add_topic(topic: String, entries: Array, show_icons := false) -> void:
-	var scroll := ScrollContainer.new()
-	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	tabs.add_child(scroll)
-	tabs.set_tab_title(tabs.get_tab_count() - 1, topic)
-	var margins := MarginContainer.new()
-	margins.size_flags_horizontal = SIZE_EXPAND_FILL
-	for side in ["left", "top", "right", "bottom"]:
-		margins.add_theme_constant_override("margin_" + side, 24)
-	scroll.add_child(margins)
-	var stack := VBoxContainer.new()
-	stack.add_theme_constant_override("separation", 24)
-	margins.add_child(stack)
-	for entry: Array in entries:
-		if show_icons:
-			_add_entry(stack, entry[1], entry[2], entry[0])
-		else:
-			_add_entry(stack, entry[0], entry[1])
-
-
-func _add_entry(stack: VBoxContainer, title: String, text: String, tile := "") -> void:
-	var row := HBoxContainer.new()
-	row.add_theme_constant_override("separation", 20)
-	stack.add_child(row)
-	if not tile.is_empty():
-		var icon := TextureRect.new()
-		var atlas := AtlasTexture.new()
-		atlas.atlas = MapView.POWER_UPS_TEX
-		var width := float(atlas.atlas.get_width()) / MapView.POWER_UP_TILES.length()
-		atlas.region = Rect2(MapView.POWER_UP_TILES.find(tile) * width, 0, width, atlas.atlas.get_height())
-		icon.texture = atlas
-		icon.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
-		icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-		icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-		icon.custom_minimum_size = Vector2(58, 58)
-		icon.size_flags_vertical = SIZE_SHRINK_BEGIN
-		row.add_child(icon)
-	var copy := VBoxContainer.new()
-	copy.size_flags_horizontal = SIZE_EXPAND_FILL
-	copy.add_theme_constant_override("separation", 6)
-	row.add_child(copy)
-	var heading := Label.new()
-	heading.text = title
-	heading.add_theme_color_override("font_color", StartArt.YELLOW_LIGHT)
-	heading.add_theme_font_override("font", StartArt.font(0.9))
-	heading.add_theme_font_size_override("font_size", 31)
-	copy.add_child(heading)
-	var body := Label.new()
-	body.text = text
-	body.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	body.add_theme_constant_override("line_spacing", 5)
-	copy.add_child(body)
+	close_button.grab_focus()
 
 
 func _unhandled_input(event: InputEvent) -> void:
+	if is_open() and is_visible_in_tree() and _items_page.visible and event.is_action_pressed("ui_cancel"):
+		_show_items(false)
+		get_viewport().set_input_as_handled()
+		return
 	super(event)
-	if not is_open() or not is_visible_in_tree():
-		return
-	var key := event as InputEventKey
-	if key == null or not key.pressed or key.ctrl_pressed or key.alt_pressed or key.meta_pressed:
-		return
-	var page := tabs.get_tab_control(tabs.current_tab) as ScrollContainer
-	if key.is_action("move_up") or key.is_action("move_down"):
-		page.scroll_vertical += -SCROLL_STEP if key.is_action("move_up") else SCROLL_STEP
-	elif key.is_action("move_left") or key.is_action("move_right"):
-		var direction := -1 if key.is_action("move_left") else 1
-		tabs.current_tab = clampi(tabs.current_tab + direction, 0, tabs.get_tab_count() - 1)
-		tabs.get_tab_bar().grab_focus()
+
+
+func _set_page(show_items: bool) -> void:
+	_title.text = "Items" if show_items else "How to Play"
+	page_button.text = "Back" if show_items else "Items"
+	close_button.tooltip_text = "Close" if show_items else "Close (Esc)"
+	_quick_page.visible = not show_items
+	_items_page.visible = show_items
+
+
+func _show_items(show_items: bool) -> void:
+	_set_page(show_items)
+	if show_items:
+		var selected := _item_buttons[_demo.item_code]
+		_demo.play(_demo.item_code)
+		selected.grab_focus()
 	else:
-		return
-	get_viewport().set_input_as_handled()
+		page_button.grab_focus()
+
+
+func _build_items_page() -> void:
+	var list := GridContainer.new()
+	list.name = "ItemButtons"
+	list.columns = 2
+	list.add_theme_constant_override("h_separation", 8)
+	list.add_theme_constant_override("v_separation", 8)
+	_items_page.add_child(list)
+
+	var group := ButtonGroup.new()
+	for entry: Array in ITEMS:
+		var code: String = entry[0]
+		var heading: String = entry[1]
+		var button := ActionButton.make(heading, "secondary", 23, Vector2(12, 8), 5)
+		button.custom_minimum_size = Vector2(210, 72)
+		button.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		button.icon = _frame_texture(MapView.POWER_UPS_TEX, MapView.POWER_UP_TILES.find(code))
+		button.expand_icon = true
+		button.add_theme_constant_override("icon_max_width", 43)
+		button.add_theme_color_override("font_pressed_color", StartArt.YELLOW_LIGHT)
+		button.add_theme_color_override("font_hover_pressed_color", StartArt.YELLOW_LIGHT)
+		button.toggle_mode = true
+		button.button_group = group
+		button.pressed.connect(_select_item.bind(code, heading))
+		list.add_child(button)
+		_item_buttons[code] = button
+
+	var preview := PanelContainer.new()
+	preview.size_flags_horizontal = SIZE_EXPAND_FILL
+	preview.add_theme_stylebox_override("panel", StartArt.panel_box(16.0, 1.0))
+	_items_page.add_child(preview)
+	var column := VBoxContainer.new()
+	preview.add_child(column)
+
+	_item_title = Label.new()
+	_item_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_item_title.add_theme_color_override("font_color", StartArt.YELLOW_LIGHT)
+	_item_title.add_theme_font_override("font", StartArt.font(0.9))
+	_item_title.add_theme_font_size_override("font_size", 29)
+	column.add_child(_item_title)
+
+	_demo = ItemDemo.new()
+	_demo.name = "ItemDemo"
+	column.add_child(_demo)
+	_item_buttons["b"].set_pressed_no_signal(true)
+	_select_item("b", "Bomb")
+
+
+func _select_item(code: String, heading: String) -> void:
+	_item_title.text = heading + " · Rare" if MapView.RARE_POWER_UPS.contains(code) else heading
+	_demo.play(code)
+
+
+func _add_control(parent: Container, keys: Array, action: String) -> void:
+	var panel := PanelContainer.new()
+	panel.size_flags_horizontal = SIZE_EXPAND_FILL
+	var well := StartArt.box(StartArt.PANEL_EDGE, StartArt.INK, 0, 2, 5)
+	well.set_content_margin_all(14)
+	panel.add_theme_stylebox_override("panel", well)
+	parent.add_child(panel)
+
+	var column := VBoxContainer.new()
+	column.add_theme_constant_override("separation", 6)
+	panel.add_child(column)
+	var key_row := HBoxContainer.new()
+	key_row.alignment = BoxContainer.ALIGNMENT_CENTER
+	key_row.add_theme_constant_override("separation", 5)
+	column.add_child(key_row)
+
+	var key_style := StartArt.box(Color("f4e9c8"), Color("9d8568"), 6, 2, 5)
+	key_style.shine = Color(1, 1, 1, 0.35)
+	key_style.set_content_margin_all(9)
+	key_style.content_margin_bottom = 14
+	for key: String in keys:
+		var cap := Label.new()
+		cap.text = key
+		cap.custom_minimum_size = Vector2(46, 48)
+		cap.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		cap.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		cap.add_theme_color_override("font_color", StartArt.INK)
+		cap.add_theme_font_override("font", StartArt.font(1.0))
+		cap.add_theme_font_size_override("font_size", 23)
+		cap.add_theme_stylebox_override("normal", key_style)
+		key_row.add_child(cap)
+
+	var description := Label.new()
+	description.text = action
+	description.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	description.add_theme_font_size_override("font_size", 23)
+	column.add_child(description)
+
+
+func _add_tip(parent: Container, tip: Dictionary) -> void:
+	var accent: Color = tip.accent
+	var panel := PanelContainer.new()
+	panel.size_flags_horizontal = SIZE_EXPAND_FILL
+	var style := StartArt.box(StartArt.PANEL_LIGHT.lerp(accent, 0.10), StartArt.PANEL_EDGE, 4, 2, 6)
+	style.set_content_margin_all(16)
+	style.content_margin_bottom = 20
+	panel.add_theme_stylebox_override("panel", style)
+	parent.add_child(panel)
+
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 13)
+	panel.add_child(row)
+
+	var icon := TextureRect.new()
+	icon.texture = _frame_texture(tip.atlas, tip.frame)
+	icon.texture_filter = TEXTURE_FILTER_NEAREST
+	icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	icon.custom_minimum_size = Vector2(58, 58)
+	icon.size_flags_vertical = SIZE_SHRINK_BEGIN
+	row.add_child(icon)
+
+	var column := VBoxContainer.new()
+	column.size_flags_horizontal = SIZE_EXPAND_FILL
+	column.add_theme_constant_override("separation", 4)
+	row.add_child(column)
+
+	var title := Label.new()
+	title.text = tip.heading
+	title.add_theme_color_override("font_color", accent)
+	title.add_theme_font_override("font", StartArt.font(0.9))
+	title.add_theme_font_size_override("font_size", 28)
+	column.add_child(title)
+
+	var body := Label.new()
+	body.text = tip.text
+	body.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	body.add_theme_font_size_override("font_size", 25)
+	body.add_theme_constant_override("line_spacing", 4)
+	column.add_child(body)
+
+
+func _frame_texture(source: Texture2D, frame: int) -> AtlasTexture:
+	var atlas := AtlasTexture.new()
+	atlas.atlas = source
+	atlas.region = Rect2(float(frame) * ICON_FRAME_SIZE, 0, ICON_FRAME_SIZE, ICON_FRAME_SIZE)
+	return atlas

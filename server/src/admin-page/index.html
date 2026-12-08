@@ -77,6 +77,30 @@
 					<div class="stat"><span class="label" data-i18n="reconnects">Reconnects</span><span class="value" id="reconnects">–</span><span class="sub" data-i18n="sinceStart">Since the server started</span></div>
 				</div>
 
+				<h2 class="section-title" data-i18n="metricHistory">Last 5 minutes</h2>
+				<div class="metric-charts">
+					<section id="tick-chart" class="panel metric-chart">
+						<h3 id="tick-chart-title" data-i18n="tickP95">Tick time (p95)</h3>
+						<p class="chart-empty muted" data-i18n="waitingForSamples">Waiting for metric samples…</p>
+						<div class="chart-grid" hidden>
+							<div class="chart-scale" aria-hidden="true"><span></span><span></span><span></span></div>
+							<canvas class="chart-plot" width="600" height="200" role="img" aria-labelledby="tick-chart-title" aria-describedby="tick-chart-latest"></canvas>
+							<div class="chart-time" aria-hidden="true"><span data-i18n="fiveMinutesAgo">5 min ago</span><span data-i18n="now">Now</span></div>
+						</div>
+						<p id="tick-chart-latest" class="chart-latest muted" hidden></p>
+					</section>
+					<section id="outgoing-chart" class="panel metric-chart">
+						<h3 id="outgoing-chart-title" data-i18n="outgoingRate">Outgoing traffic rate</h3>
+						<p class="chart-empty muted" data-i18n="waitingForSamples">Waiting for metric samples…</p>
+						<div class="chart-grid" hidden>
+							<div class="chart-scale" aria-hidden="true"><span></span><span></span><span></span></div>
+							<canvas class="chart-plot" width="600" height="200" role="img" aria-labelledby="outgoing-chart-title" aria-describedby="outgoing-chart-latest"></canvas>
+							<div class="chart-time" aria-hidden="true"><span data-i18n="fiveMinutesAgo">5 min ago</span><span data-i18n="now">Now</span></div>
+						</div>
+						<p id="outgoing-chart-latest" class="chart-latest muted" hidden></p>
+					</section>
+				</div>
+
 				<h2 class="section-title" data-i18n="results">Recent results</h2>
 				<div class="panel flush">
 					<div class="scroll">
@@ -109,7 +133,7 @@
 					<div class="panel bulk">
 						<div>
 							<h2 data-i18n="setAllBots">Set every bot in this match to</h2>
-							<p class="muted" data-i18n="botsHelp">Bots switch on the next tick. A reset or a new match uses the bot difficulty in Settings again.</p>
+							<p class="muted" data-i18n="botsHelp">Bots switch on the next tick. A reset or a new match uses the next-match settings in Bot mix again.</p>
 						</div>
 						<div id="bulk-buttons" class="segmented"></div>
 					</div>

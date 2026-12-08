@@ -77,7 +77,6 @@ const STRINGS = {
 		speedCol: 'Speed',
 		noBots: 'No bot matches the filter.',
 		botsSummary: (alive, total, counts) => `${alive} of ${total} alive · ${counts}`,
-		'tier.mixed': 'Mixed (default)',
 		'tier.beginner': 'Beginner',
 		'tier.regular': 'Regular',
 		'tier.advanced': 'Advanced',
@@ -103,6 +102,13 @@ const STRINGS = {
 		tickBudget: 'Budget 50 ms',
 		cpu: 'CPU',
 		outgoing: 'Outgoing',
+		metricHistory: 'Last 5 minutes',
+		tickP95: 'Tick time (p95)',
+		outgoingRate: 'Outgoing traffic rate',
+		waitingForSamples: 'Waiting for metric samples…',
+		fiveMinutesAgo: '5 min ago',
+		now: 'Now',
+		latestSample: (value) => `Latest: ${value}`,
 		memory: 'Memory',
 		heapUsed: (size) => `Heap ${size}`,
 		reconnects: 'Reconnects',
@@ -258,7 +264,6 @@ const STRINGS = {
 		speedCol: '速度',
 		noBots: '没有符合条件的机器人。',
 		botsSummary: (alive, total, counts) => `存活 ${alive} / ${total} · ${counts}`,
-		'tier.mixed': '混合（默认）',
 		'tier.beginner': '简单',
 		'tier.regular': '普通',
 		'tier.advanced': '困难',
@@ -284,6 +289,13 @@ const STRINGS = {
 		tickBudget: '上限 50 ms',
 		cpu: 'CPU',
 		outgoing: '出站流量',
+		metricHistory: '最近 5 分钟',
+		tickP95: '每帧耗时（p95）',
+		outgoingRate: '出站流量速率',
+		waitingForSamples: '正在等待指标采样…',
+		fiveMinutesAgo: '5 分钟前',
+		now: '现在',
+		latestSample: (value) => `最新采样：${value}`,
 		memory: '内存',
 		heapUsed: (size) => `堆 ${size}`,
 		reconnects: '重连次数',
@@ -585,6 +597,67 @@ function showOverview(state) {
 	$('reconnects').textContent = m.reconnects ?? '–';
 	health($('tick-stat'), m.tickDurationMs, TICK_WARN_MS, TICK_BAD_MS);
 	health($('cpu-stat'), m.cpuPercent, CPU_WARN, CPU_BAD);
+	showMetricCharts(state.metricHistory);
+}
+
+function showMetricCharts(history) {
+	const number = new Intl.NumberFormat(locale());
+	showMetricChart($('tick-chart'), history, 1, 0.1, (value) => `${number.format(value)} ms`);
+	showMetricChart($('outgoing-chart'), history, 2, 100, (value, scale) => {
+		if (scale >= 1e6) return `${number.format(value / 1e6)} MB/s`;
+		if (scale >= 1e3) return `${number.format(value / 1e3)} kB/s`;
+		return `${number.format(value)} B/s`;
+	});
+}
+
+function showMetricChart(chart, history, column, minimum, format) {
+	const samples = history?.samples ?? [];
+	const latest = samples.findLast((sample) => sample[column] != null);
+	const grid = chart.querySelector('.chart-grid');
+	const latestLabel = chart.querySelector('.chart-latest');
+	const canvas = chart.querySelector('canvas');
+	const context = canvas.getContext('2d');
+	context.clearRect(0, 0, canvas.width, canvas.height);
+	grid.hidden = latest === undefined;
+	latestLabel.hidden = grid.hidden;
+	latestLabel.textContent = '';
+	chart.querySelector('.chart-empty').hidden = !grid.hidden;
+	if (!latest) return;
+
+	const peak = Math.max(minimum, ...samples.map((sample) => sample[column] ?? 0));
+	const step = 10 ** Math.floor(Math.log10(peak / 2));
+	const ceiling = Math.ceil(peak / (2 * step)) * 2 * step;
+	const labels = grid.querySelectorAll('.chart-scale span');
+	for (const [index, value] of [ceiling, ceiling / 2, 0].entries()) {
+		labels[index].textContent = format(value, ceiling);
+	}
+	latestLabel.textContent = t('latestSample', format(latest[column], latest[column]));
+
+	const startMs = history.endMs - history.windowMs;
+	const inset = 5;
+	const x = (atMs) => inset + (canvas.width - 2 * inset) * (atMs - startMs) / history.windowMs;
+	const y = (value) => canvas.height - inset - (canvas.height - 2 * inset) * value / ceiling;
+	const color = getComputedStyle(canvas).color;
+	context.strokeStyle = color;
+	context.lineWidth = 3;
+	context.lineJoin = 'round';
+	context.beginPath();
+	let connected = false;
+	for (const sample of samples) {
+		const value = sample[column];
+		if (value == null) {
+			connected = false;
+			continue;
+		}
+		if (connected) context.lineTo(x(sample[0]), y(value));
+		else context.moveTo(x(sample[0]), y(value));
+		connected = true;
+	}
+	context.stroke();
+	context.fillStyle = color;
+	context.beginPath();
+	context.arc(x(latest[0]), y(latest[column]), 4, 0, 2 * Math.PI);
+	context.fill();
 }
 
 function health(element, value, warn, bad) {
@@ -646,7 +719,11 @@ function roomCard(room) {
 	);
 	if (!lobby) {
 		buttons.append(button(t('botsButton'), false, () => {
-			botsRoomId = room.roomId;
+			if (botsRoomId !== room.roomId) {
+				botsRoomId = room.roomId;
+				botsData = null; // Hide the last room's bots until this room's arrive.
+				render();
+			}
 			location.hash = 'bots';
 		}, 'push'));
 	}
@@ -866,7 +943,7 @@ function saveMixNext(event) {
 	act(t('done.mixNext'), () => api('POST', '/admin/api/config', { botMix: mix }));
 }
 
-// The form edits the two ghost settings, the only ones POST /admin/api/config takes. It is
+// The form edits the two ghost settings; the bot mix for the next match is on the Bot mix tab. It is
 // refilled only when the server's next match settings change, so a poll never throws away
 // what someone is typing. The table beside it compares one match's settings with the next.
 function showSettings(state) {
@@ -1401,6 +1478,7 @@ function clearSession() {
 		delete $(id).dataset.options;
 	}
 	for (const value of document.querySelectorAll('.stat .value')) value.textContent = '–';
+	showMetricCharts();
 	for (const id of ['total-phases', 'memory-heap']) $(id).textContent = '';
 	for (const stat of document.querySelectorAll('.stat')) stat.classList.remove('ok', 'warn', 'bad');
 	$('rooms-count').textContent = '0';

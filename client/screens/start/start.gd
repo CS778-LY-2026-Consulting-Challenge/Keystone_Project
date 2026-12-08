@@ -361,7 +361,7 @@ func _add_menu() -> void:
 	create_button = MenuItem.new("Create Room", "Host a room for 27 players in 9 squads")
 	join_button = MenuItem.new("Join Room", "Enter a friend's invite code")
 	find_match_button = MenuItem.new("Find Match", "Jump into a game with players online", "SOON")
-	game_rules_button = MenuItem.new("How to Play", "Winning, items, ghosts and bots")
+	game_rules_button = MenuItem.new("How to Play", "Controls and quick tips")
 	settings_button = MenuItem.new("Settings", "Controls and more")
 	var items: Array[Button] = [create_button, join_button, find_match_button, game_rules_button, settings_button]
 	if not OS.has_feature("web"):

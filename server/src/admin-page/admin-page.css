@@ -367,6 +367,59 @@ main {
 	border-left-color: var(--danger);
 }
 
+.metric-charts {
+	display: grid;
+	grid-template-columns: repeat(auto-fit, minmax(min(100%, 24rem), 1fr));
+	gap: 0.75rem;
+}
+
+.metric-chart h3 {
+	margin: 0 0 0.8rem;
+	font-size: 1rem;
+}
+
+.chart-grid {
+	display: grid;
+	grid-template-columns: max-content minmax(0, 1fr);
+	gap: 0.25rem 0.6rem;
+	color: var(--muted);
+	font-size: 0.75rem;
+	font-variant-numeric: tabular-nums;
+}
+
+.chart-scale, .chart-time {
+	display: flex;
+	justify-content: space-between;
+}
+
+.chart-scale {
+	flex-direction: column;
+	text-align: right;
+}
+
+.chart-plot {
+	width: 100%;
+	height: 8rem;
+	border-block: 1px solid var(--line);
+	background: linear-gradient(var(--line), var(--line)) center / 100% 1px no-repeat;
+	color: var(--accent);
+}
+
+.chart-time {
+	grid-column: 2;
+}
+
+.chart-latest, .chart-empty {
+	margin: 0.55rem 0 0;
+	font-size: 0.85rem;
+}
+
+.chart-empty {
+	display: grid;
+	min-height: 10rem;
+	place-items: center;
+}
+
 /* --- Room cards ------------------------------------------------------------------ */
 
 .cards {

@@ -21,10 +21,10 @@ Open `/admin` on the server in a browser, for example https://cs778.gaoharry.com
 
 The page polls `GET /state` and `GET /events?limit=200` every 2 seconds, and `GET /bots` while either **Bots** or **Bot mix** is open. It has six tabs, and the open tab is in the URL hash, for example `/admin#rooms`:
 
-- **Overview**: totals for rooms in each phase, humans, bots, alive players and ghosts, then the uptime and server metrics, including memory and reconnects. Tick time turns amber from 10 ms and red from 25 ms (a tick has 50 ms); CPU turns amber from 50 % and red from 80 %. Below them, the last 10 match results from `recentResults` in `GET /state`.
+- **Overview**: totals for rooms in each phase, humans, bots, alive players and ghosts, then the uptime and server metrics, including memory and reconnects. Tick time turns amber from 10 ms and red from 25 ms (a tick has 50 ms). CPU turns amber from 50 % and red from 80 %. Below the current metrics, line charts show tick time p95 and outgoing traffic rate over the last five minutes (#158). The last 10 match results follow the charts.
 - **Rooms**: one card per room with its phase, countdown or time left, counts and result, and a **Bots** button once the match has started. Click a playing or finished room card or its **View events** button to see up to 200 events for that match, newest first. The dialog refreshes with the dashboard while open. **Start** forces a lobby to start. **Reset** and **End** ask for confirmation in a dialog first, and send the `matchId` the card showed, so a confirmation cannot act on a match that has replaced it. A message in the corner says whether a command worked.
 - **Bots** (#285): the bots of one match, picked in the list or with the **Bots** button on a room card. It shows how many are alive and how many have each difficulty, buttons that set every bot to one difficulty, and a table of bots with their squad, hearts, position and power-ups. Each row has its own difficulty buttons. The table can be filtered by difficulty, by alive bots and by name. A finished match can be viewed but not changed.
-- **Bot mix** (#285): how many bots have each difficulty. For a running match, three counts that must add up to its bots, with buttons to split them evenly or give them all one tier. For the next match, either the usual split or three percentages that add up to 100, since the number of bots depends on how many people join.
+- **Bot mix** (#285): how many bots have each difficulty. For a running match, three counts that must add up to its bots, with a button to split them evenly and one to go back to the match's current counts. For the next match, either the usual split or three percentages that add up to 100, since the number of bots depends on how many people join.
 - **Settings**: a form for the next match's ghost settings, the ghost fields `POST /config` accepts, with the cooldown in seconds. Beside it, every setting of the next match next to those of a running match; pick the room when several matches run. Values that differ are highlighted.
 - **Events**: the latest 50 events, newest first. The filter hides `hit` events by default, because bots in a full match send many; it can show all events or one type. **Download the log** saves the JSONL from `GET /log`.
 
@@ -187,6 +187,10 @@ The server runs many rooms at once: each invite link has its own room of up to 2
     "tickDurationMs": 0.36, "cpuPercent": 5.1, "outgoingBytesPerSecond": 204837,
     "memoryRssBytes": 54525952, "memoryHeapUsedBytes": 16777216, "connections": 2, "reconnects": 0
   },
+  "metricHistory": {
+    "endMs": 3605230, "windowMs": 300000,
+    "samples": [[3604000, 0.49, 197480], [3605000, 0.51, 204837]]
+  },
   "nextMatchSettings": {
     "map": { "name": "island", "width": 100, "height": 100 },
     "movementSpeed": 5, "countdownMs": 10000, "matchDurationMs": 300000,
@@ -213,10 +217,13 @@ The server runs many rooms at once: each invite link has its own room of up to 2
 |---|---|
 | `uptimeSeconds` | Seconds since the server process started. It drops to 0 after a deploy or restart. |
 | `metrics` | The server metrics from #115 and #152. The [server README](README.md#server-metrics-115) explains each field. |
+| `metricHistory` | Up to 300 samples from the last five minutes, oldest first. `endMs` and each sample time use the same monotonic process clock. |
 | `nextMatchSettings` | The settings the next match starts with. `POST /admin/api/config` updates ghost settings and the next-match bot mix. |
 | `totals` | `rooms` and the number of rooms in each phase, then `humans`, `bots`, `alive` and `ghosts` added up over all rooms. |
 | `rooms` | One entry per room, oldest first. |
 | `recentResults` | The last 10 finished matches, newest first, kept apart from the event log so other events cannot push them out. Each has `at`, `roomId`, `inviteCode`, `matchId` and the fields of its `match_end` event: `reason`, `winnerSquadId`, `elapsedMs`, `humans`, `bots`, `connected`, `alive` and `ghosts`. The list starts empty when the server starts. |
+
+`metricHistory.samples` contains `[atMs, tickP95Ms, outgoingBytesPerSecond]` tuples. The server takes one sample about every second. `tickP95Ms` is the nearest-rank 95th percentile of all ticks measured during that sampling interval and is `null` if the interval had no ticks. Outgoing traffic uses the same rate as `metrics.outgoingBytesPerSecond`, rounded to whole bytes per second. The history starts empty after each restart. The time axis runs from `endMs - windowMs` to `endMs`.
 
 Match settings:
 
