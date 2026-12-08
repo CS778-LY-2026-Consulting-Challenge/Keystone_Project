@@ -1,0 +1,168 @@
+<!DOCTYPE html>
+<!--
+	The admin page for playtests and load tests (#75). The server sends it at /admin.
+	It polls the admin API (server/ADMIN.md) every 2 seconds. The page holds no
+	secrets: every API request carries the token the person pastes in.
+	Elements with data-i18n get their text from STRINGS in admin-page.js, in English
+	or Chinese; the English here is what shows before the script runs.
+-->
+<html lang="en">
+	<head>
+		<meta charset="utf-8">
+		<meta name="viewport" content="width=device-width, initial-scale=1">
+		<meta name="robots" content="noindex">
+		<title>Keystone admin</title>
+		<link rel="stylesheet" href="/admin/admin-page.css">
+	</head>
+	<body>
+		<header class="topbar">
+			<div class="brand">
+				<span class="logo" aria-hidden="true">K</span>
+				<h1 data-i18n="title">Keystone admin</h1>
+			</div>
+			<nav id="tabs" role="tablist" hidden>
+				<button type="button" role="tab" data-view="overview" data-i18n="tab.overview">Overview</button>
+				<button type="button" role="tab" data-view="rooms"><span data-i18n="tab.rooms">Rooms</span> <span id="rooms-count" class="count">0</span></button>
+				<button type="button" role="tab" data-view="settings" data-i18n="tab.settings">Settings</button>
+				<button type="button" role="tab" data-view="events" data-i18n="tab.events">Events</button>
+			</nav>
+			<div class="topbar-end">
+				<span id="status" class="status" role="status"><span class="dot" aria-hidden="true"></span><span id="status-text">Not connected</span></span>
+				<button id="language" type="button" class="ghost" lang="zh">中文</button>
+				<button id="forget-token" type="button" class="ghost" data-i18n="signOut" hidden>Sign out</button>
+			</div>
+		</header>
+
+		<section id="token-panel" class="panel token">
+			<h2 data-i18n="tokenHeading">Admin token</h2>
+			<p class="muted" data-i18n="tokenHelp">Paste the token once. It stays in this browser and goes in the Authorization header of every request.</p>
+			<form id="token-form">
+				<input id="token-input" type="password" autocomplete="off" placeholder="Admin token" aria-label="Admin token" data-i18n-placeholder="tokenHeading" required>
+				<button type="submit" class="primary" data-i18n="connect">Connect</button>
+			</form>
+		</section>
+
+		<main id="dashboard" hidden>
+			<!-- Overview -->
+			<section data-view="overview" role="tabpanel">
+				<h2 class="section-title" data-i18n="players">Players</h2>
+				<div class="stats">
+					<div class="stat"><span class="label" data-i18n="rooms">Rooms</span><span class="value" id="total-rooms">–</span><span class="sub" id="total-phases"></span></div>
+					<div class="stat"><span class="label" data-i18n="humans">Humans</span><span class="value" id="total-humans">–</span></div>
+					<div class="stat"><span class="label" data-i18n="bots">Bots</span><span class="value" id="total-bots">–</span></div>
+					<div class="stat"><span class="label" data-i18n="alive">Alive</span><span class="value" id="total-alive">–</span></div>
+					<div class="stat"><span class="label" data-i18n="ghosts">Ghosts</span><span class="value" id="total-ghosts">–</span></div>
+				</div>
+
+				<h2 class="section-title" data-i18n="server">Server</h2>
+				<div class="stats">
+					<div class="stat"><span class="label" data-i18n="uptime">Uptime</span><span class="value" id="uptime">–</span></div>
+					<div class="stat"><span class="label" data-i18n="connections">Connections</span><span class="value" id="connections">–</span></div>
+					<div class="stat" id="tick-stat"><span class="label" data-i18n="tickTime">Tick time</span><span class="value" id="tick-time">–</span><span class="sub" data-i18n="tickBudget">Budget 50 ms</span></div>
+					<div class="stat" id="cpu-stat"><span class="label" data-i18n="cpu">CPU</span><span class="value" id="cpu">–</span></div>
+					<div class="stat"><span class="label" data-i18n="outgoing">Outgoing</span><span class="value" id="outgoing">–</span></div>
+					<div class="stat"><span class="label" data-i18n="memory">Memory</span><span class="value" id="memory">–</span><span class="sub" id="memory-heap"></span></div>
+					<div class="stat"><span class="label" data-i18n="reconnects">Reconnects</span><span class="value" id="reconnects">–</span><span class="sub" data-i18n="sinceStart">Since the server started</span></div>
+				</div>
+
+				<h2 class="section-title" data-i18n="results">Recent results</h2>
+				<div class="panel flush">
+					<div class="scroll">
+						<table>
+							<thead><tr>
+								<th data-i18n="ended">Ended</th><th data-i18n="room">Room</th><th data-i18n="winner">Winner</th>
+								<th data-i18n="length">Length</th><th data-i18n="reason">Reason</th><th class="num" data-i18n="humans">Humans</th>
+								<th class="num" data-i18n="bots">Bots</th><th class="num" data-i18n="alive">Alive</th><th class="num" data-i18n="ghosts">Ghosts</th>
+							</tr></thead>
+							<tbody id="result-rows"></tbody>
+						</table>
+					</div>
+				</div>
+			</section>
+
+			<!-- Rooms -->
+			<section data-view="rooms" role="tabpanel" hidden>
+				<p class="muted intro" data-i18n="roomsHelp">Start forces a lobby to start now. Reset starts a fresh match with the connected players. End finishes a running match and ranks the squads. Start and Reset use the next match settings.</p>
+				<div id="room-cards" class="cards"></div>
+			</section>
+
+			<!-- Settings -->
+			<section data-view="settings" role="tabpanel" hidden>
+				<div class="columns">
+					<form id="settings-form" class="panel">
+						<h2 data-i18n="nextMatch">Next match</h2>
+						<p class="muted" data-i18n="settingsHelp">These apply to matches that start after you save, including rooms already in the lobby. They last until the server restarts.</p>
+						<div class="field">
+							<label for="ghosts-enabled" data-i18n="setting.ghostsEnabled">Ghosts</label>
+							<label class="switch"><input id="ghosts-enabled" name="ghostsEnabled" type="checkbox"><span aria-hidden="true"></span></label>
+						</div>
+						<div class="field">
+							<label for="ghost-cooldown" data-i18n="ghostCooldownSeconds">Ghost bomb cooldown</label>
+							<span class="with-unit"><input id="ghost-cooldown" name="ghostBombCooldownMs" type="number" min="10" step="0.001" required><span data-i18n="seconds">s</span></span>
+						</div>
+						<div class="buttons">
+							<button type="submit" class="primary" data-i18n="save">Save</button>
+							<button id="settings-revert" type="button" data-i18n="undo">Undo</button>
+						</div>
+					</form>
+
+					<div class="panel flush">
+						<div class="panel-head">
+							<h2 data-i18n="allSettings">All settings</h2>
+							<select id="settings-room" aria-label="Match to compare with" data-i18n-label="pickMatch"></select>
+						</div>
+						<div class="scroll">
+							<table>
+								<thead><tr><th data-i18n="setting">Setting</th><th data-i18n="currentMatch">Current match</th><th data-i18n="nextMatch">Next match</th></tr></thead>
+								<tbody id="settings-rows"></tbody>
+							</table>
+						</div>
+					</div>
+				</div>
+			</section>
+
+			<!-- Events -->
+			<section data-view="events" role="tabpanel" hidden>
+				<div class="toolbar">
+					<select id="event-filter" aria-label="Event filter" data-i18n-label="eventFilter"></select>
+					<span class="muted" data-i18n="eventsHelp">Latest 50 matching events, newest first.</span>
+					<button id="download-log" type="button" class="primary" data-i18n="downloadLog">Download the log</button>
+				</div>
+				<div class="panel flush">
+					<div class="scroll">
+						<table>
+							<thead><tr><th data-i18n="time">Time</th><th data-i18n="room">Room</th><th data-i18n="event">Event</th><th data-i18n="details">Details</th></tr></thead>
+							<tbody id="event-rows"></tbody>
+						</table>
+					</div>
+				</div>
+			</section>
+		</main>
+
+		<dialog id="match-events-dialog" aria-labelledby="match-events-title">
+			<div class="toolbar">
+				<h2 id="match-events-title"></h2>
+				<button type="button" id="match-events-close" data-i18n="close" autofocus>Close</button>
+			</div>
+			<p data-i18n="matchEventsHelp">Latest 200 events for this match, newest first.</p>
+			<div class="panel flush scroll" tabindex="0" aria-labelledby="match-events-title">
+				<table>
+					<thead><tr><th data-i18n="time">Time</th><th data-i18n="event">Event</th><th data-i18n="details">Details</th></tr></thead>
+					<tbody id="match-event-rows"></tbody>
+				</table>
+			</div>
+		</dialog>
+
+		<dialog id="confirm-dialog">
+			<h2 id="confirm-title"></h2>
+			<p id="confirm-text"></p>
+			<div class="buttons end">
+				<button type="button" id="confirm-cancel" data-i18n="cancel">Cancel</button>
+				<button type="button" id="confirm-ok" class="danger-solid"></button>
+			</div>
+		</dialog>
+		<div id="toasts" aria-live="polite"></div>
+
+		<script src="/admin/admin-page.js"></script>
+	</body>
+</html>

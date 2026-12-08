@@ -724,7 +724,7 @@ func tile_at(tile: Vector2i) -> String:
 
 
 ## Returns the special ground at tile, as in Protocol v0's map.terrain ("i", "m", "q", "v", "g" or "h"), or "." for
-## plain ground. Healing ("h"), ice ("i") and cover ("g") have gameplay rules.
+## plain ground. Healing ("h"), ice ("i"), mud ("m"), quicksand ("q") and cover ("g") have gameplay rules.
 func terrain_at(tile: Vector2i) -> String:
 	if _terrain.is_empty() or not is_in_bounds(tile):
 		return "."

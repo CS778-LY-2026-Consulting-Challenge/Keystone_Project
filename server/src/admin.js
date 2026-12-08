@@ -6,7 +6,7 @@ import { playerCounts, TICK_RATE } from './game.js';
 // The admin API, mounted at /admin/api. server/ADMIN.md describes it.
 const digest = (value) => createHash('sha256').update(value).digest();
 
-export function adminRouter({ game, metrics, eventLog, token }) {
+export function adminRouter({ game, metrics, eventLog, saveGhostConfig, token }) {
   // Without a token the API stays closed, so a server started without ADMIN_TOKEN is never open.
   const expected = token?.trim() ? digest(token.trim()) : null;
   const router = express.Router();
@@ -29,7 +29,7 @@ export function adminRouter({ game, metrics, eventLog, token }) {
   const json = express.json({ limit: '1kb' });
   router.route('/config')
     .post(json, (req, res) => {
-      if (!game.configureGhosts(req.body)) {
+      if (!game.configureGhosts(req.body, saveGhostConfig)) {
         return res.status(400).json({
           error: 'send ghostsEnabled (boolean), ghostBombCooldownMs (integer >= 10000), or both'
         });
@@ -40,12 +40,18 @@ export function adminRouter({ game, metrics, eventLog, token }) {
   for (const command of ['start', 'reset', 'end']) {
     router.route(`/match/${command}`)
       .post(json, (req, res) => {
-        const { roomId } = req.body ?? {};
-        if (typeof roomId !== 'string' || !roomId.trim()) {
-          return res.status(400).json({ error: 'send roomId from GET /admin/api/state' });
+        const { roomId, matchId } = req.body ?? {};
+        if (typeof roomId !== 'string' || !roomId.trim() || (matchId !== undefined && typeof matchId !== 'string')) {
+          return res.status(400).json({ error: 'send roomId and, optionally, matchId from GET /admin/api/state' });
         }
         const room = [...game.rooms.values()].find(room => room.roomId === roomId);
         if (!room) return res.status(404).json({ error: 'room not found' });
+        // A matchId pins the command to the match the operator saw, so a confirmation that
+        // outlives that match cannot reset or end the one that replaced it.
+        if (matchId !== undefined && room.matchId !== matchId) {
+          return res.status(409).json({ error: 'the room has moved on to another match', phase: room.phase,
+            matchId: room.matchId ?? null });
+        }
         if (!game.controlMatch(room, command)) {
           return res.status(409).json({ error: `cannot ${command} this room`, phase: room.phase });
         }
@@ -55,11 +61,17 @@ export function adminRouter({ game, metrics, eventLog, token }) {
   }
   router.route('/events')
     .get((req, res) => {
-      const { limit = '50' } = req.query;
+      const { limit = '50', matchId } = req.query;
       if (typeof limit !== 'string' || !/^\d+$/.test(limit) || Number(limit) < 1 || Number(limit) > EVENT_LIMIT) {
         return res.status(400).json({ error: `limit must be an integer from 1 to ${EVENT_LIMIT}` });
       }
-      res.json({ events: eventLog.recent(Number(limit)) });
+      if (matchId === undefined) return res.json({ events: eventLog.recent(Number(limit)) });
+      if (typeof matchId !== 'string' || !matchId.trim()) {
+        return res.status(400).json({ error: 'matchId must be a single non-empty string' });
+      }
+      const room = [...game.rooms.values()].find(room => room.matchId === matchId);
+      if (!room) return res.status(404).json({ error: 'match not found' });
+      res.json({ events: eventLog.recentForMatch(room, Number(limit)) });
     })
     .all(methodNotAllowed('GET, HEAD'));
   router.route('/log')
@@ -98,7 +110,8 @@ export function adminState(game, metrics) {
     },
     nextMatchSettings: game.settings,
     totals,
-    rooms
+    rooms,
+    recentResults: game.recentResults
   };
 }
 

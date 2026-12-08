@@ -73,7 +73,7 @@ Send movement changes and key releases (`move: "none"`). On browser focus loss o
 
 `map.tiles` is a row-major ASCII string of exactly `width * height` characters: `.` means floor, `#` means solid wall and `+` means breakable wall. No other characters are valid. Tile `(x, y)` is the character at index `y * width + x`. Both wall kinds block movement while present. `Player` is `{playerId: integer >= 1, squadId: integer >= 1, x: integer >= 0, y: integer >= 0, facing: "up" | "down" | "left" | "right"}` with `x < map.width` and `y < map.height`. `roster` maps IDs to names and squads. Neither IDs, roster ordering nor `lobby_state` may identify bots to players.
 
-`map.name` and `map.terrain` are optional (#121). `name` tells the client which art to draw; a client that doesn't know it draws plain tiles. `terrain` has one character per tile in the order of `tiles`: `.` plain, `i` ice, `m` mud, `q` quicksand, `v` vent, `g` cover, `h` healing. It never changes during a match. Healing (`h`), ice (`i`) and cover (`g`) have rules (below); every other open tile behaves like floor. Both are sent in `match_start` with binary snapshots too.
+`map.name` and `map.terrain` are optional (#121). `name` tells the client which art to draw; a client that doesn't know it draws plain tiles. `terrain` has one character per tile in the order of `tiles`: `.` plain, `i` ice, `m` mud, `q` quicksand, `v` vent, `g` cover, `h` healing. It never changes during a match. Healing (`h`), ice (`i`), mud (`m`), quicksand (`q`) and cover (`g`) have rules (below); every other open tile behaves like floor. Both are sent in `match_start` with binary snapshots too.
 
 #### Healing tiles (#144)
 
@@ -91,6 +91,10 @@ The healing tile is `h` in `map.terrain`, the ground under a tile. It is not the
 #### Ice tiles (#274)
 
 Stepping away from an intact ice tile (`i` in `map.terrain`) reduces the step interval to `max(1, round(base * 2 / 3))` whole ticks, where `base = max(1, round(moveInterval * 3 / (3 + speed)))` is the plain-floor step interval for the player's speed power-up level (`0`–`2`). At the default movement speed of 5 tiles/second (`moveInterval = 4`), steps from ice take 3, 2, or 1 tick instead of 4, 3, or 2. The boost applies to living players, bots and ghosts (before `GHOST_MOVEMENT_FACTOR`). A collapsed ice tile (`~`) is impassable and no longer applies the ice boost. No extra snapshot fields are needed because `match_start.map.terrain` already carries `i` tiles.
+
+#### Mud and quicksand tiles (#288)
+
+Stepping away from an intact mud (`m`) or quicksand (`q`) tile in `map.terrain` increases the step interval to `max(base + 1, round(base * 4 / 3))` whole ticks on mud and `max(base + 2, round(base * 3 / 2))` whole ticks on quicksand, where `base = max(1, round(moveInterval * 3 / (3 + speed)))` is the plain-floor step interval. At the default movement speed of 5 tiles/second (`moveInterval = 4`), steps take 5, 4, or 3 ticks from mud and 6, 5, or 4 ticks from quicksand across speed power-up levels `0`–`2` (versus 4, 3, or 2 on plain floor). The slowdown applies to living players, bots and ghosts (before `GHOST_MOVEMENT_FACTOR`). Collapsed mud and quicksand tiles (`~`) are impassable and no longer apply the slowdown. No extra snapshot fields are needed because `match_start.map.terrain` already carries `m` and `q` tiles.
 
 #### Cover tiles (#289)
 
