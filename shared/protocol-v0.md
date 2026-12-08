@@ -73,7 +73,7 @@ Send movement changes and key releases (`move: "none"`). On browser focus loss o
 
 `map.tiles` is a row-major ASCII string of exactly `width * height` characters: `.` means floor, `#` means solid wall and `+` means breakable wall. No other characters are valid. Tile `(x, y)` is the character at index `y * width + x`. Both wall kinds block movement while present. `Player` is `{playerId: integer >= 1, squadId: integer >= 1, x: integer >= 0, y: integer >= 0, facing: "up" | "down" | "left" | "right"}` with `x < map.width` and `y < map.height`. `roster` maps IDs to names and squads. Neither IDs, roster ordering nor `lobby_state` may identify bots to players.
 
-`map.name` and `map.terrain` are optional (#121). `name` tells the client which art to draw; a client that doesn't know it draws plain tiles. `terrain` has one character per tile in the order of `tiles`: `.` plain, `i` ice, `m` mud, `q` quicksand, `v` vent, `g` cover, `h` healing. It never changes during a match. Healing (`h`) and ice (`i`) have rules (below); every other open tile behaves like floor. Both are sent in `match_start` with binary snapshots too.
+`map.name` and `map.terrain` are optional (#121). `name` tells the client which art to draw; a client that doesn't know it draws plain tiles. `terrain` has one character per tile in the order of `tiles`: `.` plain, `i` ice, `m` mud, `q` quicksand, `v` vent, `g` cover, `h` healing. It never changes during a match. Healing (`h`), ice (`i`) and cover (`g`) have rules (below); every other open tile behaves like floor. Both are sent in `match_start` with binary snapshots too.
 
 #### Healing tiles (#144)
 
@@ -91,6 +91,10 @@ The healing tile is `h` in `map.terrain`, the ground under a tile. It is not the
 #### Ice tiles (#274)
 
 Stepping away from an intact ice tile (`i` in `map.terrain`) reduces the step interval to `max(1, round(base * 2 / 3))` whole ticks, where `base = max(1, round(moveInterval * 3 / (3 + speed)))` is the plain-floor step interval for the player's speed power-up level (`0`–`2`). At the default movement speed of 5 tiles/second (`moveInterval = 4`), steps from ice take 3, 2, or 1 tick instead of 4, 3, or 2. The boost applies to living players, bots and ghosts (before `GHOST_MOVEMENT_FACTOR`). A collapsed ice tile (`~`) is impassable and no longer applies the ice boost. No extra snapshot fields are needed because `match_start.map.terrain` already carries `i` tiles.
+
+#### Cover tiles (#289)
+
+A living player standing on an intact cover tile (`g` in `map.terrain`) is concealed from opposing squads unless a living member (or active ghost) of the observing squad is within Manhattan distance `2` (`|dx| + |dy| <= 2`). The player themselves and their squadmates always see teammates in cover (drawn with a subtle translucent tint on the client). Knocked-out players and active ghosts are not concealed by cover, bombs and explosions remain visible as normal, and collapsed cover tiles (`~`) no longer provide cover. Bots follow the same reveal rule when deciding whether to bomb an opponent. No extra snapshot fields are needed because `match_start.map.terrain` already carries `g` tiles.
 
 Each snapshot's `players` array contains every player and replaces the previous array. On `match_start` for a new `matchId`, reset the last accepted snapshot tick to `-1`. Compare incoming ticks only against the previous accepted `snapshot.tick`, never against `match_start.tick`, so the initial tick-0 snapshot is accepted. Ignore snapshots for other match IDs and snapshots whose tick is not newer. Tick gaps are allowed for slow clients; each v0 snapshot replaces the full player state. `elapsedMs` is simulation time derived from `floor(tick * 1000 / tickRateHz)` (50 ms per tick in v0), not wall-clock time.
 

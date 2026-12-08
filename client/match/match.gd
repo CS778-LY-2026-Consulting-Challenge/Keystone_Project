@@ -36,6 +36,8 @@ const CAMERA_DRAG_MARGIN := 0.2
 const CAMERA_EDGE_TILES := 0.5
 ## Play bomb and explosion sounds for events on screen or within this many tiles past the viewport edge.
 const AUDIO_MARGIN_TILES := 2.0
+## Living opponents on intact cover ("g") stay hidden unless a friendly spotter is within this Manhattan distance (#289).
+const COVER_REVEAL_DISTANCE := 2
 ## Players shown in the Godot editor only, standing on the map's EDITOR_PREVIEW in map.gd, so match.tscn shows
 ## what a match looks like. Change them freely: the game always places players from snapshots.
 const EDITOR_PREVIEW_PLAYERS: Array[Dictionary] = [
@@ -346,9 +348,12 @@ func _select_spectator_target(player_id: int) -> void:
 
 
 func _update_watched_player(index: int) -> void:
+	var previous_target := _spectator_target_id
 	_spectator_target_id = _spectator_candidates[index]
 	var display_name: String = _display_names.get(_spectator_target_id, "")
 	_results.set_spectator_target(display_name, index, _spectator_candidates.size())
+	if _spectator_target_id != previous_target:
+		_update_overlaps()
 
 
 func _request_knockout_choice(choice: String) -> void:
@@ -1005,6 +1010,7 @@ func _show_match_result(snapshot: Dictionary, result: Dictionary, was_ghost: boo
 	_match_finished = true
 	_can_return_as_ghost = false
 	_ghost_play_ended_at_warning = false
+	_update_overlaps()
 	_input_handler.stop()
 	_match_menu.close()
 	_play_sfx(&"stop_music")
@@ -1317,14 +1323,65 @@ func _read_cells(raw_cells: Array) -> Array[Vector2i]:
 	return cells
 
 
+## Updates stealth tint and rival visibility for living players standing on intact cover ("g") tiles (#289).
+## Friendly players (self and squad) stay visible with a stealth tint; rivals are hidden unless within
+## COVER_REVEAL_DISTANCE Manhattan tiles of a living squadmate, an active local ghost, or the spectated target.
+func _update_cover_visibility() -> void:
+	var tiles_by_id: Dictionary[int, Vector2i] = {}
+	var observer_tiles: Array[Vector2i] = []
+	for player_id: int in _player_views:
+		var player := _player_views[player_id]
+		var tile := _map.tile_at_position(player.position)
+		tiles_by_id[player_id] = tile
+		var side := _side_of(player_id)
+		var is_friendly_spotter := side in [ArtStyle.Side.SELF, ArtStyle.Side.SQUAD] \
+				and (not player.is_knocked_out() or (player_id == _local_player_id and player.is_ghost()))
+		var is_spectated_spotter := _results != null and _results.is_spectating() \
+				and player_id == _spectator_target_id and not player.is_knocked_out()
+		if is_friendly_spotter or is_spectated_spotter:
+			observer_tiles.append(tile)
+
+	for player_id: int in _player_views:
+		var player := _player_views[player_id]
+		if player.is_knocked_out():
+			player.set_in_cover(false)
+			player.set_hidden_in_cover(false)
+			continue
+		var tile: Vector2i = tiles_by_id[player_id]
+		if _terrain_at(tile) != "g":
+			player.set_in_cover(false)
+			player.set_hidden_in_cover(false)
+			continue
+		var side := _side_of(player_id)
+		if side in [ArtStyle.Side.SELF, ArtStyle.Side.SQUAD]:
+			player.set_in_cover(true)
+			player.set_hidden_in_cover(false)
+			continue
+		if _match_finished:
+			player.set_in_cover(false)
+			player.set_hidden_in_cover(false)
+			continue
+		var revealed := false
+		for obs: Vector2i in observer_tiles:
+			if absi(tile.x - obs.x) + absi(tile.y - obs.y) <= COVER_REVEAL_DISTANCE:
+				revealed = true
+				break
+		player.set_in_cover(false)
+		player.set_hidden_in_cover(not revealed)
+
+
 ## Where players stand on the same spot, shows only the one with the highest priority and puts the overlap
 ## badge there (#180). Players are grouped by where they are on screen, not by their tile in the snapshot:
 ## a player sliding onto someone's tile stays visible until they get there, and players walking together
 ## keep their badge with them.
 func _update_overlaps() -> void:
+	_update_cover_visibility()
 	var players_by_spot: Dictionary[Vector2, Array] = {}
 	for player_id: int in _player_views.keys():
 		var player := _player_views[player_id]
+		if player.is_hidden_in_cover():
+			player.visible = false
+			continue
 		if player.is_knocked_out():
 			# Knocked-out players lie under the living: always shown, never hiding anyone or counted on a badge.
 			player.visible = true
@@ -1381,7 +1438,7 @@ func _update_overlaps() -> void:
 	# Skip ghosts that have faded out completely.
 	var spots: Array[Vector2] = []
 	for player: PlayerView in _player_views.values():
-		if not player.is_ghost_gone():
+		if not player.is_ghost_gone() and not player.is_hidden_in_cover():
 			spots.append(player.position)
 	_map.fade_overhangs(spots)
 

@@ -38,6 +38,8 @@ const MIN_GHOST_BOMB_COOLDOWN_MS = 10_000;
 const GHOST_MOVEMENT_FACTOR = 0.8;
 // Stepping away from an ice tile ('i' in map.terrain) takes two-thirds as many ticks (rounded, minimum 1).
 const ICE_STEP_FACTOR = 2 / 3;
+// Living players on intact cover ('g' in map.terrain) are hidden from opposing squads beyond this Manhattan distance.
+export const COVER_REVEAL_DISTANCE = 2;
 // Map coordinates grow to the right and down. Use a fixed order for adjacent landings.
 const GHOST_LANDING_OFFSETS = [directions.up, directions.left, directions.right, directions.down];
 
@@ -872,6 +874,25 @@ export class Game {
     if (!terrain || x < 0 || y < 0 || x >= width || y >= height) return '.';
     return terrain[y * width + x] ?? '.';
   }
+  // Intact cover tile ('g' in map.terrain). Collapsed tiles ('~') no longer provide cover (#289).
+  isInCover(x, y, combat = null) {
+    const collapsed = combat?.inBounds(x, y) && combat.tiles[y * this.map.width + x] === '~';
+    return !collapsed && this.terrainAt(x, y) === 'g';
+  }
+  // Living players on intact cover are hidden from opposing squads unless a living member or active ghost
+  // of the observing squad is within COVER_REVEAL_DISTANCE Manhattan tiles (#289).
+  isConcealedFromSquad(target, observerSquadId, room) {
+    if (!target || target.hp === 0 || target.squadId === observerSquadId) return false;
+    if (!this.isInCover(target.x, target.y, room?.combat)) return false;
+    for (const member of room?.players ?? []) {
+      if (member.squadId !== observerSquadId) continue;
+      if (member.hp === 0 && member.ghostMode !== 'ghost') continue;
+      if (Math.abs(member.x - target.x) + Math.abs(member.y - target.y) <= COVER_REVEAL_DISTANCE) {
+        return false;
+      }
+    }
+    return true;
+  }
   // How long a step away from a tile takes. Stepping away from an intact ice tile ('i') shortens the step.
   // Keep the result a whole number of ticks. Each speed power-up makes steps about a quarter quicker.
   ticksPerStep(x, y, speed = 0, combat = null) {
@@ -1009,7 +1030,8 @@ export class Game {
       }
       for (const [bot, controller] of activeBots) {
         const moveInterval = this.ticksPerStep(bot.x, bot.y, bot.speed, room.combat);
-        if (controller.wantsBomb(bot, room, dangerAt, moveInterval)) bombPlacements.push(bot);
+        if (controller.wantsBomb(bot, room, dangerAt, moveInterval,
+          opponent => !this.isConcealedFromSquad(opponent, bot.squadId, room))) bombPlacements.push(bot);
       }
       bombPlacements.sort((a, b) => a.playerId - b.playerId);
       // Only a successful placement starts a cooldown, using the match clock shared with the HUD.
