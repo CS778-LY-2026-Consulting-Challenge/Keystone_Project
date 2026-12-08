@@ -479,6 +479,9 @@ func _handle_text(text: String) -> void:
 		if _in_match and message.matchId == _match_id and message.tick >= _combat_stats_tick:
 			_combat_stats_tick = message.tick
 			_combat_stats = {"kills": message.kills, "damage": message.damage}
+			for field: String in ["targets", "sources"]:
+				if message.has(field):
+					_combat_stats[field] = message[field]
 		return
 	if type == "snapshot":
 		if not _in_match or message.matchId != _match_id or message.tick <= _last_json_snapshot_tick:

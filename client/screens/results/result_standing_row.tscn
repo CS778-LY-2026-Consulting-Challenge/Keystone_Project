@@ -1,0 +1,60 @@
+[gd_scene format=3]
+
+[ext_resource type="Theme" path="res://screens/results/match_results_theme.tres" id="1_theme"]
+
+[ext_resource type="Script" path="res://screens/results/result_standing_row.gd" id="2_row"]
+
+[node name="ResultStandingRow" type="PanelContainer"]
+mouse_filter = 2
+theme = ExtResource("1_theme")
+theme_type_variation = &"StandingRow"
+script = ExtResource("2_row")
+
+[node name="Line" type="HBoxContainer" parent="."]
+layout_mode = 2
+mouse_filter = 2
+theme_override_constants/separation = 12
+
+[node name="Place" type="Label" parent="Line"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(62, 0)
+layout_mode = 2
+mouse_filter = 2
+theme_type_variation = &"RankLabel"
+horizontal_alignment = 1
+vertical_alignment = 1
+text = "#1"
+
+[node name="Squad" type="VBoxContainer" parent="Line"]
+layout_mode = 2
+size_flags_horizontal = 3
+mouse_filter = 2
+theme_override_constants/separation = 1
+
+[node name="SquadName" type="Label" parent="Line/Squad"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_type_variation = &"StandingName"
+text = "Your squad"
+
+[node name="Members" type="Label" parent="Line/Squad"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_type_variation = &"Muted"
+autowrap_mode = 3
+text = "Avery, Jules, Morgan"
+
+[node name="RosterPortraits" type="HBoxContainer" parent="Line"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_vertical = 4
+mouse_filter = 2
+theme_override_constants/separation = 5
+
+[node name="Winner" type="Label" parent="Line"]
+unique_name_in_owner = true
+visible = false
+layout_mode = 2
+size_flags_vertical = 4
+theme_type_variation = &"WinnerBadge"
+text = "Winner"

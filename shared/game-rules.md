@@ -18,14 +18,14 @@ Your squad is alive while any member has at least one heart. A living bot on you
 | How the match ends | What you see in the results |
 |---|---|
 | **Exactly one squad is still alive** | The match ends immediately with that squad in first place. One survivor on one heart is enough. |
-| **Two or more squads survive to the five-minute limit** | Every surviving squad shares first place and the result is a draw. The survivors' remaining hearts and player counts do not break this tie. |
+| **Two or more squads survive to the five-minute limit** | Every surviving squad earns first place. Your results banner shows your squad's placement. If your squad survived, the banner reads **First place** and your squad appears at #1. The other surviving squads are listed alphabetically by member names, with consecutive list numbers. They also earn first place. |
 | **The last squads all go out at once** | Rank those squads by the total hearts they had immediately before they went out. The squad with the most hearts wins if it ranks first alone. A tie for first is a draw. |
 
 The game settles all eliminations at the same instant before judging the winner. For example, if a bomb and the collapse take the last survivor from each of the two remaining squads at the same instant, both squads count as eliminated.
 
 Surviving squads always place ahead of eliminated squads. Among eliminated squads, the one that lasted longer places higher. If two squads go out at the same instant, compare their total hearts just before the eliminations. If those totals are equal, the squads share the place. The next rank skips the spots taken by the tie.
 
-- **Draw at the timer.** When the timer reaches 0:00 after five minutes, squad A has one survivor with one heart and squad B has two survivors with three hearts between them. Both finish first. The most recent squad to go out finishes third.
+- **Multiple squads survive the timer.** When the timer reaches 0:00 after five minutes, squad A has one survivor with one heart and squad B has two survivors with three hearts between them. Both finish first. The most recent squad to go out finishes third.
 - **Two squads go out together.** The same collapse wave takes the last members of squads A and B. A had three hearts across its members just before the wave and B had two. A places above B. If those were the last two squads, A wins.
 - **Different elimination times.** A squad knocked out with three hearts left at 2:10 places below a squad knocked out with one heart left at 2:11. The earlier hearts only matter when the elimination times match.
 

@@ -129,8 +129,8 @@ func _check_combat_stats() -> void:
 		"squadRank": 2,
 		"combatStats": {"kills": 2, "damage": 3},
 	})
-	var results: Control = view._results._combat_stats
-	_check(results.is_visible_in_tree() and results._kills_value.text == "2" and results._damage_value.text == "3",
+	var results: Control = view._results._screen
+	_check(results.is_visible_in_tree() and results.get_node("%KillsValue").text == "2" and results.get_node("%DamageValue").text == "3",
 		"combat stats: results include changes from the final tick")
 	_restart(view, "stats-2", {})
 	_check(not live.visible and not results.is_visible_in_tree(), "combat stats: reset when a new match starts")
