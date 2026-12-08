@@ -38,6 +38,9 @@ const MIN_GHOST_BOMB_COOLDOWN_MS = 10_000;
 const GHOST_MOVEMENT_FACTOR = 0.8;
 // Stepping away from an ice tile ('i' in map.terrain) takes two-thirds as many ticks (rounded, minimum 1).
 const ICE_STEP_FACTOR = 2 / 3;
+// Stepping away from mud ('m') or quicksand ('q') increases the step interval (rounded, at least +1 / +2 ticks).
+const MUD_STEP_FACTOR = 4 / 3;
+const QUICKSAND_STEP_FACTOR = 3 / 2;
 // Map coordinates grow to the right and down. Use a fixed order for adjacent landings.
 const GHOST_LANDING_OFFSETS = [directions.up, directions.left, directions.right, directions.down];
 
@@ -865,13 +868,18 @@ export class Game {
     if (!terrain || x < 0 || y < 0 || x >= width || y >= height) return '.';
     return terrain[y * width + x] ?? '.';
   }
-  // How long a step away from a tile takes. Stepping away from an intact ice tile ('i') shortens the step.
-  // Keep the result a whole number of ticks. Each speed power-up makes steps about a quarter quicker.
+  // How long a step away from a tile takes. Stepping away from an intact ice ('i'), mud ('m') or quicksand ('q')
+  // tile adjusts the step interval. Keep the result a whole number of ticks. Each speed power-up makes steps about
+  // a quarter quicker.
   ticksPerStep(x, y, speed = 0, combat = null) {
     const base = Math.max(1, Math.round(this.moveInterval * 3 / (3 + speed)));
     const collapsed = combat?.inBounds(x, y) && combat.tiles[y * this.map.width + x] === '~';
-    if (collapsed || this.terrainAt(x, y) !== 'i') return base;
-    return Math.max(1, Math.round(base * ICE_STEP_FACTOR));
+    if (collapsed) return base;
+    const terrain = this.terrainAt(x, y);
+    if (terrain === 'i') return Math.max(1, Math.round(base * ICE_STEP_FACTOR));
+    if (terrain === 'm') return Math.max(base + 1, Math.round(base * MUD_STEP_FACTOR));
+    if (terrain === 'q') return Math.max(base + 2, Math.round(base * QUICKSAND_STEP_FACTOR));
+    return base;
   }
   // Returns true when the player stepped onto a new tile this tick.
   movePlayer(player, movement, move, room) {
