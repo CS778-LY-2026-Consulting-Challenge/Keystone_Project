@@ -20,6 +20,8 @@ const HealEffect = preload("res://match/player/heal_effect.gd")
 const KnockoutEffect = preload("res://match/knockout/knockout_effect.gd")
 const PowerUpDropEffect = preload("res://match/knockout/power_up_drop_effect.gd")
 const MatchMenu = preload("res://match/match_menu.gd")
+const MATCH_MENU_SCENE := preload("res://match/match_menu.tscn")
+const UI_THEME := preload("res://screens/ui/ui_theme.tres")
 const ResultsView = preload("res://screens/results/results.gd")
 const PLAYER_SCENE := preload("res://match/player/player.tscn")
 ## A knocked-out player drops power-ups on tiles up to this many steps away (#270, server DROP_RADIUS).
@@ -164,15 +166,14 @@ func _ready() -> void:
 	var top_center := CenterContainer.new()
 	hud.add_child(top_center)
 	top_center.set_anchors_and_offsets_preset(Control.PRESET_TOP_WIDE)
-	# Sits below the HUD timer (20..84) and the area name (100..150), and above the final stage notice (200..330).
+	# Sits below the HUD timer (20..87) and the area name (100..150), and above the final stage notice (200..330).
 	top_center.offset_top = 156
 	top_center.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_match_status = Label.new()
 	_match_status.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_match_status.add_theme_font_size_override("font_size", 30)
-	_match_status.add_theme_color_override("font_color", Color("ffd84a"))
-	_match_status.add_theme_color_override("font_outline_color", Color("111822"))
-	_match_status.add_theme_constant_override("outline_size", 8)
+	# The menu style's MatchStatus text, as in the HUD (#106).
+	_match_status.theme = UI_THEME
+	_match_status.theme_type_variation = &"MatchStatus"
 	top_center.add_child(_match_status)
 	_results = RESULTS_SCENE.instantiate() as ResultsView
 	add_child(_results)
@@ -182,7 +183,7 @@ func _ready() -> void:
 	_results.spectate_prev_requested.connect(_cycle_spectator.bind(-1))
 	_results.spectate_next_requested.connect(_cycle_spectator.bind(1))
 	_results.spectate_player_requested.connect(_select_spectator_target)
-	_match_menu = MatchMenu.new()
+	_match_menu = MATCH_MENU_SCENE.instantiate()
 	add_child(_match_menu)
 	_match_menu.opened.connect(_on_match_menu_opened)
 	_match_menu.closed.connect(_on_match_menu_closed)
@@ -1082,10 +1083,24 @@ func _apply_local_ghost_state(ghost_state: Dictionary, elapsed_ms: int) -> void:
 
 
 func _show_match_result(snapshot: Dictionary, result: Dictionary, was_ghost: bool) -> void:
+	var reason := str(result.get("reason", ""))
+	var rank := int(snapshot.get("squadRank", 0))
 	var heading := "Draw"
+	var outcome := "draw"
 	var winner: Variant = result.get("winnerSquadId")
+	var winning_squad := int(winner) if winner != null else 0
+	var local_squad: int = _squad_ids.get(_local_player_id, 0)
 	if winner != null:
-		heading = "Your squad wins" if int(winner) == _squad_ids.get(_local_player_id, 0) else "Another squad wins"
+		var local_won := winning_squad == local_squad
+		heading = "Your squad wins" if local_won else "Another squad wins"
+		outcome = "win" if local_won else "loss"
+	elif reason == "time_limit":
+		outcome = "placement"
+		heading = "Match complete"
+		if rank == 1:
+			heading = "First place"
+		elif rank > 1:
+			heading = "Squad rank #%d" % rank
 
 	# Mark the match finished before closing the menu so its close handler
 	# cannot restart movement or ghost controls.
@@ -1097,22 +1112,43 @@ func _show_match_result(snapshot: Dictionary, result: Dictionary, was_ghost: boo
 	_match_menu.close()
 	_play_sfx(&"stop_music")
 	_match_status.text = ""
-	var local_squad: int = _squad_ids.get(_local_player_id, 0)
-	var members_by_squad := _squad_members_by_id()
-	var local_members: PackedStringArray = members_by_squad.get(local_squad, PackedStringArray())
-	var standings_rows := _build_standings_rows(snapshot.get("standings", []), members_by_squad, local_squad)
+	var members_by_squad := _result_squad_members()
+	var local_members: Array = members_by_squad.get(local_squad, [])
+	var standings_rows := _build_standings_rows(snapshot.get("standings", []), members_by_squad, local_squad, winning_squad)
+	if outcome == "placement":
+		standings_rows = _order_shared_leaders(standings_rows)
 	var cause := _knockout_cause
 	if was_ghost and not cause.is_empty():
 		cause = "Before becoming a ghost\n" + cause
 	_results.show_result(
 		heading,
-		int(snapshot.get("squadRank", 0)),
+		rank,
 		cause,
-		_describe_result_reason(str(result.get("reason", "")), winner == null),
+		_describe_result_reason(reason),
 		local_members,
 		standings_rows,
-		_combat_stats
+		_combat_stats,
+		{
+			"dealt": _combat_report_rows(_combat_stats.get("targets", [])),
+			"taken": _combat_report_rows(_combat_stats.get("sources", [])),
+		},
+		_characters.get(_local_player_id, ""),
+		outcome
 	)
+
+
+func _combat_report_rows(entries: Array) -> Array[Dictionary]:
+	var rows: Array[Dictionary] = []
+	for entry: Dictionary in entries:
+		var player_id := int(entry.playerId)
+		rows.append({
+			"player_id": player_id,
+			"display_name": _display_names.get(player_id, "Player %d" % player_id),
+			"character": _characters.get(player_id, ""),
+			"damage": entry.damage,
+			"killed": entry.killed,
+		})
+	return rows
 
 
 func _update_warning_cues(warning: Variant, final_stage_started: bool) -> void:
@@ -1126,27 +1162,29 @@ func _update_warning_cues(warning: Variant, final_stage_started: bool) -> void:
 	_match_status.text = "Tiles collapsing — move inward" if warning_inset > 0 else ""
 
 
-func _squad_members_by_id() -> Dictionary[int, PackedStringArray]:
-	var groups: Dictionary[int, PackedStringArray] = {}
-	var local_squad: int = _squad_ids.get(_local_player_id, 0)
-	if local_squad != 0:
-		var own_name: String = _display_names.get(_local_player_id, "")
-		if not own_name.is_empty():
-			groups[local_squad] = PackedStringArray([own_name])
+func _result_squad_members() -> Dictionary[int, Array]:
+	var groups: Dictionary[int, Array] = {}
 	for player_id: int in _display_names:
-		if player_id == _local_player_id:
-			continue
 		var squad_id: int = _squad_ids.get(player_id, 0)
 		if squad_id == 0:
 			continue
-		var members: PackedStringArray = groups.get(squad_id, PackedStringArray())
-		members.append(_display_names[player_id])
-		groups[squad_id] = members
+		var is_self := player_id == _local_player_id
+		var member := {
+			"player_id": player_id,
+			"display_name": _display_names[player_id],
+			"character": _characters.get(player_id, ""),
+			"is_self": is_self,
+		}
+		var members: Array = groups.get_or_add(squad_id, [])
+		if is_self:
+			members.push_front(member)
+		else:
+			members.append(member)
 	return groups
 
 
 func _build_standings_rows(
-		raw_standings: Variant, members_by_squad: Dictionary[int, PackedStringArray], local_squad: int
+		raw_standings: Variant, members_by_squad: Dictionary[int, Array], local_squad: int, winning_squad: int
 ) -> Array[Dictionary]:
 	var rows: Array[Dictionary] = []
 	if not (raw_standings is Array):
@@ -1162,17 +1200,62 @@ func _build_standings_rows(
 			"squad_id": squad_id,
 			"rank": entry_rank,
 			"is_local": squad_id == local_squad,
-			"members": members_by_squad.get(squad_id, PackedStringArray()),
+			"is_winner": squad_id == winning_squad,
+			"members": members_by_squad.get(squad_id, []),
 		})
 	return rows
 
 
-func _describe_result_reason(reason: String, is_draw: bool) -> String:
+## A timed draw keeps the server's shared rank. Only the order and numbers
+## shown within that group are personalized for this results screen.
+func _order_shared_leaders(rows: Array[Dictionary]) -> Array[Dictionary]:
+	var leaders: Array[Dictionary] = []
+	var remaining: Array[Dictionary] = []
+	for row: Dictionary in rows:
+		if row.rank == 1:
+			leaders.append(row)
+		else:
+			remaining.append(row)
+	if leaders.size() < 2:
+		return rows
+	for row: Dictionary in leaders:
+		var ordered: Array = row.members.duplicate()
+		ordered.sort_custom(_compare_result_members)
+		var names := PackedStringArray()
+		for member: Dictionary in ordered:
+			names.append(member.display_name)
+		row["sort_name"] = "\n".join(names).to_lower()
+		if not row.is_local:
+			row["members"] = ordered
+	leaders.sort_custom(_compare_shared_leaders)
+	for index in leaders.size():
+		leaders[index]["display_place"] = index + 1
+	leaders.append_array(remaining)
+	return leaders
+
+
+## Names and skins are sorted as one record. A player ID breaks ties between identical names.
+func _compare_result_members(left: Dictionary, right: Dictionary) -> bool:
+	var order: int = left.display_name.nocasecmp_to(right.display_name)
+	return order < 0 if order != 0 else left.player_id < right.player_id
+
+
+func _compare_shared_leaders(left: Dictionary, right: Dictionary) -> bool:
+	if left.is_local != right.is_local:
+		return left.is_local
+	if left.sort_name != right.sort_name:
+		if str(left.sort_name).is_empty() or str(right.sort_name).is_empty():
+			return not str(left.sort_name).is_empty()
+		return left.sort_name < right.sort_name
+	return left.squad_id < right.squad_id
+
+
+func _describe_result_reason(reason: String) -> String:
 	match reason:
 		"last_squad":
 			return "Last squad standing."
 		"time_limit":
-			return "Time limit reached. First place is shared." if is_draw else "Time limit reached."
+			return "Time limit reached."
 		"all_eliminated":
 			return "All squads eliminated."
 	return ""
