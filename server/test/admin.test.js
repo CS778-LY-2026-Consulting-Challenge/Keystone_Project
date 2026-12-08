@@ -22,11 +22,13 @@ async function fixture(t, options = {}) {
       ...init,
       headers: { ...headers, ...(authorization !== undefined && { Authorization: authorization }) }
     });
-  const connect = async ({ binary = false, shortGhostCooldown = true } = {}) => {
+  const connect = async ({ binary = false, shortGhostCooldown = true, ghostControls = false, ghostDeadline = false } = {}) => {
     const query = new URLSearchParams();
     if (binary) query.set('snapshot', binary === true ? 'binary' : binary);
     if (binary === 'binary-v2') query.set('squadRank', '1');
     if (shortGhostCooldown) query.set('ghostCooldown5s', '1');
+    if (ghostControls) query.set('ghosts', '1');
+    if (ghostDeadline) query.set('ghostDeadline', '1');
     const socket = new WebSocket(`ws://127.0.0.1:${port}/ws?${query}`);
     const messages = [];
     let match;
@@ -351,7 +353,8 @@ test('admin state reports settings, metrics, lobbies and matches', async t => {
   assert.deepEqual(empty.nextMatchSettings, {
     map: { name: null, width: 100, height: 100 }, movementSpeed: 5, countdownMs: 150, matchDurationMs: 210_000,
     collapseStartMs: 60_000, collapseIntervalMs: 15_000, finalStageAtMs: server.game.finalStageMs,
-    ghostsEnabled: false, ghostBombCooldownMs: 5_000, botFillEnabled: true, maxBots: 98, botMix: null
+    ghostsEnabled: false, ghostBombCooldownMs: 5_000, ghostPlayEndsAtMs: 150_000,
+    botFillEnabled: true, maxBots: 98, botMix: null
   });
 
   // One room stays in the lobby, the other starts a match.
@@ -480,6 +483,32 @@ test('admin ghost settings validate updates and stay fixed once a match starts',
   assert.equal(metrics.reconnects, 1);
   assert.deepEqual(rooms.find(room => room.matchId === first.matchId).settings, defaults);
   assert.deepEqual(rooms.find(room => room.matchId === second.matchId).settings, nextMatchSettings);
+});
+
+test('WebSocket ghostDeadline opt-in selects a compatible room deadline', async t => {
+  const { admin, connect } = await fixture(t);
+  await assertNoStore(await admin('/admin/api/config', post({ ghostsEnabled: true })), 200);
+
+  for (const guests of [
+    { ghostControls: true, ghostDeadline: false },
+    { ghostControls: false, ghostDeadline: false },
+    { ghostControls: true, ghostDeadline: true },
+  ]) {
+    const host = await connect({ binary: 'binary-v2', ghostControls: true, ghostDeadline: true });
+    const guest = await connect({ binary: 'binary-v2', ...guests });
+    host.send({ type: 'create_room', displayName: 'Host', requestId: 1 });
+    const { roomId, inviteCode } = await host.wait(m => m.type === 'joined');
+    guest.send({ type: 'join_room', displayName: 'Guest', inviteCode, requestId: 1 });
+    await guest.wait(m => m.type === 'joined');
+    await assertNoStore(await admin('/admin/api/match/start', post({ roomId })), 200);
+    const hostStart = await host.wait(m => m.type === 'match_start');
+    const guestStart = await guest.wait(m => m.type === 'match_start');
+    const usesLegacyDeadline = guests.ghostControls && !guests.ghostDeadline;
+    const expected = usesLegacyDeadline ? hostStart.finalStageAtMs : hostStart.matchDurationMs - 60_000;
+    assert.equal(hostStart.ghostPlayEndsAtMs, expected);
+    assert.equal(guestStart.ghostPlayEndsAtMs, guests.ghostDeadline ? expected : undefined);
+    assert.equal(guestStart.ghostControls, guests.ghostControls || undefined);
+  }
 });
 
 test('match start keeps older clients compatible with the five-second ghost default', async t => {

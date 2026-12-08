@@ -149,6 +149,9 @@ static func _read_match_start(message: Dictionary) -> bool:
 		return false
 	if message.has("finalStageAtMs") and not _read_ints(message, ["finalStageAtMs"]):
 		return false
+	if message.has("ghostPlayEndsAtMs") and (not _read_ints(message, ["ghostPlayEndsAtMs"])
+			or (message.has("matchDurationMs") and message.ghostPlayEndsAtMs >= message.matchDurationMs)):
+		return false
 	for key: String in ["ghostControls", "ghostsEnabled"]:
 		if message.has(key) and not message[key] is bool:
 			return false

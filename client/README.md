@@ -61,6 +61,7 @@ Git cannot merge Godot scene files (`.tscn`) well. So each scene has one owner, 
 | `screens/results/result_member_portrait.tscn` | #109 follow-up | BoniHe |
 | `screens/results/combat_report.tscn` | #260 follow-up | BoniHe |
 | `screens/results/ghost_dock.tscn` | #306 | BoniHe |
+| `screens/results/ghost_cutoff_notice.tscn` | #308 | BoniHe |
 | `match/match.tscn` | #97 | chenjunxi424 |
 | `match/match_menu.tscn` | #241 | HuiyuGao26 |
 | `match/map/map.tscn` | #97 | chenjunxi424 |
@@ -203,7 +204,7 @@ A brief notice confirms a manual switch and names the player who was eliminated 
 
 The dock shows the **Return as a ghost** deadline while you spectate. Returning lands you beside the watched player if an adjacent floor tile is open. If the target is out or the adjacent tiles are blocked, you return at or near your previous position. The dock confirms when the server restores ghost controls. The bomb cooldown carries across spectating, returning and reconnecting.
 
-Your own ghost stays visible through an explosion. At the final warning, ghosts immediately disappear from the arena and minimap. The dock explains why ghost play ended and removes the become or return action, including for players who chose to spectate directly or were still choosing. The final results label your original knockout separately if you played as a ghost. See the [ghost rules](../shared/ghost-rules.md) for landing order, reconnect behavior and the exact cutoff.
+Your own ghost stays visible through an explosion. With current clients, ghosts immediately disappear from the arena and minimap when the timer reaches 1:00 remaining. Rooms that started with an older ghost-capable client use the final collapse warning as the deadline for everyone. Starting ten seconds before the cutoff, a notice under the match timer counts down for anyone who can still play as a ghost. At the cutoff it confirms the switch to spectating for four seconds. The become and return actions disappear at the cutoff. The final results label your original knockout separately if you played as a ghost. See the [ghost rules](../shared/ghost-rules.md) for landing order, reconnect behavior and the exact cutoff.
 
 To check this without a server, run [`check_ghosts.gd`](tools/checks/check_ghosts.gd) and [`check_results.gd`](tools/checks/check_results.gd) as their first lines explain. For a local smoke check by eye, open [`ghost_preview.tscn`](sandbox/wwan509/ghost_preview.tscn) and press **F6**. Press **K** to knock yourself out, choose **Become a ghost** to move at 80% speed and drop bombs with **Space**, **C** to cycle the cooldown (5 s / 10 s / 15 s), **F** to jump to the final warning and see the ghost disappear as the camera starts spectating, and **R** to restart.
 

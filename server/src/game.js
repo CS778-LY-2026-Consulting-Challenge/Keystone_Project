@@ -32,6 +32,7 @@ const COLLAPSE_WARNING_MS = 5_000;
 const COLLAPSE_START_MS = 60_000;
 const COLLAPSE_INTERVAL_MS = 15_000;
 const MATCH_DURATION_MS = 300_000;
+const GHOST_FREE_FINAL_MS = 60_000;
 const COLLAPSE_WAVE_COUNT = 9;
 const COLLAPSE_STEP = ARENA_BLOCK_SIZE / 2;
 // A healing tile ('h' in map.terrain) gives one heart, then rests this long.
@@ -230,7 +231,14 @@ function endGhostPlay(room) {
 
 function ghostPlayOpen(room) {
   return room.phase === 'playing' && room.settings.ghostsEnabled &&
-    room.tick * TICK_MS < room.settings.finalStageAtMs;
+    room.tick * TICK_MS < room.settings.ghostPlayEndsAtMs;
+}
+
+// A connection can resume with a different build, but the room's deadline is already frozen.
+function hasMatchGhostControls(client) {
+  const { ghostsEnabled, ghostPlayEndsAtMs, finalStageAtMs } = client.room.settings;
+  return client.ghostControls &&
+    (!ghostsEnabled || client.ghostDeadline || ghostPlayEndsAtMs === finalStageAtMs);
 }
 
 // A collapse can take the floor away before a player chooses, or under an active ghost.
@@ -341,6 +349,7 @@ export class Game {
     this.settings = Object.freeze({
       map: Object.freeze({ name: this.map.name ?? null, width: map.width, height: map.height }),
       movementSpeed, countdownMs, matchDurationMs, collapseStartMs, collapseIntervalMs, finalStageAtMs: this.finalStageMs,
+      ghostPlayEndsAtMs: Math.max(0, matchDurationMs - GHOST_FREE_FINAL_MS),
       ...ghostDefaults, botFillEnabled: true, maxBots: MAX_BOTS, botMix: null
     });
     this.spawnTiles = Array.from(map.tiles).flatMap((tile, index) => {
@@ -446,9 +455,9 @@ export class Game {
   }
   connect(send, { binarySnapshots = false, collapseSnapshots = false, rankedSnapshots = false, standingsSnapshots = false,
     powerUpSnapshots = false, healSnapshots = false, coastlineCollapse = false, ghostControls = false,
-    shortGhostCooldown = false, hitFeedback = false, combatStats = false, close } = {}) {
+    shortGhostCooldown = false, ghostDeadline = false, hitFeedback = false, combatStats = false, close } = {}) {
     return { send, close, binarySnapshots, collapseSnapshots, rankedSnapshots, standingsSnapshots, powerUpSnapshots, healSnapshots, coastlineCollapse,
-      ghostControls, shortGhostCooldown, hitFeedback, lastGhostRevision: -1, combatStats, lastCombatDamage: -1,
+      ghostControls, shortGhostCooldown, ghostDeadline, hitFeedback, lastGhostRevision: -1, combatStats, lastCombatDamage: -1,
       room: null, player: null, ready: false, startPending: false, highestSeq: 0, ackSeq: 0,
       pending: null, pendingGhostReturnTargetId: undefined, move: 'none', lastInput: 0, nextMoveTick: 1,
       connected: true, disconnectKnockoutAt: null, resumeToken: null, resumeUntil: 0,
@@ -721,8 +730,15 @@ export class Game {
     const members = [...room.members];
     const needsLegacyCooldown = this.settings.ghostBombCooldownMs < LEGACY_GHOST_BOMB_COOLDOWN_MS &&
       members.some(member => !member.shortGhostCooldown);
-    room.settings = needsLegacyCooldown
-      ? Object.freeze({ ...this.settings, ghostBombCooldownMs: LEGACY_GHOST_BOMB_COOLDOWN_MS })
+    // A ghost-capable older build always ends ghost play when the final warning starts.
+    // Select one deadline for every seat. Matches of a minute or less have no ghost play.
+    const needsLegacyDeadline = this.settings.ghostsEnabled && this.settings.ghostPlayEndsAtMs > 0 &&
+      members.some(member => member.ghostControls && !member.ghostDeadline);
+    room.settings = needsLegacyCooldown || needsLegacyDeadline
+      ? Object.freeze({ ...this.settings,
+        ...(needsLegacyCooldown && { ghostBombCooldownMs: LEGACY_GHOST_BOMB_COOLDOWN_MS }),
+        ...(needsLegacyDeadline && { ghostPlayEndsAtMs: this.settings.finalStageAtMs }),
+      })
       : this.settings;
     room.ghostRevision = 0;
     room.disconnectHealth = new Map();
@@ -795,7 +811,7 @@ export class Game {
     const { room } = client;
     const { tiles, ...withoutTiles } = this.map;
     const map = client.binarySnapshots ? withoutTiles : this.map;
-    const { movementSpeed, matchDurationMs, finalStageAtMs, ghostsEnabled } = room.settings;
+    const { movementSpeed, matchDurationMs, finalStageAtMs, ghostsEnabled, ghostPlayEndsAtMs } = room.settings;
     // A resume can use an older build than the one that originally joined this match.
     // Keep the room's rules frozen and give that build a value it can decode.
     const ghostBombCooldownMs = client.shortGhostCooldown
@@ -803,7 +819,8 @@ export class Game {
       : Math.max(room.settings.ghostBombCooldownMs, LEGACY_GHOST_BOMB_COOLDOWN_MS);
     client.send('match_start', { matchId: room.matchId, tick: room.tick, map, roster: room.roster,
       movementSpeed, matchDurationMs, finalStageAtMs, ghostsEnabled, ghostBombCooldownMs, healCooldownMs: HEAL_COOLDOWN_MS,
-      ...(client.ghostControls && { ghostControls: true }),
+      ...(client.ghostDeadline && { ghostPlayEndsAtMs }),
+      ...(hasMatchGhostControls(client) && { ghostControls: true }),
       ...(room.collapseShape === 'coastline' && { collapseShape: 'coastline' }),
       ...(client.resumeToken && { resumeToken: client.resumeToken }) });
   }
@@ -830,7 +847,7 @@ export class Game {
       room, player, resumeToken: token, lastAckAt: now,
       nextMoveTick: Math.max(previous.nextMoveTick, room.tick + 1)
     });
-    if (player.ghostMode === 'ghost' && !client.ghostControls) {
+    if ((player.ghostMode === 'ghost' || player.ghostMode === 'choosing') && !hasMatchGhostControls(client)) {
       setGhostMode(client, 'spectating');
     }
 
@@ -846,7 +863,7 @@ export class Game {
   }
   chooseAfterKnockout(client, choice, targetPlayerId) {
     const { room, player } = client;
-    if (!client.ghostControls || room?.phase !== 'playing') {
+    if (room?.phase !== 'playing' || !hasMatchGhostControls(client)) {
       return this.error(client, 'INVALID_ACTION');
     }
     const mode = player.ghostMode;
@@ -873,7 +890,7 @@ export class Game {
     if (returnTargetId !== undefined) {
       client.pendingGhostReturnTargetId = undefined;
       if (client.connected && player.ghostMode === 'spectating') {
-        // Both the final warning and a result end ghost play. Recheck after
+        // Both the ghost deadline and a result end ghost play. Recheck after
         // combat so a return can't briefly teleport a spectator on the result tick.
         if (!ghostPlayOpen(room)) return this.error(client, 'INVALID_ACTION');
         return becomeGhost(client, findGhostLandingBeside(room, returnTargetId));
@@ -882,7 +899,7 @@ export class Game {
 
     if (player.hp === 0 && !player.ghostMode) {
       if (!client.connected && room.phase === 'playing') return this.settleDisconnectedPlayer(client);
-      const canChoose = client.connected && client.ghostControls && ghostPlayOpen(room);
+      const canChoose = client.connected && hasMatchGhostControls(client) && ghostPlayOpen(room);
       setGhostMode(client, canChoose ? 'choosing' : 'spectating');
     } else if (player.ghostMode === 'ghost' && !ensureGhostFloor(player, room.combat)) {
       setGhostMode(client, 'spectating');
@@ -914,7 +931,7 @@ export class Game {
     const plainChanges = tileChanges.map(change => ({ ...change, tile: plainTile(change.tile) }));
     const ghostRevision = room.ghostRevision;
     const clients = [...recipients];
-    const needsGhostState = client => client.connected && client.ghostControls &&
+    const needsGhostState = client => client.connected && hasMatchGhostControls(client) &&
       (client.lastGhostRevision !== ghostRevision || forceFull || sync);
     const ghostState = clients.some(needsGhostState) ? {
       matchId: room.matchId, tick: room.tick,
@@ -1191,11 +1208,11 @@ export class Game {
       }
       if (!playing) continue;
       const elapsedMs = room.tick * TICK_MS;
-      const warningAtMs = room.settings.finalStageAtMs;
-      const finalWarningBegins = elapsedMs >= warningAtMs && elapsedMs - TICK_MS < warningAtMs;
+      const ghostEndsAtMs = room.settings.ghostPlayEndsAtMs;
+      const ghostCutoffBegins = elapsedMs >= ghostEndsAtMs && elapsedMs - TICK_MS < ghostEndsAtMs;
       // Shut down ghost controls before consuming this tick's queued input.
       // Already placed bombs continue through the normal combat steps below.
-      if (finalWarningBegins) endGhostPlay(room);
+      if (ghostCutoffBegins) endGhostPlay(room);
       const tileChanges = new Map();
       for (const [index, tile] of room.pendingTiles) {
         if (room.combat.tiles[index] === tile) continue;

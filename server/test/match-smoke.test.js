@@ -22,7 +22,7 @@ test('scripted players join by invite and receive the result of a bot match', { 
   }
   clock = setTimeout(advanceClock, 1);
 
-  const { a: host, b: client, joined: hostSeat, guest: clientSeat } = await joinPair(connect);
+  const { a: host, b: client, joined: hostSeat, guest: clientSeat } = await joinPair(() => connect({ ghostDeadline: true }));
   assert.equal(clientSeat.roomId, hostSeat.roomId);
   assert.equal(clientSeat.squadId, hostSeat.squadId);
   assert.notEqual(clientSeat.playerId, hostSeat.playerId);
@@ -33,6 +33,7 @@ test('scripted players join by invite and receive the result of a bot match', { 
   assert.equal(hostSpawn.matchId, start.matchId);
   assert.equal(clientSpawn.matchId, start.matchId);
   assert.equal(start.roster.length, 99);
+  assert.equal(start.ghostPlayEndsAtMs, 0, 'a match shorter than one minute has no ghost play window');
   assert.equal(clientSpawn.players.length, 99);
   assert.ok(clientSpawn.players.some(p => p.playerId === clientSeat.playerId));
   const humans = new Set([hostSeat.playerId, clientSeat.playerId]);

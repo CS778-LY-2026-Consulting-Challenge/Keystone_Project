@@ -122,6 +122,7 @@ class FakePlayer {
     const url = new URL(config.url);
     if (!url.searchParams.has('snapshot')) url.searchParams.set('snapshot', 'binary-v2');
     if (!url.searchParams.has('ghostCooldown5s')) url.searchParams.set('ghostCooldown5s', '1');
+    if (!url.searchParams.has('ghostDeadline')) url.searchParams.set('ghostDeadline', '1');
     const ws = new WebSocket(url);
     this.ws = ws;
     ws.binaryType = 'arraybuffer';

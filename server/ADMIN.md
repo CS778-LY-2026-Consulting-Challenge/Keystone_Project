@@ -202,6 +202,7 @@ Match settings:
 | `matchDurationMs` | Time limit of a match. |
 | `collapseStartMs`, `collapseIntervalMs` | When the first collapse wave hits, and the time between waves. |
 | `finalStageAtMs` | When the final stage starts, as in `match_start`. |
+| `ghostPlayEndsAtMs` | The elapsed time when ghost play ends. A room with an older ghost-capable client uses the final collapse warning. Other rooms use 60 seconds before the time limit, clamped to zero. |
 | `ghostsEnabled`, `ghostBombCooldownMs` | Ghost toggle and minimum time between ghost bombs, in milliseconds. |
 | `botFillEnabled`, `maxBots` | Whether bots fill vacant seats at match start (default `true`), and the maximum number of bots added (`0` to `98`, default `98`). When `botFillEnabled` is `false`, matches start with no bots while keeping `maxBots`. |
 | `botMix` | `null` for the usual split between bot tiers ([server README](README.md#bot-difficulty)), or `{ "beginner", "regular", "advanced" }` with the whole percentage of bots in each tier. |

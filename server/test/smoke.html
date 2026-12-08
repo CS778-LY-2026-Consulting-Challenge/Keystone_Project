@@ -58,6 +58,7 @@ function openSocket(request){
  let awaitingResume=request.type==='resume_match';
  const url=new URL($('url').value,location.href);
  if(!url.searchParams.has('ghostCooldown5s'))url.searchParams.set('ghostCooldown5s','1');
+ if(!url.searchParams.has('ghostDeadline'))url.searchParams.set('ghostDeadline','1');
  socket=new WebSocket(url);
  socket.binaryType='arraybuffer';
  socket.onopen=()=>send(request);
