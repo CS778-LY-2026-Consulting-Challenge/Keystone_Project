@@ -563,7 +563,8 @@ test('admin state follows a match through a disconnect, an expired seat and the 
 
   // The guest stays alive during grace, then both their grace period and resume seat expire.
   room.botControllers.clear();
-  let now = server.game.now();
+  // Integer time keeps 10s + 20s exactly equal to the 30s resume deadline.
+  let now = Math.floor(server.game.now());
   server.game.now = () => now;
   guest.socket.terminate();
   const dropped = await stateUntil(s => roomIn(s).connected === 1 && roomIn(s));

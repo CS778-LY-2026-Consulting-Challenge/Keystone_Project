@@ -92,6 +92,8 @@ var _moving := false
 var _knocked_out := false
 var _ghost := false
 var _ghost_gone := false
+var _in_cover := false
+var _hidden_in_cover := false
 var _ghost_bob_time := 0.0
 var _ghost_fade: Tween
 ## Seconds of invulnerability left, so of blinking. Each snapshot sets it again.
@@ -142,9 +144,12 @@ func set_knocked_out(knocked_out: bool) -> void:
 	if knocked_out == _knocked_out:
 		return
 	_knocked_out = knocked_out
+	if knocked_out:
+		_in_cover = false
+		_hidden_in_cover = false
 	if not _ghost and not _ghost_gone:
 		_body.material = _grey() if knocked_out else null
-		modulate.a = ArtStyle.KNOCKED_OUT_OPACITY if knocked_out else 1.0
+		_apply_living_or_ko_modulate()
 	_name_label.visible = not knocked_out
 	if knocked_out:
 		set_invulnerable(0.0)
@@ -166,6 +171,38 @@ func is_ghost() -> bool:
 
 func is_ghost_gone() -> bool:
 	return _ghost_gone
+
+
+## Shows a subtle translucent stealth tint while a living player stands in cover (#289).
+func set_in_cover(in_cover: bool) -> void:
+	var active := in_cover and not _knocked_out and not _ghost and not _ghost_gone
+	if active == _in_cover:
+		return
+	_in_cover = active
+	if not _ghost and not _ghost_gone:
+		_apply_living_or_ko_modulate()
+
+
+func is_in_cover() -> bool:
+	return _in_cover
+
+
+## Marks a living rival hidden from the viewer in cover (#289). match.gd hides them from display, badges and overhangs.
+func set_hidden_in_cover(hidden: bool) -> void:
+	_hidden_in_cover = hidden and not _knocked_out and not _ghost and not _ghost_gone
+
+
+func is_hidden_in_cover() -> bool:
+	return _hidden_in_cover
+
+
+func _apply_living_or_ko_modulate() -> void:
+	if _knocked_out:
+		modulate = Color(1.0, 1.0, 1.0, ArtStyle.KNOCKED_OUT_OPACITY)
+	elif _in_cover:
+		modulate = Color(ArtStyle.COVER_TINT.r, ArtStyle.COVER_TINT.g, ArtStyle.COVER_TINT.b, ArtStyle.COVER_OPACITY)
+	else:
+		modulate = Color(1.0, 1.0, 1.0, 1.0)
 
 
 ## Ghosts keep their character with a blue tint, hover gently at 80% speed, fade while spectating, and reappear if they return.
@@ -201,7 +238,7 @@ func set_ghost_state(active: bool, gone: bool) -> void:
 		_body.speed_scale = 1.0
 		_update_body_position()
 		_body.material = _grey() if _knocked_out else null
-		modulate = Color(1.0, 1.0, 1.0, ArtStyle.KNOCKED_OUT_OPACITY if _knocked_out else 1.0)
+		_apply_living_or_ko_modulate()
 	_update_z_index()
 
 
