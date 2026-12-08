@@ -541,7 +541,7 @@ func start_match(match_start: Dictionary, local_player_id: int) -> void:
 	_shown_hp = -1
 	_shown_power_ups = {}
 	_shown_stats = {}
-	_final_stage_at_ms = _optional_ms(match_start, "finalStageAtMs", -1)
+	_final_stage_at_ms = _optional_ms(match_start, "finalStageAtMs", 0)
 	_hud.start(_optional_ms(match_start, "matchDurationMs", 1), _final_stage_at_ms)
 	_hud.set_player_count(_display_names.size(), _display_names.size())
 	_last_warning_inset = 0

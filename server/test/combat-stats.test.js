@@ -165,6 +165,44 @@ test('chain damage is credited to the bomb that hit, even when another player se
 });
 
 
+for (const kickedStartsChain of [false, true]) {
+  test(kickedStartsChain ? 'a kicked bomb chains into an untouched bomb without transferring credit'
+    : 'an untouched bomb chains into a kicked bomb without stealing credit', () => {
+    const { game, room, player, connect, tick } = startMatch();
+    const kicker = player.client.player;
+    const placer = room.bots.find(bot => bot.squadId !== kicker.squadId);
+    const immune = room.bots.find(bot => bot !== placer && bot.squadId === placer.squadId);
+    const otherPlacer = room.bots.find(bot => bot.squadId !== kicker.squadId && bot.squadId !== placer.squadId);
+    const [plainVictim, kickedVictim] = room.bots.filter(bot =>
+      ![kicker.squadId, placer.squadId, otherPlacer.squadId].includes(bot.squadId));
+    Object.assign(plainVictim, { x: 5, y: 7, hp: 1 });
+    Object.assign(kickedVictim, { x: 6, y: 7, hp: 1 });
+    Object.assign(immune, { x: 6, y: 5, hp: 1 });
+    assert.ok(room.combat.placeBomb({ ...otherPlacer, x: 5, y: 6 }, room.tick));
+    assert.ok(room.combat.placeBomb({ ...placer, x: 7, y: 6 }, room.tick));
+    const kickedBomb = room.combat.bombs.get(6 * room.combat.width + 7);
+    assert.ok(room.combat.kickBomb(7, 6, [-1, 0], room.tick, kicker));
+    tick();
+    tick();
+    assert.equal(kickedBomb.x, 6);
+    assert.equal(room.combat.detonateOwn(kickedStartsChain ? placer : otherPlacer, room.tick), 1);
+    tick();
+
+    assert.equal(kickedVictim.knockout.ownerPlayerId, kicker.playerId);
+    assert.equal(plainVictim.knockout.ownerPlayerId, otherPlacer.playerId);
+    assert.equal(immune.hp, 1, 'immunity follows the original bomb placer');
+    assert.deepEqual(player.stats().at(-1).kickedBombs, { kills: 1, damage: 1 });
+
+    assert.ok(game.controlMatch(room, 'end'));
+    const resumed = connect({ binarySnapshots: true, spectatorStats: true });
+    game.handle(resumed.client, { type: 'resume_match', token: player.client.resumeToken });
+    const { players } = resumed.messages.find(message => message.type === 'spectator_stats').fields;
+    assert.deepEqual(new Map(players.map(({ playerId, kills, damage }) => [playerId, { kills, damage }])),
+      new Map([[kicker.playerId, { kills: 1, damage: 1 }], [otherPlacer.playerId, { kills: 1, damage: 1 }]]));
+  });
+}
+
+
 test('kicking another squad’s bomb credits the kicker for all other players hit', () => {
   const { game, room, player, legacy, connect, tick } = startMatch({ hitFeedback: true });
   const kicker = player.client.player;
