@@ -446,6 +446,7 @@ test('a failed ghost settings save leaves the previous settings active', async t
 });
 
 test('invalid saved ghost settings leave the server available with defaults', async t => {
+  const defaults = JSON.parse(await readFile(new URL('../src/ghost-config.json', import.meta.url), 'utf8'));
   const cases = [
     ['truncated JSON', '{"ghostsEnabled":'],
     ['invalid cooldown', '{"ghostsEnabled":true,"ghostBombCooldownMs":1}']
@@ -463,7 +464,7 @@ test('invalid saved ghost settings leave the server available with defaults', as
       const { admin, state } = await fixture(t, { ghostConfigPath, onError: error => errors.push(error) });
       assert.equal((await admin('/health', { token: null })).status, 200);
       const { ghostsEnabled, ghostBombCooldownMs } = (await state()).nextMatchSettings;
-      assert.deepEqual({ ghostsEnabled, ghostBombCooldownMs }, { ghostsEnabled: false, ghostBombCooldownMs: 10_000 });
+      assert.deepEqual({ ghostsEnabled, ghostBombCooldownMs }, defaults);
       assert.equal(await readFile(ghostConfigPath, 'utf8'), contents);
       assert.equal(errors.length, 1);
       assert.ok(errors[0].message.includes(ghostConfigPath));
@@ -472,7 +473,7 @@ test('invalid saved ghost settings leave the server available with defaults', as
       assert.equal(await readFile(ghostConfigPath, 'utf8'), contents);
       await assertNoStore(await admin('/admin/api/config', post({ ghostsEnabled: true })), 200);
       assert.deepEqual(JSON.parse(await readFile(ghostConfigPath, 'utf8')),
-        { ghostsEnabled: true, ghostBombCooldownMs: 10_000 });
+        { ...defaults, ghostsEnabled: true });
     });
   }
 });

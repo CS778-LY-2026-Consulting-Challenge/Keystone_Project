@@ -27,6 +27,7 @@ func _initialize() -> void:
 	await _check_final_stage_removes_ghost_and_spectates()
 	await _check_final_stage_removes_stale_ghosts_from_island()
 	await _check_final_stage_skips_an_ongoing_fade()
+	await _check_early_result_clears_arena()
 	await _check_deferred_input_after_leaving()
 	if _failures == 0:
 		print("All %d ghost checks passed." % _checks)
@@ -404,6 +405,36 @@ func _check_final_stage_skips_an_ongoing_fade() -> void:
 	_check(not ghost.is_visible_in_tree() and view._results.is_spectating(),
 		"solo ghost: stale mode cannot redraw a ghost or reactivate ghost controls after the cutoff")
 
+	view.queue_free()
+	await process_frame
+
+
+func _check_early_result_clears_arena() -> void:
+	var view := await _start_match("ghost-early-result", 1, [
+		{"playerId": 1, "squadId": 1, "displayName": "Me"},
+		{"playerId": 2, "squadId": 2, "displayName": "Survivor"},
+		{"playerId": 3, "squadId": 3, "displayName": "Eliminated"},
+	], {"ghostControls": true, "ghostsEnabled": true, "finalStageAtMs": 5000})
+	var players := [
+		_player(1, 1, 3, 3, 0, {"cause": "collapse", "tick": 1}),
+		_player(2, 2, 8, 8, 3),
+		_player(3, 3, 5, 5, 0, {"cause": "collapse", "tick": 1}),
+	]
+	_check(view.apply_snapshot({
+		"matchId": "ghost-early-result", "tick": 10, "elapsedMs": 500, "players": players,
+		"ghostStates": {1: {"mode": "ghost", "wasGhost": true}},
+	}), "early result: an active ghost and a knocked-out player are shown before the result")
+	_check(view._player_views[1].is_visible_in_tree() and view._player_views[3].is_visible_in_tree(),
+		"early result: the sprite and marker are visible while the match is running")
+
+	_check(view.apply_snapshot({
+		"matchId": "ghost-early-result", "tick": 10, "elapsedMs": 500, "players": players,
+		"result": {"winnerSquadId": 2, "reason": "last_squad"},
+	}), "early result: a result without a fresh ghost state applies")
+	_check(view._match_finished and not view._player_views[1].is_visible_in_tree()
+		and not view._player_views[3].is_visible_in_tree() and view._player_views[2].is_visible_in_tree(),
+		"early result: removes ghost sprites and knockout markers while keeping the surviving player")
+	_check(view._map_overlay._dots.is_empty(), "early result: removes the active ghost from the minimap")
 	view.queue_free()
 	await process_frame
 

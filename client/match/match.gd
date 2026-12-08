@@ -544,13 +544,17 @@ func apply_snapshot(snapshot: Dictionary, full_map_loaded: bool = false) -> bool
 	var elapsed_ms := int(snapshot.elapsedMs) if snapshot.has("elapsedMs") else -1
 	var final_warning: bool = _final_warning_started or snapshot.get("finalStage") == true \
 		or (_ghost_final_at_ms >= 0 and elapsed_ms >= _ghost_final_at_ms)
-	var ghost_states: Dictionary = snapshot.get("ghostStates", _ghost_states if final_warning else {})
-	if final_warning:
-		ghost_states = _ghost_states_after_final_warning(ghost_states)
-	if tick == _last_snapshot_tick and ghost_states == _ghost_states and final_warning == _final_warning_started:
+	var has_result: bool = snapshot.get("result") is Dictionary
+	var ghost_play_ended := final_warning or _match_finished or has_result
+	var ghost_states: Dictionary = snapshot.get("ghostStates", _ghost_states if ghost_play_ended else {})
+	if ghost_play_ended:
+		ghost_states = _ghost_states_after_cutoff(ghost_states)
+	var new_result := has_result and not _match_finished
+	if tick == _last_snapshot_tick and ghost_states == _ghost_states and final_warning == _final_warning_started and not new_result:
 		if snapshot.has("fullTiles"):
 			_map.show_collapse_warning(snapshot.get("collapseWarning"), elapsed_ms)
-			_map_overlay.show_collapse_warning(snapshot.get("collapseWarning"))
+			_update_overlaps()
+			_update_map_overlay(snapshot)
 		return snapshot.has("fullTiles")
 
 	_last_snapshot_tick = tick
@@ -559,7 +563,7 @@ func apply_snapshot(snapshot: Dictionary, full_map_loaded: bool = false) -> bool
 	var warning: Variant = snapshot.get("collapseWarning")
 	_map.show_collapse_warning(warning, elapsed_ms)
 	_map.show_heal_cooldowns(snapshot.get("healCooldowns", []))
-	_apply_entities(snapshot)
+	_apply_entities(snapshot, ghost_play_ended)
 	var final_stage_started := _update_hud(snapshot)
 	# Switch on the snapshot's finalStage, not the 3-second notice, so a player who joins or returns late still
 	# gets the final-stage track. play_final_stage_music() does nothing once that track is playing.
@@ -570,9 +574,9 @@ func apply_snapshot(snapshot: Dictionary, full_map_loaded: bool = false) -> bool
 	return true
 
 
-## The server ends ghost play before the final warning snapshot. The cutoff also wins over
-## a cached ghost mode if a client reaches the warning before receiving the matching mode update.
-func _ghost_states_after_final_warning(states: Dictionary) -> Dictionary:
+## The final warning and an earlier result both end ghost play. Prefer that cutoff to a cached
+## ghost mode when the matching mode update is missing.
+func _ghost_states_after_cutoff(states: Dictionary) -> Dictionary:
 	var resolved := states.duplicate()
 	for player_id: int in states:
 		var state: Dictionary = states[player_id]
@@ -762,7 +766,9 @@ func _update_map_overlay(snapshot: Dictionary) -> void:
 		match _side_of(player_id):
 			ArtStyle.Side.SELF:
 				var is_gone: bool = not is_ghost and ghost_state.get("wasGhost") == true
-				if not is_gone:
+				var view: PlayerView = _player_views.get(player_id)
+				var hidden_marker := view != null and view.is_knocked_out() and not view.visible
+				if not is_gone and not hidden_marker:
 					me = tile
 					self_is_ghost = is_ghost
 			ArtStyle.Side.SQUAD:
@@ -783,7 +789,7 @@ func _optional_ms(match_start: Dictionary, key: String, minimum: int) -> int:
 	return -1
 
 
-func _apply_entities(snapshot: Dictionary) -> void:
+func _apply_entities(snapshot: Dictionary, ghost_play_ended: bool) -> void:
 	_refresh_bomb_cells(snapshot.get("bombs", []))
 	var local_state: Dictionary = {}
 	var present_players: Dictionary[int, bool] = {}
@@ -810,7 +816,7 @@ func _apply_entities(snapshot: Dictionary) -> void:
 
 		var ghost_state: Dictionary = _ghost_states.get(player_id, {})
 		var is_ghost: bool = ghost_state.get("mode") == "ghost"
-		player.set_ghost_state(is_ghost, not is_ghost and ghost_state.get("wasGhost") == true, _final_warning_started)
+		player.set_ghost_state(is_ghost, not is_ghost and ghost_state.get("wasGhost") == true, ghost_play_ended)
 		var tile := Vector2i(int(state.x), int(state.y))
 		var facing := str(state.facing)
 		# Servers without combat send no hp: 3 hearts, never invulnerable (shared/protocol-v0.md).
@@ -852,10 +858,10 @@ func _apply_entities(snapshot: Dictionary) -> void:
 			_followers.erase(player_id)
 			_remote_interpolator.remove_player(player_id)
 
-	_update_overlaps()
 	apply_bombs(snapshot.get("bombs", []))
 	apply_explosions(snapshot.get("explosions", []))
 	_update_match_status(snapshot, local_state)
+	_update_overlaps()
 	if _results.visible:
 		_update_spectator_candidates()
 
@@ -1344,16 +1350,22 @@ func _read_cells(raw_cells: Array) -> Array[Vector2i]:
 ## keep their badge with them.
 func _update_overlaps() -> void:
 	var players_by_spot: Dictionary[Vector2, Array] = {}
-	for player_id: int in _player_views.keys():
+	var spots: Array[Vector2] = []
+	var clear_knockouts := _final_warning_started or _match_finished
+	for player_id: int in _player_views:
 		var player := _player_views[player_id]
-		# The final warning already hid this ghost. Leave it out of overlap visibility and badges.
-		if _final_warning_started and player.is_ghost_gone():
-			continue
-		if player.is_knocked_out():
-			# Knocked-out players lie under the living: always shown, never hiding anyone or counted on a badge.
-			player.visible = true
+		# PlayerView handles a former ghost's fade and visibility.
+		if player.is_ghost_gone():
 			continue
 		var spot := player.position
+		if player.is_knocked_out():
+			# Keep a grey marker only on standing ground before the final warning or result.
+			# Active ghosts still use their own visibility rules.
+			player.visible = player.is_ghost() or (not clear_knockouts and not _map.is_collapsed_at(spot))
+			if player.visible:
+				spots.append(spot)
+			continue
+		spots.append(spot)
 		var occupant_ids: Array = players_by_spot.get(spot, [])
 		occupant_ids.append(player_id)
 		players_by_spot[spot] = occupant_ids
@@ -1401,12 +1413,6 @@ func _update_overlaps() -> void:
 
 	_overlap_badges.set_badges(badges)
 
-	# Knocked-out players and active ghosts too, so bodies/ghosts behind objects stay visible.
-	# Skip ghosts that have faded out completely.
-	var spots: Array[Vector2] = []
-	for player: PlayerView in _player_views.values():
-		if not player.is_ghost_gone():
-			spots.append(player.position)
 	_map.fade_overhangs(spots)
 
 

@@ -705,6 +705,14 @@ func is_floor_tile(tile: Vector2i) -> bool:
 	return b == BYTE_FLOOR or is_power_up_byte(b)
 
 
+## True when the point in map coordinates is over a tile the server has already collapsed.
+func is_collapsed_at(point: Vector2) -> bool:
+	if not _has_holes:
+		return false
+	var tile := _tiles.local_to_map(point - _tiles.position)
+	return is_in_bounds(tile) and _tile_bytes[tile.y * _size.x + tile.x] == BYTE_HOLE
+
+
 ## Returns the tile character at tile, or "" if out of bounds.
 func tile_at(tile: Vector2i) -> String:
 	if not is_in_bounds(tile):

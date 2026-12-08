@@ -135,8 +135,8 @@ func get_side() -> int:
 	return _side
 
 
-## A knocked-out player stays on their tile in grey at ArtStyle.KNOCKED_OUT_OPACITY, under the living players.
-## They have no ring, arrow or name: a name would show through the name of a living player on the same tile,
+## Apply the grey knockout appearance at ArtStyle.KNOCKED_OUT_OPACITY under the living players.
+## MatchView decides when to show the marker. It has no ring, arrow or name: a name would show through a living player,
 ## and your arrow over a squadmate standing on you would point at them.
 func set_knocked_out(knocked_out: bool) -> void:
 	if knocked_out == _knocked_out:
@@ -168,7 +168,7 @@ func is_ghost_gone() -> bool:
 	return _ghost_gone
 
 
-## Active ghosts hover. Choosing to spectate fades them out, and the final warning hides them immediately.
+## Active ghosts hover. Choosing to spectate fades them out. The final warning or result hides them immediately.
 func set_ghost_state(active: bool, gone: bool, hide_immediately := false) -> void:
 	if active == _ghost and gone == _ghost_gone and not (gone and hide_immediately and visible):
 		return

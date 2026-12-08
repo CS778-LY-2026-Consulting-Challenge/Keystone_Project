@@ -120,7 +120,9 @@ See [Bomb rules](bomb-rules.md) and [Power-ups](power-ups.md) for combat details
 At `finalStageAtMs`, the start of the final collapse warning, active ghosts
 and players still choosing switch to spectating before the server processes
 movement, bomb placement or remote detonation for that tick. Ghosts disappear
-from the arena and minimap on the warning snapshot. The dock explains
+from the arena and minimap on the warning snapshot or on an earlier result.
+Grey knockout markers disappear when their tile collapses, at the final warning,
+or when the match ends early. The dock explains
 that ghost play has ended for players who were still choosing, playing as a
 ghost, or able to return while spectating. With the default
 schedule on a 100 × 100 map, the warning starts at 175 seconds and the final

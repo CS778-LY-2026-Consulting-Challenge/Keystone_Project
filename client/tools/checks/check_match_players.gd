@@ -22,6 +22,7 @@ var _failures := 0
 
 func _initialize() -> void:
 	await _check_knockouts_and_blink()
+	await _check_knockout_cleanup()
 	await _check_hidden_player_blinks_on_marker()
 	await _check_knockout_during_a_step()
 	await _check_json_snapshot()
@@ -85,6 +86,44 @@ func _check_knockouts_and_blink() -> void:
 	_check(_body(me).material == null and me.get_node("NameLabel").visible, "back: colour and name restored")
 	_check(me.get_index() == view.get_node("Players").get_child_count() - 1, "back: drawn after the knocked-out")
 	_check(me.visible != views[2].visible, "back: you and your squadmate share a tile again")
+	view.free()
+
+
+func _check_knockout_cleanup() -> void:
+	var view := await _start_match(2, 4)
+	var views := _views(view)
+	var players := [_player(1, 2, 2), _player(2, 3, 3, 0), _player(3, 5, 5, 0), _player(4, 7, 7)]
+	_apply(view, 1, players)
+	_check(views[2].visible and views[3].visible, "knockout cleanup: both markers appear on intact ground before the warning")
+
+	var index := 3 * MAP_SIZE.x + 3
+	var collapsed := ".".repeat(index) + "~" + ".".repeat(MAP_SIZE.x * MAP_SIZE.y - index - 1)
+	# A full sync can arrive at the same tick as a delta that the client has already applied.
+	_check(view.apply_snapshot({
+		"matchId": "check", "tick": 1, "elapsedMs": 50, "players": players, "fullTiles": collapsed,
+	}), "knockout cleanup: same-tick full map applies")
+	_check(not views[2].is_visible_in_tree() and views[3].is_visible_in_tree(),
+		"knockout cleanup: hides the marker only on the collapsed tile")
+	var self_marker_found := false
+	for dot: Dictionary in view._map_overlay._dots:
+		self_marker_found = self_marker_found or dot.color == ArtStyle.SELF_COLOR
+	_check(not self_marker_found, "knockout cleanup: removes the local marker from the minimap on the full sync")
+
+	_check(view.apply_snapshot({
+		"matchId": "check", "tick": 2, "elapsedMs": 100, "finalStage": true, "players": players,
+	}), "knockout cleanup: final warning applies with ghosts disabled")
+	_check(not views[2].is_visible_in_tree() and not views[3].is_visible_in_tree(),
+		"knockout cleanup: existing markers disappear even on intact ground at the final warning")
+	_check(views[1].is_visible_in_tree() and views[4].is_visible_in_tree(),
+		"knockout cleanup: the living stay visible")
+	players[3] = _player(4, 7, 7, 0)
+	_check(view.apply_snapshot({
+		"matchId": "check", "tick": 3, "elapsedMs": 150, "players": players,
+		"result": {"winnerSquadId": 1, "reason": "last_squad"},
+	}), "knockout cleanup: result with another knockout applies")
+	view._process(0.016)
+	_check(not views[4].is_visible_in_tree() and views[1].is_visible_in_tree(),
+		"knockout cleanup: a later knockout leaves no marker and the spectator keeps seeing the survivor")
 	view.free()
 
 
