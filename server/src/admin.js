@@ -164,6 +164,7 @@ export function adminState(game, metrics) {
       tickDurationMs, cpuPercent, outgoingBytesPerSecond,
       memoryRssBytes, memoryHeapUsedBytes, connections, reconnects
     },
+    metricHistory: metrics.history,
     nextMatchSettings: game.settings,
     totals,
     rooms,

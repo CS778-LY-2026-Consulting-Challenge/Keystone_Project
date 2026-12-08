@@ -2,7 +2,7 @@ import { directions } from './protocol.js';
 import { applyPowerUp, isPowerUp, pickPowerUp, SLIDE_TICKS, START } from './power-ups.js';
 
 export const FUSE_MS = 2000;
-const INVULNERABILITY_MS = 1000;
+export const INVULNERABILITY_MS = 1000;
 const EXPLOSION_DURATION_MS = 650;
 export const MAX_HEARTS = 3;
 export const ISLAND_INSET_SCALE = 87;

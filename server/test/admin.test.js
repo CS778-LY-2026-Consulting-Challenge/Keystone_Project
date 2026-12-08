@@ -386,6 +386,36 @@ test('admin state reports settings, metrics, lobbies and matches', async t => {
   assert.equal(after.rooms.find(r => r.matchId === matchId).alive, 96);
 });
 
+test('admin state reports per-interval tick p95 and expires history by sample time', async t => {
+  let now = 0;
+  t.mock.method(performance, 'now', () => now);
+  t.mock.timers.enable({ apis: ['setInterval'] });
+  const { server, state } = await fixture(t);
+  t.mock.method(server.game, 'tick', () => {
+    now += now === 1_500 ? 50 : now > 1_000 ? 12 : 2;
+  });
+
+  assert.deepEqual((await state()).metricHistory, { endMs: 0, windowMs: 300_000, samples: [] });
+  for (let at = 50; at <= 2_000; at += 50) {
+    now = at;
+    t.mock.timers.tick(50);
+  }
+
+  const { metrics, metricHistory } = await state();
+  const [first, second] = metricHistory.samples;
+  assert.equal(metricHistory.samples.length, 2);
+  assert.ok(first[0] < second[0] && second[0] <= metricHistory.endMs);
+  assert.equal(first[1], 2);
+  assert.equal(second[1], 12, 'one slow tick falls above the 95th percentile of 20 ticks');
+  assert.ok(first[2] > 0, 'the earlier state request contributed outgoing traffic');
+  assert.equal(second[2], Math.round(metrics.outgoingBytesPerSecond));
+
+  now = first[0] + metricHistory.windowMs + 1;
+  assert.deepEqual((await state()).metricHistory.samples, [second]);
+  now = second[0] + metricHistory.windowMs + 1;
+  assert.deepEqual((await state()).metricHistory.samples, []);
+});
+
 test('admin ghost settings validate updates and stay fixed once a match starts', async t => {
   const { admin, connect, state } = await fixture(t);
   const configure = (config, options) => admin('/admin/api/config', {
