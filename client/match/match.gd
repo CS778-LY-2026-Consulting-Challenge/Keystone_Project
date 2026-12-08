@@ -557,6 +557,7 @@ func apply_snapshot(snapshot: Dictionary, full_map_loaded: bool = false) -> bool
 	var warning: Variant = snapshot.get("collapseWarning")
 	_map.show_collapse_warning(warning, elapsed_ms)
 	_map.show_heal_cooldowns(snapshot.get("healCooldowns", []))
+	_map.show_volcanic_vents(elapsed_ms)
 	_apply_entities(snapshot)
 	var final_stage_started := _update_hud(snapshot)
 	# Switch on the snapshot's finalStage, not the 3-second notice, so a player who joins or returns late still
@@ -952,7 +953,7 @@ func _update_match_status(snapshot: Dictionary, local_state: Dictionary) -> void
 		var attacker_id := int(knockout.get("ownerPlayerId", 0))
 		if knockout.get("cause") == "bomb" and attacker_id > 0 and _side_of(attacker_id) == ArtStyle.Side.OTHER_SQUAD:
 			_knockout_attacker_id = attacker_id
-		_knockout_cause = "Your connection dropped." if ghost_state.get("disconnected") == true else _describe_knockout(knockout)
+		_knockout_cause = "Your connection dropped." if ghost_state.get("disconnected") == true else _describe_knockout(knockout, local_state)
 		_input_handler.stop()
 		_results.show_knockout(_knockout_cause)
 
@@ -1097,9 +1098,13 @@ func _describe_result_reason(reason: String, is_draw: bool) -> String:
 	return ""
 
 
-func _describe_knockout(knockout: Dictionary) -> String:
+func _describe_knockout(knockout: Dictionary, local_state: Dictionary = {}) -> String:
 	match knockout.get("cause"):
 		"collapse":
+			if local_state.has("x") and local_state.has("y"):
+				var tile := Vector2i(int(local_state.x), int(local_state.y))
+				if _terrain_at(tile) == "v":
+					return "You were caught in a volcanic vent eruption."
 			return "The ground collapsed beneath you."
 		"bomb":
 			var owner := int(knockout.get("ownerPlayerId", 0))
