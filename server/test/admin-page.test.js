@@ -42,7 +42,7 @@ test('the admin settings form sends only changed bot fill fields and marks edits
     control.classList.target = control;
     elements.set(id, control);
   }
-  const settingsCode = between('function fillSettingsForm(', 'function showEvents(');
+  const settingsCode = between('function setSettingControl(', 'function showEvents(');
   const context = vm.createContext({
     shownSettings: null,
     $(id) { return elements.get(id); },
@@ -52,10 +52,19 @@ test('the admin settings form sends only changed bot fill fields and marks edits
   });
   vm.runInContext(settingsCode, context);
 
-  context.fillSettingsForm({ ghostsEnabled: false, ghostBombCooldownMs: 5000, botFillEnabled: true, maxBots: 98 });
+  context.fillSettingsForm({ ghostsEnabled: false, ghostBombCooldownMs: 5000, botFillEnabled: true, maxBots: 0 });
   assert.equal(elements.get('bot-fill-enabled').checked, true);
-  assert.equal(elements.get('max-bots').value, 98);
+  assert.equal(elements.get('max-bots').value, 0);
   assert.equal(elements.get('max-bots').classes.has('changed'), false);
+
+  // An unrelated server update on poll refreshes that field without discarding an unsaved local edit.
+  elements.get('max-bots').value = '7';
+  context.markChanged();
+  context.syncSettingsForm({ ghostsEnabled: true, ghostBombCooldownMs: 5000, botFillEnabled: true, maxBots: 0 });
+  assert.equal(elements.get('ghosts-enabled').checked, true);
+  assert.equal(elements.get('ghosts-enabled').classes.has('changed'), false);
+  assert.equal(elements.get('max-bots').value, '7');
+  assert.equal(elements.get('max-bots').classes.has('changed'), true);
 
   elements.get('bot-fill-enabled').checked = false;
   elements.get('max-bots').value = '15';
@@ -67,6 +76,15 @@ test('the admin settings form sends only changed bot fill fields and marks edits
   context.saveSettings({ preventDefault() {} });
   await pending;
   assert.deepEqual(writes, [{ method: 'POST', path: '/admin/api/config', body: { botFillEnabled: false, maxBots: 15 } }]);
+});
+
+test('the zero-bot mix preview wording fits both disabled fill and a zero cap', () => {
+  const stringsCode = between('const STRINGS = {', 'const $ =');
+  const context = vm.createContext({});
+  vm.runInContext(`${stringsCode}\nglobalThis.STRINGS = STRINGS;`, context);
+  assert.equal(context.STRINGS.en.mixPreview(0, ''), 'No bots will be added');
+  assert.equal(context.STRINGS.en.mixPreview(1, 'Beginner 1'), 'With 1 bot: Beginner 1');
+  assert.equal(context.STRINGS.zh.mixPreview(0, ''), '不会添加机器人');
 });
 
 test('bot tabs disable live controls and preview zero bots when a match has no bots', () => {

@@ -196,7 +196,7 @@ const STRINGS = {
 		mixTotal: 'Total',
 		mixTotalBots: (total, needed) => `${total} / ${needed} bots`,
 		mixTotalPercent: (total) => `${total} / 100 %`,
-		mixPreview: (count, counts) => count === 0 ? 'Bot fill is off (0 bots)' : `With ${count} ${count === 1 ? 'bot' : 'bots'}: ${counts}`,
+		mixPreview: (count, counts) => count === 0 ? 'No bots will be added' : `With ${count} ${count === 1 ? 'bot' : 'bots'}: ${counts}`,
 		mixNeedTotal: (needed) => `The counts must add up to ${needed}.`,
 		mixNeedHundred: 'The percentages must add up to 100.',
 		'done.mix': (counts) => `Bot mix applied: ${counts}.`,
@@ -367,7 +367,7 @@ const STRINGS = {
 		mixTotal: '合计',
 		mixTotalBots: (total, needed) => `${total} / ${needed} 个`,
 		mixTotalPercent: (total) => `${total} / 100 %`,
-		mixPreview: (count, counts) => count === 0 ? '下一局不填充机器人（0 个）' : `以 ${count} 个机器人为例：${counts}`,
+		mixPreview: (count, counts) => count === 0 ? '不会添加机器人' : `以 ${count} 个机器人为例：${counts}`,
 		mixNeedTotal: (needed) => `合计必须等于 ${needed}。`,
 		mixNeedHundred: '百分比合计必须等于 100。',
 		'done.mix': (counts) => `已应用难度分配：${counts}。`,
@@ -904,9 +904,9 @@ function saveMixNext(event) {
 	act(t('done.mixNext'), () => api('POST', '/admin/api/config', { botMix: mix }));
 }
 
-// The form edits ghost and bot-fill settings; the bot mix for the next match is on the Bot mix tab. It is
-// refilled only when those next match settings change on the server, so a poll never throws away
-// what someone is typing. The table beside it compares one match's settings with the next.
+// The form edits ghost and bot-fill settings; the bot mix for the next match is on the Bot mix tab. Each
+// poll updates only fields the user has not edited locally, so an unrelated update never discards a draft.
+// The table beside it compares one match's settings with the next.
 function showSettings(state) {
 	const next = state.nextMatchSettings;
 	const editable = {
@@ -915,7 +915,7 @@ function showSettings(state) {
 		botFillEnabled: next.botFillEnabled,
 		maxBots: next.maxBots,
 	};
-	if (JSON.stringify(editable) !== JSON.stringify(shownSettings)) fillSettingsForm(editable);
+	syncSettingsForm(editable);
 
 	const matches = state.rooms.filter((room) => room.settings);
 	if (!matches.some((room) => room.roomId === settingsRoomId)) {
@@ -938,12 +938,26 @@ function showSettings(state) {
 	}
 }
 
+function setSettingControl(name, value) {
+	if (name === 'ghostsEnabled') $('ghosts-enabled').checked = value;
+	else if (name === 'ghostBombCooldownMs') $('ghost-cooldown').value = value / 1000;
+	else if (name === 'botFillEnabled') $('bot-fill-enabled').checked = value;
+	else if (name === 'maxBots') $('max-bots').value = value;
+}
+
 function fillSettingsForm(next) {
 	shownSettings = next;
-	$('ghosts-enabled').checked = next.ghostsEnabled;
-	$('ghost-cooldown').value = next.ghostBombCooldownMs / 1000;
-	$('bot-fill-enabled').checked = next.botFillEnabled;
-	$('max-bots').value = next.maxBots;
+	for (const [name, value] of Object.entries(next)) setSettingControl(name, value);
+	markChanged();
+}
+
+function syncSettingsForm(next) {
+	if (!shownSettings) return fillSettingsForm(next);
+	const values = settingsFormValues();
+	for (const [name, value] of Object.entries(next)) {
+		if (values[name] === shownSettings[name] && value !== shownSettings[name]) setSettingControl(name, value);
+	}
+	shownSettings = next;
 	markChanged();
 }
 

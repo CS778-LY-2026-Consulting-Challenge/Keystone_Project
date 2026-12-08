@@ -120,7 +120,8 @@ function finishMatch(room, health, reason) {
   }
   room.squadStandings = standings.map(({ squadId }) => ({ squadId, rank: room.squadRanks.get(squadId) }));
   const [first, second] = standings;
-  const winnerSquadId = room.squadRanks.get(second?.squadId) === 1 ? null : first.squadId;
+  const winnerSquadId = (standings.length === 1 && reason === 'all_eliminated')
+    || room.squadRanks.get(second?.squadId) === 1 ? null : first.squadId;
   room.result = { winnerSquadId, reason };
   room.phase = 'finished';
 }

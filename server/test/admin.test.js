@@ -927,7 +927,15 @@ test('admin bot fill switch and limit apply to new matches without restarting', 
   server.game.tick();
   assert.equal(room.phase, 'playing');
   assert.equal(room.result, null);
-  const endedSolo = await assertNoStore(await send('/admin/api/match/end', { roomId, matchId: noBots.matchId }), 200);
+  // Eliminating the sole squad ends with all_eliminated and no winner.
+  room.players[0].hp = 0;
+  server.game.tick();
+  assert.equal(room.phase, 'finished');
+  assert.deepEqual(room.result, { winnerSquadId: null, reason: 'all_eliminated' });
+
+  // Resetting a solo match and ending it while alive still finishes via time_limit.
+  const soloAgain = await assertNoStore(await send('/admin/api/match/reset', { roomId }), 200);
+  const endedSolo = await assertNoStore(await send('/admin/api/match/end', { roomId, matchId: soloAgain.matchId }), 200);
   assert.equal(endedSolo.phase, 'finished');
   assert.deepEqual(endedSolo.result, { winnerSquadId: hostSquadId, reason: 'time_limit' });
 

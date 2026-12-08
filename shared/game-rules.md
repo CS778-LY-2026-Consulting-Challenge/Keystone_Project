@@ -17,9 +17,9 @@ Your squad is alive while any member has at least one heart. A living bot on you
 
 | How the match ends | What you see in the results |
 |---|---|
-| **Exactly one squad is still alive** | The match ends immediately with that squad in first place. One survivor on one heart is enough. |
+| **Exactly one squad is still alive** | In a multi-squad match, the match ends immediately with that squad in first place. One survivor on one heart is enough. A match that starts with only one squad (for example, when an admin turns bot filling off) keeps running until that squad is eliminated or time runs out. |
 | **Two or more squads survive to the five-minute limit** | Every surviving squad shares first place and the result is a draw. The survivors' remaining hearts and player counts do not break this tie. |
-| **The last squads all go out at once** | Rank those squads by the total hearts they had immediately before they went out. The squad with the most hearts wins if it ranks first alone. A tie for first is a draw. |
+| **The last squads all go out at once** | Rank those squads by the total hearts they had immediately before they went out. The squad with the most hearts wins if it ranks first alone. A tie for first is a draw. If a match starts with only one squad and it is eliminated, there is no winner. |
 
 The game settles all eliminations at the same instant before judging the winner. For example, if a bomb and the collapse take the last survivor from each of the two remaining squads at the same instant, both squads count as eliminated.
 
@@ -104,7 +104,7 @@ Bombs already on the island follow their normal fuse, chain reaction and collaps
 
 ## Bot difficulty
 
-The server fills empty squad places with bots and makes additional bot squads to fill the 99-player match. For example, with two humans in the same squad, a bot fills their third place. The server randomly assigns 5 to 10 bots to Advanced and divides the other bots between Beginner and Regular. A particular match can have zero bots in either of those two tiers. A bot keeps its assigned difficulty for the whole match.
+By default, the server fills empty squad places with bots and makes additional bot squads up to a 99-player match. For example, with two humans in the same squad, a bot fills their third place. During playtests, an admin can switch bot filling off or cap the number of bots for new matches, so a match can start with fewer than 99 players or no bots at all. The server randomly assigns 5 to 10 bots (capped to the match's bot count) to Advanced and divides the other bots between Beginner and Regular. A particular match can have zero bots in either of those two tiers. A bot keeps its assigned difficulty for the whole match.
 
 | Difficulty | Movement and danger | Bombs | Items |
 |---|---|---|---|
