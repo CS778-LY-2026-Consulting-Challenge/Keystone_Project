@@ -158,6 +158,7 @@ func _check_layout(view: Node, hud: CanvasLayer) -> void:
 	var final_stage: Control = hud.get_node("FinalStage")
 	var results: CanvasLayer = view.get("_results")
 	var dock: Control = results.get_node("%Dock").get_child(0)
+	var ghost_dock: Control = results.get_node("GhostDock/Stack")
 	var area: Label = view.get("_map_overlay").get("_label")
 	var status: Label = view.get("_match_status")
 	# Show what only shows sometimes, so it has its size, and the longest names: 24 characters, the most allowed.
@@ -186,7 +187,7 @@ func _check_layout(view: Node, hud: CanvasLayer) -> void:
 		await process_frame
 		var others := {"the timer": hud.get_node("Timer"), "the match counters": hud.get_node("MatchCounters"),
 			"the final stage notice": final_stage, "the area name": area, "the collapse warning": status,
-			"the controls hint": hud.get_node("ControlsHint"), dock_name: dock}
+			"the controls hint": hud.get_node("ControlsHint"), dock_name: ghost_dock if ghost_dock.is_visible_in_tree() else dock}
 		for node_name: String in ["Feedback", "KnockoutBanner"]:
 			var node: Control = hud.get_node(node_name)
 			var rect := Rect2(node.global_position, node.size)
@@ -196,7 +197,7 @@ func _check_layout(view: Node, hud: CanvasLayer) -> void:
 				var other: Control = others[other_name]
 				_check(not other.is_visible_in_tree() or not rect.intersects(Rect2(other.global_position, other.size)),
 					"layout: %s clears %s" % [node_name, other_name])
-	_check(dock.is_visible_in_tree(), "layout: the dock was on screen to measure")
+	_check(ghost_dock.is_visible_in_tree(), "layout: the ghost dock was on screen to measure")
 	final_stage.hide()
 	results.reset()
 	area.text = ""
