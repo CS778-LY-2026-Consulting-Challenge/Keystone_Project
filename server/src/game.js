@@ -529,7 +529,8 @@ export class Game {
       if (client.room?.phase !== 'playing' || message.seq <= client.highestSeq) return;
       client.highestSeq = message.seq;
       client.pending = { move: message.move, placeBomb: (client.pending?.placeBomb ?? false) || message.placeBomb,
-        detonate: (client.pending?.detonate ?? false) || message.detonate === true, lastSeq: message.seq };
+        detonate: (client.pending?.detonate ?? false) || message.detonate === true,
+        throwBomb: (client.pending?.throwBomb ?? false) || message.throwBomb === true, lastSeq: message.seq };
       client.lastInput = this.now();
       return;
     }
@@ -821,7 +822,7 @@ export class Game {
       Object.assign(player, { x: tile % this.map.width, y: Math.floor(tile / this.map.width), facing: 'down',
         hp: MAX_HEARTS, invulnerableUntilMs: 0, character: player.chosenCharacter ?? randomCharacter(), maxBombs: START.bombs,
         blastRange: this.startRange, speed: START.speed, kick: START.kick, shield: START.shield, remote: START.remote,
-        pierce: START.pierce, droppedPowerUps: false });
+        pierce: START.pierce, throwGlove: START.throwGlove, droppedPowerUps: false });
     });
     // Keep participant IDs and wire order independent of human or bot status.
     room.players = shuffle(players);
@@ -1280,6 +1281,7 @@ export class Game {
       }
       room.pendingTiles.clear();
       const bombPlacements = [];
+      const bombThrows = [];
       const detonations = [];
       const arrivals = [];
       for (const client of room.members) {
@@ -1293,7 +1295,8 @@ export class Game {
         if (now - client.lastInput >= 2000) client.move = 'none';
         if (this.movePlayer(client.player, client, client.move, room)) arrivals.push(client.player);
         if (pending?.placeBomb) bombPlacements.push(client.player);
-        // The remote is checked after pick-ups below, so a player who steps onto it can use it the same tick.
+        // Throw Glove and Remote are checked after pick-ups below, so a player who steps onto one can use it the same tick.
+        if (pending?.throwBomb && client.player.hp > 0) bombThrows.push(client.player);
         if (pending?.detonate) detonations.push(client.player);
       }
       const nextWave = room.collapseWaves[room.collapseWave];
@@ -1329,6 +1332,10 @@ export class Game {
           room.ghostRevision++;
           this.recordPlayerEvent(room, 'ghost_bomb', player, { x: player.x, y: player.y });
         }
+      }
+      bombThrows.sort((a, b) => a.playerId - b.playerId);
+      for (const player of bombThrows) {
+        if (player.hp > 0 && player.throwGlove) room.combat.throwBomb(player, room.tick, room.players);
       }
       for (const player of detonations) if (player.remote) room.combat.detonateOwn(player, room.tick);
       const healthBefore = squadHealth(room.players);
@@ -1415,7 +1422,7 @@ export class Game {
     player.droppedPowerUps = true;
     const tiles = droppedPowerUps(player, { ...START, range: this.startRange });
     Object.assign(player, { maxBombs: START.bombs, blastRange: this.startRange, speed: START.speed, kick: START.kick,
-      shield: START.shield, remote: START.remote, pierce: START.pierce });
+      shield: START.shield, remote: START.remote, pierce: START.pierce, throwGlove: START.throwGlove });
     if (tiles.length) room.pendingDrops.push({ playerId: player.playerId, x: player.x, y: player.y, tiles });
   }
   // At the end of each tick: knocked-out players drop the power-ups they picked up, in playerId order (#270). This

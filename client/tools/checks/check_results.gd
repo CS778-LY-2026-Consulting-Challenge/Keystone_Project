@@ -727,7 +727,7 @@ func _check_ghost_actions() -> void:
 	var bomb_requests := [0]
 	var leave_requests := [0]
 	var play_again_requests := [0]
-	view._input_handler.input_sent.connect(func(_move: String, bomb: bool, _detonate: bool) -> void:
+	view._input_handler.input_sent.connect(func(_move: String, bomb: bool, _detonate: bool, _throw_bomb: bool) -> void:
 		if bomb:
 			bomb_requests[0] += 1
 	)

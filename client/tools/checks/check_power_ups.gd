@@ -37,7 +37,7 @@ func _check_codec() -> void:
 		return
 	_check(decoded.tileChanges == {5: "k"}, "v5: reads the power-up tile change")
 	var me: Dictionary = decoded.players[0]
-	_check(me.get("powerUps") == {"bombs": 2, "range": 3, "speed": 1, "kick": true, "shield": true, "remote": false, "pierce": false},
+	_check(me.get("powerUps") == {"bombs": 2, "range": 3, "speed": 1, "kick": true, "shield": true, "remote": false, "pierce": false, "throwGlove": false},
 		"v5: reads the player's power-ups")
 
 	var plain := SnapshotCodec.decode(_frame(5, ".", []), roster, MAP_SIZE)
@@ -46,10 +46,16 @@ func _check_codec() -> void:
 	_check(SnapshotCodec.decode(_frame(5, "z", []), roster, MAP_SIZE).is_empty(), "v5: rejects an unknown tile")
 	_check(SnapshotCodec.decode(_frame(5, ".", [[1, 1, 1, 0, 0]]), roster, MAP_SIZE).is_empty(),
 		"v5: rejects power-ups for a player not in the frame")
-	_check(SnapshotCodec.decode(_frame(5, ".", [[0, 1, 1, 0, 16]]), roster, MAP_SIZE).is_empty(), "v5: rejects unknown flags")
+	_check(SnapshotCodec.decode(_frame(5, ".", [[0, 1, 1, 0, 16]]), roster, MAP_SIZE).is_empty(), "v5: rejects unknown flags (bit 4)")
+	_check(SnapshotCodec.decode(_frame(5, ".", [[0, 1, 1, 0, 64]]), roster, MAP_SIZE).is_empty(), "v5: rejects unknown flags (bit 6)")
 	var rare := SnapshotCodec.decode(_frame(5, "x", [[0, 1, 2, 0, 12]]), roster, MAP_SIZE)
-	_check(not rare.is_empty() and rare.tileChanges == {5: "x"} and rare.players[0].powerUps.remote and rare.players[0].powerUps.pierce,
+	_check(not rare.is_empty() and rare.tileChanges == {5: "x"} and rare.players[0].powerUps.remote and rare.players[0].powerUps.pierce
+		and not rare.players[0].powerUps.throwGlove,
 		"v5: reads the rare pierce tile and the remote and pierce flags")
+	var glove := SnapshotCodec.decode(_frame(5, "t", [[0, 1, 1, 0, 32]]), roster, MAP_SIZE)
+	_check(not glove.is_empty() and glove.tileChanges == {5: "t"} and glove.players[0].powerUps.throwGlove
+		and not glove.players[0].powerUps.kick,
+		"v5: reads the rare throw glove tile (t) and bit 5 (0x20) flag")
 	_check(SnapshotCodec.decode(_frame(5, ".", [[0, 1, 1, 0, 0], [0, 2, 1, 0, 0]]), roster, MAP_SIZE).is_empty(),
 		"v5: rejects a player listed twice")
 
@@ -65,10 +71,13 @@ func _check_json() -> void:
 	var all_power_ups := {"bombs": 2, "range": 4, "speed": 2, "kick": true, "shield": false, "remote": false, "pierce": true}
 	for tile: String in SnapshotCodec.POWER_UP_TILES:
 		_check(ProtocolV0.decode_fields(snapshot.call(tile, null), MAP_SIZE), "JSON: accepts the %s power-up tile" % tile)
-	_check(ProtocolV0.decode_fields(snapshot.call(".", all_power_ups), MAP_SIZE), "JSON: accepts player.powerUps")
+	_check(ProtocolV0.decode_fields(snapshot.call(".", all_power_ups), MAP_SIZE), "JSON: accepts player.powerUps without optional throwGlove")
+	var with_glove := all_power_ups.duplicate()
+	with_glove["throwGlove"] = true
+	_check(ProtocolV0.decode_fields(snapshot.call("t", with_glove), MAP_SIZE), "JSON: accepts player.powerUps with throwGlove")
 	_check(not ProtocolV0.decode_fields(snapshot.call("z", null), MAP_SIZE), "JSON: rejects an unknown tile")
 	_check(not ProtocolV0.decode_fields(snapshot.call("bb", null), MAP_SIZE), "JSON: rejects a two-letter tile")
-	for broken: Dictionary in [{"bombs": 0}, {"range": 5}, {"speed": 3}, {"kick": 1}, {"pierce": null}]:
+	for broken: Dictionary in [{"bombs": 0}, {"range": 5}, {"speed": 3}, {"kick": 1}, {"pierce": null}, {"throwGlove": 1}]:
 		var power_ups := all_power_ups.duplicate()
 		power_ups.merge(broken, true)
 		_check(not ProtocolV0.decode_fields(snapshot.call(".", power_ups), MAP_SIZE), "JSON: rejects powerUps %s" % broken)
@@ -79,8 +88,8 @@ func _check_detonate_key() -> void:
 	var handler: Node = load(INPUT_HANDLER_PATH).new()
 	root.add_child(handler)
 	var sent: Array = []
-	handler.input_sent.connect(func(move: String, place_bomb: bool, detonate: bool) -> void:
-		sent.append([move, place_bomb, detonate]))
+	handler.input_sent.connect(func(move: String, place_bomb: bool, detonate: bool, throw_bomb: bool) -> void:
+		sent.append([move, place_bomb, detonate, throw_bomb]))
 	handler.start()
 	await process_frame
 	await process_frame
@@ -93,15 +102,23 @@ func _check_detonate_key() -> void:
 		handler._unhandled_input(key)
 	sent.clear()
 	press.call(KEY_E)
-	_check(sent == [["none", false, true]], "E key: sends detonate")
+	_check(sent == [["none", false, true, false]], "E key: sends detonate")
 	sent.clear()
 	press.call(KEY_E, false)
 	_check(sent.is_empty(), "E key: releasing it sends nothing")
 	press.call(KEY_E, true, true)
 	_check(sent.is_empty(), "E key: Ctrl+E is ignored")
+	press.call(KEY_F)
+	_check(sent == [["none", false, false, true]], "F key: sends throwBomb")
+	sent.clear()
+	press.call(KEY_F, false)
+	_check(sent.is_empty(), "F key: releasing it sends nothing")
+	press.call(KEY_F, true, true)
+	_check(sent.is_empty(), "F key: Ctrl+F is ignored")
 	handler.stop()
 	press.call(KEY_E)
-	_check(sent.is_empty(), "E key: does nothing after the match")
+	press.call(KEY_F)
+	_check(sent.is_empty(), "E/F keys: do nothing after the match")
 	handler.queue_free()
 
 
@@ -255,17 +272,39 @@ func _check_match_view() -> void:
 	var shake: Tween = view.get("_shake_tween")
 	_check(shake != null and shake.is_running(), "feedback: the camera shakes when you are hit")
 
-	me["powerUps"] = {"bombs": 1, "range": 1, "speed": 0, "kick": true, "shield": false, "remote": true, "pierce": true}
-	_check(view.apply_snapshot(_snapshot(5, [me], [])), "snapshot with kick, remote and pierce applied")
+	me["powerUps"] = {"bombs": 1, "range": 1, "speed": 0, "kick": true, "shield": false, "remote": true, "pierce": true, "throwGlove": true}
+	_check(view.apply_snapshot(_snapshot(5, [me], [{"x": 4, "y": 0, "tile": "t"}])), "snapshot with kick, remote, pierce and throwGlove applied")
+	_check(map.power_ups() == {Vector2i(4, 0): "t"}, "map: shows the rare throw glove tile (t)")
 	var words := _words(view)
 	_check(words.has("Kick: walk into a bomb") and words.has("Pierce: blasts go through crates")
-		and words.has("Remote: press E"), "feedback: the action power-ups say how they work")
+		and words.has("Remote: press E") and words.has("Throw Glove: press F"), "feedback: the action power-ups say how they work")
 	_check(Array(hud.controls_hint_text()).slice(3) == ["Walk into a bomb: kick it", "E Set off your bombs",
-		"Blasts go through crates"], "HUD: the controls hint gets kick, remote and pierce rows in order")
+		"Blasts go through crates", "F Throw a bomb"], "HUD: the controls hint gets kick, remote, pierce and throw glove rows in order")
+	var glove_icon: Control = row.get_child(row.get_child_count() - 1).get_child(0)
+	_check(glove_icon.tooltip_text.begins_with("Throw Glove:") and glove_icon.mouse_filter != Control.MOUSE_FILTER_IGNORE,
+		"HUD: hovering the throw glove icon says what it does")
 	await process_frame
 	var hint: Control = hud.get_node("ControlsHint")
 	_check(hint.get_global_rect().end.y <= 1080.0 - 31.0 and hint.size.y >= hint.get_combined_minimum_size().y,
 		"HUD: the controls hint grows upwards and stays on screen")
+
+	# Thrown bomb animation: moving a bomb 3 tiles animates smoothly in an arc and lands cleanly at Vector2.ZERO.
+	var bomb_before := {"bombId": 7, "x": 1, "y": 1, "fuseRemainingMs": 1800, "fuseDurationMs": 2000, "blastCells": [{"x": 1, "y": 1}]}
+	var snap6 := _snapshot(6, [me], [])
+	snap6["bombs"] = [bomb_before]
+	_check(view.apply_snapshot(snap6), "snapshot with initial bomb applied")
+	var bomb_after := {"bombId": 7, "x": 4, "y": 1, "fuseRemainingMs": 1750, "fuseDurationMs": 2000, "blastCells": [{"x": 4, "y": 1}]}
+	var snap7 := _snapshot(7, [me], [])
+	snap7["bombs"] = [bomb_after]
+	_check(view.apply_snapshot(snap7), "snapshot with thrown bomb applied")
+	var bomb_view: Node2D = view.get("_bomb_views")[7]
+	_check(bomb_view != null and bomb_view.get_cell() == Vector2i(4, 1), "throw anim: bomb targets the authoritative landing cell")
+	_check(bomb_view.is_moving() and bomb_view.get_visual_offset().x < -1.0, "throw anim: starts at origin offset before flying")
+	bomb_view._process(0.12)
+	_check(bomb_view.is_moving() and bomb_view.get_visual_offset().y < -1.0, "throw anim: arcs upward mid-flight")
+	bomb_view._process(0.5)
+	_check(not bomb_view.is_moving() and bomb_view.get_visual_offset() == Vector2.ZERO,
+		"throw anim: settles cleanly on the landing cell")
 	view.queue_free()
 	await process_frame
 

@@ -149,7 +149,7 @@ func _check_cooldown_from_match_start_and_space_bomb() -> void:
 
 	# Pressing Space sends place_bomb=true through InputHandler.
 	var bomb_presses := [0]
-	view._input_handler.input_sent.connect(func(_move: String, place_bomb: bool, _detonate: bool) -> void:
+	view._input_handler.input_sent.connect(func(_move: String, place_bomb: bool, _detonate: bool, _throw_bomb: bool) -> void:
 		if place_bomb:
 			bomb_presses[0] += 1
 	)
@@ -482,7 +482,7 @@ func _check_deferred_input_after_leaving() -> void:
 	var input: Node = load("res://match/input_handler.gd").new()
 	root.add_child(input)
 	var sent := [0]
-	input.input_sent.connect(func(_direction: String, _place: bool, _detonate: bool) -> void: sent[0] += 1)
+	input.input_sent.connect(func(_direction: String, _place: bool, _detonate: bool, _throw_bomb: bool) -> void: sent[0] += 1)
 	input.start()
 	input.start(false)
 	await process_frame

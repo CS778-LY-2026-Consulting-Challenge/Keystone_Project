@@ -1,5 +1,5 @@
 import { directions } from './protocol.js';
-import { applyPowerUp, isPowerUp, pickPowerUp, SLIDE_TICKS, START } from './power-ups.js';
+import { applyPowerUp, isPowerUp, pickPowerUp, SLIDE_TICKS, START, THROW_DISTANCE } from './power-ups.js';
 
 export const FUSE_MS = 2000;
 export const INVULNERABILITY_MS = 1000;
@@ -272,8 +272,8 @@ export class Combat {
     return true;
   }
 
-  // Moves sliding bombs one tile through open floor. Living players block the path during a step.
-  slideBombs(tick, players) {
+  // Tiles occupied by living players, including the tile a stepping player is still leaving.
+  occupiedTiles(tick, players) {
     const occupied = new Set();
     for (const player of players) {
       if (player.hp > 0) {
@@ -281,6 +281,12 @@ export class Combat {
         if (player.stepEndsAtTick > tick) occupied.add(player.stepFromTile);
       }
     }
+    return occupied;
+  }
+
+  // Moves sliding bombs one tile through open floor. Living players block the path during a step.
+  slideBombs(tick, players) {
+    const occupied = this.occupiedTiles(tick, players);
     for (const bomb of [...this.bombs.values()].sort((a, b) => a.bombId - b.bombId)) {
       if (!bomb.slide || bomb.slide.nextTick > tick) continue;
       const fromTile = bomb.y * this.width + bomb.x;
@@ -298,6 +304,70 @@ export class Combat {
       this.bombs.set(tile, bomb);
       bomb.slide.nextTick = tick + SLIDE_TICKS;
     }
+  }
+
+  // Lobs a resting bomb under or directly in front of the player along their facing direction (#319).
+  // Passes over walls, bombs and players; bounces forward 1 tile at a time if the landing tile is blocked,
+  // stopping safely before map bounds or collapsed '~' tiles. Keeps fuse, owner, range and pierce.
+  throwBomb(player, tick, players = []) {
+    if (player.hp === 0) return false;
+    const delta = directions[player.facing];
+    if (!delta || (delta[0] === 0 && delta[1] === 0)) return false;
+    const [dx, dy] = delta;
+
+    let fromX = player.x, fromY = player.y;
+    let fromTile = fromY * this.width + fromX;
+    let bomb = this.bombs.get(fromTile);
+    if (!bomb || bomb.slide) {
+      fromX = player.x + dx;
+      fromY = player.y + dy;
+      if (!this.inBounds(fromX, fromY)) return false;
+      fromTile = fromY * this.width + fromX;
+      bomb = this.bombs.get(fromTile);
+      if (!bomb || bomb.slide) return false;
+    }
+
+    let maxStep = 0;
+    while (true) {
+      const nextX = fromX + (maxStep + 1) * dx;
+      const nextY = fromY + (maxStep + 1) * dy;
+      if (!this.inBounds(nextX, nextY) || this.tiles[nextY * this.width + nextX] === '~') break;
+      maxStep++;
+    }
+    if (maxStep === 0) return false;
+
+    const occupied = this.occupiedTiles(tick, players);
+    const canLand = step => {
+      const x = fromX + step * dx;
+      const y = fromY + step * dy;
+      return this.isOpenFloor(x, y) && !occupied.has(y * this.width + x);
+    };
+
+    const initialStep = Math.min(THROW_DISTANCE, maxStep);
+    let landStep = 0;
+    for (let step = initialStep; step <= maxStep; step++) {
+      if (canLand(step)) {
+        landStep = step;
+        break;
+      }
+    }
+    if (landStep === 0) {
+      for (let step = initialStep - 1; step >= 1; step--) {
+        if (canLand(step)) {
+          landStep = step;
+          break;
+        }
+      }
+    }
+    if (landStep === 0) return false;
+
+    const x = fromX + landStep * dx;
+    const y = fromY + landStep * dy;
+    const landTile = y * this.width + x;
+    this.bombs.delete(fromTile);
+    Object.assign(bomb, { x, y });
+    this.bombs.set(landTile, bomb);
+    return true;
   }
 
   // Gives a player the power-up under them. Returns the tile change, or null.
