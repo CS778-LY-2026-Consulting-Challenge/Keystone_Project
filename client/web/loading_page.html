@@ -165,6 +165,16 @@ window.KeystoneClipboard = {
 	let initializing = true;
 	let statusMode = '';
 
+	// The game calls keystoneGameReady() once it has compiled its screen transition shaders. Compiling
+	// freezes the page for a moment, so the loading screen stays up until then, hiding it. If the game never
+	// calls, the loading screen goes after GAME_READY_TIMEOUT_MS anyway.
+	const GAME_READY_TIMEOUT_MS = 5000;
+	let markGameReady;
+	const gameReady = new Promise((resolve) => {
+		markGameReady = resolve;
+	});
+	window.keystoneGameReady = () => markGameReady();
+
 	function setStatusMode(mode) {
 		if (statusMode === mode || !initializing) {
 			return;
@@ -249,6 +259,14 @@ window.KeystoneClipboard = {
 					statusText.textContent = percent < 100 ? `Loading… ${percent}%` : 'Starting…';
 				}
 			},
+		}).then(() => {
+			statusText.textContent = 'Starting…';
+			return Promise.race([
+				gameReady,
+				new Promise((resolve) => {
+					setTimeout(resolve, GAME_READY_TIMEOUT_MS);
+				}),
+			]);
 		}).then(() => {
 			setStatusMode('hidden');
 		}, displayFailureNotice);

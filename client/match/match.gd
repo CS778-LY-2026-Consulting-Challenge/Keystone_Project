@@ -575,6 +575,16 @@ func start_match(match_start: Dictionary, local_player_id: int) -> void:
 	_play_sfx(&"play_music")
 
 
+## Call before start_match() while the screen transition covers the match. The match runs as usual,
+## but it reads the movement keys only at release_input(), when the transition lets the keys through.
+func hold_input() -> void:
+	_input_handler.hold()
+
+
+func release_input() -> void:
+	_input_handler.release()
+
+
 func _exit_tree() -> void:
 	_play_sfx(&"stop_match_music")
 

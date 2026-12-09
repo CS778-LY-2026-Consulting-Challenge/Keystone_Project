@@ -54,6 +54,6 @@ node loadtest/merge-results.js results-*.json --csv > results.csv
 
 Each fake squad creates its own room, even though a room now takes up to 27 people, and the server fills each room's match to 99 with bots. So 99 fake players make 33 matches of 99, not one match of 99 players. With `--steps 10,30,60,99` it is 34 matches, because each step's new players form their own squads.
 
-The script requests binary snapshots and spectator combat stats by default and requests a sync if snapshots go quiet. Only snapshots contribute to the snapshot rate. Use a URL ending in `?snapshot=json` to test legacy clients.
+By default the script negotiates the same query flags as the Godot client (binary v6 snapshots with `squadRank`, `standings`, `collapseShape`, `powerUps`, `heal`, `bombPass` and `fastFuse`, plus `ghosts`, `ghostCooldown5s`, `ghostDeadline`, `hits`, `spectatorStats` and `combatStats`), requests a sync if snapshots go quiet, and closes with code `4001` when leaving or restarting after a match so rooms clean up immediately on the server. Only snapshots contribute to the snapshot rate. Use a URL ending in `?snapshot=json` (or pass explicit query parameters) to override the defaults and test legacy clients.
 
 Fake players can be knocked out by their own bombs or bombs placed by opposing bots. A knocked-out fake player stays connected and still counts as playing, but it no longer moves or places bombs. The `bombs` numbers count key presses, not bombs placed.

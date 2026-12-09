@@ -30,7 +30,7 @@ function openStep(client, playerId) {
 
 test('metrics count connected WebSockets and sample CPU, tick time and closed HTTP traffic', async t => {
   t.mock.timers.enable({ apis: ['setInterval'] });
-  const { server, connect, address } = await fixture(t);
+  const { server, connect, address } = await fixture(t, { autoTick: false });
   const { metrics } = server;
   assert.equal(metrics.connections, 0);
   assert.equal(metrics.reconnects, 0);
@@ -57,6 +57,7 @@ test('metrics count connected WebSockets and sample CPU, tick time and closed HT
   assert.deepEqual(await response.json(), { status: 'ok' });
   await responseClosed;
 
+  server.tick();
   t.mock.timers.tick(1000);
   assert.ok(Number.isFinite(metrics.tickDurationMs) && metrics.tickDurationMs > 0);
   assert.ok(Number.isFinite(metrics.cpuPercent) && metrics.cpuPercent > 0);
@@ -561,9 +562,8 @@ test('only the current host can start immediately once everyone is ready', async
 });
 
 test('host disconnecting right after start_match before the start tick does not start the lobby', async t => {
-  t.mock.timers.enable({ apis: ['setInterval'] });
   const peers = captureServerPeers(t);
-  const { server, connect } = await fixture(t, { countdownMs: 10_000 });
+  const { server, connect } = await fixture(t, { countdownMs: 10_000, autoTick: false });
   const a = await connect(), b = await connect();
   a.send({ type: 'create_room', requestId: 1, displayName: 'ReproHost' });
   const joined = await a.wait(m => m.type === 'joined', 'host admission');
@@ -575,7 +575,7 @@ test('host disconnecting right after start_match before the start tick does not 
   a.send({ type: 'client_ready', ready: true });
   b.send({ type: 'client_ready', ready: true });
   await readyProcessed;
-  t.mock.timers.tick(50);
+  server.tick();
   await b.wait(m => m.type === 'lobby_state' && m.seatCount === 2 && m.squadMembers.every(p => p.ready));
 
   let sawStartRequested = false;
@@ -589,20 +589,32 @@ test('host disconnecting right after start_match before the start tick does not 
   assert.equal(sawStartRequested, true);
   assert.equal(room.startRequested, false);
 
-  t.mock.timers.tick(50);
+  server.tick();
   const promoted = await b.wait(m => m.type === 'lobby_state' && m.seatCount === 1 && m.hostPlayerId === guest.playerId);
   assert.equal(promoted.countdownMs, null);
   assert.equal(room.phase, 'lobby');
-  t.mock.timers.tick(200);
+  for (let i = 0; i < 4; i++) server.tick();
   assert.equal(room.phase, 'lobby');
   assert.ok(!b.messages.some(m => m.type === 'match_start'));
 
   const guestStartProcessed = once(peers[1], 'message');
   b.send({ type: 'start_match' });
   await guestStartProcessed;
-  t.mock.timers.tick(50);
+  server.tick();
   const start = await b.wait(m => m.type === 'match_start');
   assert.equal(start.roster.length, 99);
   assert.ok(!start.roster.some(p => p.playerId === joined.playerId));
   assert.ok(start.roster.some(p => p.playerId === guest.playerId));
+});
+
+test('invalid maxCatchUpTicks throws before starting metrics intervals or opening event log', async t => {
+  const setIntervalMock = t.mock.method(globalThis, 'setInterval');
+  const dir = await mkdtemp(join(tmpdir(), 'keystone-invalid-scheduler-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const eventLogPath = join(dir, 'events.jsonl');
+
+  assert.throws(() => createGameServer({ maxCatchUpTicks: 0, eventLogPath }), RangeError);
+  assert.equal(setIntervalMock.mock.callCount(), 0);
+  // Directory remains empty only if EventLog was never opened.
+  await rmdir(dir);
 });
