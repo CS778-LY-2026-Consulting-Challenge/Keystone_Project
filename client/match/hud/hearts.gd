@@ -64,7 +64,11 @@ func set_hearts(value: int) -> void:
 
 ## Full hearts for a new match, with nothing flashing.
 func reset() -> void:
-	hearts = ProtocolV0.MAX_HEARTS  # Goes through set_hearts(), so stop the flash after it.
+	hearts = ProtocolV0.MAX_HEARTS
+	stop_flash()
+
+
+func stop_flash() -> void:
 	_flash_left = 0.0
 	set_process(false)
 

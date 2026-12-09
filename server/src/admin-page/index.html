@@ -1,8 +1,8 @@
 <!DOCTYPE html>
 <!--
 	The admin page for playtests and load tests (#75). The server sends it at /admin.
-	It polls the admin API (server/ADMIN.md) every 2 seconds. The page holds no
-	secrets: every API request carries the token the person pastes in.
+	It polls the admin API (server/ADMIN.md) every 2 seconds. GitHub sign-in uses
+	an HttpOnly session cookie; GitHub access tokens never reach this page.
 	Elements with data-i18n get their text from STRINGS in admin-page.js, in English
 	or Chinese; the English here is what shows before the script runs.
 -->
@@ -29,19 +29,29 @@
 				<button type="button" role="tab" data-view="events" data-i18n="tab.events">Events</button>
 			</nav>
 			<div class="topbar-end">
+				<span id="signed-in-user" class="signed-in-user" hidden></span>
 				<span id="status" class="status" role="status"><span class="dot" aria-hidden="true"></span><span id="status-text">Not connected</span></span>
 				<button id="language" type="button" class="ghost" lang="zh">中文</button>
 				<button id="forget-token" type="button" class="ghost" data-i18n="signOut" hidden>Sign out</button>
 			</div>
 		</header>
 
-		<section id="token-panel" class="panel token">
-			<h2 data-i18n="tokenHeading">Admin token</h2>
-			<p class="muted" data-i18n="tokenHelp">Paste the token once. It stays in this browser and goes in the Authorization header of every request.</p>
-			<form id="token-form">
-				<input id="token-input" type="password" autocomplete="off" placeholder="Admin token" aria-label="Admin token" data-i18n-placeholder="tokenHeading" required>
-				<button type="submit" class="primary" data-i18n="connect">Connect</button>
-			</form>
+		<section id="login-panel" class="panel token" aria-labelledby="login-heading">
+			<h2 id="login-heading" data-i18n="loginHeading">Sign in to Keystone admin</h2>
+			<p id="login-message" class="muted" role="status" data-i18n="checkingSession">Checking your session…</p>
+			<div id="github-login" hidden>
+				<p class="muted" data-i18n="githubHelp">Use your approved GitHub account to manage the server.</p>
+				<a id="github-signin" class="button primary" href="/admin/auth/github" data-i18n="githubSignIn">Continue with GitHub</a>
+			</div>
+			<div id="token-panel" hidden>
+				<p class="muted" data-i18n="tokenHelp">Paste the admin token once. It stays in this browser.</p>
+				<form id="token-form">
+					<input id="token-input" type="password" autocomplete="off" placeholder="Admin token" aria-label="Admin token" data-i18n-placeholder="tokenHeading" required>
+					<button type="submit" class="primary" data-i18n="connect">Connect</button>
+				</form>
+			</div>
+			<button id="auth-retry" type="button" data-i18n="retry" hidden>Try again</button>
+			<button id="logout-retry" type="button" data-i18n="retrySignOut" hidden>Retry sign out</button>
 		</section>
 
 		<main id="dashboard" hidden>
@@ -192,7 +202,7 @@
 				<div class="columns">
 					<form id="settings-form" class="panel">
 						<h2 data-i18n="nextMatch">Next match</h2>
-						<p class="muted" data-i18n="settingsHelp">These apply to matches that start after you save, including rooms already in the lobby. They last until the server restarts.</p>
+						<p class="muted" data-i18n="settingsHelp">These apply to matches that start after you save, including rooms already in the lobby. Ghost settings survive a restart; bot fill and collapse timing reset to defaults.</p>
 						<div class="field">
 							<label for="ghosts-enabled" data-i18n="setting.ghostsEnabled">Ghosts</label>
 							<label class="switch"><input id="ghosts-enabled" name="ghostsEnabled" type="checkbox"><span aria-hidden="true"></span></label>
@@ -201,6 +211,23 @@
 							<label for="ghost-cooldown" data-i18n="ghostCooldownSeconds">Ghost bomb cooldown</label>
 							<span class="with-unit"><input id="ghost-cooldown" name="ghostBombCooldownMs" type="number" min="5" step="0.001" required><span data-i18n="seconds">s</span></span>
 						</div>
+						<div class="field">
+							<label for="bot-fill-enabled" data-i18n="setting.botFillEnabled">Bot fill</label>
+							<label class="switch"><input id="bot-fill-enabled" name="botFillEnabled" type="checkbox"><span aria-hidden="true"></span></label>
+						</div>
+						<div class="field">
+							<label for="max-bots" data-i18n="setting.maxBots">Max bots</label>
+							<span class="with-unit"><input id="max-bots" name="maxBots" type="number" min="0" max="98" step="1" required><span data-i18n="unitBots">bots</span></span>
+						</div>
+						<div class="field">
+							<label for="collapse-start" data-i18n="setting.collapseStartMs">First collapse</label>
+							<span class="with-unit"><input id="collapse-start" name="collapseStartMs" type="number" min="5" step="0.001" required><span data-i18n="seconds">s</span></span>
+						</div>
+						<div class="field">
+							<label for="collapse-interval" data-i18n="setting.collapseIntervalMs">Time between collapses</label>
+							<span class="with-unit"><input id="collapse-interval" name="collapseIntervalMs" type="number" min="5" step="0.001" required><span data-i18n="seconds">s</span></span>
+						</div>
+						<p id="collapse-summary" class="form-note muted"></p>
 						<div class="buttons">
 							<button type="submit" class="primary" data-i18n="save">Save</button>
 							<button id="settings-revert" type="button" data-i18n="undo">Undo</button>

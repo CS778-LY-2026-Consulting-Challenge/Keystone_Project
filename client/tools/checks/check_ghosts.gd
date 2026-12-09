@@ -25,6 +25,7 @@ func _initialize() -> void:
 	await _check_ghost_visuals_and_speed()
 	await _check_cooldown_from_match_start_and_space_bomb()
 	await _check_final_stage_removes_ghost_and_spectates()
+	await _check_last_minute_cutoff()
 	await _check_final_stage_removes_stale_ghosts_from_island()
 	await _check_final_stage_skips_an_ongoing_fade()
 	await _check_early_result_clears_arena()
@@ -226,7 +227,7 @@ func _check_final_stage_removes_ghost_and_spectates() -> void:
 	var hint: Label = content.get_node("GhostHint")
 	var dock: Control = results.get_node("GhostDock")
 	var play_again: Button = results.get_node("%PlayAgain")
-	var become_ghost: Button = content.get_node("BecomeGhost")
+	var return_button: Button = results._spectator_picker.get_node("%ReturnGhost")
 
 	# Ghost is actively walking before final stage.
 	view.clock_override_ms = 4900.0
@@ -254,7 +255,7 @@ func _check_final_stage_removes_ghost_and_spectates() -> void:
 		"players": [_player(1, 1, 3, 2, 0, {"cause": "collapse", "tick": 1}), _player(2, 1, 5, 5, 3), _player(3, 2, 8, 8, 3)],
 		"ghostStates": {1: {"mode": "spectating", "wasGhost": true}},
 	}), "pre-final spectate: snapshot applies")
-	_check(results.is_spectating() and become_ghost.visible and play_again.visible,
+	_check(results.is_spectating() and return_button.visible and play_again.visible,
 		"pre-final spectate: Return and Play again both shown on active dock")
 
 	# Return to ghost briefly, then trigger final stage.
@@ -279,10 +280,11 @@ func _check_final_stage_removes_ghost_and_spectates() -> void:
 		"final stage: ghost stops walking and resets animation speed")
 	_check(results.is_spectating() and view._camera_player_id == 2,
 		"final stage: view switches to spectating a living squadmate")
-	_check(not become_ghost.visible and play_again.visible and not dock.visible and not hint.visible,
+	_check(not return_button.visible and play_again.visible and not dock.visible and not hint.visible,
 		"final stage: hides Return, cooldown bar and ghost hint while keeping Play again")
-	_check(cause.text.begins_with(ResultsView.GHOST_PLAY_ENDED_NOTICE),
-		"final stage: tells the player why ghost play ended")
+	var notice: PanelContainer = results._ghost_cutoff_notice
+	_check(notice.is_visible_in_tree() and notice.get_node("%Message").text == "Ghost play ended · Now spectating",
+		"final stage: the notice explains the switch to spectating")
 	_check(is_zero_approx(me.modulate.a), "final stage: clears the sprite without a fade")
 
 	# When match finishes, Play again becomes available again on the results screen / post-match dock.
@@ -296,6 +298,33 @@ func _check_final_stage_removes_ghost_and_spectates() -> void:
 	_check(results._screen.visible and results._screen.get_node("%ResultPlayAgain").visible,
 		"match end: full results screen shows Play again")
 
+	view.queue_free()
+	await process_frame
+
+
+func _check_last_minute_cutoff() -> void:
+	var view := await _start_match("last-minute", 1, [
+		{"playerId": 1, "squadId": 1, "displayName": "Me"},
+		{"playerId": 2, "squadId": 2, "displayName": "Rival"},
+	], {"ghostControls": true, "ghostsEnabled": true, "matchDurationMs": 300000,
+		"finalStageAtMs": 175000, "ghostPlayEndsAtMs": 240000})
+	var snapshot := {
+		"matchId": "last-minute", "tick": 3500, "elapsedMs": 175000, "finalStage": true,
+		"players": [_player(1, 1, 4, 4, 0, {"cause": "collapse", "tick": 5}), _player(2, 2, 6, 6, 3)],
+		"ghostStates": {1: {"mode": "ghost", "wasGhost": true}},
+	}
+	_check(view.apply_snapshot(snapshot), "last minute: accepts the collapse warning with a live ghost")
+	var me: PlayerView = view._player_views[1]
+	_check(me.is_ghost() and me.is_visible_in_tree() and view._can_control_player(),
+		"last minute: the collapse warning no longer ends active ghost play")
+	snapshot.merge({"tick": 4799, "elapsedMs": 239950, "ghostStates": {1: {"mode": "spectating", "wasGhost": true}}}, true)
+	_check(view.apply_snapshot(snapshot) and view._can_return_as_ghost,
+		"last minute: a spectator can still return one tick before the deadline")
+	snapshot.merge({"tick": 4800, "elapsedMs": 240000, "ghostStates": {1: {"mode": "ghost", "wasGhost": true}}}, true)
+	_check(view.apply_snapshot(snapshot) and not me.is_ghost() and me.is_ghost_gone() and not me.visible,
+		"last minute: the deadline hides the ghost even if a snapshot still carries the old mode")
+	_check(view._results.is_spectating() and not view._can_return_as_ghost and not view._can_control_player()
+		and view._hud._timer.text == "1:00", "last minute: switches to spectating at exactly 1:00 remaining")
 	view.queue_free()
 	await process_frame
 

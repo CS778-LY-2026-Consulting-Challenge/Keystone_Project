@@ -10,14 +10,14 @@ The admin API lets the team check and control the server during playtests and lo
 | `POST /admin/api/match/end` | #116 | End a running match and publish its result |
 | `GET /admin/api/events` | #116 | Read recent events from memory |
 | `GET /admin/api/log` | #116 | Download the JSONL event log |
-| `POST /admin/api/config` | #111, #285 | Update ghost settings and the bot mix for matches that start after the request |
+| `POST /admin/api/config` | #111, #159, #160, #285 | Update ghost settings, bot filling and limit, the collapse schedule and the bot mix for matches that start after the request |
 | `GET /admin/api/bots` | #285 | List the bots of a match with their difficulty, hearts and position |
 | `POST /admin/api/bots/difficulty` | #285 | Change the difficulty of one bot or all bots in a running match |
 | `POST /admin/api/bots/mix` | #285 | Set how many bots of a running match have each difficulty |
 
 ## The admin page (#75)
 
-Open `/admin` on the server in a browser, for example https://cs778.gaoharry.com/admin or, on your machine, http://127.0.0.1:3000/admin. Paste the admin token once: the page keeps it in the browser's `localStorage`, sends it in the `Authorization` header and asks for it again after a `401`. The page itself holds no secrets, so the server sends it without the token.
+Open `/admin` on the server in a browser, for example https://cs778.gaoharry.com/admin or, on your machine, http://127.0.0.1:3000/admin. Choose **Continue with GitHub** when GitHub sign-in is configured. Only explicitly allowed GitHub users can enter; the header shows the signed-in account. The browser keeps an HttpOnly session cookie, and the page does not receive a GitHub access token. If GitHub sign-in is not configured, the page offers the existing admin-token form. The page itself holds no secrets, so it is served before sign-in.
 
 The page polls `GET /state` and `GET /events?limit=200` every 2 seconds, and `GET /bots` while either **Bots** or **Bot mix** is open. It has six tabs, and the open tab is in the URL hash, for example `/admin#rooms`:
 
@@ -25,22 +25,54 @@ The page polls `GET /state` and `GET /events?limit=200` every 2 seconds, and `GE
 - **Rooms**: one card per room with its phase, countdown or time left, counts and result, and a **Bots** button once the match has started. Click a playing or finished room card or its **View events** button to see up to 200 events for that match, newest first. The dialog refreshes with the dashboard while open. **Start** forces a lobby to start. **Reset** and **End** ask for confirmation in a dialog first, and send the `matchId` the card showed, so a confirmation cannot act on a match that has replaced it. A message in the corner says whether a command worked.
 - **Bots** (#285): the bots of one match, picked in the list or with the **Bots** button on a room card. It shows how many are alive and how many have each difficulty, buttons that set every bot to one difficulty, and a table of bots with their squad, hearts, position and power-ups. Each row has its own difficulty buttons. The table can be filtered by difficulty, by alive bots and by name. A finished match can be viewed but not changed.
 - **Bot mix** (#285): how many bots have each difficulty. For a running match, three counts that must add up to its bots, with a button to split them evenly and one to go back to the match's current counts. For the next match, either the usual split or three percentages that add up to 100, since the number of bots depends on how many people join.
-- **Settings**: a form for the next match's ghost settings, the ghost fields `POST /config` accepts, with the cooldown in seconds and a five-second minimum. A room with an older client can use a ten-second minimum for that match. Beside it, every setting of the next match next to those of a running match; pick the room when several matches run. Values that differ are highlighted.
+- **Settings**: a form for the next match's ghost settings (cooldown in seconds, five-second minimum; a room with an older client can use a ten-second minimum for that match), bot fill settings (#159: bot fill on/off and maximum bots from 0 to 98), and collapse schedule (#160: `collapseStartMs`, `collapseIntervalMs` in seconds, five-second minimum, with a live summary of the resulting final stage and last collapse times against the match length). Beside it, every setting of the next match next to those of a running match; pick the room when several matches run. Values that differ are highlighted.
 - **Events**: the latest 50 events, newest first. The filter hides `hit` events by default, because bots in a full match send many; it can show all events or one type. **Download the log** saves the JSONL from `GET /log`.
 
-The button in the top bar switches the page between English and Chinese, and the browser remembers the choice. The first visit uses Chinese when the browser's language is Chinese. Event types, event details and finish reasons stay as the server writes them, so they match the downloaded log. A new piece of text on the page needs an entry in both languages in `STRINGS` in `admin-page.js`. **Sign out** removes the token from the browser and clears everything the page showed. After a token is pasted, the dashboard appears only once the server has accepted it, and answers to requests made with an earlier token are dropped.
+The button in the top bar switches the page between English and Chinese, and the browser remembers the choice. The first visit uses Chinese when the browser's language is Chinese. Event types, event details and finish reasons stay as the server writes them, so they match the downloaded log. A new piece of text on the page needs an entry in both languages in `STRINGS` in `admin-page.js`. **Sign out** revokes a GitHub session on the server and clears everything the page showed. In token mode it removes the token from this browser. The dashboard appears only after authentication and a successful poll; answers from earlier sessions are dropped. If GitHub sign-out cannot reach the server, the page stays hidden and offers a retry instead of claiming the server session was revoked.
 
 The page is plain HTML, CSS and JavaScript in [`src/admin-page/`](src/admin-page/), with no framework and no build step. The server reads the three files at start-up and sends them with `Cache-Control: no-store` and a Content Security Policy that lets the page load only its own files and call only this server.
 
+## GitHub sign-in
+
+Register a dedicated GitHub OAuth App for this dashboard, using [GitHub's setup guide](https://docs.github.com/en/apps/oauth-apps/building-oauth-apps/creating-an-oauth-app). Use `https://cs778.gaoharry.com/admin` as the homepage and exactly `https://cs778.gaoharry.com/admin/auth/github/callback` as the callback URL. Keep callback wildcard matching disabled. The app is for identifying a user only; do not request repository or email scopes. A dedicated app avoids reusing broader permissions previously granted to an unrelated app.
+
+Set all four variables together in `/srv/keystone.env` (or in the local process environment):
+
+```dotenv
+ADMIN_GITHUB_CLIENT_ID=<OAuth app client ID>
+ADMIN_GITHUB_CLIENT_SECRET=<OAuth app client secret>
+ADMIN_GITHUB_CALLBACK_URL=https://cs778.gaoharry.com/admin/auth/github/callback
+ADMIN_GITHUB_ALLOWED_USER_IDS=268293952,221907327,266911100,221905970,265704156
+```
+
+The example allowlist is the approved team: `xiln630` (268293952), `wwan509` (221907327), `BoniHe` (266911100), `chenjunxi424` (221905970), and `HuiyuGao26` (265704156). For additional approved members, resolve each account's immutable numeric ID, for example `gh api users/xiln630 --jq .id`, and add IDs separated by commas. Authorization uses IDs, so a username change does not give access to a different account. Repository access or organization membership alone does not grant dashboard access. Do not add members without approval.
+
+Keep the client secret out of Git, browser code, URLs and screenshots. Preserve existing entries such as `ADMIN_TOKEN` when editing the environment file; do not replace the whole file. `compose.yaml` already loads it. Recreate the container after a completed configuration change; a restart alone does not load new environment variables. This ends running matches.
+
+For local development register a separate callback such as `http://127.0.0.1:3000/admin/auth/github/callback`. Unencrypted callback URLs are accepted only for `localhost` or `127.0.0.1`; production requires HTTPS. The browser URL must use the same origin as the configured callback so session writes pass Origin validation. An entirely absent/blank GitHub configuration leaves token mode available. A partial or unsafe GitHub configuration fails startup instead of opening an unrestricted login.
+
+The server uses the authorization-code flow with a browser-bound, ten-minute state and PKCE S256. It obtains the current identity directly from GitHub, checks the allowlist, and discards the GitHub access token. Sessions expire after eight hours, at sign-out, or on a server restart. Sessions are kept only in memory, up to 1000. A sign-in that has not come back from GitHub is kept only in that browser's encrypted HttpOnly cookie, so requests to start sign-ins cannot crowd out anyone else's. The server remembers a sign-in only from its callback: at most 100 exchanges with GitHub at once (more get a sign-in error instead of dropping one under way), and used sign-ins until they expire, so a replayed callback is refused. A restart ends sign-ins in progress. A new login rotates that browser's prior session. GitHub or network failures return a generic sign-in error without exposing credentials.
+
+| Endpoint | Purpose |
+|---|---|
+| `GET /admin/auth/session` | Discover available login methods and the current session. Authenticated sessions receive the user ID/login and a CSRF token; no OAuth credentials are exposed. |
+| `GET /admin/auth/github` | Start GitHub sign-in. |
+| `GET /admin/auth/github/callback` | Validate the one-time callback and return to `/admin`. |
+| `POST /admin/auth/logout` | Revoke the current session and clear its cookie. |
+
+The session cookie is HttpOnly and SameSite=Lax; HTTPS deployments also use Secure, host-only cookies. A session-authenticated write (including logout) must have the configured origin in `Origin` and its session's CSRF token in `X-CSRF-Token`. The page handles both automatically. An explicitly supplied invalid Authorization header is rejected rather than falling back to a browser cookie. Auth routes and API responses are not cached.
+
+GitHub login can be enabled alongside `ADMIN_TOKEN` for existing scripts and emergency access. To require GitHub authentication exclusively, remove `ADMIN_TOKEN` after the new login has been verified. Changing the allowlist and recreating the service revokes existing sessions. The app's client ID, client secret and website sessions are separate from the `gh` CLI.
+
 ## The admin token
 
-Every request needs the admin token in the `Authorization` header:
+Scripts can continue to send the admin token in the `Authorization` header:
 
 ```
 Authorization: Bearer $ADMIN_TOKEN
 ```
 
-- The server reads the token from the `ADMIN_TOKEN` environment variable. Without it, every `/admin/api/` request gets `503`, so a server started without a token never opens the API.
+- The server reads the token from the `ADMIN_TOKEN` environment variable. Without it or a complete GitHub login configuration, every `/admin/api/` request gets `503`.
 - Send the token only in the header. The server ignores a token in the URL.
 - Never commit the token. This guide and scripts write it as `$ADMIN_TOKEN`.
 
@@ -55,21 +87,22 @@ ADMIN_TOKEN=$ADMIN_TOKEN npm start --prefix server
 
 ### On the live server
 
-The token is in `/srv/keystone.env` on the VPS, as one line `ADMIN_TOKEN=...`. The file is outside `/srv/keystone`, so deploys and rollbacks never touch it, and `compose.yaml` loads it into the container. If the file is missing, the server still starts and `/admin/api/` answers `503`.
+The token is in `/srv/keystone.env` on the VPS, as one line `ADMIN_TOKEN=...`. The file is outside `/srv/keystone`, so deploys and rollbacks never touch it, and `compose.yaml` loads it into the container. If the file is missing and no other environment variables configure authentication, the server still starts and `/admin/api/` answers `503`.
 
 To use the token from your own machine, log in to the VPS ([DEPLOYMENT.md](../DEPLOYMENT.md#the-vps)) and copy the value:
 
 ```sh
-cat /srv/keystone.env
+sed -n '/^ADMIN_TOKEN=/p' /srv/keystone.env
 ```
 
-To set a new token, write a long random one to the file and recreate the container. This restarts the server, which ends any match in progress.
+To rotate a token, replace only the `ADMIN_TOKEN` line with a long random value and recreate the container. Preserve all GitHub OAuth entries and other settings. This restarts the server, which ends any match in progress.
 
 ```sh
 sudo touch /srv/keystone.env
 sudo chown deploy:keystone /srv/keystone.env
 sudo chmod 640 /srv/keystone.env
-printf 'ADMIN_TOKEN=%s\n' "$(openssl rand -hex 32)" | sudo tee /srv/keystone.env > /dev/null
+# Edit only ADMIN_TOKEN; keep any ADMIN_GITHUB_* and other existing settings.
+sudoedit /srv/keystone.env
 cd /srv/keystone && docker compose up -d
 ```
 
@@ -83,12 +116,13 @@ Every response has `Cache-Control: no-store`. The log download is JSONL. Other r
 |---|---|
 | `200` | The request worked. |
 | `400` | The JSON body, configuration values or event limit are invalid. |
-| `401` | The `Authorization` header is missing, is not `Bearer <token>`, or has the wrong token. |
+| `401` | No valid admin session or bearer token was supplied, or the session expired. |
+| `403` | A session-authenticated write has a missing or invalid Origin/CSRF token. |
 | `404` | The route or requested room was not found. |
 | `405` | The endpoint exists but takes another method. The `Allow` header lists it. |
 | `409` | The room's phase or connections do not allow the requested match command. |
 | `413` | The configuration or match request body exceeds 1 KiB. |
-| `503` | The server has no `ADMIN_TOKEN`. |
+| `503` | Neither token nor GitHub authentication is configured, or GitHub sign-in is unavailable. |
 
 ## Match commands (#116)
 
@@ -128,8 +162,8 @@ Each event includes `type`, UTC timestamp `at`, `roomId`, `matchId`, and simulat
 |---|---|
 | `join`, `leave` | Player ID, squad ID, nickname and player kind. A resumed join has `resumed: true`; a join from Play again has `playAgain: true`. A leave includes `voluntary`. |
 | `play_again` | Player ID, squad ID, nickname, player kind and `nextRoomId` when a knocked-out or finished player leaves a match via **Play again** (#147). Recorded on the old match instead of `leave`. |
-| `hit` | Player and bomb owner IDs, bomb ID, damage and remaining hearts. A shielded hit has `damage: 0`. |
-| `knockout` | Player and cause (`bomb`, `collapse` or `disconnect`). Bomb knockouts identify the bomb and its owner. After a dropped connection, a `disconnect` knockout is recorded only if the player is still alive when the 10-second grace period expires. |
+| `hit` | Victim and credited attacker IDs, bomb ID, damage and remaining hearts. A shielded hit has `damage: 0`. |
+| `knockout` | Player and cause (`bomb`, `collapse` or `disconnect`). Bomb knockouts identify the bomb and the attacker credited for it. After a dropped connection, a `disconnect` knockout is recorded only if the player is still alive when the 10-second grace period expires. |
 | `ghost_bomb` | Player and position of a successful ghost bomb placement. |
 | `bot_difficulty` | `difficulty` and the number of `bots` changed through the admin API. `playerId` names the bot when only one changed. |
 | `bot_mix` | The `beginner`, `regular` and `advanced` counts set through `POST /admin/api/bots/mix`. |
@@ -161,7 +195,9 @@ The server runs many rooms at once: each invite link has its own room of up to 2
     "map": { "name": "island", "width": 100, "height": 100 },
     "movementSpeed": 5, "countdownMs": 10000, "matchDurationMs": 300000,
     "collapseStartMs": 60000, "collapseIntervalMs": 15000, "finalStageAtMs": 175000,
-    "ghostsEnabled": false, "ghostBombCooldownMs": 5000, "botMix": null
+    "ghostPlayEndsAtMs": 240000,
+    "ghostsEnabled": false, "ghostBombCooldownMs": 5000,
+    "botFillEnabled": true, "maxBots": 98, "botMix": null
   },
   "totals": { "rooms": 2, "lobby": 1, "playing": 1, "finished": 0, "humans": 2, "bots": 98, "alive": 99, "ghosts": 0 },
   "rooms": [
@@ -184,7 +220,7 @@ The server runs many rooms at once: each invite link has its own room of up to 2
 | `uptimeSeconds` | Seconds since the server process started. It drops to 0 after a deploy or restart. |
 | `metrics` | The server metrics from #115 and #152. The [server README](README.md#server-metrics-115) explains each field. |
 | `metricHistory` | Up to 300 samples from the last five minutes, oldest first. `endMs` and each sample time use the same monotonic process clock. |
-| `nextMatchSettings` | The settings the next match starts with. `POST /admin/api/config` updates ghost settings and the next-match bot mix. |
+| `nextMatchSettings` | The settings the next match starts with. `POST /admin/api/config` updates ghost settings, bot fill settings, collapse timing and the next-match bot mix. |
 | `totals` | `rooms` and the number of rooms in each phase, then `humans`, `bots`, `alive` and `ghosts` added up over all rooms. |
 | `rooms` | One entry per room, oldest first. |
 | `recentResults` | The last 10 finished matches, newest first, kept apart from the event log so other events cannot push them out. Each has `at`, `roomId`, `inviteCode`, `matchId` and the fields of its `match_end` event: `reason`, `winnerSquadId`, `elapsedMs`, `humans`, `bots`, `connected`, `alive` and `ghosts`. The list starts empty when the server starts. |
@@ -200,8 +236,10 @@ Match settings:
 | `countdownMs` | Lobby countdown: the host started the match, or the room is full and everyone is ready. |
 | `matchDurationMs` | Time limit of a match. |
 | `collapseStartMs`, `collapseIntervalMs` | When the first collapse wave hits, and the time between waves. |
-| `finalStageAtMs` | When the final stage starts, as in `match_start`. |
+| `finalStageAtMs` | When the final collapse warning starts, as in `match_start`. |
+| `ghostPlayEndsAtMs` | The elapsed time when ghost play ends. A room with an older ghost-capable client uses the final collapse warning. Other rooms use 60 seconds before the time limit, clamped to zero. |
 | `ghostsEnabled`, `ghostBombCooldownMs` | Ghost toggle and minimum time between ghost bombs, in milliseconds. |
+| `botFillEnabled`, `maxBots` | Whether bots fill vacant seats at match start (default `true`), and the maximum number of bots added (`0` to `98`, default `98`). When `botFillEnabled` is `false`, matches start with no bots while keeping `maxBots`. |
 | `botMix` | `null` for the usual split between bot tiers ([server README](README.md#bot-difficulty)), or `{ "beginner", "regular", "advanced" }` with the whole percentage of bots in each tier. |
 
 Each room:
@@ -227,19 +265,19 @@ Each room:
 ```sh
 curl -fsS -H "Authorization: Bearer $ADMIN_TOKEN" \
   -H 'Content-Type: application/json' \
-  --data '{"ghostsEnabled":true,"ghostBombCooldownMs":5000,"botMix":{"beginner":50,"regular":40,"advanced":10}}' \
+  --data '{"ghostsEnabled":true,"ghostBombCooldownMs":5000,"botFillEnabled":true,"maxBots":20,"collapseStartMs":45000,"collapseIntervalMs":12000,"botMix":{"beginner":50,"regular":40,"advanced":10}}' \
   http://127.0.0.1:3000/admin/api/config
 ```
 
-Send any of the three fields. `ghostsEnabled` is a boolean, `ghostBombCooldownMs` is an integer of at least `5000`, and `botMix` is `null` or an object with exactly `beginner`, `regular` and `advanced`, each a whole number from 0, adding up to 100. A match splits its bots by these percentages; leftover bots from rounding go to the tiers with the largest remainders, so 98 bots at 50/40/10 become 49/39/10. Unknown fields and empty objects are rejected. The response contains the updated `nextMatchSettings`. Settings take effect when a room starts a match, including rooms already in the lobby. A running match keeps its original settings, including on reconnect.
+Send any of the seven fields. `ghostsEnabled` is a boolean, `ghostBombCooldownMs` is an integer of at least `5000`, `botFillEnabled` is a boolean, `maxBots` is an integer from `0` to `98`, `collapseStartMs` and `collapseIntervalMs` are integers of at least `5000` whose final collapse wave (`collapseStartMs + 8 * collapseIntervalMs`) is at most `matchDurationMs`, and `botMix` is `null` or an object with exactly `beginner`, `regular` and `advanced`, each a whole number from 0, adding up to 100. When `botFillEnabled` is `true`, each match adds up to `min(maxBots, 99 - humans)` bots, completing human squads first and then adding bot squads of three; when `false`, no bots are added. Updating either collapse field recalculates `finalStageAtMs` automatically (five seconds before the last wave). A match splits its bots by `botMix`; leftover bots from rounding go to the tiers with the largest remainders, so 98 bots at 50/40/10 become 49/39/10. Unknown fields and empty objects are rejected. The response contains the updated `nextMatchSettings`. Settings take effect when a room starts a match, including rooms already in the lobby. A running match keeps its original settings and collapse schedule, including on reconnect.
 
-For the live server, use `https://cs778.gaoharry.com/admin/api/config` in the same command. Collapse timing uses separate settings for the first wave and time between waves, so this endpoint accepts only the ghost fields and the bot mix.
+For the live server, use `https://cs778.gaoharry.com/admin/api/config` in the same command.
 
 The server saves both ghost settings before returning success and reloads them on restart. The runtime file is `server/data/ghost-config.json` locally and `/app/data/ghost-config.json` in Docker. Docker keeps it in the same named volume as the event log, including when a deploy replaces the container. `GHOST_CONFIG_PATH` overrides the runtime file path.
 
 If the file is missing, the server uses the defaults in [ghost-config.json](src/ghost-config.json). If the runtime file is unreadable or invalid, the server logs the error, leaves the file in place, and starts with those defaults. The next successful admin update replaces the file. If a save fails, the API returns `500` and keeps the previous settings.
 
-`botMix` is kept in memory and starts as `null` after a restart.
+`botFillEnabled`, `maxBots`, `collapseStartMs`, `collapseIntervalMs` and `botMix` are kept in memory and return to their startup defaults (`true`, `98`, the server's collapse defaults and `null`) after a restart.
 
 ## Bot controls (#285)
 

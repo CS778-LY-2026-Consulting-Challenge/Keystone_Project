@@ -22,11 +22,13 @@ async function fixture(t, options = {}) {
       ...init,
       headers: { ...headers, ...(authorization !== undefined && { Authorization: authorization }) }
     });
-  const connect = async ({ binary = false, shortGhostCooldown = true } = {}) => {
+  const connect = async ({ binary = false, shortGhostCooldown = true, ghostControls = false, ghostDeadline = false } = {}) => {
     const query = new URLSearchParams();
     if (binary) query.set('snapshot', binary === true ? 'binary' : binary);
     if (binary === 'binary-v2') query.set('squadRank', '1');
     if (shortGhostCooldown) query.set('ghostCooldown5s', '1');
+    if (ghostControls) query.set('ghosts', '1');
+    if (ghostDeadline) query.set('ghostDeadline', '1');
     const socket = new WebSocket(`ws://127.0.0.1:${port}/ws?${query}`);
     const messages = [];
     let match;
@@ -351,7 +353,8 @@ test('admin state reports settings, metrics, lobbies and matches', async t => {
   assert.deepEqual(empty.nextMatchSettings, {
     map: { name: null, width: 100, height: 100 }, movementSpeed: 5, countdownMs: 150, matchDurationMs: 210_000,
     collapseStartMs: 60_000, collapseIntervalMs: 15_000, finalStageAtMs: server.game.finalStageMs,
-    ghostsEnabled: false, ghostBombCooldownMs: 5_000, botMix: null
+    ghostsEnabled: false, ghostBombCooldownMs: 5_000, ghostPlayEndsAtMs: 150_000,
+    botFillEnabled: true, maxBots: 98, botMix: null
   });
 
   // One room stays in the lobby, the other starts a match.
@@ -431,7 +434,12 @@ test('admin ghost settings validate updates and stay fixed once a match starts',
   assert.equal(getConfig.headers.get('allow'), 'POST');
   for (const config of [{}, [], { ghostsEnabled: 'true' }, { ghostBombCooldownMs: 4999 },
     { ghostBombCooldownMs: 5000.5 }, { ghostsEnabled: true, movementSpeed: 20 },
-    { collapseStartMs: 5000 }, { collapseIntervalMs: 5000 }, { botMix: 'advanced' },
+    { collapseStartMs: 4999 }, { collapseIntervalMs: 4999 }, { collapseStartMs: 10000.5 },
+    { collapseIntervalMs: '15000' }, { collapseStartMs: 180_001 }, { collapseIntervalMs: 30_001 },
+    { collapseStartMs: 260_001, collapseIntervalMs: 5_000 }, { botFillEnabled: 'false' },
+    { botFillEnabled: 0 }, { botFillEnabled: null }, { maxBots: -1 }, { maxBots: 99 },
+    { maxBots: 10.5 }, { maxBots: '10' }, { maxBots: null }, { maxBots: true },
+    { botMix: 'advanced' },
     { botMix: { beginner: 50, regular: 50 } }, { botMix: { beginner: 50, regular: 40, advanced: 9 } },
     { botMix: { beginner: 50.5, regular: 39.5, advanced: 10 } }, { botMix: { beginner: -10, regular: 100, advanced: 10 } },
     { botMix: { beginner: 50, regular: 40, advanced: 10, expert: 0 } }, { ghostsEnabled: true, botMix: [] }]) {
@@ -477,6 +485,109 @@ test('admin ghost settings validate updates and stay fixed once a match starts',
   assert.equal(metrics.reconnects, 1);
   assert.deepEqual(rooms.find(room => room.matchId === first.matchId).settings, defaults);
   assert.deepEqual(rooms.find(room => room.matchId === second.matchId).settings, nextMatchSettings);
+});
+
+test('WebSocket ghostDeadline opt-in selects a compatible room deadline', async t => {
+  const { admin, connect } = await fixture(t);
+  await assertNoStore(await admin('/admin/api/config', post({ ghostsEnabled: true })), 200);
+
+  for (const guests of [
+    { ghostControls: true, ghostDeadline: false },
+    { ghostControls: false, ghostDeadline: false },
+    { ghostControls: true, ghostDeadline: true },
+  ]) {
+    const host = await connect({ binary: 'binary-v2', ghostControls: true, ghostDeadline: true });
+    const guest = await connect({ binary: 'binary-v2', ...guests });
+    host.send({ type: 'create_room', displayName: 'Host', requestId: 1 });
+    const { roomId, inviteCode } = await host.wait(m => m.type === 'joined');
+    guest.send({ type: 'join_room', displayName: 'Guest', inviteCode, requestId: 1 });
+    await guest.wait(m => m.type === 'joined');
+    await assertNoStore(await admin('/admin/api/match/start', post({ roomId })), 200);
+    const hostStart = await host.wait(m => m.type === 'match_start');
+    const guestStart = await guest.wait(m => m.type === 'match_start');
+    const usesLegacyDeadline = guests.ghostControls && !guests.ghostDeadline;
+    const expected = usesLegacyDeadline ? hostStart.finalStageAtMs : hostStart.matchDurationMs - 60_000;
+    assert.equal(hostStart.ghostPlayEndsAtMs, expected);
+    assert.equal(guestStart.ghostPlayEndsAtMs, guests.ghostDeadline ? expected : undefined);
+    assert.equal(guestStart.ghostControls, guests.ghostControls || undefined);
+  }
+});
+
+test('admin collapse timing updates next matches without altering running matches', async t => {
+  const { server, admin, connect, state } = await fixture(t);
+  const configure = config => admin('/admin/api/config', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(config)
+  });
+  const makeLobby = async displayName => {
+    const host = await connect({ binary: true });
+    host.send({ type: 'create_room', displayName, requestId: 1 });
+    await host.wait(m => m.type === 'joined');
+    host.send({ type: 'client_ready', ready: true });
+    await host.wait(m => m.type === 'lobby_state' && m.squadMembers[0].ready);
+    return host;
+  };
+  const startMatch = async host => {
+    host.send({ type: 'start_match' });
+    return host.wait(m => m.type === 'match_start');
+  };
+
+  const defaults = (await state()).nextMatchSettings;
+  const firstHost = await makeLobby('First');
+  const secondHost = await makeLobby('Second');
+  const first = await startMatch(firstHost);
+
+  // Combined payload with invalid collapse timing must reject without toggling ghosts.
+  await assertNoStore(await configure({ ghostsEnabled: true, collapseStartMs: 200_000 }), 400);
+  assert.equal((await state()).nextMatchSettings.ghostsEnabled, false);
+
+  // Update both collapse fields together, then refine collapseStartMs alone.
+  const firstUpdate = await assertNoStore(await configure({ collapseStartMs: 15_000, collapseIntervalMs: 10_000 }), 200);
+  assert.equal(firstUpdate.nextMatchSettings.collapseStartMs, 15_000);
+  assert.equal(firstUpdate.nextMatchSettings.collapseIntervalMs, 10_000);
+  assert.equal(firstUpdate.nextMatchSettings.finalStageAtMs, 15_000 + 8 * 10_000 - 5_000);
+
+  const { nextMatchSettings } = await assertNoStore(await configure({ collapseStartMs: 10_000 }), 200);
+  assert.equal(nextMatchSettings.collapseStartMs, 10_000);
+  assert.equal(nextMatchSettings.collapseIntervalMs, 10_000);
+  assert.equal(nextMatchSettings.finalStageAtMs, 85_000);
+  assert.equal(server.game.finalStageMs, 85_000);
+
+  // Start the second match (which was already in the lobby before the config change).
+  const second = await startMatch(secondHost);
+  assert.equal(first.finalStageAtMs, defaults.finalStageAtMs);
+  assert.equal(second.finalStageAtMs, 85_000);
+
+  // Verify the running first match keeps its original waves while the new match collapses at 10 s.
+  const rooms = [...server.game.rooms.values()];
+  const firstRoom = rooms.find(room => room.matchId === first.matchId);
+  const secondRoom = rooms.find(room => room.matchId === second.matchId);
+  assert.equal(firstRoom.collapseWaves[0].atMs, 60_000);
+  assert.equal(secondRoom.collapseWaves[0].atMs, 10_000);
+
+  // Advance both rooms to 10 s (tick 200): only the second room collapses wave 0.
+  firstRoom.tick = 199;
+  secondRoom.tick = 199;
+  server.game.tick();
+  assert.equal(firstRoom.collapseWave, 0);
+  assert.equal(secondRoom.collapseWave, 1);
+
+  // Advance the first room to 60 s (tick 1200): it collapses on its original schedule.
+  firstRoom.tick = 1199;
+  server.game.tick();
+  assert.equal(firstRoom.collapseWave, 1);
+
+  // Resuming the first match keeps its original finalStageAtMs; resetting it applies the new schedule.
+  const resumed = await connect({ binary: true });
+  resumed.send({ type: 'resume_match', token: first.resumeToken });
+  const resumedStart = await resumed.wait(m => m.type === 'match_start');
+  assert.equal(resumedStart.finalStageAtMs, defaults.finalStageAtMs);
+
+  const resetReply = await assertNoStore(await admin('/admin/api/match/reset', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ roomId: firstRoom.roomId, matchId: first.matchId })
+  }), 200);
+  assert.deepEqual(resetReply.settings, nextMatchSettings);
+  assert.equal(firstRoom.collapseWaves[0].atMs, 10_000);
 });
 
 test('match start keeps older clients compatible with the five-second ghost default', async t => {
@@ -561,8 +672,8 @@ test('a failed ghost settings save leaves the previous settings active', async t
   assert.deepEqual((await state()).nextMatchSettings, before);
   assert.equal(errors.length, 1);
   const botMix = { beginner: 100, regular: 0, advanced: 0 };
-  await assertNoStore(await admin('/admin/api/config', post({ botMix })), 200);
-  assert.deepEqual((await state()).nextMatchSettings, { ...before, botMix });
+  await assertNoStore(await admin('/admin/api/config', post({ botFillEnabled: false, maxBots: 12, botMix })), 200);
+  assert.deepEqual((await state()).nextMatchSettings, { ...before, botFillEnabled: false, maxBots: 12, botMix });
   assert.equal(errors.length, 1, 'bot-only updates do not attempt to save ghost settings');
 });
 
@@ -866,4 +977,99 @@ test('admin match commands can be pinned to a match, and recent results outlast 
     await assertNoStore(await send('/admin/api/match/end', { roomId }), 200);
   }
   assert.equal((await state()).recentResults.length, 10);
+});
+
+test('admin bot fill switch and limit apply to new matches without restarting', async t => {
+  const { server, admin, connect, state } = await fixture(t);
+  const send = (path, body) => admin(path, post(body));
+  const tally = bots => Object.fromEntries(['beginner', 'regular', 'advanced'].map(tier => [tier, bots.filter(bot => bot.difficulty === tier).length]));
+
+  const host = await connect();
+  host.send({ type: 'create_room', displayName: 'Host', requestId: 1 });
+  const { roomId, inviteCode, squadId: hostSquadId } = await host.wait(m => m.type === 'joined');
+
+  // Running match keeps its initial full bot fill even after config changes.
+  const full = await assertNoStore(await send('/admin/api/match/start', { roomId }), 200);
+  assert.equal(full.bots, 98);
+  assert.equal(full.settings.botFillEnabled, true);
+  assert.equal(full.settings.maxBots, 98);
+
+  // Lower maxBots below 5 to verify both the cap and small-count default difficulty assignment.
+  const capped = await assertNoStore(await send('/admin/api/config', { maxBots: 4 }), 200);
+  assert.equal(capped.nextMatchSettings.botFillEnabled, true);
+  assert.equal(capped.nextMatchSettings.maxBots, 4);
+  assert.equal((await state()).rooms[0].bots, 98);
+
+  const resetCapped = await assertNoStore(await send('/admin/api/match/reset', { roomId }), 200);
+  assert.equal(resetCapped.humans, 1);
+  assert.equal(resetCapped.bots, 4);
+  assert.equal(resetCapped.alive, 5);
+  assert.equal(resetCapped.settings.maxBots, 4);
+  const cappedBots = await assertNoStore(await admin(`/admin/api/bots?roomId=${roomId}`), 200);
+  assert.equal(cappedBots.bots.length, 4);
+  assert.equal(cappedBots.bots.filter(bot => bot.squadId === hostSquadId).length, 2, 'human squad is completed first');
+
+  // botMix works with maxBots.
+  await assertNoStore(await send('/admin/api/config', { maxBots: 10, botMix: { beginner: 50, regular: 40, advanced: 10 } }), 200);
+  await assertNoStore(await send('/admin/api/match/reset', { roomId }), 200);
+  const mixedBots = await assertNoStore(await admin(`/admin/api/bots?roomId=${roomId}`), 200);
+  assert.deepEqual(tally(mixedBots.bots), { beginner: 5, regular: 4, advanced: 1 });
+
+  // Switching bot fill off keeps maxBots saved and starts a solo match with 0 bots that stays playing.
+  const off = await assertNoStore(await send('/admin/api/config', { botFillEnabled: false }), 200);
+  assert.equal(off.nextMatchSettings.botFillEnabled, false);
+  assert.equal(off.nextMatchSettings.maxBots, 10);
+  const noBots = await assertNoStore(await send('/admin/api/match/reset', { roomId }), 200);
+  assert.equal(noBots.humans, 1);
+  assert.equal(noBots.bots, 0);
+  assert.equal(noBots.alive, 1);
+  assert.equal(noBots.settings.botFillEnabled, false);
+  assert.equal(noBots.settings.maxBots, 10);
+  const emptyList = await assertNoStore(await admin(`/admin/api/bots?roomId=${roomId}`), 200);
+  assert.deepEqual(emptyList.bots, []);
+  await assertNoStore(await send('/admin/api/bots/difficulty', { roomId, matchId: noBots.matchId, difficulty: 'beginner' }), 404);
+
+  // A solo match with 0 bots keeps running across ticks instead of ending immediately with last_squad.
+  const room = server.game.rooms.get(inviteCode);
+  server.game.tick();
+  server.game.tick();
+  assert.equal(room.phase, 'playing');
+  assert.equal(room.result, null);
+  // Eliminating the sole squad ends with all_eliminated and no winner.
+  room.players[0].hp = 0;
+  server.game.tick();
+  assert.equal(room.phase, 'finished');
+  assert.deepEqual(room.result, { winnerSquadId: null, reason: 'all_eliminated' });
+
+  // Resetting a solo match and ending it while alive still finishes via time_limit.
+  const soloAgain = await assertNoStore(await send('/admin/api/match/reset', { roomId }), 200);
+  const endedSolo = await assertNoStore(await send('/admin/api/match/end', { roomId, matchId: soloAgain.matchId }), 200);
+  assert.equal(endedSolo.phase, 'finished');
+  assert.deepEqual(endedSolo.result, { winnerSquadId: hostSquadId, reason: 'time_limit' });
+
+  // Switching bot fill back on restores the saved maxBots cap.
+  await assertNoStore(await send('/admin/api/config', { botFillEnabled: true, botMix: null }), 200);
+  const restored = await assertNoStore(await send('/admin/api/match/reset', { roomId }), 200);
+  assert.equal(restored.bots, 10);
+
+  // maxBots: 0 with botFillEnabled: true also spawns 0 bots; multi-squad human matches still end via last_squad.
+  await assertNoStore(await send('/admin/api/config', { maxBots: 0 }), 200);
+  const p1 = await connect();
+  const p2 = await connect();
+  p1.send({ type: 'create_room', displayName: 'One', requestId: 1 });
+  const lobby2 = await p1.wait(m => m.type === 'joined');
+  p2.send({ type: 'join_room', inviteCode: lobby2.inviteCode, displayName: 'Two', requestId: 1 });
+  await p2.wait(m => m.type === 'joined');
+  const lobbyState = await p2.wait(m => m.type === 'lobby_state' && m.seatCount === 2);
+  const secondSquadId = lobbyState.squads.find(squad => squad.squadId !== lobby2.squadId).squadId;
+  p2.send({ type: 'switch_squad', squadId: secondSquadId });
+  await p2.wait(m => m.type === 'lobby_state' && m.squadId === secondSquadId);
+  const pvp = await assertNoStore(await send('/admin/api/match/start', { roomId: lobby2.roomId }), 200);
+  assert.equal(pvp.humans, 2);
+  assert.equal(pvp.bots, 0);
+  const pvpRoom = server.game.rooms.get(lobby2.inviteCode);
+  pvpRoom.players.find(player => player.squadId === secondSquadId).hp = 0;
+  server.game.tick();
+  assert.equal(pvpRoom.phase, 'finished');
+  assert.deepEqual(pvpRoom.result, { winnerSquadId: lobby2.squadId, reason: 'last_squad' });
 });

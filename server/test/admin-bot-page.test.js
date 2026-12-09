@@ -27,7 +27,7 @@ function harness(overrides = {}) {
     lastState: { rooms: [room('A'), room('B')] }, lastEvents: [],
     botsRoomId: 'A', botsData: data('A'), mixNowFilledFor: 'match-A', inviteCodes: new Map(),
     Unauthorized,
-    currentView: () => 'bots', locale: () => 'en',
+    currentView: () => 'bots', locale: () => 'en', hasAuthentication: () => true,
     clearTimeout() {}, setTimeout() { effects.push('schedule'); return 1; },
     render() { effects.push('render'); },
     setStatus(key) { effects.push(key); },

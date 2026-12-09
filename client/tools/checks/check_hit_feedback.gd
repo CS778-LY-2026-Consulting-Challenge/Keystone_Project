@@ -65,8 +65,8 @@ func _check_match_view() -> void:
 
 	var banner: Control = hud.get_node("KnockoutBanner")
 	_check(not banner.visible, "knockouts: no banner before your first")
-	# One blast of yours knocks out two players, one of them as they step onto the next tile, and someone else's
-	# bomb knocks out a third.
+	# One blast of yours knocks out two players, one of them as they step onto the next tile. Another player's
+	# blast knocks out a third.
 	players[3] = _knocked_out(OTHER_ENEMY, 3, ME)
 	players[3].y = 2
 	players[4] = _knocked_out(THIRD_ENEMY, 2, ME)
@@ -75,7 +75,7 @@ func _check_match_view() -> void:
 	_check(banner.visible and _banner_texts(banner) == ["DOUBLE KNOCKOUT!", "Bot 7, Cat"],
 		"knockouts: two at once both show their names on the banner, and bots look like humans")
 	var effects := _effects(view)
-	_check(effects.size() == 2, "knockouts: a burst for each of yours, none for someone else's")
+	_check(effects.size() == 2, "knockouts: a burst for each player you knocked out")
 	var landed: Vector2 = view.get("_players").position + view.get("_map").tile_center(Vector2i(OTHER_ENEMY, 2))
 	_check(effects.any(func(effect: Node2D) -> bool: return effect.position.is_equal_approx(landed)),
 		"knockouts: the burst is on the tile the player stepped onto, not the one they left")
@@ -126,13 +126,19 @@ func _check_match_view() -> void:
 	hud.set_combat_stats({"kills": 2, "damage": 3})
 	_check(kills_badge.scale.x > 1.0, "kills: the Kills badge bumps when your kills go up")
 
+	# A kick of another squad's bomb can be credited with taking a teammate's last heart.
+	hud.clear_combat_feedback()
+	players[1] = _knocked_out(SQUADMATE, 1, ME)
+	_check(view.apply_snapshot(_snapshot(6, players)), "snapshot with teammate knockout applied")
+	_check(banner.visible and _banner_texts(banner)[1].contains("Mate"),
+		"knockouts: a teammate credited to you uses the same feedback")
 	players[0] = _knocked_out(ME, 1, ME)
-	var result := _snapshot(6, players)
+	var result := _snapshot(7, players)
 	result["result"] = {"winnerSquadId": 1, "reason": "time_limit"}
 	result["squadRank"] = 1
 	_check(view.apply_snapshot(result), "result snapshot applied")
 	var before: PackedStringArray = hud.feedback_texts()
-	view.apply_bomb_hits({"matchId": "check", "tick": 7, "hits": [{"playerId": OTHER_ENEMY, "hp": 1}]})
+	view.apply_bomb_hits({"matchId": "check", "tick": 8, "hits": [{"playerId": OTHER_ENEMY, "hp": 1}]})
 	_check(hud.feedback_texts() == before, "notices: nothing new after the match ends")
 
 	# A new match mid-celebration starts clean.
@@ -176,7 +182,7 @@ func _check_layout(view: Node, hud: CanvasLayer) -> void:
 		"the ghost dock": func() -> void:
 			results.set_ghost_mode("ghost", false)
 			results.set_ghost_cooldown(5000, 10000)
-			results.show_transition_notice("You are back in control of your ghost."),
+			results.show_transition_notice("Ghost controls restored."),
 	}
 	for dock_name: String in dock_states:
 		dock_states[dock_name].call()

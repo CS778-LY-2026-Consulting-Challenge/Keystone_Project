@@ -58,6 +58,8 @@ function openSocket(request){
  let awaitingResume=request.type==='resume_match';
  const url=new URL($('url').value,location.href);
  if(!url.searchParams.has('ghostCooldown5s'))url.searchParams.set('ghostCooldown5s','1');
+ if(!url.searchParams.has('ghostDeadline'))url.searchParams.set('ghostDeadline','1');
+ if(!url.searchParams.has('spectatorStats'))url.searchParams.set('spectatorStats','1');
  socket=new WebSocket(url);
  socket.binaryType='arraybuffer';
  socket.onopen=()=>send(request);
@@ -65,7 +67,7 @@ function openSocket(request){
   const binary=typeof event.data!=='string';
   if(binary&&(!match||document.hidden))return;
   const m=binary?KeystoneSnapshots.decodeBinarySnapshot(event.data,match):JSON.parse(event.data);
-  if(!m)return;
+  if(!m||m.type==='spectator_stats')return;
   if(m.type==='joined'){ownId=m.playerId;$('code').value=m.inviteCode;send({type:'client_ready',ready:true});}
   if(m.type==='lobby_state')$('start').disabled=m.hostPlayerId!==ownId ||
    !(m.squads?.flatMap(squad=>squad.members) ?? m.squadMembers).every(member=>member.ready) || m.countdownMs===0;

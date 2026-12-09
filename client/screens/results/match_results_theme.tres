@@ -38,6 +38,16 @@ tint = "peach"
 tint_amount = 0.14
 depth = 4
 
+[sub_resource type="StyleBox" id="KickedBombs"]
+content_margin_left = 9.0
+content_margin_top = 6.0
+content_margin_right = 9.0
+content_margin_bottom = 6.0
+script = ExtResource("1_pixel_box")
+fill = "inset"
+outline_width = 0
+notch = 4
+
 [sub_resource type="StyleBox" id="Standings"]
 content_margin_left = 7.0
 content_margin_top = 7.0
@@ -166,6 +176,12 @@ DrawTitle/base_type = &"Label"
 DrawTitle/constants/outline_size = 10
 DrawTitle/font_sizes/font_size = 68
 DrawTitle/fonts/font = SubResource("HeavyFont")
+KickDamage/base_type = &"Label"
+KickDamage/font_sizes/font_size = 20
+KickKills/base_type = &"Label"
+KickKills/font_sizes/font_size = 20
+KickMetric/base_type = &"PanelContainer"
+KickMetric/styles/panel = SubResource("KickedBombs")
 KillMetric/base_type = &"PanelContainer"
 KillMetric/styles/panel = SubResource("Kills")
 KillsValue/base_type = &"Label"
@@ -228,6 +244,8 @@ colors = Dictionary[String, String]({
 "DamageValue/font_color": "peach",
 "DrawTitle/font_color": "text",
 "DrawTitle/font_outline_color": "ink",
+"KickDamage/font_color": "peach",
+"KickKills/font_color": "gold",
 "KillsValue/font_color": "gold",
 "Label/font_color": "text",
 "LossTitle/font_color": "pink",

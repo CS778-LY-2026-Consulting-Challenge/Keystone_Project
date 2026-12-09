@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { STATUS_CODES } from 'node:http';
 import express from 'express';
 import { adminRouter } from './admin.js';
+import { createAdminAuth } from './admin-auth.js';
 
 // The admin page (#75): three static files, read once at start-up. The page holds no
 // secrets, so it is served without the token; the admin API it calls checks the token.
@@ -22,14 +23,16 @@ const ADMIN_PAGE_HEADERS = {
 };
 
 // The server's HTTP routes. WebSocket upgrades on /ws go to ws, not through here.
-export function createHttpApp({ game, metrics, adminToken, eventLog, saveGhostConfig, onError }) {
+export function createHttpApp({ game, metrics, adminToken, adminGithub, adminGithubFetch, eventLog, saveGhostConfig, onError }) {
   const app = express();
   // Express adds these headers by default. The server does not need them.
   app.disable('x-powered-by');
   app.disable('etag');
 
   app.get('/health', (req, res) => { res.json({ status: 'ok' }); });
-  app.use('/admin/api', adminRouter({ game, metrics, eventLog, saveGhostConfig, token: adminToken }));
+  const auth = createAdminAuth({ token: adminToken, github: adminGithub, githubFetch: adminGithubFetch });
+  app.use('/admin/auth', auth.router);
+  app.use('/admin/api', adminRouter({ game, metrics, eventLog, saveGhostConfig, authorize: auth.authorize }));
   // Express matches /admin/ to the /admin route too.
   for (const [path, { type, body }] of Object.entries(ADMIN_PAGE)) {
     app.get(path, (req, res) => { res.set(ADMIN_PAGE_HEADERS).type(type).send(body); });

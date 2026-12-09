@@ -24,7 +24,7 @@ Integers are unsigned, little-endian and packed without padding.
 The combat section has three consecutive lists. Each starts with a `u16` count.
 
 - **Bombs and explosions.** Each entry contains `id: u32, x: u16, y: u16, remainingMs: u16, durationMs: u16, cellCount: u8`, then `cellCount` pairs of `x: u16, y: u16`. Bomb entries describe the fuse and preview cells. Explosion entries describe the display duration and actual blast cells.
-- **Player combat state.** Each entry contains `rosterIndex: u8, hp: u8, invulnerableUntilMs: u64`. An entry with zero HP also carries `knockoutTick: u32, bombId: u32, ownerRosterIndex: u8`. The owner's player and squad IDs come from the roster. Players absent from this list have three hearts and an invulnerability deadline of zero. Each snapshot replaces all combat state.
+- **Player combat state.** Each entry contains `rosterIndex: u8, hp: u8, invulnerableUntilMs: u64`. An entry with zero HP also carries `knockoutTick: u32, bombId: u32, ownerRosterIndex: u8`. The credited attacker's player and squad IDs come from the roster. The index identifies the last player to move the bomb with a kick, or the placer if it was never moved. Players absent from this list have three hearts and an invulnerability deadline of zero. Each snapshot replaces all combat state.
 
 Versions 2 and later use `~` for holes in full maps and deltas. In a collapse knockout, `bombId` is 0 and `ownerRosterIndex` is 255. Version 1 clients receive holes as solid walls and skip players eliminated by collapse. Clients below version 5 receive power-up tiles as floor.
 
