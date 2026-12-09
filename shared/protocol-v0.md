@@ -267,12 +267,12 @@ See [Ghost rules](ghost-rules.md) for the gameplay transitions.
 
 ### Power-ups (#145)
 
-A client opts into [power-ups](power-ups.md) with `powerUps=1` in the `/ws` query: on its own for JSON snapshots, or with the version 4 binary options for [binary version 5](binary-snapshots.md). Every client plays by the same rules; a client that did not opt in sees power-up tiles as `.` and gets no `powerUps` field.
+A client opts into [power-ups](power-ups.md) with `powerUps=1` in the `/ws` query: on its own for JSON snapshots, or with the version 4 binary options for [binary version 5](binary-snapshots.md). Bomb Pass (#318) is negotiated separately with `bombPass=1` alongside `powerUps=1`. A client that did not opt into `powerUps=1` sees power-up tiles as `.` and gets no `powerUps` field. A client without `bombPass=1` sees `w` tiles as `.`, gets no `bombPass` flag, omits `powerUps` for players whose only pickup is Bomb Pass, and its human player leaves `w` on the floor without picking up Bomb Pass so client prediction and Kick behavior stay aligned (bots and `bombPass=1` players can still collect `w`).
 
 | Location | Added fields | Meaning |
 |---|---|---|
-| `Player` | Optional `powerUps: {bombs: integer 1–4, range: integer 1–4, speed: integer 0–2, kick: boolean, shield: boolean, remote: boolean, pierce: boolean, throwGlove?: boolean}` | Present only while the player's power-ups differ from the start: 1 bomb, range 1, speed 0, no kick, shield, remote, pierce or throw glove. `throwGlove` is optional for backward compatibility with older servers (#319). |
-| `snapshot` | `tileChanges[].tile` may also be `b`, `r`, `s`, `k`, `p`, `h`, `d`, `x` or `t` | A wall broke and left that power-up. |
+| `Player` | Optional `powerUps: {bombs: integer 1–4, range: integer 1–4, speed: integer 0–2, kick: boolean, shield: boolean, remote: boolean, pierce: boolean, bombPass?: boolean, throwGlove?: boolean}` | Present only while the player's power-ups differ from the start: 1 bomb, range 1, speed 0, no kick, shield, remote, pierce, bomb pass or throw glove. `bombPass` is sent only when `bombPass=1` is negotiated (#318), and `throwGlove` is optional for backward compatibility with older servers (#319). |
+| `snapshot` | `tileChanges[].tile` may also be `b`, `r`, `s`, `k`, `p`, `h`, `d`, `x`, `t`, or `w` (with `bombPass=1`) | A wall broke and left that power-up. |
 
 `map.tiles` in `match_start` never shows a power-up, because they are all hidden when a match starts.
 

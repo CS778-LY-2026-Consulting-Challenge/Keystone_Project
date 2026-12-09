@@ -37,7 +37,7 @@ func _check_codec() -> void:
 		return
 	_check(decoded.tileChanges == {5: "k"}, "v5: reads the power-up tile change")
 	var me: Dictionary = decoded.players[0]
-	_check(me.get("powerUps") == {"bombs": 2, "range": 3, "speed": 1, "kick": true, "shield": true, "remote": false, "pierce": false, "throwGlove": false},
+	_check(me.get("powerUps") == {"bombs": 2, "range": 3, "speed": 1, "kick": true, "shield": true, "remote": false, "pierce": false, "bombPass": false, "throwGlove": false},
 		"v5: reads the player's power-ups")
 
 	var plain := SnapshotCodec.decode(_frame(5, ".", []), roster, MAP_SIZE)
@@ -46,15 +46,18 @@ func _check_codec() -> void:
 	_check(SnapshotCodec.decode(_frame(5, "z", []), roster, MAP_SIZE).is_empty(), "v5: rejects an unknown tile")
 	_check(SnapshotCodec.decode(_frame(5, ".", [[1, 1, 1, 0, 0]]), roster, MAP_SIZE).is_empty(),
 		"v5: rejects power-ups for a player not in the frame")
-	_check(SnapshotCodec.decode(_frame(5, ".", [[0, 1, 1, 0, 16]]), roster, MAP_SIZE).is_empty(), "v5: rejects unknown flags (bit 4)")
 	_check(SnapshotCodec.decode(_frame(5, ".", [[0, 1, 1, 0, 64]]), roster, MAP_SIZE).is_empty(), "v5: rejects unknown flags (bit 6)")
 	var rare := SnapshotCodec.decode(_frame(5, "x", [[0, 1, 2, 0, 12]]), roster, MAP_SIZE)
 	_check(not rare.is_empty() and rare.tileChanges == {5: "x"} and rare.players[0].powerUps.remote and rare.players[0].powerUps.pierce
-		and not rare.players[0].powerUps.throwGlove,
+		and not rare.players[0].powerUps.bombPass and not rare.players[0].powerUps.throwGlove,
 		"v5: reads the rare pierce tile and the remote and pierce flags")
+	var boots := SnapshotCodec.decode(_frame(5, "w", [[0, 1, 1, 0, 16]]), roster, MAP_SIZE)
+	_check(not boots.is_empty() and boots.tileChanges == {5: "w"} and boots.players[0].powerUps.bombPass
+		and not boots.players[0].powerUps.throwGlove,
+		"v5: reads the rare bomb pass tile and bit 4 flag")
 	var glove := SnapshotCodec.decode(_frame(5, "t", [[0, 1, 1, 0, 32]]), roster, MAP_SIZE)
 	_check(not glove.is_empty() and glove.tileChanges == {5: "t"} and glove.players[0].powerUps.throwGlove
-		and not glove.players[0].powerUps.kick,
+		and not glove.players[0].powerUps.bombPass and not glove.players[0].powerUps.kick,
 		"v5: reads the rare throw glove tile (t) and bit 5 (0x20) flag")
 	_check(SnapshotCodec.decode(_frame(5, ".", [[0, 1, 1, 0, 0], [0, 2, 1, 0, 0]]), roster, MAP_SIZE).is_empty(),
 		"v5: rejects a player listed twice")
@@ -68,16 +71,19 @@ func _check_json() -> void:
 			me["powerUps"] = power_ups
 		return {"type": "snapshot", "matchId": "m", "tick": 1, "ackSeq": 0, "elapsedMs": 50, "players": [me],
 			"tileChanges": [{"x": 1, "y": 0, "tile": tile}]}
-	var all_power_ups := {"bombs": 2, "range": 4, "speed": 2, "kick": true, "shield": false, "remote": false, "pierce": true}
+	var all_power_ups := {"bombs": 2, "range": 4, "speed": 2, "kick": true, "shield": false, "remote": false, "pierce": true, "bombPass": true}
 	for tile: String in SnapshotCodec.POWER_UP_TILES:
 		_check(ProtocolV0.decode_fields(snapshot.call(tile, null), MAP_SIZE), "JSON: accepts the %s power-up tile" % tile)
 	_check(ProtocolV0.decode_fields(snapshot.call(".", all_power_ups), MAP_SIZE), "JSON: accepts player.powerUps without optional throwGlove")
+	var legacy_power_ups := all_power_ups.duplicate()
+	legacy_power_ups.erase("bombPass")
+	_check(ProtocolV0.decode_fields(snapshot.call(".", legacy_power_ups), MAP_SIZE), "JSON: accepts legacy player.powerUps without bombPass or throwGlove")
 	var with_glove := all_power_ups.duplicate()
 	with_glove["throwGlove"] = true
-	_check(ProtocolV0.decode_fields(snapshot.call("t", with_glove), MAP_SIZE), "JSON: accepts player.powerUps with throwGlove")
+	_check(ProtocolV0.decode_fields(snapshot.call("t", with_glove), MAP_SIZE), "JSON: accepts player.powerUps with bombPass and throwGlove")
 	_check(not ProtocolV0.decode_fields(snapshot.call("z", null), MAP_SIZE), "JSON: rejects an unknown tile")
 	_check(not ProtocolV0.decode_fields(snapshot.call("bb", null), MAP_SIZE), "JSON: rejects a two-letter tile")
-	for broken: Dictionary in [{"bombs": 0}, {"range": 5}, {"speed": 3}, {"kick": 1}, {"pierce": null}, {"throwGlove": 1}]:
+	for broken: Dictionary in [{"bombs": 0}, {"range": 5}, {"speed": 3}, {"kick": 1}, {"pierce": null}, {"bombPass": 1}, {"throwGlove": 1}]:
 		var power_ups := all_power_ups.duplicate()
 		power_ups.merge(broken, true)
 		_check(not ProtocolV0.decode_fields(snapshot.call(".", power_ups), MAP_SIZE), "JSON: rejects powerUps %s" % broken)
@@ -252,51 +258,82 @@ func _check_match_view() -> void:
 	_check(row.visible and row.get_child_count() == 3, "HUD: shows bombs, range and kick")
 	_check(Array(hud.controls_hint_text()).has("Walk into a bomb: kick it"), "HUD: the controls hint says how to kick")
 	var kick_icon: Control = row.get_child(2).get_child(0)
-	_check(kick_icon.tooltip_text.begins_with("Kick:") and kick_icon.mouse_filter != Control.MOUSE_FILTER_IGNORE,
+	_check(kick_icon.tooltip_text == hud.POWER_UP_TOOLTIPS["kick"] and kick_icon.mouse_filter != Control.MOUSE_FILTER_IGNORE,
 		"HUD: hovering the kick icon says what it does")
 
+	# Picking up Bomb Pass while already holding Kick hides the Kick hint and updates the Kick tooltip (#318).
+	me["powerUps"] = {"bombs": 2, "range": 1, "speed": 0, "kick": true, "shield": false, "bombPass": true}
+	_check(view.apply_snapshot(_snapshot(2, [me], [])), "snapshot adding bombPass on top of kick applied")
+	await process_frame
+	_check(Array(hud.controls_hint_text()).slice(3) == ["Walk through bombs"],
+		"HUD: acquiring bombPass hides the kick controls hint")
+	var overridden_kick_icon: Control = row.get_child(2).get_child(0)
+	_check(overridden_kick_icon.tooltip_text == hud.KICK_OVERRIDDEN_TOOLTIP,
+		"HUD: kick icon tooltip explains Bomb Pass precedence while both are held")
+
 	me.erase("powerUps")
-	_check(view.apply_snapshot(_snapshot(2, [me], [{"x": 2, "y": 0, "tile": "~"}])), "snapshot without power-ups applied")
+	_check(view.apply_snapshot(_snapshot(3, [me], [{"x": 2, "y": 0, "tile": "~"}])), "snapshot without power-ups applied")
 	_check(map.power_ups().is_empty(), "map: a collapsed tile loses its power-up")
 	await process_frame
 	_check(not row.visible, "HUD: hides the row when you have the starting power-ups again")
-	_check(hud.controls_hint_text().size() == 3, "HUD: the controls hint loses the kick row with the kick")
+	_check(hud.controls_hint_text().size() == 3, "HUD: the controls hint loses the power-up rows")
 
 	me["powerUps"] = {"bombs": 1, "range": 2, "speed": 0, "kick": false, "shield": true, "remote": false, "pierce": false}
-	_check(view.apply_snapshot(_snapshot(3, [me], [])), "snapshot with a new shield applied")
+	_check(view.apply_snapshot(_snapshot(4, [me], [])), "snapshot with a new shield applied")
 	_check(_words(view).has("Shield"), "feedback: a word pops up for a power-up you just picked up")
 	me["hp"] = 2
 	me.erase("powerUps")
-	_check(view.apply_snapshot(_snapshot(4, [me], [])), "snapshot with a hit applied")
+	_check(view.apply_snapshot(_snapshot(5, [me], [])), "snapshot with a hit applied")
 	_check(_words(view).has("Shield broke"), "feedback: a word pops up when your shield breaks")
 	var shake: Tween = view.get("_shake_tween")
 	_check(shake != null and shake.is_running(), "feedback: the camera shakes when you are hit")
 
-	me["powerUps"] = {"bombs": 1, "range": 1, "speed": 0, "kick": true, "shield": false, "remote": true, "pierce": true, "throwGlove": true}
-	_check(view.apply_snapshot(_snapshot(5, [me], [{"x": 4, "y": 0, "tile": "t"}])), "snapshot with kick, remote, pierce and throwGlove applied")
+	me["powerUps"] = {"bombs": 1, "range": 1, "speed": 0, "kick": true, "shield": false, "remote": true, "pierce": true, "throwGlove": true, "bombPass": true}
+	var bomb_snap := _snapshot(6, [me], [{"x": 4, "y": 0, "tile": "t"}])
+	bomb_snap["bombs"] = [{"bombId": 1, "x": 2, "y": 1, "fuseRemainingMs": 1500, "fuseDurationMs": 2000, "blastCells": [{"x": 2, "y": 1}]}]
+	_check(view.apply_snapshot(bomb_snap), "snapshot with kick, remote, pierce, throwGlove and bombPass applied")
 	_check(map.power_ups() == {Vector2i(4, 0): "t"}, "map: shows the rare throw glove tile (t)")
 	var words := _words(view)
 	_check(words.has("Kick: walk into a bomb") and words.has("Pierce: blasts go through crates")
-		and words.has("Remote: press E") and words.has("Throw Glove: press F"), "feedback: the action power-ups say how they work")
-	_check(Array(hud.controls_hint_text()).slice(3) == ["Walk into a bomb: kick it", "E Set off your bombs",
-		"Blasts go through crates", "F Throw a bomb"], "HUD: the controls hint gets kick, remote, pierce and throw glove rows in order")
-	var glove_icon: Control = row.get_child(row.get_child_count() - 1).get_child(0)
+		and words.has("Remote: press E") and words.has("Throw Glove: press F") and words.has("Bomb Pass: walk through bombs"),
+		"feedback: the action power-ups say how they work")
+	_check(Array(hud.controls_hint_text()).slice(3) == ["E Set off your bombs",
+		"Blasts go through crates", "F Throw a bomb", "Walk through bombs"],
+		"HUD: the controls hint hides kick when bombPass is held and keeps remote, pierce, throwGlove and bombPass in order")
+	var glove_icon: Control = row.get_child(row.get_child_count() - 2).get_child(0)
 	_check(glove_icon.tooltip_text.begins_with("Throw Glove:") and glove_icon.mouse_filter != Control.MOUSE_FILTER_IGNORE,
 		"HUD: hovering the throw glove icon says what it does")
 	await process_frame
+	var combined_kick_icon: Control = row.get_child(2).get_child(0)
+	_check(combined_kick_icon.tooltip_text == hud.KICK_OVERRIDDEN_TOOLTIP,
+		"HUD: kick tooltip reflects Bomb Pass precedence when held alongside all action power-ups")
 	var hint: Control = hud.get_node("ControlsHint")
 	_check(hint.get_global_rect().end.y <= 1080.0 - 31.0 and hint.size.y >= hint.get_combined_minimum_size().y,
 		"HUD: the controls hint grows upwards and stays on screen")
+	_check(view._can_enter_tile(Vector2i(2, 1)), "prediction: living player with bombPass can enter a bomb tile")
+
+	me["hp"] = 0
+	var ko_snap := _snapshot(7, [me], [])
+	ko_snap["bombs"] = bomb_snap["bombs"]
+	_check(view.apply_snapshot(ko_snap), "knocked-out snapshot with bombPass applied")
+	_check(not view._can_enter_tile(Vector2i(2, 1)), "prediction: knocked-out/ghost player cannot pass bombs via bombPass")
+
+	me["hp"] = 3
+	me.erase("powerUps")
+	var plain_snap := _snapshot(8, [me], [])
+	plain_snap["bombs"] = bomb_snap["bombs"]
+	_check(view.apply_snapshot(plain_snap), "plain snapshot with bomb applied")
+	_check(not view._can_enter_tile(Vector2i(2, 1)), "prediction: living player without bombPass is blocked by a bomb")
 
 	# Thrown bomb animation: moving a bomb 3 tiles animates smoothly in an arc and lands cleanly at Vector2.ZERO.
 	var bomb_before := {"bombId": 7, "x": 1, "y": 1, "fuseRemainingMs": 1800, "fuseDurationMs": 2000, "blastCells": [{"x": 1, "y": 1}]}
-	var snap6 := _snapshot(6, [me], [])
-	snap6["bombs"] = [bomb_before]
-	_check(view.apply_snapshot(snap6), "snapshot with initial bomb applied")
+	var snap9 := _snapshot(9, [me], [])
+	snap9["bombs"] = [bomb_before]
+	_check(view.apply_snapshot(snap9), "snapshot with initial bomb applied")
 	var bomb_after := {"bombId": 7, "x": 4, "y": 1, "fuseRemainingMs": 1750, "fuseDurationMs": 2000, "blastCells": [{"x": 4, "y": 1}]}
-	var snap7 := _snapshot(7, [me], [])
-	snap7["bombs"] = [bomb_after]
-	_check(view.apply_snapshot(snap7), "snapshot with thrown bomb applied")
+	var snap10 := _snapshot(10, [me], [])
+	snap10["bombs"] = [bomb_after]
+	_check(view.apply_snapshot(snap10), "snapshot with thrown bomb applied")
 	var bomb_view: Node2D = view.get("_bomb_views")[7]
 	_check(bomb_view != null and bomb_view.get_cell() == Vector2i(4, 1), "throw anim: bomb targets the authoritative landing cell")
 	_check(bomb_view.is_moving() and bomb_view.get_visual_offset().x < -1.0, "throw anim: starts at origin offset before flying")

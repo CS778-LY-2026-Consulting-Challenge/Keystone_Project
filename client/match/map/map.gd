@@ -11,11 +11,11 @@ const BYTE_FLOOR := 46 # '.'
 const BYTE_SOLID := 35 # '#'
 const BYTE_BREAKABLE := 43 # '+'
 const BYTE_HOLE := 126 # '~'
-## Power-up tiles (#145, #319), in the order of assets/power_ups/power_ups.png: extra bomb, longer blast, speed, kick,
-## shield, heal, and the rare remote, pierce and throw glove. They are floor that a player picks up by walking onto it.
-const POWER_UP_TILES := "brskphdxt"
+## Power-up tiles (#145, #318, #319), in the order of assets/power_ups/power_ups.png: extra bomb, longer blast, speed,
+## kick, shield, heal, and the rare remote, pierce, throw glove and bomb pass. They are floor that a player picks up by walking onto it.
+const POWER_UP_TILES := "brskphdxtw"
 ## Rare power-ups. Their icons have a coloured outline and pulse on the map.
-const RARE_POWER_UPS := "dxt"
+const RARE_POWER_UPS := "dxtw"
 const RARE_PULSE_SECONDS := 0.6
 const POWER_UPS_TEX := preload("res://assets/power_ups/power_ups.png")
 const MAP_TILES_TEX := preload("res://assets/map/map_tiles.png")

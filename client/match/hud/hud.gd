@@ -36,8 +36,8 @@ const BANNER_TIME := 1.6
 const BANNER_FADE_TIME := 0.35
 const STREAK_WINDOW_MSEC := 4000
 const STREAK_TITLES: Array[String] = ["KNOCKOUT!", "DOUBLE KNOCKOUT!", "TRIPLE KNOCKOUT!", "QUAD KNOCKOUT!"]
-## Power-up icons (#145, #319), one 96 px tile each in the order of map.gd's POWER_UP_TILES: bomb, blast, speed, kick,
-## shield, heal, remote, pierce, throw glove.
+## Power-up icons (#145, #318, #319), one 96 px tile each in the order of map.gd's POWER_UP_TILES: bomb, blast, speed,
+## kick, shield, heal, remote, pierce, throw glove, bomb pass.
 const POWER_UPS_TEX := preload("res://assets/power_ups/power_ups.png")
 const POWER_UP_ICON_SIZE := 44
 ## The width of the keys in a row of the controls hint, as in hud.tscn, and the size of a power-up icon there.
@@ -48,7 +48,8 @@ const KICK_ICON := 3
 const REMOTE_ICON := 6
 const PIERCE_ICON := 7
 const THROW_GLOVE_ICON := 8
-## What each power-up icon in the HUD does, shown when you hover it (#246, #319).
+const BOMB_PASS_ICON := 9
+## What each power-up icon in the HUD does, shown when you hover it (#246, #318, #319).
 const POWER_UP_TOOLTIPS := {
 	"bombs": "Bombs: how many you can have out at once",
 	"range": "Range: how far your blasts reach",
@@ -58,13 +59,17 @@ const POWER_UP_TOOLTIPS := {
 	"remote": "Remote: press E to set off all your bombs",
 	"pierce": "Pierce: your blasts go through crates",
 	"throwGlove": "Throw Glove: press F to lob a bomb over walls",
+	"bombPass": "Bomb Pass: walk right through bombs",
 }
-## Extra rows in the controls hint while you hold these power-ups (#246, #319), in this order.
+## Shown on the Kick icon while Bomb Pass is also held, since Bomb Pass takes precedence (#318).
+const KICK_OVERRIDDEN_TOOLTIP := "Kick: overridden by Bomb Pass (you walk through bombs instead)"
+## Extra rows in the controls hint while you hold these power-ups (#246, #318, #319), in this order.
 const POWER_UP_HINT_ROWS := [
 	{"key": "kick", "icon": KICK_ICON, "action": "Walk into a bomb: kick it"},
 	{"key": "remote", "cap": "E", "action": "Set off your bombs"},
 	{"key": "pierce", "icon": PIERCE_ICON, "action": "Blasts go through crates"},
 	{"key": "throwGlove", "cap": "F", "action": "Throw a bomb"},
+	{"key": "bombPass", "icon": BOMB_PASS_ICON, "action": "Walk through bombs"},
 ]
 
 ## match_start.matchDurationMs and match_start.finalStageAtMs, or -1 when match_start had none.
@@ -190,8 +195,9 @@ func set_power_ups(power_ups: Dictionary) -> void:
 	_add_power_up(1, "x%d" % int(power_ups.get("range", 1)), "range")
 	if int(power_ups.get("speed", 0)) > 0:
 		_add_power_up(2, "+%d" % int(power_ups.speed), "speed")
+	var has_bomb_pass: bool = power_ups.get("bombPass", false)
 	if power_ups.get("kick", false):
-		_add_power_up(KICK_ICON, "", "kick")
+		_add_power_up(KICK_ICON, "", "kick", KICK_OVERRIDDEN_TOOLTIP if has_bomb_pass else "")
 	if power_ups.get("shield", false):
 		_add_power_up(4, "", "shield")
 	if power_ups.get("remote", false):
@@ -200,13 +206,17 @@ func set_power_ups(power_ups: Dictionary) -> void:
 		_add_power_up(PIERCE_ICON, "", "pierce")
 	if power_ups.get("throwGlove", false):
 		_add_power_up(THROW_GLOVE_ICON, "F", "throwGlove")
+	if has_bomb_pass:
+		_add_power_up(BOMB_PASS_ICON, "", "bombPass")
 
 
 ## Adds a controls hint row for each action power-up you hold and takes away the rest (#246).
+## Bomb Pass takes precedence over Kick (#318), so hide the Kick hint while both are held.
 func _set_power_up_hints(power_ups: Dictionary) -> void:
+	var has_bomb_pass: bool = power_ups.get("bombPass", false)
 	for entry: Dictionary in POWER_UP_HINT_ROWS:
 		var key: String = entry.key
-		var held: bool = power_ups.get(key, false)
+		var held: bool = power_ups.get(key, false) and not (key == "kick" and has_bomb_pass)
 		if held and not _power_up_hint_rows.has(key):
 			var caps := PackedStringArray([entry.cap]) if entry.has("cap") else PackedStringArray()
 			_power_up_hint_rows[key] = _add_hint_row(caps, 36, entry.action, int(entry.get("icon", -1)))
@@ -253,13 +263,13 @@ func _power_up_icon(kind: int, icon_size: int) -> TextureRect:
 	return icon
 
 
-func _add_power_up(kind: int, text: String, key: String) -> void:
+func _add_power_up(kind: int, text: String, key: String, tooltip_override := "") -> void:
 	var row := HBoxContainer.new()
 	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	row.add_theme_constant_override("separation", 2)
 	var icon := _power_up_icon(kind, POWER_UP_ICON_SIZE)
 	# Hovering the icon says what it does (#246).
-	icon.tooltip_text = POWER_UP_TOOLTIPS[key]
+	icon.tooltip_text = tooltip_override if not tooltip_override.is_empty() else POWER_UP_TOOLTIPS[key]
 	icon.mouse_filter = Control.MOUSE_FILTER_PASS
 	row.add_child(icon)
 	if not text.is_empty():
