@@ -395,6 +395,10 @@ let lastState = null;
 let lastEvents = null;
 let matchEvents = null;
 let shownSettings = null; // The nextMatchSettings the form was last filled from.
+let lastSettingValues = null; // Form values after the last programmatic sync or edit check.
+const editedSettings = new Set(); // Fields the user has edited locally since their last settle.
+const inFlightSettings = Object.create(null); // Field -> active POST /admin/api/config count.
+const settingEditSeq = Object.create(null); // Field -> monotonic local edit counter.
 let settingsRoomId = null; // The room whose settings fill the "Current match" column.
 let eventFilter = 'noHits';
 let botsRoomId = null; // The match shown on the bots tab.
@@ -960,24 +964,65 @@ function setSettingControl(name, value) {
 	else if (name === 'collapseIntervalMs') $('collapse-interval').value = value / 1000;
 }
 
-function fillSettingsForm(next) {
-	shownSettings = next;
-	for (const [name, value] of Object.entries(next)) setSettingControl(name, value);
-	markChanged();
+function recordSettingEdits(values) {
+	if (!lastSettingValues) {
+		lastSettingValues = values;
+		return;
+	}
+	for (const [name, value] of Object.entries(values)) {
+		if (!Object.is(value, lastSettingValues[name])) {
+			editedSettings.add(name);
+			settingEditSeq[name] = (settingEditSeq[name] ?? 0) + 1;
+		}
+		if (shownSettings && !inFlightSettings[name] && Object.is(value, shownSettings[name])) {
+			editedSettings.delete(name);
+		}
+	}
+	lastSettingValues = values;
 }
 
-function syncSettingsForm(next, submitted = null) {
+function renderSettingsState(values) {
+	if (!shownSettings) return;
+	$('ghosts-enabled').classList.toggle('changed', values.ghostsEnabled !== shownSettings.ghostsEnabled);
+	$('ghost-cooldown').classList.toggle('changed', values.ghostBombCooldownMs !== shownSettings.ghostBombCooldownMs);
+	$('bot-fill-enabled').classList.toggle('changed', values.botFillEnabled !== shownSettings.botFillEnabled);
+	$('max-bots').classList.toggle('changed', values.maxBots !== shownSettings.maxBots);
+	$('collapse-start').classList.toggle('changed', values.collapseStartMs !== shownSettings.collapseStartMs);
+	$('collapse-interval').classList.toggle('changed', values.collapseIntervalMs !== shownSettings.collapseIntervalMs);
+	updateCollapseSummary(values);
+}
+
+function fillSettingsForm(next) {
+	shownSettings = next;
+	editedSettings.clear();
+	for (const [name, value] of Object.entries(next)) setSettingControl(name, value);
+	lastSettingValues = settingsFormValues();
+	renderSettingsState(lastSettingValues);
+}
+
+function syncSettingsForm(next, submitted = null, submittedSeq = null) {
 	if (!shownSettings) return fillSettingsForm(next);
 	const values = settingsFormValues();
+	recordSettingEdits(values);
 	for (const [name, value] of Object.entries(next)) {
 		const isSubmitted = Boolean(submitted && Object.hasOwn(submitted, name));
-		const shouldSync = isSubmitted
-			? values[name] === submitted[name]
-			: values[name] === shownSettings[name] && value !== shownSettings[name];
-		if (shouldSync) setSettingControl(name, value);
+		if (isSubmitted) {
+			const editedAfterSubmit = !Object.is(values[name], submitted[name])
+				|| Boolean(submittedSeq && (settingEditSeq[name] ?? 0) !== (submittedSeq[name] ?? 0));
+			if (!editedAfterSubmit) {
+				setSettingControl(name, value);
+				if (!inFlightSettings[name]) editedSettings.delete(name);
+			}
+		} else if (!editedSettings.has(name) && !inFlightSettings[name] && !Object.is(value, shownSettings[name])) {
+			setSettingControl(name, value);
+		}
 	}
 	shownSettings = next;
-	markChanged();
+	lastSettingValues = settingsFormValues();
+	for (const [name, value] of Object.entries(lastSettingValues)) {
+		if (!inFlightSettings[name] && Object.is(value, shownSettings[name])) editedSettings.delete(name);
+	}
+	renderSettingsState(lastSettingValues);
 }
 
 function settingsFormValues() {
@@ -1032,19 +1077,15 @@ function updateCollapseSummary(values = settingsFormValues()) {
 function markChanged() {
 	if (!shownSettings) return;
 	const values = settingsFormValues();
-	$('ghosts-enabled').classList.toggle('changed', values.ghostsEnabled !== shownSettings.ghostsEnabled);
-	$('ghost-cooldown').classList.toggle('changed', values.ghostBombCooldownMs !== shownSettings.ghostBombCooldownMs);
-	$('bot-fill-enabled').classList.toggle('changed', values.botFillEnabled !== shownSettings.botFillEnabled);
-	$('max-bots').classList.toggle('changed', values.maxBots !== shownSettings.maxBots);
-	$('collapse-start').classList.toggle('changed', values.collapseStartMs !== shownSettings.collapseStartMs);
-	$('collapse-interval').classList.toggle('changed', values.collapseIntervalMs !== shownSettings.collapseIntervalMs);
-	updateCollapseSummary(values);
+	recordSettingEdits(values);
+	renderSettingsState(values);
 }
 
 function saveSettings(event) {
 	event.preventDefault();
 	if (!shownSettings) return;
 	const values = settingsFormValues();
+	recordSettingEdits(values);
 	const changed = {};
 	for (const [name, value] of Object.entries(values)) {
 		if (value !== shownSettings[name]) changed[name] = value;
@@ -1061,15 +1102,35 @@ function saveSettings(event) {
 			return toast(t('collapseExceedsMatch', formatPreciseDuration(lastWaveAtMs), formatPreciseDuration(duration)), true);
 		}
 	}
+	const submittedSeq = {};
+	for (const name of Object.keys(changed)) {
+		submittedSeq[name] = settingEditSeq[name] ?? 0;
+		inFlightSettings[name] = (inFlightSettings[name] ?? 0) + 1;
+	}
 	const mine = session;
 	act(t('done.save'), async () => {
-		const response = await api('POST', '/admin/api/config', changed);
-		const saved = await response?.json?.();
+		let saved;
+		let failed = false;
+		try {
+			const response = await api('POST', '/admin/api/config', changed);
+			saved = await response?.json?.();
+		} catch (error) {
+			failed = true;
+			throw error;
+		} finally {
+			if (mine === session) {
+				for (const name of Object.keys(changed)) {
+					if ((inFlightSettings[name] ?? 0) <= 1) delete inFlightSettings[name];
+					else inFlightSettings[name]--;
+				}
+				if (failed) markChanged();
+			}
+		}
 		if (mine !== session) return;
 		if (saved?.nextMatchSettings) {
-			syncSettingsForm(editableSettings(saved.nextMatchSettings), changed);
+			syncSettingsForm(editableSettings(saved.nextMatchSettings), changed, submittedSeq);
 		} else if (shownSettings) {
-			syncSettingsForm({ ...shownSettings, ...changed }, changed);
+			syncSettingsForm({ ...shownSettings, ...changed }, changed, submittedSeq);
 		}
 	});
 }
@@ -1368,6 +1429,10 @@ function clearSession() {
 	lastState = null;
 	lastEvents = null;
 	shownSettings = null;
+	lastSettingValues = null;
+	editedSettings.clear();
+	for (const key of Object.keys(inFlightSettings)) delete inFlightSettings[key];
+	for (const key of Object.keys(settingEditSeq)) delete settingEditSeq[key];
 	settingsRoomId = null;
 	inviteCodes.clear();
 	eventTypes.clear();

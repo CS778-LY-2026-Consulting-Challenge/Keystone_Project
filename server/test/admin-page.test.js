@@ -61,6 +61,10 @@ function settingsHarness(initial, { matchDurationMs = 300_000, api } = {}) {
     session: 1,
     lastState: { nextMatchSettings: { matchDurationMs } },
     shownSettings: null,
+    lastSettingValues: null,
+    editedSettings: new Set(),
+    inFlightSettings: Object.create(null),
+    settingEditSeq: Object.create(null),
     $(id) { return elements.get(id); },
     t: (key, ...args) => args.length ? `${key}:${args.join(',')}` : key,
     toast(text, isError) { toasts.push({ text, isError }); },
@@ -199,18 +203,34 @@ test('a delayed settings save reconciles the response without discarding newer e
   assert.equal(elements.get('collapse-interval').value, '12');
   assert.equal(elements.get('collapse-interval').classes.has('changed'), true);
 
-  // Editing the submitted field itself (even back to the old server value) while saving is also preserved.
+  // Editing the submitted field itself (even back to the old server value) while saving is also preserved,
+  // including when a background poll sees the saved server state before the POST response resolves.
   let releaseSecond;
   const secondReply = new Promise(resolve => { releaseSecond = resolve; });
-  const second = settingsHarness(defaults, { api: async () => secondReply });
-  second.elements.get('collapse-start').value = '35';
+  const baseline = { ...defaults, collapseStartMs: 35_000 };
+  const savedForty = { ...baseline, matchDurationMs: 300_000, collapseStartMs: 40_000 };
+  const second = settingsHarness(baseline, { api: async () => secondReply });
+  second.elements.get('collapse-start').value = '40';
   second.context.markChanged();
   second.context.saveSettings({ preventDefault() {} });
-  second.elements.get('collapse-start').value = '60';
+
+  // Revert back to 35 s while the POST (for 40 s) is still pending.
+  second.elements.get('collapse-start').value = '35';
   second.context.markChanged();
-  releaseSecond({ json: async () => ({ nextMatchSettings: savedSettings }) });
+
+  // A poll returns the server's saved 40 s before the POST response resolves.
+  second.context.syncSettingsForm(second.context.editableSettings(savedForty));
+  assert.equal(second.elements.get('collapse-start').value, '35');
+  assert.equal(second.elements.get('collapse-start').classes.has('changed'), true);
+
+  // Resolving the delayed POST response and a subsequent poll still keep the 35 s draft.
+  releaseSecond({ json: async () => ({ nextMatchSettings: savedForty }) });
   await second.getPending();
-  assert.equal(second.elements.get('collapse-start').value, '60');
+  assert.equal(second.elements.get('collapse-start').value, '35');
+  assert.equal(second.elements.get('collapse-start').classes.has('changed'), true);
+
+  second.context.syncSettingsForm(second.context.editableSettings(savedForty));
+  assert.equal(second.elements.get('collapse-start').value, '35');
   assert.equal(second.elements.get('collapse-start').classes.has('changed'), true);
 });
 
