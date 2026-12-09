@@ -1,29 +1,13 @@
-import { createHash, timingSafeEqual } from 'node:crypto';
 import express from 'express';
+import { createAdminAuth } from './admin-auth.js';
 import { EVENT_LIMIT } from './event-log.js';
 import { BOT_DIFFICULTIES } from './bots.js';
 import { COLLAPSE_WARNING_MS, MAX_BOTS, MIN_GHOST_BOMB_COOLDOWN_MS, playerCounts, TICK_RATE } from './game.js';
 
 // The admin API, mounted at /admin/api. server/ADMIN.md describes it.
-const digest = (value) => createHash('sha256').update(value).digest();
-
-export function adminRouter({ game, metrics, eventLog, saveGhostConfig, token }) {
-  // Without a token the API stays closed, so a server started without ADMIN_TOKEN is never open.
-  const expected = token?.trim() ? digest(token.trim()) : null;
+export function adminRouter({ game, metrics, eventLog, saveGhostConfig, token, authorize }) {
   const router = express.Router();
-  router.use((req, res, next) => {
-    // Set first, so every admin response has it, errors included.
-    res.set('Cache-Control', 'no-store');
-    if (!expected) return res.status(503).json({ error: 'admin api is off: ADMIN_TOKEN is not set' });
-    // The token comes only from this header, never from the URL.
-    // Everything after "Bearer ", so a token with spaces inside still matches.
-    const sent = /^Bearer +(.+)$/i.exec(req.get('Authorization') ?? '')?.[1].trim();
-    // Comparing fixed-length digests takes the same time whatever the token.
-    if (!sent || !timingSafeEqual(digest(sent), expected)) {
-      return res.status(401).set('WWW-Authenticate', 'Bearer').json({ error: 'unauthorized' });
-    }
-    next();
-  });
+  router.use(authorize ?? createAdminAuth({ token }).authorize);
   router.route('/state')
     .get((req, res) => { res.json(adminState(game, metrics)); })
     .all(methodNotAllowed('GET, HEAD'));

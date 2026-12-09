@@ -252,6 +252,28 @@ main {
 
 .token input {
 	flex: 1;
+	min-width: 0;
+}
+
+.signed-in-user {
+	max-width: 12rem;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	font-size: 0.85rem;
+}
+
+#login-message.error {
+	color: var(--danger);
+}
+
+#github-signin {
+	display: inline-block;
+	margin-top: 0.35rem;
+}
+
+#auth-retry,
+#logout-retry {
+	margin-top: 0.5rem;
 }
 
 .columns {
@@ -522,7 +544,8 @@ main {
 	justify-content: flex-end;
 }
 
-button {
+button,
+a.button {
 	font: inherit;
 	padding: 0.4rem 0.9rem;
 	border: 1px solid var(--line);
@@ -530,19 +553,22 @@ button {
 	background: var(--panel);
 	color: var(--text);
 	cursor: pointer;
+	text-decoration: none;
 }
 
 button:hover:not(:disabled) {
 	background: var(--soft);
 }
 
-button.primary {
+button.primary,
+a.button.primary {
 	border-color: var(--accent);
 	background: var(--accent);
 	color: #fff;
 }
 
-button.primary:hover:not(:disabled) {
+button.primary:hover:not(:disabled),
+a.button.primary:hover {
 	background: var(--accent);
 	filter: brightness(1.08);
 }
@@ -574,6 +600,7 @@ button:disabled {
 }
 
 button:focus-visible,
+a.button:focus-visible,
 input:focus-visible,
 select:focus-visible {
 	outline: 2px solid var(--accent);
