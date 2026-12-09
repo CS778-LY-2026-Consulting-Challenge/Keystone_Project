@@ -18,6 +18,8 @@ enum Side { SELF, SQUAD, OTHER_SQUAD }
 const SELF_COLOR := Color("ffd84a")
 const SQUAD_COLOR := Color("2e9bff")
 const OTHER_SQUAD_COLOR := Color("f0426b")
+## Brackets and the minimap diamond point to the same watched player.
+const SPECTATOR_FOCUS_COLOR := Color("b5f9ff")
 ## A ghost has no squad ring and uses this light blue tint at reduced opacity.
 const GHOST_TINT := Color(0.66, 0.86, 1.0)
 const GHOST_OPACITY := 0.68

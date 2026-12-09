@@ -5,6 +5,7 @@
 extends SceneTree
 
 const ProtocolV0 = preload("res://network/protocol_v0.gd")
+const PlayerCard = preload("res://screens/results/spectator_player_card.gd")
 const SnapshotCodec = preload("res://network/snapshot_codec.gd")
 const MATCH_SCENE_PATH := "res://match/match.tscn"
 
@@ -17,10 +18,11 @@ var _failures := 0
 func _initialize() -> void:
 	await _check_knockout_causes_and_spectate()
 	await _check_survivor_spectate_and_optional_rank()
-	await _check_time_limit_draw()
+	await _check_time_limit_placements()
 	await _check_long_standings_wrap_and_space_safety()
 	await _check_ghost_actions()
 	await _check_disabled_ghosts_keep_knockout_reason()
+	await _check_ghost_cutoff_countdown()
 	await _check_final_warning_with_ghost_menu_open()
 	await _check_final_warning_without_becoming_a_ghost()
 	await _check_play_again_connection_reuse()
@@ -34,30 +36,37 @@ func _initialize() -> void:
 
 func _check_knockout_causes_and_spectate() -> void:
 	var view := await _start_match(1, [
-		{"playerId": 1, "squadId": 1, "displayName": "Me"},
+		{"playerId": 1, "squadId": 1, "displayName": "Me", "character": "samurai"},
 		{"playerId": 2, "squadId": 1, "displayName": "Mate1"},
 		{"playerId": 3, "squadId": 1, "displayName": "Mate2"},
 		{"playerId": 4, "squadId": 2, "displayName": "Rival1"},
-		{"playerId": 5, "squadId": 3, "displayName": "Rival2"},
+		{"playerId": 5, "squadId": 3, "displayName": "Rival2", "character": "egg_boy"},
 	])
 	var results: CanvasLayer = view._results
-	var screen: Control = results.get_node("%Screen")
+	var focus = view._spectator_focus
+	var minimap = view._map_overlay
+	var screen: Control = results._screen
 	var dock: Control = results.get_node("%Dock")
-	var result_title: Label = results.get_node("%ResultTitle")
-	var rank: Label = results.get_node("%Rank")
-	var your_squad: Label = results.get_node("%YourSquad")
-	var summary: Label = results.get_node("%Summary")
-	var result_cause: Label = results.get_node("%ResultCause")
-	var standings_panel: PanelContainer = results.get_node("%StandingsPanel")
-	var standings_list: VBoxContainer = results.get_node("%Standings")
-	var result_play_again: Button = results.get_node("%ResultPlayAgain")
-	var result_spectate: Button = results.get_node("%ResultSpectate")
-	var prev_target: Button = results.get_node("%PrevTarget")
-	var next_target: Button = results.get_node("%NextTarget")
+	var result_title: Label = results._screen.get_node("%ResultTitle")
+	var rank: Label = results._screen.get_node("%Rank")
+	var your_squad: Label = results._screen.get_node("%YourSquad")
+	var summary: Label = results._screen.get_node("%Summary")
+	var result_cause: Label = results._screen.get_node("%ResultCause")
+	var standings_panel: PanelContainer = results._screen.get_node("%StandingsPanel")
+	var standings_list: VBoxContainer = results._screen.get_node("%Standings")
+	var result_play_again: Button = results._screen.get_node("%ResultPlayAgain")
+	var result_spectate: Button = results._screen.get_node("%ResultSpectate")
+	var player_card: Control = results._spectator_card
+	var player_name: Label = player_card.get_node("%PlayerName")
+	var view_mode: Label = player_card.get_node("%ViewMode")
+	var prev_target: Button = player_card.get_node("%Previous")
+	var next_target: Button = player_card.get_node("%Next")
 	var title: Label = results.get_node("%Title")
 	var cause: Label = results.get_node("%Cause")
-	var players_toggle: Button = cause.get_parent().get_node("PlayersToggle")
-	var player_list: ItemList = cause.get_parent().get_node("SpectatorPlayers")
+	var player_picker: Control = results._spectator_picker
+	var players_toggle: Button = player_picker.get_node("%PlayersToggle")
+	var player_list: ItemList = player_picker.get_node("%SpectatorPlayers")
+	var search: LineEdit = player_picker.get_node("%Search")
 	var play_again: Button = results.get_node("%PlayAgain")
 	var spectate: Button = results.get_node("%Spectate")
 	var leave_match: Button = play_again.get_parent().get_node("LeaveMatch")
@@ -66,22 +75,24 @@ func _check_knockout_causes_and_spectate() -> void:
 		_player(1, 1, 1, 1, 3),
 		_player(2, 1, 2, 2, 3),
 		_player(3, 1, 3, 3, 3),
-		_player(4, 2, 8, 8, 3),
+		_player(4, 2, 2, 2, 3),
 		_player(5, 3, 7, 7, 3),
 	])
 	_check(not results.visible and not players_toggle.is_visible_in_tree(), "active match: spectator picker hidden")
+	_check(not focus.visible and minimap._spectator_tile == minimap.NO_SPECTATOR_TILE,
+		"spectator marker: hidden throughout living play")
 
 	# Knocked out by another player's bomb: the bottom dock shows the knockout actions.
 	_apply(view, 2, [
 		_player(1, 1, 1, 1, 0, {"cause": "bomb", "tick": 2, "bombId": 1, "ownerPlayerId": 4, "ownerSquadId": 2}),
 		_player(2, 1, 2, 2, 3),
 		_player(3, 1, 3, 3, 3),
-		_player(4, 2, 8, 8, 3),
+		_player(4, 2, 2, 2, 3),
 		_player(5, 3, 7, 7, 3),
 	])
 	_check(results.visible and dock.visible and not screen.visible, "knockout: bottom dock shown, results screen hidden")
 	_check(title.text == "Knocked out", "knockout: title")
-	_check(cause.visible and cause.text == "You were hit by a bomb placed by Rival1.", "knockout: bomb attacker cause")
+	_check(cause.visible and cause.text == "Rival1 knocked you out with a bomb.", "knockout: bomb attacker cause")
 	_check(play_again.visible and spectate.visible, "knockout: Play again and Spectate visible")
 	_check(leave_match.is_visible_in_tree() and leave_match.text == "Leave match", "knockout: Leave match visible")
 	var leave_requests: Array[int] = []
@@ -94,9 +105,15 @@ func _check_knockout_causes_and_spectate() -> void:
 	spectate.button_pressed = true
 	view._process(0.016)
 	_check(view._camera_player_id == 2, "spectate: starts on first living squadmate")
-	_check(title.text == "Watching Mate1", "spectate: shows first squadmate name")
-	_check(cause.visible and cause.text.ends_with("Survivor 1 / 4"), "spectate: counter includes every survivor")
-	_check(cause.text.begins_with("Following a squadmate by default."), "spectate: explains the initial squadmate view")
+	_check(focus.visible and focus.global_position == view._player_views[2].global_position
+		and minimap._spectator_tile == Vector2i(2, 2), "spectator marker: brackets and minimap focus the default target")
+	focus._process(12.0)
+	view._process(0.016)
+	_check(focus.visible and not focus.is_processing() and focus.global_position == view._player_views[2].global_position
+		and minimap._spectator_tile == Vector2i(2, 2), "spectator marker: the settled frame and diamond stay on the target")
+	_check(player_name.text == "Mate1", "spectate: shows first squadmate name")
+	_check(view_mode.text.ends_with("1 / 4"), "spectate: counter includes every survivor")
+	_check(not cause.visible, "spectate: the player card identifies the initial squadmate without a second message")
 	_check(prev_target.visible and next_target.visible, "spectate: shows switch buttons when multiple players live")
 	await process_frame
 	await process_frame
@@ -122,26 +139,59 @@ func _check_knockout_causes_and_spectate() -> void:
 		and player_list.get_item_custom_fg_color(2) == results.KNOCKOUT_ATTACKER_COLOR
 		and player_list.get_item_custom_fg_color(3) == results.OTHER_PLAYER_COLOR,
 		"spectate: squadmate, attacker and other rivals have distinct colors")
+	_check(search.has_focus(), "spectator picker: opening focuses the name search")
+	search.text = "  rIvAl2  "
+	search.text_changed.emit(search.text)
+	_check(player_list.item_count == 1 and player_list.get_item_metadata(0) == 5,
+		"spectator picker: ignores case and surrounding spaces and keeps the real player ID")
+	_check(player_list.custom_minimum_size.y < 100.0, "spectator picker: a single result shrinks the list")
+	_check((player_list.get_item_icon(0) as AtlasTexture).atlas.resource_path.ends_with("/egg_boy.png"),
+		"spectator picker: the filtered row keeps the player's chosen portrait")
+	view._input(_key_event(KEY_D))
+	view._input(_key_event(KEY_LEFT))
+	view._process(0.016)
+	_check(view._camera_player_id == 2 and player_list.get_selected_items().is_empty(),
+		"spectator picker: typing and cursor movement leave the camera on the current player")
+	search.text_submitted.emit(search.text)
+	view._process(0.016)
+	_check(view._camera_player_id == 5 and player_list.is_selected(0),
+		"spectator picker: Enter follows and selects the single match")
+	search.grab_focus()
+	search.text = "Nobody"
+	search.text_changed.emit(search.text)
+	_check(player_picker.get_node("%NoMatches").visible and not player_list.visible and view._camera_player_id == 5,
+		"spectator picker: an empty result keeps the current target")
+	view._input(_key_event(KEY_ESCAPE))
+	_check(not players_toggle.button_pressed and not search.visible and search.text.is_empty()
+		and players_toggle.has_focus() and not view._match_menu.is_open(),
+		"spectator picker: Escape closes the search before the match menu")
+	players_toggle.button_pressed = true
+	_check(player_list.item_count == 4 and player_list.is_selected(3),
+		"spectator picker: reopening restores the full list and the current player")
 	player_list.item_selected.emit(2)
 	view._process(0.016)
 	_check(view._camera_player_id == 4 and player_list.is_selected(2), "spectate: picking the attacker jumps directly to them")
-	_check(cause.text.begins_with("View switched to Rival1."), "spectate: selecting from the list confirms the new target")
+	_check(view._player_views[4].visible and not view._player_views[2].visible and focus.visible,
+		"spectator marker: selecting an overlapping rival displays that rival on top with fresh brackets")
+	_check(cause.text == "View switched.", "spectate: selecting from the list confirms the new target")
 	player_list.item_selected.emit(0)
 	view._process(0.016)
 	_check(view._camera_player_id == 2, "spectate: picking a squadmate jumps back")
+	_check(view._player_views[2].visible and not view._player_views[4].visible,
+		"spectator marker: priority follows the selected player on the shared tile")
 
 	next_target.pressed.emit()
 	view._process(0.016)
-	_check(view._camera_player_id == 3 and title.text == "Watching Mate2" and cause.text.ends_with("Survivor 2 / 4"),
+	_check(view._camera_player_id == 3 and player_name.text == "Mate2" and view_mode.text.ends_with("2 / 4"),
 		"spectate: cycles to second squadmate")
 	next_target.pressed.emit()
 	view._process(0.016)
-	_check(view._camera_player_id == 4 and title.text == "Watching Rival1" and cause.text.ends_with("Survivor 3 / 4"),
+	_check(view._camera_player_id == 4 and player_name.text == "Rival1" and view_mode.text.ends_with("3 / 4"),
 		"spectate: cycles to a rival with squadmates alive")
 	next_target.pressed.emit()
 	next_target.pressed.emit()
 	view._process(0.016)
-	_check(view._camera_player_id == 2 and title.text == "Watching Mate1", "spectate: wraps across all survivors")
+	_check(view._camera_player_id == 2 and player_name.text == "Mate1", "spectate: wraps across all survivors")
 
 	# When the watched player is knocked out, prefer the remaining squadmate.
 	_apply(view, 3, [
@@ -152,10 +202,11 @@ func _check_knockout_causes_and_spectate() -> void:
 		_player(5, 3, 7, 7, 3),
 	])
 	view._process(0.016)
-	_check(view._camera_player_id == 3 and title.text == "Watching Mate2", "spectate: switches to last living squadmate")
-	_check(cause.text.begins_with("Mate1 is out. Switched to another survivor."),
+	_check(view._camera_player_id == 3 and player_name.text == "Mate2", "spectate: switches to last living squadmate")
+	_check(minimap._spectator_tile == Vector2i(3, 3), "spectator marker: automatic fallback updates the minimap")
+	_check(cause.text == "Target out. View switched.",
 		"spectate: an automatic switch explains why the old target was replaced")
-	_check(cause.text.ends_with("Survivor 1 / 3") and prev_target.visible and next_target.visible,
+	_check(view_mode.text.ends_with("1 / 3") and prev_target.visible and next_target.visible,
 		"spectate: switch buttons stay available with one squadmate and two rivals")
 	_check(player_list.item_count == 3 and player_list.get_item_metadata(0) == 3 and player_list.is_selected(0),
 		"spectate: eliminated targets disappear and the fallback is selected")
@@ -169,35 +220,35 @@ func _check_knockout_causes_and_spectate() -> void:
 		_player(5, 3, 7, 7, 3),
 	])
 	view._process(0.016)
-	_check(view._camera_player_id == 4 and title.text == "Watching Rival1", "spectate: falls back to living rivals after squad wipe")
-	_check(cause.text.ends_with("Survivor 1 / 2") and prev_target.visible and next_target.visible,
+	_check(view._camera_player_id == 4 and player_name.text == "Rival1", "spectate: falls back to living rivals after squad wipe")
+	_check(view_mode.text.ends_with("1 / 2") and prev_target.visible and next_target.visible,
 		"spectate: enables switching across remaining survivors")
 	next_target.pressed.emit()
 	view._process(0.016)
-	_check(view._camera_player_id == 5 and title.text == "Watching Rival2" and cause.text.ends_with("Survivor 2 / 2"),
+	_check(view._camera_player_id == 5 and player_name.text == "Rival2" and view_mode.text.ends_with("2 / 2"),
 		"spectate: cycles to next remaining survivor")
 	prev_target.pressed.emit()
 	view._process(0.016)
-	_check(view._camera_player_id == 4 and title.text == "Watching Rival1",
+	_check(view._camera_player_id == 4 and player_name.text == "Rival1",
 		"spectate: cycles back to previous remaining survivor")
 	# Keyboard move_right / move_left (A / D / Left / Right) also cycles targets while spectating.
 	view._input(_key_event(KEY_D))
 	view._process(0.016)
-	_check(view._camera_player_id == 5 and title.text == "Watching Rival2", "spectate: D cycles next")
-	_check(cause.text.begins_with("View switched to Rival2."), "spectate: cycling by keyboard confirms the change")
+	_check(view._camera_player_id == 5 and player_name.text == "Rival2", "spectate: D cycles next")
+	_check(cause.text == "View switched.", "spectate: cycling by keyboard confirms the change")
 	view._input(_key_event(KEY_A))
 	view._process(0.016)
-	_check(view._camera_player_id == 4 and title.text == "Watching Rival1", "spectate: A cycles prev")
+	_check(view._camera_player_id == 4 and player_name.text == "Rival1", "spectate: A cycles prev")
 	view._input(_key_event(KEY_RIGHT))
 	view._process(0.016)
-	_check(view._camera_player_id == 5 and title.text == "Watching Rival2", "spectate: Right arrow cycles next")
+	_check(view._camera_player_id == 5 and player_name.text == "Rival2", "spectate: Right arrow cycles next")
 	view._input(_key_event(KEY_LEFT))
 	view._process(0.016)
-	_check(view._camera_player_id == 4 and title.text == "Watching Rival1", "spectate: Left arrow cycles prev")
+	_check(view._camera_player_id == 4 and player_name.text == "Rival1", "spectate: Left arrow cycles prev")
 	results._transition_timer.start(0.04)
 	await results._transition_timer.timeout
 	await process_frame
-	_check(title.text == "Watching Rival1" and cause.text == "Survivor 1 / 2",
+	_check(player_name.text == "Rival1" and view_mode.text.ends_with("1 / 2") and not cause.visible,
 		"spectate: the notice expires while the target and survivor count stay visible")
 
 	# Match finishes: switches to dedicated full-screen results screen with rank, squads, member names and cause.
@@ -214,27 +265,51 @@ func _check_knockout_causes_and_spectate() -> void:
 	])
 	_check(not spectate.button_pressed, "results: resets Spectate toggle")
 	_check(screen.visible and not dock.visible, "results: shows dedicated full-screen results page")
+	_check(screen.get_node("Island").can_process(), "results: the island animates while the results are open")
 	_check(result_title.text == "Another squad wins", "results: heading")
+	_check(screen.get_node("%PlayerSkin").character == "samurai",
+		"results: displays the local player's selected skin after watching an opponent")
 	_check(rank.visible and rank.text == "Squad rank #3", "results: displays squad rank")
 	_check(your_squad.visible and your_squad.text == "Your squad: Me, Mate1, Mate2", "results: displays your squad members")
 	_check(summary.visible and summary.text == "Last squad standing.", "results: displays match end reason")
-	_check(result_cause.visible and result_cause.text == "You were hit by a bomb placed by Rival1.", "results: keeps knockout cause")
+	_check(result_cause.visible and result_cause.text == "Rival1 knocked you out with a bomb.", "results: keeps knockout cause")
 	_check(standings_panel.visible and standings_list.get_child_count() == 3, "results: displays all ranked squads")
-	_check((standings_list.get_child(0) as Label).text == "#1  Squad 1 — Rival1", "results: row 1 shows winning squad and member")
-	_check((standings_list.get_child(2) as Label).text == "#3  Your squad — Me, Mate1, Mate2", "results: row 3 shows your squad and members")
+	var winner: PanelContainer = standings_list.get_child(0)
+	var local_row: PanelContainer = standings_list.get_child(2)
+	_check(winner.get_node("%Place").text == "#1" and winner.get_node("%SquadName").text == "Squad 1"
+		and winner.get_node("%Members").text == "Rival1", "results: row 1 shows winning squad and member")
+	_check(local_row.get_node("%Place").text == "#3" and local_row.get_node("%SquadName").text == "Your squad"
+		and local_row.get_node("%Members").text == "Me, Mate1, Mate2", "results: row 3 shows your squad and members")
+	var local_portraits: HBoxContainer = local_row.get_node("%RosterPortraits")
+	var self_portrait: PanelContainer = local_portraits.get_child(0)
+	var old_roster_portrait: PanelContainer = local_portraits.get_child(1)
+	_check(local_portraits.get_child_count() == 3 and self_portrait.tooltip_text == "Me"
+		and self_portrait.theme_type_variation == &"OwnMemberPortrait"
+		and self_portrait.get_node("Portrait").texture == PlayerCard.portrait_for("samurai"),
+		"standings: highlights your portrait and uses the local squad member's skin")
+	_check(old_roster_portrait.tooltip_text == "Mate1" and old_roster_portrait.theme_type_variation == &"MemberPortrait"
+		and old_roster_portrait.get_node("Portrait").texture == PlayerCard.portrait_for(""),
+		"standings: a roster from an older server uses the default portrait")
+	_check(local_row.theme_type_variation == &"LocalStandingRow" and winner.theme_type_variation == &"WinnerStandingRow"
+		and winner.get_node("%Winner").visible and not local_row.get_node("%Winner").visible,
+		"results: the actual winner and the local squad have distinct treatments")
 	_check(result_play_again.visible and result_spectate.visible, "results: Play again and Spectate visible")
 
 	# Clicking Spectate from the results screen temporarily inspects the board, and toggling off returns to results.
 	result_spectate.pressed.emit()
 	view._process(0.016)
 	_check(dock.visible and not screen.visible and spectate.button_pressed, "results -> spectate: switches to bottom dock")
-	_check(title.text == "Watching Rival1", "results -> spectate: watches surviving player")
+	_check(not screen.get_node("Island").can_process(), "results: spectating pauses the results scenery")
+	_check(player_name.text == "Rival1", "results -> spectate: watches surviving player")
 	spectate.button_pressed = false
 	_check(screen.visible and not dock.visible, "spectate -> results: returns to dedicated results screen")
+	view._process(0.016)
+	_check(not focus.visible and minimap._spectator_tile == minimap.NO_SPECTATOR_TILE,
+		"spectator marker: closing the view clears both indicators")
 
 	# Collapse and self-bomb causes.
 	_check(view._describe_knockout({"cause": "collapse"}) == "The ground collapsed beneath you.", "cause: collapse text")
-	_check(view._describe_knockout({"cause": "bomb", "ownerPlayerId": 1}) == "You were hit by your own bomb.", "cause: self bomb text")
+	_check(view._describe_knockout({"cause": "bomb", "ownerPlayerId": 1}) == "You knocked yourself out with a bomb.", "cause: self bomb text")
 	_check(view._describe_knockout({}) == "You ran out of hearts.", "cause: fallback text")
 	view.free()
 
@@ -245,10 +320,10 @@ func _check_survivor_spectate_and_optional_rank() -> void:
 		{"playerId": 2, "squadId": 2, "displayName": "Rival"},
 	])
 	var results: CanvasLayer = view._results
-	var screen: Control = results.get_node("%Screen")
-	var result_title: Label = results.get_node("%ResultTitle")
-	var rank: Label = results.get_node("%Rank")
-	var result_cause: Label = results.get_node("%ResultCause")
+	var screen: Control = results._screen
+	var result_title: Label = results._screen.get_node("%ResultTitle")
+	var rank: Label = results._screen.get_node("%Rank")
+	var result_cause: Label = results._screen.get_node("%ResultCause")
 	var title: Label = results.get_node("%Title")
 	var spectate: Button = results.get_node("%Spectate")
 
@@ -271,23 +346,61 @@ func _check_survivor_spectate_and_optional_rank() -> void:
 	view.free()
 
 
-func _check_time_limit_draw() -> void:
-	var view := await _start_match(1, [
-		{"playerId": 1, "squadId": 1, "displayName": "Me"},
-		{"playerId": 2, "squadId": 2, "displayName": "Rival"},
-	])
-	_apply(view, 1, [_player(1, 1, 4, 4, 1), _player(2, 2, 8, 8, 3)],
-		{"winnerSquadId": null, "reason": "time_limit"}, 1, [
-			{"squadId": 1, "rank": 1}, {"squadId": 2, "rank": 1},
-		])
-	var results: CanvasLayer = view._results
-	_check(results.get_node("%ResultTitle").text == "Draw", "time limit: surviving squads draw")
-	_check(results.get_node("%Summary").text == "Time limit reached. First place is shared.",
-		"time limit: explains shared first place")
-	var standings: VBoxContainer = results.get_node("%Standings")
-	_check(standings.get_child_count() == 2 and standings.get_child(0).text.begins_with("#1")
-		and standings.get_child(1).text.begins_with("#1"), "time limit: both squads appear in first place")
-	view.free()
+func _check_time_limit_placements() -> void:
+	var roster: Array[Dictionary] = [
+		{"playerId": 1, "squadId": 1, "displayName": "Zoe"},
+		{"playerId": 2, "squadId": 2, "displayName": "Charlie", "character": "samurai"},
+		{"playerId": 3, "squadId": 3, "displayName": "carl"},
+		{"playerId": 4, "squadId": 4, "displayName": "Aardvark"},
+		{"playerId": 5, "squadId": 2, "displayName": "Bob", "character": "egg_boy"},
+	]
+	var players := [
+		_player(1, 1, 4, 4, 1), _player(2, 2, 8, 8, 3), _player(3, 3, 6, 6, 3),
+		_player(4, 4, 2, 2, 0, {"cause": "collapse", "tick": 1}), _player(5, 2, 7, 7, 3),
+	]
+	var server_standings := [
+		{"squadId": 2, "rank": 1}, {"squadId": 1, "rank": 1}, {"squadId": 3, "rank": 1},
+		{"squadId": 4, "rank": 4},
+	]
+	var expected := {
+		1: ["Zoe", "Bob, Charlie", "carl", "Aardvark"],
+		2: ["Charlie, Bob", "carl", "Zoe", "Aardvark"],
+		3: ["carl", "Bob, Charlie", "Zoe", "Aardvark"],
+		4: ["Bob, Charlie", "carl", "Zoe", "Aardvark"],
+	}
+	for local_id: int in expected:
+		var view := await _start_match(local_id, roster)
+		var own_rank := 4 if local_id == 4 else 1
+		_apply(view, 1, players, {"winnerSquadId": null, "reason": "time_limit"}, own_rank, server_standings)
+		var screen: Control = view._results._screen
+		var title: Label = screen.get_node("%ResultTitle")
+		var expected_title := "First place" if own_rank == 1 else "Squad rank #4"
+		var expected_style := &"WinTitle" if own_rank == 1 else &"DrawTitle"
+		_check(title.text == expected_title and title.theme_type_variation == expected_style
+			and screen.get_node("%Summary").text == "Time limit reached.",
+			"time limit: the heading shows the viewer's placement")
+		_check(not screen.get_node("%Rank").visible, "time limit: the heading is the only rank beside the outcome")
+		var displayed_members: Array[String] = []
+		var standings: VBoxContainer = screen.get_node("%Standings")
+		for index in standings.get_child_count():
+			var row := standings.get_child(index)
+			var place := row.get_node("%Place") as Label
+			displayed_members.append(row.get_node("%Members").text)
+			_check(place.text == "#%d" % (index + 1) and not row.get_node("%Winner").visible,
+				"time limit: display numbers run in order without naming a winner")
+		_check(displayed_members == expected[local_id],
+			"time limit: local leader first, other leaders alphabetical, eliminated squads still below")
+		var bob_and_charlie := "Charlie, Bob" if local_id == 2 else "Bob, Charlie"
+		var squad_row := standings.get_child(displayed_members.find(bob_and_charlie))
+		var first_portrait: PanelContainer = squad_row.get_node("%RosterPortraits").get_child(0)
+		var first_name := "Charlie" if local_id == 2 else "Bob"
+		var first_character := "samurai" if local_id == 2 else "egg_boy"
+		_check(first_portrait.tooltip_text == first_name
+			and first_portrait.get_node("Portrait").texture == PlayerCard.portrait_for(first_character),
+			"time limit: a reordered squad's portrait and name still refer to the same player")
+		view.free()
+	_check(server_standings[0].rank == 1 and server_standings[2].rank == 1,
+		"time limit: display order does not mutate the authoritative standings")
 
 
 func _check_long_standings_wrap_and_space_safety() -> void:
@@ -325,14 +438,49 @@ func _check_long_standings_wrap_and_space_safety() -> void:
 	_check(not play_again_fired[0], "results: Space press+release does not trigger Play again")
 
 	# Long 24-character names and standard bot names wrap cleanly inside the scroll container without horizontal clipping.
-	var scroll: ScrollContainer = results.get_node("%StandingsScroll")
-	var standings_list: VBoxContainer = results.get_node("%Standings")
-	var long_row := standings_list.get_child(0) as Label
-	var bot_row := standings_list.get_child(1) as Label
-	_check(long_row.autowrap_mode == TextServer.AUTOWRAP_WORD_SMART, "standings: rows wrap long names")
-	_check(long_row.get_line_count() > 1 and long_row.size.x <= scroll.size.x + 1.0,
+	var scroll: ScrollContainer = results._screen.get_node("%StandingsScroll")
+	var standings_list: VBoxContainer = results._screen.get_node("%Standings")
+	var long_row: PanelContainer = standings_list.get_child(0)
+	var bot_row: PanelContainer = standings_list.get_child(1)
+	var names: Label = long_row.get_node("%Members")
+	_check(names.autowrap_mode == TextServer.AUTOWRAP_WORD_SMART, "standings: rows wrap long names")
+	_check(names.get_line_count() > 1 and long_row.size.x <= scroll.size.x + 1.0,
 		"standings: 3x24-char row wraps inside scroll width without clipping")
 	_check(bot_row.size.x <= scroll.size.x + 1.0, "standings: standard 3-bot row fits inside scroll width")
+	var sheet: Control = results._screen.get_node("%Sheet")
+	var details: Control = results._screen.get_node("%Details")
+	var title: Control = results._screen.get_node("%ResultTitle")
+	var skin: Control = results._screen.get_node("%PlayerSkin")
+	var metrics: Control = results._screen.get_node("%Metrics")
+	_check(root.get_visible_rect().encloses(sheet.get_global_rect()), "results: results sheet stays within the viewport")
+	_check(title.get_global_rect().end.y <= details.get_global_rect().position.y,
+		"results: the outcome sits above the standings")
+	_check(details.get_global_rect().end.x <= skin.get_global_rect().position.x
+		and details.get_global_rect().end.x <= metrics.get_global_rect().position.x,
+		"results: the character and personal stats sit to the right of the standings")
+	var many_squads: Array[Dictionary] = []
+	for index in 24:
+		many_squads.append({
+			"rank": index + 1,
+			"is_local": index == 23,
+			"members": [
+				{"display_name": "Avery", "character": "knight", "is_self": index == 23},
+				{"display_name": "Jules", "character": "villager", "is_self": false},
+				{"display_name": "Morgan", "character": "", "is_self": false},
+			],
+		})
+	results._screen.set_result("Another squad wins", 24, "", "Last squad standing.", [], many_squads, {}, {})
+	await process_frame
+	await process_frame
+	var find_my_squad: Button = results._screen.get_node("%MySquad")
+	_check(find_my_squad.is_visible_in_tree() and scroll.scroll_vertical == 0,
+		"standings: a long list starts on the leading squads")
+	find_my_squad.pressed.emit()
+	await process_frame
+	await process_frame
+	var own_row: Control = standings_list.get_child(23)
+	_check(scroll.scroll_vertical > 0 and scroll.get_global_rect().encloses(own_row.get_global_rect()),
+		"standings: Find my squad brings the local row into view")
 	view.free()
 
 
@@ -409,6 +557,14 @@ func _check_ghost_protocol() -> void:
 	]:
 		_check(not ProtocolV0.decode_fields(_round_trip(start.merged(invalid)), MAP_SIZE),
 			"ghost protocol: rejects invalid match_start settings %s" % str(invalid))
+
+	var deadline := _round_trip(start.merged({"matchDurationMs": 300000, "ghostPlayEndsAtMs": 240000}))
+	_check(ProtocolV0.decode_fields(deadline, MAP_SIZE) and deadline.ghostPlayEndsAtMs is int,
+		"ghost protocol: reads a separate deadline from match_start")
+	for invalid_deadline: Variant in [-1, 0.5, "240000", 300000]:
+		_check(not ProtocolV0.decode_fields(_round_trip(start.merged({
+			"matchDurationMs": 300000, "ghostPlayEndsAtMs": invalid_deadline,
+		})), MAP_SIZE), "ghost protocol: rejects malformed or out-of-match deadlines")
 
 	var message := {"v": 0, "type": "ghost_state", "matchId": "check", "tick": 1}
 	var ghost := {"playerId": 1, "mode": "ghost", "wasGhost": true, "disconnected": true, "lastBombAtMs": 0}
@@ -515,12 +671,16 @@ func _binary_frame(version: int, reason: int, winner_slot: int, rank: int = 0, s
 
 
 func _check_ghost_actions() -> void:
+	var rival_name := "W".repeat(24)
 	var view := await _start_match(1, [
 		{"playerId": 1, "squadId": 1, "displayName": "Me"},
-		{"playerId": 2, "squadId": 1, "displayName": "Mate"},
-		{"playerId": 3, "squadId": 2, "displayName": "Rival"},
+		{"playerId": 2, "squadId": 1, "displayName": "Mate", "character": "vampire"},
+		{"playerId": 3, "squadId": 2, "displayName": rival_name, "character": "egg_boy"},
 	], {"ghostControls": true, "ghostsEnabled": true, "ghostBombCooldownMs": 15000, "finalStageAtMs": 1000})
 	var results: CanvasLayer = view._results
+	var player_card: Control = results._spectator_card
+	var portrait: TextureRect = player_card.get_node("%Portrait")
+	var player_name: Label = player_card.get_node("%PlayerName")
 	var spectate: Button = results.get_node("%Spectate")
 	var play_again: Button = results.get_node("%PlayAgain")
 	var ghost_dock: Control = results.get_node("GhostDock")
@@ -530,14 +690,19 @@ func _check_ghost_actions() -> void:
 	var ghost_bomb_status: Label = ghost_dock.get_node("%BombStatus")
 	var become_ghost: Button = results.find_child("BecomeGhost", true, false)
 	var leave_match: Button = spectate.get_parent().get_node("LeaveMatch")
-	var player_list: ItemList = results.get_node("%Cause").get_parent().get_node("SpectatorPlayers")
-	var players_toggle: Button = player_list.get_parent().get_node("PlayersToggle")
+	var player_list: ItemList = results._spectator_picker.get_node("%SpectatorPlayers")
+	var players_toggle: Button = results._spectator_picker.get_node("%PlayersToggle")
+	var return_button: Button = results._spectator_picker.get_node("%ReturnGhost")
 	var actions: Array[String] = []
 	results.knockout_choice_requested.connect(func(choice: String) -> void: actions.append(choice))
+	var hud = view._hud
+	var rival := _player(3, 2, 3, 1, 2)
+	rival["powerUps"] = {"bombs": 4, "range": 4, "speed": 2, "kick": true, "shield": true, "remote": true, "pierce": true}
 	var local := _player(1, 1, 1, 1, 0, {"cause": "collapse", "tick": 1})
 	var snapshot := {
 		"matchId": "check", "tick": 1, "elapsedMs": 50, "tileChanges": [],
-		"players": [local, _player(2, 1, 2, 2, 3), _player(3, 2, 3, 1, 3)],
+		"players": [local, _player(2, 1, 2, 2, 1), rival],
+		"combatStats": {"kills": 1, "damage": 2},
 		"ghostStates": {1: {"mode": "choosing"}},
 	}
 	_check(view.apply_snapshot(snapshot), "ghost: choosing snapshot applies")
@@ -589,25 +754,46 @@ func _check_ghost_actions() -> void:
 	_check(actions == ["ghost", "spectate"] and not results.is_spectating(), "ghost: spectate waits for server confirmation")
 
 	snapshot["tick"] = 2
+	snapshot["spectatorStats"] = {2: {"kills": 4, "damage": 5}}
 	snapshot["elapsedMs"] = 100
 	snapshot["ghostStates"] = {1: {"mode": "spectating", "wasGhost": true}}
 	_check(view.apply_snapshot(snapshot), "ghost: spectate snapshot applies")
 	_check(results.is_spectating() and not view._input_handler._in_match and not ghost_dock.visible,
 		"ghost: spectating stops controls and hides the active ghost bar")
-	_check(become_ghost.is_visible_in_tree() and become_ghost.text == "Return as a ghost", "ghost: Return is offered while spectating")
-	_check(results.get_node("%Cause").text.begins_with("You can return as a ghost before the final warning."),
-		"ghost: entering spectator mode explains the return deadline")
+	_check(return_button.is_visible_in_tree() and not become_ghost.is_visible_in_tree(), "ghost: Return is offered while spectating")
 	view._process(0.016)
+	_check(not results.get_node("%Cause").visible and return_button.tooltip_text.contains("before ghost play ends"),
+		"ghost: the return deadline is available on the button without a standing explanation")
 	_check(view._camera_player_id == 2, "ghost: returnable spectator starts on a living squadmate")
+	_check(player_card.get_node("%Hearts").tooltip_text == "1 / 3 hearts" and player_card.get_node("%Kills").text == "4",
+		"spectator HUD: shows the default target's health and kills")
+	_check((portrait.texture as AtlasTexture).atlas.resource_path.ends_with("/vampire.png"),
+		"spectator card: the first portrait matches the teammate's chosen character")
 	players_toggle.button_pressed = true
 	player_list.item_selected.emit(1)
+	_check(player_card.get_node("%Hearts").tooltip_text == "2 / 3 hearts" and player_card.get_node("%Kills").text == "0",
+		"spectator HUD: selecting a rival switches immediately and a missing row means zero kills")
 	view._process(0.016)
-	_check(view._camera_player_id == 3 and become_ghost.visible and player_list.visible,
+	_check(view._camera_player_id == 3 and return_button.visible and player_list.visible,
 		"ghost: picking a rival from the list leaves Return available")
-	_check(results.get_node("%Title").text == "Possessing Rival" and not become_ghost.tooltip_text.is_empty(),
+	_check(player_card.get_node("%ViewMode").text.begins_with("Possessing") and player_name.text == rival_name
+		and not return_button.tooltip_text.is_empty(),
 		"ghost: the panel identifies the possession target and explains the landing")
 	await process_frame
 	await process_frame
+	_check((portrait.texture as AtlasTexture).atlas.resource_path.ends_with("/egg_boy.png"),
+		"spectator card: selecting a rival immediately replaces the portrait")
+	_check(player_name.tooltip_text == rival_name and player_name.text_overrun_behavior == TextServer.OVERRUN_TRIM_ELLIPSIS,
+		"spectator card: long names stay available on hover")
+	var items: Control = player_card.get_node("%Items")
+	_check(items.get_children().all(func(item: Control) -> bool: return item.is_visible_in_tree()),
+		"spectator card: all seven item slots fit in the full loadout state")
+	_check(player_card.get_global_rect().encloses(items.get_global_rect()),
+		"spectator card: items remain inside the card at maximum inventory")
+	var return_rect := return_button.get_global_rect()
+	var players_rect := players_toggle.get_global_rect()
+	_check(is_equal_approx(return_rect.position.y, players_rect.position.y) and return_rect.end.x < players_rect.position.x,
+		"ghost: Return and Show players stay on the same row")
 	var compact_card: Control = results.get_node("%Dock").get_node("Card")
 	_check(compact_card.get_global_rect().size.x < 500.0 and leave_match.visible and play_again.visible,
 		"ghost: the expanded dock stays compact with Return, Play again and Leave available")
@@ -617,14 +803,14 @@ func _check_ghost_actions() -> void:
 	snapshot["players"][1] = _player(2, 1, 2, 2, 0)
 	_check(view.apply_snapshot(snapshot), "ghost: last squadmate knockout applies")
 	view._process(0.016)
-	_check(view._camera_player_id == 3 and results.get_node("%Cause").text.ends_with("Survivor 1 / 1"),
+	_check(view._camera_player_id == 3 and player_card.get_node("%ViewMode").text.ends_with("1 / 1"),
 		"ghost: spectator keeps watching a living rival after the squad is eliminated")
 	var possession: Dictionary = view._knockout_choice_message("ghost")
 	_check(possession == {"type": "knockout_choice", "choice": "ghost", "targetPlayerId": 3},
 		"ghost: Return includes the selected rival's player ID")
 	_check(not view._knockout_choice_message("spectate").has("targetPlayerId"),
 		"ghost: Spectate does not send a landing target")
-	become_ghost.pressed.emit()
+	return_button.pressed.emit()
 	_check(actions == ["ghost", "spectate", "ghost"], "ghost: Return sends the ghost choice")
 
 	snapshot["tick"] = 4
@@ -638,9 +824,13 @@ func _check_ghost_actions() -> void:
 	_check(view._input_handler._in_match and view._player_views[1].modulate.a > 0.0,
 		"ghost: returning before a fade ends restores input and the visible sprite")
 	_check(not player_list.visible and not players_toggle.button_pressed, "ghost: returning collapses the spectator list")
+	_check(hud._hearts.hearts == 0 and hud._combat_stats._kills_value.text == "1" and view._shown_power_ups.get("kick", false) and not player_card.visible,
+		"spectator HUD: returning restores your own stats and grants the ghost kick hint")
+	_check(not view._spectator_focus.visible and view._map_overlay._spectator_tile == view._map_overlay.NO_SPECTATOR_TILE,
+		"spectator marker: returning to ghost clears the watched-player indicators")
 	_check(ghost_bomb_status.text == "Bomb in 15 s", "ghost: returning preserves the cooldown")
 	var notice: Label = ghost_dock.get_node("%NoticeText")
-	_check(notice.is_visible_in_tree() and notice.text == "You are back in control of your ghost.",
+	_check(notice.is_visible_in_tree() and notice.text == "Ghost controls restored.",
 		"ghost: returning confirms that ghost controls are ready")
 	view._input(_key_event(KEY_ESCAPE))
 	_check(view._match_menu.is_open() and not view._input_handler._in_match, "ghost: Esc opens the menu and suspends controls")
@@ -660,10 +850,10 @@ func _check_ghost_actions() -> void:
 	snapshot["tick"] = 19
 	snapshot["elapsedMs"] = 950
 	snapshot["ghostStates"] = {1: {"mode": "spectating", "wasGhost": true}}
-	_check(view.apply_snapshot(snapshot) and become_ghost.visible, "ghost: can still return one tick before the final warning")
+	_check(view.apply_snapshot(snapshot) and return_button.visible, "ghost: can still return one tick before the final warning")
 	snapshot["tick"] = 20
 	snapshot["elapsedMs"] = 1000
-	_check(view.apply_snapshot(snapshot) and not become_ghost.visible, "ghost: final warning removes Return without a mode change")
+	_check(view.apply_snapshot(snapshot) and not return_button.visible, "ghost: final warning removes Return without a mode change")
 	view._process(0.016)
 	_check(view._camera_player_id == 3, "ghost: the final warning does not change the spectator's target")
 	await create_timer(0.45).timeout
@@ -691,7 +881,7 @@ func _check_disabled_ghosts_keep_knockout_reason() -> void:
 		"ghost disabled: a knockout preserves the selected Esc menu button")
 	view._input(_key_event(KEY_ESCAPE))
 	view._process(0.016)
-	_check(view._results.is_spectating() and view._results.get_node("%Title").text == "Watching Rival",
+	_check(view._results.is_spectating() and view._results._spectator_card.get_node("%PlayerName").text == "Rival",
 		"ghost disabled: the camera follows the survivor immediately")
 	var cause: Label = view._results.get_node("%Cause")
 	_check(cause.visible and cause.text.begins_with("Your connection dropped."),
@@ -700,13 +890,55 @@ func _check_disabled_ghosts_keep_knockout_reason() -> void:
 	await process_frame
 
 
+func _check_ghost_cutoff_countdown() -> void:
+	var roster: Array[Dictionary] = [
+		{"playerId": 1, "squadId": 1, "displayName": "Me"},
+		{"playerId": 2, "squadId": 2, "displayName": "Rival"},
+	]
+	var timing := {
+		"ghostControls": true, "ghostsEnabled": true, "matchDurationMs": 300_000,
+		"finalStageAtMs": 175_000, "ghostPlayEndsAtMs": 240_000,
+	}
+	var view := await _start_match(1, roster, timing)
+	var notice: PanelContainer = view._results._ghost_cutoff_notice
+	var message: Label = notice.get_node("%Message")
+	var rival := _player(2, 2, 2, 1, 3)
+	var snapshot := {
+		"matchId": "check", "tick": 4_599, "elapsedMs": 229_950, "tileChanges": [],
+		"players": [_player(1, 1, 1, 1, 0, {"cause": "collapse", "tick": 4_599}), rival],
+		"ghostStates": {1: {"mode": "choosing"}},
+	}
+	_check(view.apply_snapshot(snapshot) and not notice.visible,
+		"ghost countdown: players with the option wait until the ten-second window")
+	snapshot.merge({"tick": 4_600, "elapsedMs": 230_000}, true)
+	_check(view.apply_snapshot(snapshot) and notice.is_visible_in_tree() and message.text == "Ghost play ends in 10s",
+		"ghost countdown: a player who is still choosing sees the warning at ten seconds")
+	_check(view._map_overlay._area_notice_suppressed,
+		"ghost countdown: the area name yields the slot beneath the main clock")
+
+	snapshot.merge({
+		"tick": 4_799, "elapsedMs": 239_950, "ghostStates": {1: {"mode": "ghost", "wasGhost": true}},
+	}, true)
+	_check(view.apply_snapshot(snapshot) and message.text == "Ghost play ends in 1s",
+		"ghost countdown: the last fractional second rounds up")
+
+	snapshot.merge({"tick": 4_800, "elapsedMs": 240_000}, true)
+	_check(view.apply_snapshot(snapshot) and view._results.is_spectating()
+		and message.text == "Ghost play ended · Now spectating",
+		"ghost countdown: the deadline confirms spectating even if the ghost state is stale")
+	snapshot.merge({"tick": 4_801, "elapsedMs": 240_050, "result": {"winnerSquadId": 2, "reason": "last_squad"}}, true)
+	_check(view.apply_snapshot(snapshot) and not notice.visible and not view._map_overlay._area_notice_suppressed,
+		"ghost countdown: the results dismiss the confirmation")
+	view.free()
+
+
 func _check_final_warning_with_ghost_menu_open() -> void:
 	var view := await _start_match(1, [
 		{"playerId": 1, "squadId": 1, "displayName": "Me"},
 		{"playerId": 2, "squadId": 2, "displayName": "Rival"},
 	], {"ghostControls": true, "ghostsEnabled": true, "finalStageAtMs": 1000})
 	var results: CanvasLayer = view._results
-	var return_button: Button = results.find_child("BecomeGhost", true, false)
+	var return_button: Button = results._spectator_picker.get_node("%ReturnGhost")
 	var local := _player(1, 1, 1, 1, 0, {"cause": "collapse", "tick": 1})
 	var snapshot := {
 		"matchId": "check", "tick": 19, "elapsedMs": 950, "tileChanges": [],
@@ -733,9 +965,9 @@ func _check_final_warning_with_ghost_menu_open() -> void:
 		"ghost cutoff: closing the menu cannot restore ghost controls")
 	_check(results.is_spectating() and not return_button.visible,
 		"ghost cutoff: spectator view remains available without Return")
-	var cause: Label = results.get_node("%Cause")
-	_check(cause.text.begins_with("The final collapse warning ended ghost play."),
-		"ghost cutoff: the spectator dock explains why ghost play ended")
+	var notice: PanelContainer = results._ghost_cutoff_notice
+	_check(notice.is_visible_in_tree() and notice.get_node("%Message").text == "Ghost play ended · Now spectating",
+		"ghost cutoff: the notice under the clock explains why ghost play ended")
 	await create_timer(0.45).timeout
 	_check(is_zero_approx(view._player_views[1].modulate.a), "ghost cutoff: the active ghost fades out")
 
@@ -746,11 +978,11 @@ func _check_final_warning_with_ghost_menu_open() -> void:
 	}, true)
 	_check(view.apply_snapshot(snapshot), "ghost cutoff: result snapshot applies")
 	await process_frame
-	_check(results.get_node("%Screen").visible and not view._match_menu.is_open(),
+	_check(results._screen.visible and not view._match_menu.is_open(),
 		"ghost cutoff: the result closes the open menu")
 	_check(not view._input_handler._in_match and not return_button.visible,
 		"ghost cutoff: the result leaves controls and Return disabled")
-	_check(results.get_node("%ResultCause").text.begins_with("Before becoming a ghost\n"),
+	_check(results._screen.get_node("%ResultCause").text.begins_with("Before becoming a ghost\n"),
 		"ghost cutoff: results label the original knockout as part of the living phase")
 	view.queue_free()
 	await process_frame
@@ -769,8 +1001,10 @@ func _check_final_warning_without_becoming_a_ghost() -> void:
 	for start_mode: String in ["choosing", "spectating"]:
 		var view := await _start_match(1, roster, settings)
 		var results: CanvasLayer = view._results
-		var ghost_button: Button = results.find_child("BecomeGhost", true, false)
-		var cause: Label = results.get_node("%Cause")
+		var ghost_button: Button = results.find_child("BecomeGhost", true, false) if start_mode == "choosing" \
+			else results._spectator_picker.get_node("%ReturnGhost")
+		var notice: PanelContainer = results._ghost_cutoff_notice
+		var message: Label = notice.get_node("%Message")
 		var snapshot := {
 			"matchId": "check", "tick": 19, "elapsedMs": 950, "tileChanges": [],
 			"players": [eliminated, rival],
@@ -778,6 +1012,8 @@ func _check_final_warning_without_becoming_a_ghost() -> void:
 		}
 		_check(view.apply_snapshot(snapshot) and ghost_button.visible,
 			"final warning: %s can choose ghost play before the cutoff" % start_mode)
+		_check(notice.visible and message.text == "Ghost play ends in 1s",
+			"final warning: %s sees the warning while ghost play is still an option" % start_mode)
 
 		snapshot.merge({
 			"tick": 20, "elapsedMs": 1000, "finalStage": true,
@@ -785,12 +1021,21 @@ func _check_final_warning_without_becoming_a_ghost() -> void:
 		}, true)
 		_check(view.apply_snapshot(snapshot) and results.is_spectating() and not ghost_button.visible,
 			"final warning: %s loses the option and can still watch" % start_mode)
-		_check(cause.text.begins_with("The final collapse warning ended ghost play."),
+		_check(notice.visible and message.text == "Ghost play ended · Now spectating",
 			"final warning: %s gets the reason without wasGhost" % start_mode)
 
 		snapshot.merge({"tick": 21, "elapsedMs": 1050}, true)
-		_check(view.apply_snapshot(snapshot) and cause.text.begins_with("The final collapse warning ended ghost play."),
+		_check(view.apply_snapshot(snapshot) and notice.visible and message.text == "Ghost play ended · Now spectating",
 			"final warning: %s keeps the reason on later snapshots" % start_mode)
+		var timer: Timer = notice.get_node("%FinishedTimer")
+		timer.start(0.04)
+		await timer.timeout
+		await process_frame
+		_check(not notice.visible and not view._map_overlay._area_notice_suppressed,
+			"final warning: %s clears the temporary explanation and frees the area-name slot" % start_mode)
+		snapshot.merge({"tick": 22, "elapsedMs": 1100}, true)
+		_check(view.apply_snapshot(snapshot) and not notice.visible,
+			"final warning: %s does not replay the confirmation after it expires" % start_mode)
 		view.queue_free()
 		await process_frame
 
@@ -805,7 +1050,7 @@ func _check_final_warning_without_becoming_a_ghost() -> void:
 		"ghostStates": {1: {"mode": "spectating"}},
 	}), "late knockout: goes straight to spectating")
 	var late_cause: Label = late_view._results.get_node("%Cause")
-	_check(late_cause.text.begins_with("The ground collapsed beneath you."),
+	_check(late_cause.text.begins_with("The ground collapsed beneath you.") and not late_view._results._ghost_cutoff_notice.visible,
 		"late knockout: explains the knockout because ghost play was never offered")
 	late_view.queue_free()
 	await process_frame

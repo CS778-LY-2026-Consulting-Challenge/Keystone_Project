@@ -648,6 +648,17 @@ input.changed {
 	box-shadow: 0 0 0 2px var(--accent-soft);
 }
 
+.form-note {
+	margin: 0.65rem 0 0;
+	font-size: 0.82rem;
+	font-variant-numeric: tabular-nums;
+}
+
+.form-note.bad {
+	color: var(--danger);
+	font-weight: 500;
+}
+
 /* A checkbox drawn as an on/off switch. */
 .switch {
 	position: relative;

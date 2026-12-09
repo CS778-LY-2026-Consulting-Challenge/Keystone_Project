@@ -40,11 +40,9 @@ static func decode_fields(message: Dictionary, map_size: Vector2i) -> bool:
 		"bomb_hits":
 			valid = _read_bomb_hits(message)
 		"combat_stats":
-			valid = (
-				_non_empty_string(message.get("matchId"))
-				and _read_ints(message, ["tick", "kills", "damage"])
-				and message.kills <= message.damage
-			)
+			valid = _read_combat_stats(message)
+		"spectator_stats":
+			valid = _read_spectator_stats(message)
 		"error":
 			valid = (
 				_non_empty_string(message.get("code"))
@@ -57,6 +55,56 @@ static func decode_fields(message: Dictionary, map_size: Vector2i) -> bool:
 	if not valid:
 		push_warning("Connection: ignored a malformed %s message." % type)
 	return valid
+
+
+static func _read_combat_stats(message: Dictionary) -> bool:
+	if not _non_empty_string(message.get("matchId")) or not _read_ints(message, ["tick", "kills", "damage"]) \
+			or message.kills > message.damage:
+		return false
+	if message.has("kickedBombs") and not _read_kicked_bomb_stats(message):
+		return false
+	if message.has("targets") and not _read_combat_rows(message.targets, message):
+		return false
+	return not message.has("sources") or _read_combat_rows(message.sources)
+
+
+static func _read_kicked_bomb_stats(message: Dictionary) -> bool:
+	var kicked: Variant = message.kickedBombs
+	return kicked is Dictionary and _read_ints(kicked, ["kills", "damage"]) \
+			and kicked.kills <= kicked.damage and kicked.kills <= message.kills \
+			and kicked.damage <= message.damage and message.kills - kicked.kills <= message.damage - kicked.damage
+
+
+## Dealt rows match your totals. Taken rows can contain at most one player who knocked you out.
+static func _read_combat_rows(rows: Variant, totals: Dictionary = {}) -> bool:
+	if not rows is Array or rows.size() > 98:
+		return false
+	var seen: Dictionary[int, bool] = {}
+	var damage := 0
+	var kills := 0
+	for row: Variant in rows:
+		if not row is Dictionary or not _read_ints(row, ["playerId", "damage"], 1) \
+				or not row.get("killed") is bool or seen.has(row.playerId):
+			return false
+		seen[row.playerId] = true
+		damage += int(row.damage)
+		kills += int(row.killed)
+	return kills <= 1 if totals.is_empty() else damage == totals.damage and kills == totals.kills
+
+
+static func _read_spectator_stats(message: Dictionary) -> bool:
+	var players: Variant = message.get("players")
+	if not _non_empty_string(message.get("matchId")) or not _read_ints(message, ["tick"]) \
+			or not players is Array or players.size() > 99:
+		return false
+	var seen: Dictionary[int, bool] = {}
+	for player: Variant in players:
+		if not player is Dictionary or not _read_ints(player, ["playerId"], 1) \
+				or not _read_ints(player, ["kills", "damage"]) or player.damage == 0 \
+				or player.kills > player.damage or seen.has(player.playerId):
+			return false
+		seen[player.playerId] = true
+	return true
 
 
 static func _read_joined(message: Dictionary) -> bool:
@@ -126,6 +174,9 @@ static func _read_match_start(message: Dictionary) -> bool:
 	if message.has("matchDurationMs") and not _read_ints(message, ["matchDurationMs"], 1):
 		return false
 	if message.has("finalStageAtMs") and not _read_ints(message, ["finalStageAtMs"]):
+		return false
+	if message.has("ghostPlayEndsAtMs") and (not _read_ints(message, ["ghostPlayEndsAtMs"])
+			or (message.has("matchDurationMs") and message.ghostPlayEndsAtMs >= message.matchDurationMs)):
 		return false
 	for key: String in ["ghostControls", "ghostsEnabled"]:
 		if message.has(key) and not message[key] is bool:

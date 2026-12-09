@@ -202,7 +202,7 @@
 				<div class="columns">
 					<form id="settings-form" class="panel">
 						<h2 data-i18n="nextMatch">Next match</h2>
-						<p class="muted" data-i18n="settingsHelp">These apply to matches that start after you save, including rooms already in the lobby. They last until the server restarts.</p>
+						<p class="muted" data-i18n="settingsHelp">These apply to matches that start after you save, including rooms already in the lobby. Ghost settings survive a restart; bot fill and collapse timing reset to defaults.</p>
 						<div class="field">
 							<label for="ghosts-enabled" data-i18n="setting.ghostsEnabled">Ghosts</label>
 							<label class="switch"><input id="ghosts-enabled" name="ghostsEnabled" type="checkbox"><span aria-hidden="true"></span></label>
@@ -211,6 +211,23 @@
 							<label for="ghost-cooldown" data-i18n="ghostCooldownSeconds">Ghost bomb cooldown</label>
 							<span class="with-unit"><input id="ghost-cooldown" name="ghostBombCooldownMs" type="number" min="5" step="0.001" required><span data-i18n="seconds">s</span></span>
 						</div>
+						<div class="field">
+							<label for="bot-fill-enabled" data-i18n="setting.botFillEnabled">Bot fill</label>
+							<label class="switch"><input id="bot-fill-enabled" name="botFillEnabled" type="checkbox"><span aria-hidden="true"></span></label>
+						</div>
+						<div class="field">
+							<label for="max-bots" data-i18n="setting.maxBots">Max bots</label>
+							<span class="with-unit"><input id="max-bots" name="maxBots" type="number" min="0" max="98" step="1" required><span data-i18n="unitBots">bots</span></span>
+						</div>
+						<div class="field">
+							<label for="collapse-start" data-i18n="setting.collapseStartMs">First collapse</label>
+							<span class="with-unit"><input id="collapse-start" name="collapseStartMs" type="number" min="5" step="0.001" required><span data-i18n="seconds">s</span></span>
+						</div>
+						<div class="field">
+							<label for="collapse-interval" data-i18n="setting.collapseIntervalMs">Time between collapses</label>
+							<span class="with-unit"><input id="collapse-interval" name="collapseIntervalMs" type="number" min="5" step="0.001" required><span data-i18n="seconds">s</span></span>
+						</div>
+						<p id="collapse-summary" class="form-note muted"></p>
 						<div class="buttons">
 							<button type="submit" class="primary" data-i18n="save">Save</button>
 							<button id="settings-revert" type="button" data-i18n="undo">Undo</button>

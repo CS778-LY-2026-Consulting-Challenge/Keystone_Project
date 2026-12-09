@@ -3,7 +3,8 @@ extends Button
 ## A raised pixel-art button that can show a pixel icon in place of text. Its look comes from a theme
 ## type in ui_theme.tres: PrimaryButton, SecondaryButton, TabButton, SmallButton, IconButton or
 ## CharacterCell.
-## Keyboard focus shows the hover face, so the mouse and the keys pick buttons the same way.
+## Keyboard focus shows the hover face, or the hover-pressed face on a pressed toggle such as the chosen
+## Settings tab, so the mouse and the keys pick buttons the same way.
 
 const UiArt = preload("res://screens/ui/ui_art.gd")
 const PixelBox = preload("res://screens/ui/pixel_box.gd")
@@ -35,14 +36,19 @@ func _ready() -> void:
 	focus_exited.connect(_restyle)
 
 
-## Uses the theme's faces, with the hover face while it has the focus and a yellow outline if marked.
+## Uses the theme's faces, with the hover faces while it has the focus and a yellow outline if marked.
 func _restyle() -> void:
 	for state in STATES:
 		remove_theme_stylebox_override(state)
 	if not marked and not has_focus():
 		return
 	for state in STATES:
-		var style := get_theme_stylebox("hover" if state == "normal" and has_focus() else state)
+		var source := state
+		if has_focus() and state == "normal":
+			source = "hover"
+		elif has_focus() and state == "pressed":
+			source = "hover_pressed"
+		var style := get_theme_stylebox(source)
 		if marked and style is PixelBox:
 			style = style.duplicate()
 			(style as PixelBox).outline = "yellow"

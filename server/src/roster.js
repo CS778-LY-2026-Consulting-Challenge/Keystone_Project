@@ -40,7 +40,9 @@ export function shuffle(items) {
   return items;
 }
 
-export function fillBots(humans, playerIds, maxSeats, squadSize) {
+export function fillBots(humans, playerIds, maxSeats, squadSize, maxBots = maxSeats - humans.length) {
+  const limit = Math.max(0, Math.min(maxBots, maxSeats - humans.length));
+  if (limit === 0) return [];
   const usedNames = new Set(humans.map(player => player.displayName.toLowerCase()));
   const botNames = shuffle(names.filter(name => !usedNames.has(name.toLowerCase())));
   const squadSizes = new Map();
@@ -48,14 +50,13 @@ export function fillBots(humans, playerIds, maxSeats, squadSize) {
   const squadIds = new Set(squadSizes.keys());
   const bots = [];
   const addBot = squadId => bots.push({ playerId: unusedId(playerIds), squadId, displayName: botNames.pop() });
-  // Complete every human squad first, then add whole bot squads until the match is full.
+  // Complete every human squad first, then add whole bot squads until the match is full or maxBots is reached.
   for (const [squadId, size] of squadSizes) {
-    for (let seat = size; seat < squadSize; seat++) addBot(squadId);
+    for (let seat = size; seat < squadSize && bots.length < limit; seat++) addBot(squadId);
   }
-  let seats = humans.length + bots.length;
-  while (seats < maxSeats) {
+  while (bots.length < limit) {
     const squadId = unusedId(squadIds);
-    for (let seat = 0; seat < squadSize && seats < maxSeats; seat++, seats++) addBot(squadId);
+    for (let seat = 0; seat < squadSize && bots.length < limit; seat++) addBot(squadId);
   }
   return bots;
 }

@@ -22,6 +22,8 @@ const TOKEN_KEY = 'keystone-admin-token';
 const LANGUAGE_KEY = 'keystone-admin-language';
 const VIEWS = ['overview', 'rooms', 'bots', 'mix', 'settings', 'events'];
 const BOT_TIERS = ['beginner', 'regular', 'advanced'];
+const COLLAPSE_WARNING_MS = 5000;
+const COLLAPSE_WAVE_COUNT = 9;
 // Tick time and CPU above these show amber, then red. A tick has 50 ms at 20 Hz.
 const TICK_WARN_MS = 10;
 const TICK_BAD_MS = 25;
@@ -76,6 +78,7 @@ const STRINGS = {
 		rangeCol: 'Range',
 		speedCol: 'Speed',
 		noBots: 'No bot matches the filter.',
+		noBotsInMatch: 'This match has no bots.',
 		botsSummary: (alive, total, counts) => `${alive} of ${total} alive · ${counts}`,
 		'tier.beginner': 'Beginner',
 		'tier.regular': 'Regular',
@@ -136,8 +139,11 @@ const STRINGS = {
 		noRooms: 'No rooms yet. A room appears here when someone creates one in the game.',
 		nextMatch: 'Next match',
 		currentMatch: 'Current match',
-		settingsHelp: 'These apply to matches that start after you save, including rooms already in the lobby. They last until the server restarts.',
+		settingsHelp: 'These apply to matches that start after you save, including rooms already in the lobby. Ghost settings survive a restart; bot fill and collapse timing reset to defaults.',
 		ghostCooldownSeconds: 'Ghost bomb cooldown',
+		collapseSummary: (waves, finalAt, lastAt, duration) => `${waves} waves · final stage at ${finalAt} · last collapse at ${lastAt} (match ${duration})`,
+		collapseExceedsMatch: (lastAt, duration) => `Last collapse at ${lastAt} exceeds the ${duration} match length.`,
+		collapseMinSeconds: (minSeconds) => `Collapse start and interval must each be at least ${minSeconds} s.`,
 		seconds: 's',
 		save: 'Save',
 		undo: 'Undo',
@@ -193,6 +199,8 @@ const STRINGS = {
 		'setting.finalStageAtMs': 'Final stage at',
 		'setting.ghostsEnabled': 'Ghosts',
 		'setting.ghostBombCooldownMs': 'Ghost bomb cooldown',
+		'setting.botFillEnabled': 'Bot fill',
+		'setting.maxBots': 'Max bots',
 		'setting.botMix': 'Bot mix',
 		'tab.mix': 'Bot mix',
 		mixNow: 'This match',
@@ -210,7 +218,7 @@ const STRINGS = {
 		mixTotal: 'Total',
 		mixTotalBots: (total, needed) => `${total} / ${needed} bots`,
 		mixTotalPercent: (total) => `${total} / 100 %`,
-		mixPreview: (counts) => `With 98 bots: ${counts}`,
+		mixPreview: (count, counts) => count === 0 ? 'No bots will be added' : `With ${count} ${count === 1 ? 'bot' : 'bots'}: ${counts}`,
 		mixNeedTotal: (needed) => `The counts must add up to ${needed}.`,
 		mixNeedHundred: 'The percentages must add up to 100.',
 		'done.mix': (counts) => `Bot mix applied: ${counts}.`,
@@ -263,6 +271,7 @@ const STRINGS = {
 		rangeCol: '范围',
 		speedCol: '速度',
 		noBots: '没有符合条件的机器人。',
+		noBotsInMatch: '这局没有机器人。',
 		botsSummary: (alive, total, counts) => `存活 ${alive} / ${total} · ${counts}`,
 		'tier.beginner': '简单',
 		'tier.regular': '普通',
@@ -323,8 +332,11 @@ const STRINGS = {
 		noRooms: '还没有房间。有人在游戏里创建房间后会显示在这里。',
 		nextMatch: '下一局',
 		currentMatch: '当前对局',
-		settingsHelp: '保存后开始的对局会使用这些设置，已经在大厅的房间也一样。服务器重启后恢复默认值。',
+		settingsHelp: '保存后开始的对局会使用这些设置，已经在大厅的房间也一样。幽灵设置在重启后保留，机器人填充和塌陷节奏在重启后恢复默认值。',
 		ghostCooldownSeconds: '幽灵炸弹冷却',
+		collapseSummary: (waves, finalAt, lastAt, duration) => `共 ${waves} 波 · 决赛阶段开始于 ${finalAt} · 最后一波于 ${lastAt}（对局 ${duration}）`,
+		collapseExceedsMatch: (lastAt, duration) => `最后一波在 ${lastAt}，超过了 ${duration} 的对局时长。`,
+		collapseMinSeconds: (minSeconds) => `第一次塌陷和塌陷间隔都必须至少为 ${minSeconds} 秒。`,
 		seconds: '秒',
 		save: '保存',
 		undo: '撤销',
@@ -379,6 +391,8 @@ const STRINGS = {
 		'setting.finalStageAtMs': '决赛阶段开始于',
 		'setting.ghostsEnabled': '幽灵',
 		'setting.ghostBombCooldownMs': '幽灵炸弹冷却',
+		'setting.botFillEnabled': '机器人填充',
+		'setting.maxBots': '机器人上限',
 		'setting.botMix': '机器人难度分配',
 		'tab.mix': '难度分配',
 		mixNow: '当前对局',
@@ -396,7 +410,7 @@ const STRINGS = {
 		mixTotal: '合计',
 		mixTotalBots: (total, needed) => `${total} / ${needed} 个`,
 		mixTotalPercent: (total) => `${total} / 100 %`,
-		mixPreview: (counts) => `以 98 个机器人为例：${counts}`,
+		mixPreview: (count, counts) => count === 0 ? '不会添加机器人' : `以 ${count} 个机器人为例：${counts}`,
 		mixNeedTotal: (needed) => `合计必须等于 ${needed}。`,
 		mixNeedHundred: '百分比合计必须等于 100。',
 		'done.mix': (counts) => `已应用难度分配：${counts}。`,
@@ -425,6 +439,10 @@ let lastState = null;
 let lastEvents = null;
 let matchEvents = null;
 let shownSettings = null; // The nextMatchSettings the form was last filled from.
+let lastSettingValues = null; // Form values after the last programmatic sync or edit check.
+const editedSettings = new Set(); // Fields the user has edited locally since their last settle.
+const inFlightSettings = Object.create(null); // Field -> active POST /admin/api/config count.
+const settingEditSeq = Object.create(null); // Field -> monotonic local edit counter.
 let settingsRoomId = null; // The room whose settings fill the "Current match" column.
 let eventFilter = 'noHits';
 let botsRoomId = null; // The match shown on the bots tab.
@@ -744,13 +762,14 @@ function showBots(state) {
 	if (!data) return;
 
 	const playing = data.phase === 'playing';
+	const hasBots = data.bots.length > 0;
 	const counts = BOT_TIERS.map((tier) => [tier, data.bots.filter((bot) => bot.difficulty === tier).length]);
 	const alive = data.bots.filter((bot) => bot.alive).length;
 	$('bots-summary').textContent = t('botsSummary', alive, data.bots.length,
 		counts.map(([tier, count]) => `${t(`tier.${tier}`)} ${count}`).join(' · '));
-	const allSame = counts.find(([, count]) => count === data.bots.length)?.[0];
-	$('bulk-buttons').replaceChildren(...segmented(allSame, !playing, (tier) => setBotDifficulty(tier, undefined, data)).children);
-	$('bulk-buttons').previousElementSibling.querySelector('p').textContent = playing ? t('botsHelp') : t('matchOver');
+	const allSame = hasBots ? counts.find(([, count]) => count === data.bots.length)?.[0] : undefined;
+	$('bulk-buttons').replaceChildren(...segmented(allSame, !playing || !hasBots, (tier) => setBotDifficulty(tier, undefined, data)).children);
+	$('bulk-buttons').previousElementSibling.querySelector('p').textContent = !hasBots ? t('noBotsInMatch') : playing ? t('botsHelp') : t('matchOver');
 
 	setOptions($('bots-filter'), [[t('allTiers'), 'all'], ...BOT_TIERS.map((tier) => [t(`tier.${tier}`), tier])], botTierFilter);
 	const search = $('bots-search').value.trim().toLowerCase();
@@ -770,7 +789,7 @@ function showBots(state) {
 		for (const cell of [tr.cells[3], ...[...tr.cells].slice(5)]) cell.className = 'num';
 		rows.append(tr);
 	}
-	if (shown.length === 0) rows.append(emptyRow(8, t('noBots')));
+	if (shown.length === 0) rows.append(emptyRow(8, t(hasBots ? 'noBots' : 'noBotsInMatch')));
 }
 
 // Three buttons, one per bot tier, with the current tier pressed.
@@ -876,8 +895,9 @@ function showMix(state) {
 		}
 		for (const line of rows.children) line.querySelector('.now').textContent = t('mixNowCount', current[line.firstChild.dataset.tier]);
 		const playing = data.phase === 'playing';
-		$('mix-now-help').textContent = playing ? t('mixNowHelp') : t('mixNowOver');
-		for (const control of $('mix-now').querySelectorAll('#mix-now-body input, #mix-now-body button')) control.disabled = !playing;
+		const hasBots = total > 0;
+		$('mix-now-help').textContent = !hasBots ? t('noBotsInMatch') : playing ? t('mixNowHelp') : t('mixNowOver');
+		for (const control of $('mix-now').querySelectorAll('#mix-now-body input, #mix-now-body button')) control.disabled = !playing || !hasBots;
 		updateMixNow();
 	}
 
@@ -914,9 +934,11 @@ function updateMixNext() {
 	$('mix-next-custom').hidden = !custom;
 	const mix = readMix($('mix-next-rows'));
 	const total = mixTotal(mix);
+	const next = lastState?.nextMatchSettings;
+	const previewBots = next ? (next.botFillEnabled ? next.maxBots : 0) : 98;
 	const line = $('mix-next-total');
 	line.replaceChildren(element('span', '', t('mixTotalPercent', total)),
-		element('span', 'muted', total === 100 ? t('mixPreview', mixText(countsFromPercent(98, mix))) : ''));
+		element('span', 'muted', total === 100 ? t('mixPreview', previewBots, mixText(countsFromPercent(previewBots, mix))) : ''));
 	line.className = `mix-total ${total === 100 ? 'ok' : 'bad'}`;
 }
 
@@ -943,12 +965,12 @@ function saveMixNext(event) {
 	act(t('done.mixNext'), () => api('POST', '/admin/api/config', { botMix: mix }));
 }
 
-// The form edits the two ghost settings; the bot mix for the next match is on the Bot mix tab. It is
-// refilled only when the server's next match settings change, so a poll never throws away
-// what someone is typing. The table beside it compares one match's settings with the next.
+// The form edits ghost, bot-fill and collapse settings; the bot mix for the next match is on the Bot mix tab.
+// Each poll updates only fields the user has not edited locally, so an unrelated update never discards a draft.
+// The table beside it compares one match's settings with the next.
 function showSettings(state) {
 	const next = state.nextMatchSettings;
-	if (JSON.stringify(next) !== JSON.stringify(shownSettings)) fillSettingsForm(next);
+	syncSettingsForm(editableSettings(next));
 
 	const matches = state.rooms.filter((room) => room.settings);
 	if (!matches.some((room) => room.roomId === settingsRoomId)) {
@@ -971,37 +993,194 @@ function showSettings(state) {
 	}
 }
 
+function editableSettings(next) {
+	return {
+		ghostsEnabled: next.ghostsEnabled,
+		ghostBombCooldownMs: next.ghostBombCooldownMs,
+		botFillEnabled: next.botFillEnabled,
+		maxBots: next.maxBots,
+		collapseStartMs: next.collapseStartMs,
+		collapseIntervalMs: next.collapseIntervalMs,
+	};
+}
+
+function setSettingControl(name, value) {
+	if (name === 'ghostsEnabled') $('ghosts-enabled').checked = value;
+	else if (name === 'ghostBombCooldownMs') $('ghost-cooldown').value = value / 1000;
+	else if (name === 'botFillEnabled') $('bot-fill-enabled').checked = value;
+	else if (name === 'maxBots') $('max-bots').value = value;
+	else if (name === 'collapseStartMs') $('collapse-start').value = value / 1000;
+	else if (name === 'collapseIntervalMs') $('collapse-interval').value = value / 1000;
+}
+
+function recordSettingEdits(values) {
+	if (!lastSettingValues) {
+		lastSettingValues = values;
+		return;
+	}
+	for (const [name, value] of Object.entries(values)) {
+		if (!Object.is(value, lastSettingValues[name])) {
+			editedSettings.add(name);
+			settingEditSeq[name] = (settingEditSeq[name] ?? 0) + 1;
+		}
+		if (shownSettings && !inFlightSettings[name] && Object.is(value, shownSettings[name])) {
+			editedSettings.delete(name);
+		}
+	}
+	lastSettingValues = values;
+}
+
+function renderSettingsState(values) {
+	if (!shownSettings) return;
+	$('ghosts-enabled').classList.toggle('changed', values.ghostsEnabled !== shownSettings.ghostsEnabled);
+	$('ghost-cooldown').classList.toggle('changed', values.ghostBombCooldownMs !== shownSettings.ghostBombCooldownMs);
+	$('bot-fill-enabled').classList.toggle('changed', values.botFillEnabled !== shownSettings.botFillEnabled);
+	$('max-bots').classList.toggle('changed', values.maxBots !== shownSettings.maxBots);
+	$('collapse-start').classList.toggle('changed', values.collapseStartMs !== shownSettings.collapseStartMs);
+	$('collapse-interval').classList.toggle('changed', values.collapseIntervalMs !== shownSettings.collapseIntervalMs);
+	updateCollapseSummary(values);
+}
+
 function fillSettingsForm(next) {
 	shownSettings = next;
-	$('ghosts-enabled').checked = next.ghostsEnabled;
-	$('ghost-cooldown').value = next.ghostBombCooldownMs / 1000;
-	markChanged();
+	editedSettings.clear();
+	for (const [name, value] of Object.entries(next)) setSettingControl(name, value);
+	lastSettingValues = settingsFormValues();
+	renderSettingsState(lastSettingValues);
+}
+
+function syncSettingsForm(next, submitted = null, submittedSeq = null) {
+	if (!shownSettings) return fillSettingsForm(next);
+	const values = settingsFormValues();
+	recordSettingEdits(values);
+	for (const [name, value] of Object.entries(next)) {
+		const isSubmitted = Boolean(submitted && Object.hasOwn(submitted, name));
+		if (isSubmitted) {
+			const editedAfterSubmit = !Object.is(values[name], submitted[name])
+				|| Boolean(submittedSeq && (settingEditSeq[name] ?? 0) !== (submittedSeq[name] ?? 0));
+			if (!editedAfterSubmit) {
+				setSettingControl(name, value);
+				if (!inFlightSettings[name]) editedSettings.delete(name);
+			}
+		} else if (!editedSettings.has(name) && !inFlightSettings[name] && !Object.is(value, shownSettings[name])) {
+			setSettingControl(name, value);
+		}
+	}
+	shownSettings = next;
+	lastSettingValues = settingsFormValues();
+	for (const [name, value] of Object.entries(lastSettingValues)) {
+		if (!inFlightSettings[name] && Object.is(value, shownSettings[name])) editedSettings.delete(name);
+	}
+	renderSettingsState(lastSettingValues);
 }
 
 function settingsFormValues() {
+	const maxBotsRaw = String($('max-bots').value).trim();
+	const collapseStartRaw = String($('collapse-start').value).trim();
+	const collapseIntervalRaw = String($('collapse-interval').value).trim();
 	return {
 		ghostsEnabled: $('ghosts-enabled').checked,
 		ghostBombCooldownMs: Math.round(Number($('ghost-cooldown').value) * 1000),
+		botFillEnabled: $('bot-fill-enabled').checked,
+		maxBots: maxBotsRaw === '' ? NaN : Number(maxBotsRaw),
+		collapseStartMs: collapseStartRaw === '' ? NaN : Math.round(Number(collapseStartRaw) * 1000),
+		collapseIntervalMs: collapseIntervalRaw === '' ? NaN : Math.round(Number(collapseIntervalRaw) * 1000),
 	};
+}
+
+function collapseLastWaveAtMs({ collapseStartMs, collapseIntervalMs }) {
+	return collapseStartMs + (COLLAPSE_WAVE_COUNT - 1) * collapseIntervalMs;
+}
+
+function settingsMatchDurationMs() {
+	return lastState?.nextMatchSettings?.matchDurationMs ?? shownSettings?.matchDurationMs;
+}
+
+function updateCollapseSummary(values = settingsFormValues()) {
+	const summary = $('collapse-summary');
+	const duration = settingsMatchDurationMs();
+	if (!shownSettings || !Number.isSafeInteger(duration)) {
+		summary.textContent = '';
+		summary.className = 'form-note muted';
+		return;
+	}
+	const { collapseStartMs, collapseIntervalMs } = values;
+	if (!Number.isSafeInteger(collapseStartMs) || collapseStartMs < COLLAPSE_WARNING_MS
+		|| !Number.isSafeInteger(collapseIntervalMs) || collapseIntervalMs < COLLAPSE_WARNING_MS) {
+		summary.textContent = t('collapseMinSeconds', COLLAPSE_WARNING_MS / 1000);
+		summary.className = 'form-note bad';
+		return;
+	}
+	const lastWaveAtMs = collapseLastWaveAtMs(values);
+	if (lastWaveAtMs > duration) {
+		summary.textContent = t('collapseExceedsMatch', formatPreciseDuration(lastWaveAtMs), formatPreciseDuration(duration));
+		summary.className = 'form-note bad';
+		return;
+	}
+	const finalAtMs = lastWaveAtMs - COLLAPSE_WARNING_MS;
+	summary.textContent = t('collapseSummary', COLLAPSE_WAVE_COUNT,
+		formatPreciseDuration(finalAtMs), formatPreciseDuration(lastWaveAtMs), formatPreciseDuration(duration));
+	summary.className = 'form-note muted';
 }
 
 function markChanged() {
 	if (!shownSettings) return;
 	const values = settingsFormValues();
-	$('ghosts-enabled').classList.toggle('changed', values.ghostsEnabled !== shownSettings.ghostsEnabled);
-	$('ghost-cooldown').classList.toggle('changed', values.ghostBombCooldownMs !== shownSettings.ghostBombCooldownMs);
+	recordSettingEdits(values);
+	renderSettingsState(values);
 }
 
 function saveSettings(event) {
 	event.preventDefault();
+	if (!shownSettings) return;
+	const values = settingsFormValues();
+	recordSettingEdits(values);
 	const changed = {};
-	for (const [name, value] of Object.entries(settingsFormValues())) {
+	for (const [name, value] of Object.entries(values)) {
 		if (value !== shownSettings[name]) changed[name] = value;
 	}
 	if (Object.keys(changed).length === 0) return;
+	if (Object.hasOwn(changed, 'collapseStartMs') || Object.hasOwn(changed, 'collapseIntervalMs')) {
+		if (!Number.isSafeInteger(values.collapseStartMs) || values.collapseStartMs < COLLAPSE_WARNING_MS
+			|| !Number.isSafeInteger(values.collapseIntervalMs) || values.collapseIntervalMs < COLLAPSE_WARNING_MS) {
+			return toast(t('collapseMinSeconds', COLLAPSE_WARNING_MS / 1000), true);
+		}
+		const duration = settingsMatchDurationMs();
+		const lastWaveAtMs = collapseLastWaveAtMs(values);
+		if (Number.isSafeInteger(duration) && lastWaveAtMs > duration) {
+			return toast(t('collapseExceedsMatch', formatPreciseDuration(lastWaveAtMs), formatPreciseDuration(duration)), true);
+		}
+	}
+	const submittedSeq = {};
+	for (const name of Object.keys(changed)) {
+		submittedSeq[name] = settingEditSeq[name] ?? 0;
+		inFlightSettings[name] = (inFlightSettings[name] ?? 0) + 1;
+	}
+	const mine = session;
 	act(t('done.save'), async () => {
-		await api('POST', '/admin/api/config', changed);
-		shownSettings = null; // Refill the form from the server's answer.
+		let saved;
+		let failed = false;
+		try {
+			const response = await api('POST', '/admin/api/config', changed);
+			saved = await response?.json?.();
+		} catch (error) {
+			failed = true;
+			throw error;
+		} finally {
+			if (mine === session) {
+				for (const name of Object.keys(changed)) {
+					if ((inFlightSettings[name] ?? 0) <= 1) delete inFlightSettings[name];
+					else inFlightSettings[name]--;
+				}
+				if (failed) markChanged();
+			}
+		}
+		if (mine !== session) return;
+		if (saved?.nextMatchSettings) {
+			syncSettingsForm(editableSettings(saved.nextMatchSettings), changed, submittedSeq);
+		} else if (shownSettings) {
+			syncSettingsForm({ ...shownSettings, ...changed }, changed, submittedSeq);
+		}
 	});
 }
 
@@ -1223,6 +1402,17 @@ function formatDuration(ms) {
 	const h = Math.floor(s / 3600);
 	const rest = `${Math.floor(s / 60) % 60}:${String(s % 60).padStart(2, '0')}`;
 	return h > 0 ? `${h}:${rest.padStart(5, '0')}` : rest;
+}
+
+function formatPreciseDuration(ms) {
+	if (ms == null) return '–';
+	const totalMs = Math.max(0, Math.round(ms));
+	const wholeSeconds = Math.floor(totalMs / 1000);
+	const remainderMs = totalMs % 1000;
+	const base = formatDuration(wholeSeconds * 1000);
+	if (remainderMs === 0) return base;
+	const frac = String(remainderMs).padStart(3, '0').replace(/0+$/, '');
+	return `${base}.${frac}`;
 }
 
 function formatCountdown(ms) {
@@ -1450,6 +1640,10 @@ function clearSession() {
 	lastState = null;
 	lastEvents = null;
 	shownSettings = null;
+	lastSettingValues = null;
+	editedSettings.clear();
+	for (const key of Object.keys(inFlightSettings)) delete inFlightSettings[key];
+	for (const key of Object.keys(settingEditSeq)) delete settingEditSeq[key];
 	settingsRoomId = null;
 	inviteCodes.clear();
 	eventTypes.clear();
@@ -1477,6 +1671,8 @@ function clearSession() {
 	for (const stat of document.querySelectorAll('.stat')) stat.classList.remove('ok', 'warn', 'bad');
 	$('rooms-count').textContent = '0';
 	$('settings-form').reset();
+	$('collapse-summary').textContent = '';
+	$('collapse-summary').className = 'form-note muted';
 }
 
 // --- Start --------------------------------------------------------------------

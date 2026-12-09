@@ -1,0 +1,53 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://screens/results/kicked_bomb_stats.gd" id="1_stats"]
+[ext_resource type="Texture2D" path="res://assets/power_ups/power_ups.png" id="2_items"]
+[ext_resource type="Theme" path="res://screens/results/match_results_theme.tres" id="3_theme"]
+
+[sub_resource type="AtlasTexture" id="KickIcon"]
+atlas = ExtResource("2_items")
+region = Rect2(288, 0, 96, 96)
+filter_clip = true
+
+[node name="KickedBombStats" type="PanelContainer"]
+mouse_filter = 1
+tooltip_text = "Part of your totals from bombs another player placed and you kicked."
+theme = ExtResource("3_theme")
+theme_type_variation = &"KickMetric"
+script = ExtResource("1_stats")
+
+[node name="Row" type="HBoxContainer" parent="."]
+layout_mode = 2
+mouse_filter = 2
+theme_override_constants/separation = 14
+
+[node name="Icon" type="TextureRect" parent="Row"]
+texture_filter = 1
+custom_minimum_size = Vector2(24, 24)
+layout_mode = 2
+mouse_filter = 2
+texture = SubResource("KickIcon")
+expand_mode = 1
+stretch_mode = 5
+
+[node name="Heading" type="Label" parent="Row"]
+layout_mode = 2
+size_flags_horizontal = 3
+mouse_filter = 2
+theme_type_variation = &"Muted"
+theme_override_font_sizes/font_size = 20
+text = "Kicked bombs"
+
+[node name="Kills" type="Label" parent="Row"]
+unique_name_in_owner = true
+layout_mode = 2
+mouse_filter = 2
+theme_type_variation = &"KickKills"
+text = "Kills 1"
+
+[node name="Damage" type="Label" parent="Row"]
+unique_name_in_owner = true
+layout_mode = 2
+mouse_filter = 2
+theme_type_variation = &"KickDamage"
+text = "Damage 2"
