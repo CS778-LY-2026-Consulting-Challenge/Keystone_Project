@@ -1,0 +1,8 @@
+{
+  "name": "keystone-loadtest",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  }
+}
