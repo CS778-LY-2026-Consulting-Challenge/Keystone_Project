@@ -11,7 +11,22 @@ export function createGameServer({ movementSpeed = 5, countdownMs, playAgainCoun
   collapseStartMs, collapseIntervalMs, matchDurationMs, map, powerUpShare, adminToken, adminGithub, adminGithubFetch, eventLogPath, ghostConfigPath,
   admissionMs = 30000, pingMs = 30000, maxCatchUpTicks, autoTick = true,
   burst = 240, rate = 60, maxPayload = 4096, maxBuffered = 262144, onError = (error) => console.error('Server error:', error) } = {}) {
-  const game = new Game({ movementSpeed, countdownMs, playAgainCountdownMs, inviteBaseUrl, roomCapacity, collapseStartMs, collapseIntervalMs, matchDurationMs, map,
+  const tickDurations = [];
+  let game;
+  let metrics;
+  const runTick = () => {
+    const start = performance.now();
+    game.tick();
+    metrics.tickDurationMs = performance.now() - start;
+    tickDurations.push(metrics.tickDurationMs);
+  };
+  // Validate scheduler options before opening files or starting background intervals.
+  const tickLoop = createTickScheduler({
+    intervalMs: 1000 / TICK_RATE,
+    maxCatchUpTicks,
+    onTick: runTick,
+  });
+  game = new Game({ movementSpeed, countdownMs, playAgainCountdownMs, inviteBaseUrl, roomCapacity, collapseStartMs, collapseIntervalMs, matchDurationMs, map,
     powerUpShare });
   let saveGhostConfig;
   if (ghostConfigPath) {
@@ -33,8 +48,7 @@ export function createGameServer({ movementSpeed = 5, countdownMs, playAgainCoun
   const metricSampleMs = 1000;
   const metricWindowMs = 5 * 60 * 1000;
   const metricSamples = [];
-  const tickDurations = [];
-  const metrics = {
+  metrics = {
     tickDurationMs: 0,
     cpuPercent: 0,
     outgoingBytesPerSecond: 0,
@@ -171,17 +185,6 @@ export function createGameServer({ movementSpeed = 5, countdownMs, playAgainCoun
       clearInterval(heartbeat);
       game.disconnect(client, { voluntary: code === MATCH_LEFT_CLOSE_CODE });
     });
-  });
-  const runTick = () => {
-    const start = performance.now();
-    game.tick();
-    metrics.tickDurationMs = performance.now() - start;
-    tickDurations.push(metrics.tickDurationMs);
-  };
-  const tickLoop = createTickScheduler({
-    intervalMs: 1000 / TICK_RATE,
-    maxCatchUpTicks,
-    onTick: runTick,
   });
   if (autoTick) tickLoop.start();
   return { http, game, metrics, tick: runTick,

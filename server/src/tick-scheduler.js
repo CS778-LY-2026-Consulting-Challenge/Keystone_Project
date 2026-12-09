@@ -11,6 +11,8 @@ export function createTickScheduler({
   now = () => performance.now(),
   setTimer = (fn, delay) => setTimeout(fn, delay),
   clearTimer = (id) => clearTimeout(id),
+  scheduleImmediate = (fn) => setImmediate(fn),
+  cancelImmediate = (id) => clearImmediate(id),
 }) {
   if (!Number.isFinite(intervalMs) || intervalMs <= 0) {
     throw new RangeError('intervalMs must be a positive finite number');
@@ -23,27 +25,47 @@ export function createTickScheduler({
   }
 
   let running = false;
-  let timer = null;
+  let generation = 0;
+  let pendingHandle = null;
+  let pendingCancel = null;
   let nextTickAt = 0;
 
-  function schedule(delayMs) {
-    if (!running) return;
-    timer = setTimer(step, delayMs);
+  function clearPending() {
+    if (pendingHandle === null) return;
+    const handle = pendingHandle;
+    const cancel = pendingCancel;
+    pendingHandle = null;
+    pendingCancel = null;
+    cancel(handle);
   }
 
-  function step() {
-    timer = null;
-    if (!running) return;
+  function schedule(delayMs, gen) {
+    if (!running || gen !== generation) return;
+    if (delayMs <= 0) {
+      // Yield to the event loop without paying an OS timer quantum (e.g. 15.625 ms on Windows).
+      pendingCancel = cancelImmediate;
+      pendingHandle = scheduleImmediate(() => step(gen));
+    } else {
+      pendingCancel = clearTimer;
+      pendingHandle = setTimer(() => step(gen), delayMs);
+    }
+  }
+
+  function step(gen) {
+    if (!running || gen !== generation) return;
+    pendingHandle = null;
+    pendingCancel = null;
 
     const firedAt = now();
     let ran = 0;
-    while (running && firedAt >= nextTickAt && ran < maxCatchUpTicks) {
+    while (running && gen === generation && firedAt >= nextTickAt && ran < maxCatchUpTicks) {
       nextTickAt += intervalMs;
       ran++;
       onTick();
-      if (running && now() - firedAt >= intervalMs) break;
+      if (!running || gen !== generation) return;
+      if (now() - firedAt >= intervalMs) break;
     }
-    if (!running) return;
+    if (!running || gen !== generation) return;
 
     const finishedAt = now();
     const maxLagMs = maxCatchUpTicks * intervalMs;
@@ -52,22 +74,20 @@ export function createTickScheduler({
     }
 
     const delayMs = Math.max(0, Math.ceil(nextTickAt - finishedAt));
-    schedule(delayMs);
+    schedule(delayMs, gen);
   }
 
   return {
     start() {
       if (running) return;
       running = true;
+      const gen = ++generation;
       nextTickAt = now() + intervalMs;
-      schedule(Math.ceil(intervalMs));
+      schedule(Math.ceil(intervalMs), gen);
     },
     stop() {
       running = false;
-      if (timer !== null) {
-        clearTimer(timer);
-        timer = null;
-      }
+      clearPending();
     },
     get running() {
       return running;

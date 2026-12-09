@@ -606,3 +606,15 @@ test('host disconnecting right after start_match before the start tick does not 
   assert.ok(!start.roster.some(p => p.playerId === joined.playerId));
   assert.ok(start.roster.some(p => p.playerId === guest.playerId));
 });
+
+test('invalid maxCatchUpTicks throws before starting metrics intervals or opening event log', async t => {
+  const setIntervalMock = t.mock.method(globalThis, 'setInterval');
+  const dir = await mkdtemp(join(tmpdir(), 'keystone-invalid-scheduler-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const eventLogPath = join(dir, 'events.jsonl');
+
+  assert.throws(() => createGameServer({ maxCatchUpTicks: 0, eventLogPath }), RangeError);
+  assert.equal(setIntervalMock.mock.callCount(), 0);
+  // Directory remains empty only if EventLog was never opened.
+  await rmdir(dir);
+});
