@@ -185,6 +185,35 @@ func _check_movement_prediction_and_interpolation() -> void:
 	_check(is_equal_approx(sample.speed, 20.0 / 6.0),
 		"interpolator: slow curse walks at 3.33 tiles a second (got %.2f)" % sample.speed)
 
+	# RemoteInterpolator Slow expiry: a step taken on the exact tick Slow expires uses the normal 4-tick slide.
+	clock.reset(20)
+	interp.reset(20, 5.0, clock)
+	for t in range(0, 21):
+		clock.observe(t, t * 50.0 + 2.0)
+	interp.push_snapshot(0, [{"playerId": 2, "squadId": 2, "x": 2, "y": 2, "facing": "right", "hp": 3,
+		"curse": {"type": "slow", "remainingMs": 1050}}], 1, {})
+	# Tick 20: 50 ms left (expires at tick 21). Stepping at tick 20 is still slowed (6 ticks).
+	interp.push_snapshot(20, [{"playerId": 2, "squadId": 2, "x": 3, "y": 2, "facing": "right", "hp": 3,
+		"curse": {"type": "slow", "remainingMs": 50}}], 1, {})
+	var slow_slides: Array = interp.get("_players")[2].slides
+	_check(slow_slides.size() == 1 and is_equal_approx(float(slow_slides[0].duration), 6.0),
+		"interpolator: step before Slow expiry keeps 6-tick duration (got %s)" % [slow_slides])
+	# Now test a fresh player who stays still until tick 21 (the exact tick Slow expires) and steps on tick 21.
+	clock.reset(20)
+	interp.reset(20, 5.0, clock)
+	for t in range(0, 22):
+		clock.observe(t, t * 50.0 + 2.0)
+	interp.push_snapshot(20, [{"playerId": 2, "squadId": 2, "x": 4, "y": 2, "facing": "right", "hp": 3,
+		"curse": {"type": "slow", "remainingMs": 50}}], 1, {})
+	interp.push_snapshot(21, [{"playerId": 2, "squadId": 2, "x": 5, "y": 2, "facing": "right", "hp": 3}], 1, {})
+	var expiry_slides: Array = interp.get("_players")[2].slides
+	_check(expiry_slides.size() == 1 and is_equal_approx(float(expiry_slides[0].duration), 4.0)
+		and is_equal_approx(float(expiry_slides[0].end), 25.0),
+		"interpolator: step on exact Slow expiry tick uses normal 4-tick slide (got %s)" % [expiry_slides])
+	var expiry_sample: Dictionary = interp.sample(2, 24 * 50.0 + 2.0)
+	_check(is_equal_approx(expiry_sample.speed, 5.0),
+		"interpolator: expired Slow step walks at 5.0 tiles a second (got %.2f)" % expiry_sample.speed)
+
 
 func _check_match_view_visuals_and_hud() -> void:
 	var view: Node2D = (load(MATCH_SCENE_PATH) as PackedScene).instantiate()
@@ -249,6 +278,31 @@ func _check_match_view_visuals_and_hud() -> void:
 	me.erase("curse")
 	_check(view.apply_snapshot(_snapshot(6, [me, rival], [])), "expired snapshot applied")
 	_check(_words(view).has("Curse lifted"), "feedback: pops 'Curse lifted' on timer expiry")
+
+	# Clear existing floating word labels so subsequent assertions check fresh pop-ups only.
+	for child in view.get_children():
+		if child is Label:
+			child.free()
+
+	# Transfer right before expiry (remainingMs <= 200 but delta_ms < remainingMs) -> still pops "Curse passed!".
+	me["curse"] = {"type": "reverse", "remainingMs": 100}
+	_check(view.apply_snapshot(_snapshot(7, [me, rival], [])), "late-transfer setup snapshot applied")
+	me.erase("curse")
+	_check(view.apply_snapshot(_snapshot(8, [me, rival], [])), "late-transfer snapshot applied")
+	_check(_words(view).has("Curse passed!") and not _words(view).has("Curse lifted"),
+		"feedback: pops 'Curse passed!' when cleared before deadline even under 200 ms remaining")
+
+	for child in view.get_children():
+		if child is Label:
+			child.free()
+
+	# Snapshot gap spanning past expiry (delta_ms >= remainingMs while remainingMs > one tick) -> ambiguous, pops "Curse cleared".
+	me["curse"] = {"type": "no_bomb", "remainingMs": 500}
+	_check(view.apply_snapshot(_snapshot(10, [me, rival], [])), "gap-setup snapshot applied")
+	me.erase("curse")
+	_check(view.apply_snapshot(_snapshot(22, [me, rival], [])), "post-gap snapshot applied")
+	_check(_words(view).has("Curse cleared") and not _words(view).has("Curse passed!") and not _words(view).has("Curse lifted"),
+		"feedback: pops generic 'Curse cleared' when a snapshot gap makes transfer vs expiry ambiguous")
 
 	view.queue_free()
 	await process_frame

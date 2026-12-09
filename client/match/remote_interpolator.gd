@@ -30,7 +30,7 @@ var _buffer_target := 1.0
 var _buffer_at_ms := -1.0
 var _render_tick := 0.0
 
-## player_id -> {tile: Vector2i (latest), knocked_out, is_ghost, step_ticks: float,
+## player_id -> {tile: Vector2i (latest), knocked_out, is_ghost, speed: int, slow_until_tick: int, step_ticks: float,
 ## slides: Array[{start, end, from: Vector2i, to: Vector2i}], turns: Array[{tick, facing}], facing (shown)}
 var _players: Dictionary[int, Dictionary] = {}
 
@@ -78,7 +78,10 @@ func push_snapshot(tick: int, players: Array, local_player_id: int, ghost_states
 		var power_ups: Variant = state.get("powerUps", {})
 		var speed := int(power_ups.get("speed", 0)) if power_ups is Dictionary else 0
 		var curse: Variant = state.get("curse", {})
-		var cursed_slow := curse is Dictionary and str(curse.get("type", "")) == "slow" and not knocked_out and not is_ghost
+		var curse_type := str(curse.get("type", "")) if curse is Dictionary else ""
+		var curse_remaining_ms := int(curse.get("remainingMs", 0)) if curse is Dictionary else 0
+		var cursed_slow := curse_type == "slow" and curse_remaining_ms > 0 and not knocked_out and not is_ghost
+		var slow_until_tick := tick + ceili(float(curse_remaining_ms) * float(_tick_rate_hz) / 1000.0) if cursed_slow else -1
 		var step_ticks := MovementSim.step_interval_ticks(_move_interval, speed, is_ghost, _terrain_of(tile), cursed_slow)
 
 		var known: Variant = _players.get(player_id)
@@ -88,8 +91,8 @@ func push_snapshot(tick: int, players: Array, local_player_id: int, ghost_states
 			if known == null or tile != Vector2i(known.tile) or bool(known.knocked_out) != knocked_out \
 					or bool(known.is_ghost) != is_ghost:
 				placed[player_id] = {"tile": tile, "facing": facing}
-			_players[player_id] = {"tile": tile, "knocked_out": knocked_out, "is_ghost": is_ghost,
-				"step_ticks": step_ticks, "slides": [], "turns": [], "facing": facing}
+			_players[player_id] = {"tile": tile, "knocked_out": knocked_out, "is_ghost": is_ghost, "speed": speed,
+				"slow_until_tick": slow_until_tick, "step_ticks": step_ticks, "slides": [], "turns": [], "facing": facing}
 			continue
 
 		var player: Dictionary = known
@@ -98,14 +101,21 @@ func push_snapshot(tick: int, players: Array, local_player_id: int, ghost_states
 			if not slides.is_empty() and float(slides.back().end) > float(tick):
 				# The server stepped again sooner than the last slide assumed: finish that one by now.
 				slides.back().end = maxf(float(tick), float(slides.back().start))
-			# The step length in force when the server stepped: the speed and terrain before this snapshot.
-			slides.append({"start": float(tick), "end": float(tick) + float(player.step_ticks),
-				"duration": float(player.step_ticks), "from": Vector2i(player.tile), "to": tile})
+			# The step length in force when the server stepped: the speed and terrain before this snapshot,
+			# applying the Slow curse only while its expiry tick is strictly after the step tick (#322).
+			var was_slow := int(player.slow_until_tick) > tick
+			var slide_ticks := MovementSim.step_interval_ticks(
+				_move_interval, int(player.speed), is_ghost, _terrain_of(Vector2i(player.tile)), was_slow
+			)
+			slides.append({"start": float(tick), "end": float(tick) + slide_ticks,
+				"duration": slide_ticks, "from": Vector2i(player.tile), "to": tile})
 			player.tile = tile
 		var turns: Array = player.turns
 		var last_facing: String = turns.back().facing if not turns.is_empty() else str(player.facing)
 		if facing != last_facing:
 			turns.append({"tick": float(tick), "facing": facing})
+		player.speed = speed
+		player.slow_until_tick = slow_until_tick
 		player.step_ticks = step_ticks
 	for player_id: int in _players.keys():
 		if not present.has(player_id):

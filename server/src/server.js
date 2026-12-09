@@ -122,15 +122,16 @@ export function createGameServer({ movementSpeed = 5, countdownMs, playAgainCoun
     const query = new URL(request.url, 'http://localhost').searchParams;
     const snapshotFormat = query.get('snapshot');
     const collapseSnapshots = snapshotFormat === 'binary-v2';
+    const binarySnapshots = collapseSnapshots || snapshotFormat === 'binary';
     const rankedSnapshots = collapseSnapshots && query.get('squadRank') === '1';
     const standingsSnapshots = rankedSnapshots && query.get('standings') === '1';
-    const powerUpSnapshots = query.get('powerUps') === '1' && (standingsSnapshots || snapshotFormat === null);
+    const powerUpSnapshots = query.get('powerUps') === '1' && (standingsSnapshots || !binarySnapshots);
     // Bomb Pass (#318) adds tile 'w' and power-up flag bit 4, which older powerUps=1 decoders reject.
     const bombPassSnapshots = powerUpSnapshots && query.get('bombPass') === '1';
     // Binary version 6 adds healing tile cooldowns (#144) after the power-ups of version 5.
     const healSnapshots = powerUpSnapshots && standingsSnapshots && query.get('heal') === '1';
     // Binary version 7 adds Mischief Skull tiles ('c') and active player curses (#322) after version 6.
-    const curseSnapshots = query.get('curses') === '1' && (healSnapshots || snapshotFormat === null);
+    const curseSnapshots = query.get('curses') === '1' && (healSnapshots || !binarySnapshots);
     const coastlineCollapse = query.get('collapseShape') === '1';
     const ghostControls = query.get('ghosts') === '1' && snapshotFormat !== 'binary';
     const shortGhostCooldown = query.get('ghostCooldown5s') === '1';
@@ -139,7 +140,6 @@ export function createGameServer({ movementSpeed = 5, countdownMs, playAgainCoun
     const hitFeedback = query.get('hits') === '1';
     const combatStats = query.get('combatStats') === '1';
     const spectatorStats = query.get('spectatorStats') === '1';
-    const binarySnapshots = collapseSnapshots || snapshotFormat === 'binary';
     let stopping = false;
     const close = (code) => {
       if (stopping) return;

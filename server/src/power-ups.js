@@ -79,7 +79,7 @@ export function pickPowerUp(roll) {
 
 // Gives a player the power-up on a tile. Returns false when it does nothing and should stay on the floor.
 export function applyPowerUp(player, tile, maxHearts, isBot = false,
-  { allowBombPass = true, elapsedMs = 0, curseRandom = Math.random, curseDurationMs = CURSE_DURATION_MS } = {}) {
+  { allowBombPass = true, allowCurse = true, elapsedMs = 0, curseRandom = Math.random, curseDurationMs = CURSE_DURATION_MS } = {}) {
   switch (POWER_UPS[tile]) {
     case 'bomb':
       player.maxBombs = Math.min(MAX.bombs, player.maxBombs + 1);
@@ -115,6 +115,7 @@ export function applyPowerUp(player, tile, maxHearts, isBot = false,
       player.hp++;
       return true;
     case 'skull':
+      if (!allowCurse) return false;
       player.curse = {
         type: pickCurse(curseRandom()),
         expiresAtMs: elapsedMs + curseDurationMs,

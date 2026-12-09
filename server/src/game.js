@@ -909,6 +909,9 @@ export class Game {
     if ((player.ghostMode === 'ghost' || player.ghostMode === 'choosing') && !hasMatchGhostControls(client)) {
       setGhostMode(client, 'spectating');
     }
+    if (player.curse && !client.curseSnapshots) {
+      player.curse = null;
+    }
 
     // Publish the new owner before closing the old socket so a late leave can
     // only release the seat if it still belongs to the connection that left.
@@ -1261,8 +1264,8 @@ export class Game {
     }
   }
   // Contact transfer (#322): a cursed living player sharing a tile with or orthogonally adjacent to an uncursed
-  // living player passes the remaining curse, with a transfer cooldown on the receiver to avoid ping-ponging.
-  transferCurses(room, elapsedMs) {
+  // living eligible player passes the remaining curse, with a transfer cooldown on the receiver to avoid ping-ponging.
+  transferCurses(room, elapsedMs, curseEligible = null) {
     const wasCursed = new Set();
     const senders = [];
     for (const player of room.players) {
@@ -1279,6 +1282,7 @@ export class Game {
       let bestDist = Infinity;
       for (const candidate of room.players) {
         if (candidate === sender || candidate.hp === 0 || wasCursed.has(candidate)) continue;
+        if (curseEligible && !curseEligible.has(candidate)) continue;
         if (candidate.curse && candidate.curse.expiresAtMs > elapsedMs) continue;
         const dist = Math.abs(candidate.x - sender.x) + Math.abs(candidate.y - sender.y);
         if (dist > 1) continue;
@@ -1428,17 +1432,21 @@ export class Game {
         activeBots.push([bot, controller]);
       }
       room.combat.slideBombs(room.tick, room.players);
-      this.transferCurses(room, elapsedMs);
       const bombPassHumans = new Set();
+      const curseEligible = new Set(room.bots);
       for (const client of room.members) {
         if (client.bombPassSnapshots) bombPassHumans.add(client.player);
+        if (client.curseSnapshots) curseEligible.add(client.player);
       }
+      // Human players only receive curses (via pickup or contact transfer) when their client negotiated curses=1 (#322).
+      this.transferCurses(room, elapsedMs, curseEligible);
       for (const player of room.players) {
         if (player.hp === 0) continue;
         const isBot = room.botControllers.has(player);
         // Human players only collect Bomb Pass when their client negotiated bombPass=1 (#318).
         const change = room.combat.collect(player, MAX_HEARTS, isBot, {
           allowBombPass: isBot || bombPassHumans.has(player),
+          allowCurse: curseEligible.has(player),
           elapsedMs,
           curseRandom: this.curseRandom,
           curseDurationMs: this.curseDurationMs,

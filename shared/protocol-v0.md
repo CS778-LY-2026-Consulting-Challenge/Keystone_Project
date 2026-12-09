@@ -278,7 +278,7 @@ A client opts into [power-ups](power-ups.md) with `powerUps=1` in the `/ws` quer
 
 ### Mischief Skull curses (#322)
 
-A client opts into [Mischief Skull](power-ups.md#mischief-skull-curses-322) tiles (`c`) and active player curses with `curses=1` in the `/ws` query: on its own or with `powerUps=1` for JSON snapshots, or with the version 6 binary options for [binary version 7](binary-snapshots.md). Every client plays by the same server-authoritative curse rules; a client without `curses=1` sees `c` tiles as `.` and receives no `curse` field so older clients keep working unchanged.
+A client opts into [Mischief Skull](power-ups.md#mischief-skull-curses-322) tiles (`c`) and active player curses with `curses=1` in the `/ws` query: on its own or with JSON snapshot options (including `?snapshot=json&curses=1` or `powerUps=1&curses=1`), or with the version 6 binary options for [binary version 7](binary-snapshots.md). A client without `curses=1` sees `c` tiles as `.`, receives no `curse` field, and its human player leaves `c` on the floor without picking it up and cannot receive curses through contact transfer (and clears any active curse if resuming on a client without `curses=1`) so older clients are never silently cursed; bots and `curses=1` players still participate in curses.
 
 | Location | Added fields | Meaning |
 |---|---|---|

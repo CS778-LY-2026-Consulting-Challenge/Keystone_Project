@@ -447,6 +447,117 @@ test('bots do not seek skulls and avoid walking onto skull tiles when possible',
   assert.deepEqual([bot.x, bot.y], [5, 4], 'trapped bot falls back to skull tile to survive blast');
 });
 
+test('reversed bots invert emitted commands so planned and actual movement match around skulls, hazards and power-ups', () => {
+  for (const difficulty of ['beginner', 'regular', 'advanced']) {
+    const map = makeMap(Array(16).fill('.'.repeat(16)));
+    const game = new Game({ map, now: () => 0, botRandom: () => 0.5, powerUpShare: 0 });
+    const host = game.connect(() => {});
+    game.handle(host, { type: 'create_room', requestId: 1, displayName: 'Host' });
+    assert.ok(game.controlMatch(host.room, 'start'));
+    const room = host.room;
+    const [bot, controller] = [...room.botControllers].find(([, ctrl]) => ctrl.difficulty === difficulty);
+    room.botControllers.clear();
+    room.botControllers.set(bot, controller);
+    for (const player of room.players) Object.assign(player, { x: 15, y: 15 });
+    // Safe floor on the right (5, 4); skull on the left (3, 4); walls above and below.
+    Object.assign(bot, { x: 4, y: 4, curse: { type: 'reverse', expiresAtMs: 8000, transferCooldownUntilMs: 8000 } });
+    controller.nextBombTick = Infinity;
+    controller.nextTurnTick = 1000;
+    controller.move = 'right';
+    room.combat.tiles[4 * 16 + 3] = 'c';
+    room.combat.tiles[3 * 16 + 4] = '#';
+    room.combat.tiles[5 * 16 + 4] = '#';
+
+    game.tick();
+    assert.deepEqual([bot.x, bot.y], [5, 4], `${difficulty} reversed bot walks onto safe right tile, not left skull`);
+    assert.equal(room.combat.tiles[4 * 16 + 3], 'c', `${difficulty} reversed bot left skull untouched`);
+  }
+
+  // Advanced reversed bot escapes a bomb into the safe corridor rather than stepping into the hazard behind it,
+  // and collects a power-up while avoiding a skull on the opposite side.
+  const map = makeMap(Array(16).fill('.'.repeat(16)));
+  const game = new Game({ map, now: () => 0, botRandom: () => 0.5, powerUpShare: 0 });
+  const host = game.connect(() => {});
+  game.handle(host, { type: 'create_room', requestId: 1, displayName: 'Host' });
+  assert.ok(game.controlMatch(host.room, 'start'));
+  const room = host.room;
+  const [bot, controller] = [...room.botControllers].find(([, ctrl]) => ctrl.difficulty === 'advanced');
+  room.botControllers.clear();
+  room.botControllers.set(bot, controller);
+  for (const player of room.players) Object.assign(player, { x: 15, y: 15 });
+  controller.nextBombTick = Infinity;
+
+  Object.assign(bot, { x: 4, y: 4, curse: { type: 'reverse', expiresAtMs: 8000, transferCooldownUntilMs: 8000 } });
+  room.combat.tiles[3 * 16 + 4] = '#';
+  room.combat.tiles[5 * 16 + 4] = '#';
+  room.combat.tiles[4 * 16 + 3] = 'c'; // left is a skull; right (5, 4) is clear
+  room.combat.placeBomb(makePlayer(999, 4, 4), room.tick);
+  game.tick();
+  assert.deepEqual([bot.x, bot.y], [5, 4], 'reversed advanced bot escapes bomb toward clear floor');
+
+  // Now clear the bomb and put a beneficial range power-up to the right (6, 4) and a skull to the left (4, 4).
+  room.combat.bombs.clear();
+  room.combat.tiles.fill('.');
+  room.combat.tiles[4 * 16 + 4] = 'c';
+  room.combat.tiles[4 * 16 + 6] = 'r';
+  controller.nextMoveTick = room.tick + 1;
+  game.tick();
+  assert.deepEqual([bot.x, bot.y], [6, 4], 'reversed advanced bot walks toward power-up instead of opposite skull');
+  assert.equal(bot.blastRange, 2, 'reversed advanced bot collected power-up');
+});
+
+test('legacy clients without curses=1 leave skulls on the floor, ignore contact transfer, and clear curses on legacy resume', () => {
+  const { room, first, second, connect, tile, advance } = setupMatch({
+    curseRandom: () => curseRollFor('reverse'),
+    firstOptions: {
+      binarySnapshots: true, collapseSnapshots: true, rankedSnapshots: true,
+      standingsSnapshots: true, powerUpSnapshots: true, healSnapshots: true, curseSnapshots: true,
+    },
+    secondOptions: {
+      binarySnapshots: true, collapseSnapshots: true, rankedSnapshots: true,
+      standingsSnapshots: true, powerUpSnapshots: true, healSnapshots: true, curseSnapshots: false,
+    },
+  });
+  const modern = first.client.player;
+  const legacy = second.client.player;
+
+  // Legacy human walks onto a skull tile -> leaves 'c' on the floor and stays uncursed.
+  Object.assign(legacy, { x: 10, y: 10 });
+  room.combat.tiles[tile(11, 10)] = 'c';
+  second.send({ type: 'input', seq: 1, move: 'right', placeBomb: false });
+  advance(1);
+  assert.deepEqual([legacy.x, legacy.y], [11, 10]);
+  assert.equal(legacy.curse, null, 'legacy client without curses=1 is not cursed by walking over c');
+  assert.equal(room.combat.tiles[tile(11, 10)], 'c', 'skull stays on the floor for eligible players');
+
+  // Modern human picks up the skull and stands adjacent to and on top of legacy human -> no silent transfer.
+  Object.assign(modern, { x: 10, y: 10 });
+  first.send({ type: 'input', seq: 1, move: 'right', placeBomb: false });
+  second.send({ type: 'input', seq: 2, move: 'none', placeBomb: false });
+  advance(1); // modern steps onto (11, 10), sharing tile with legacy and picking up 'c'
+  assert.equal(modern.curse?.type, 'reverse');
+  assert.equal(room.combat.tiles[tile(11, 10)], '.');
+  advance(1); // next tick: still sharing tile with legacy, cooldown elapsed -> must NOT transfer to legacy
+  assert.equal(legacy.curse, null, 'curse does not transfer to legacy client without curses=1');
+  assert.equal(modern.curse?.type, 'reverse', 'modern player keeps curse when only legacy client is adjacent');
+
+  // Bots are still eligible transfer targets even when legacy humans are present.
+  const bot = room.bots[0];
+  Object.assign(bot, { x: 12, y: 10 }); // adjacent to modern at (11, 10)
+  advance(1);
+  assert.equal(modern.curse, null, 'modern player transfers curse to eligible bot');
+  assert.equal(bot.curse?.type, 'reverse', 'bot received transferred curse');
+
+  // Resuming a cursed modern seat from a legacy client clears the active curse so it is never invisible.
+  modern.curse = { type: 'slow', expiresAtMs: room.tick * TICK_MS + 5000, transferCooldownUntilMs: 0 };
+  const legacyResume = connect({
+    binarySnapshots: true, collapseSnapshots: true, rankedSnapshots: true,
+    standingsSnapshots: true, powerUpSnapshots: true, healSnapshots: true, curseSnapshots: false,
+  });
+  legacyResume.send({ type: 'resume_match', token: first.last('match_start').resumeToken });
+  assert.equal(modern.curse, null, 'resuming on a legacy client without curses=1 clears any active curse');
+});
+
 test('binary v7 carries skull tiles and curses while older versions stay backward-compatible', () => {
   const { room, first, second, connect, tile, advance } = setupMatch({
     curseRandom: () => curseRollFor('no_bomb'),
@@ -537,8 +648,8 @@ test('binary v7 carries skull tiles and curses while older versions stay backwar
   ), null, 'v6 rejects skull tile');
 });
 
-test('real WebSocket negotiates binary v7 with curses=1 alongside v6, v2, and JSON clients', { timeout: 5000 }, async t => {
-  const server = createGameServer({ map: makeMap(Array(16).fill('.'.repeat(16))), powerUpShare: 0 });
+test('real WebSocket negotiates binary v7 with curses=1 alongside v6, v2, and JSON clients (including snapshot=json&curses=1)', { timeout: 5000 }, async t => {
+  const server = createGameServer({ map: makeMap(Array(16).fill('.'.repeat(16))), powerUpShare: 0, autoTick: false });
   t.after(() => server.close());
   const { port } = await server.listen(0);
   async function connect(query) {
@@ -563,19 +674,59 @@ test('real WebSocket negotiates binary v7 with curses=1 alongside v6, v2, and JS
   const v6 = await connect('snapshot=binary-v2&squadRank=1&standings=1&powerUps=1&heal=1');
   const v2 = await connect('snapshot=binary-v2');
   const jsonCurse = await connect('powerUps=1&curses=1');
-  for (const [client, name] of [[v6, 'Six'], [v2, 'Two'], [jsonCurse, 'Json']]) {
+  const explicitJsonCurse = await connect('snapshot=json&curses=1');
+  const legacyJson = await connect('snapshot=json');
+  const joinedClients = [
+    [v6, 'Six'], [v2, 'Two'], [jsonCurse, 'Json'], [explicitJsonCurse, 'ExplicitJson'], [legacyJson, 'LegacyJson'],
+  ];
+  const ids = new Map([[v7, joined.playerId]]);
+  for (const [client, name] of joinedClients) {
     client.send('join_room', { requestId: 1, displayName: name, inviteCode: joined.inviteCode });
-    await next(client, 'joined');
+    ids.set(client, (await next(client, 'joined')).playerId);
   }
-  const clients = [v7, v6, v2, jsonCurse];
+  const clients = [v7, v6, v2, jsonCurse, explicitJsonCurse, legacyJson];
+  const waitFor = async condition => {
+    while (!condition()) await new Promise(resolve => setTimeout(resolve, 5));
+  };
+  const room = [...server.game.rooms.values()][0];
   for (const client of clients) client.send('client_ready', { ready: true });
-  await next(v7, 'lobby_state', m => m.seatCount === 4 && m.squads.every(s => s.members.every(p => p.ready)));
+  await waitFor(() => [...room.members].every(member => member.ready));
+  server.tick();
+  await next(v7, 'lobby_state', m => m.seatCount === 6 && m.squads.every(s => s.members.every(p => p.ready)));
   v7.send('start_match');
+  await waitFor(() => [...room.members].some(member => member.startPending));
+  server.tick();
   for (const client of clients) await next(client, 'match_start');
   assert.equal((await next(v7, 'snapshot'))[0], 7);
   assert.equal((await next(v6, 'snapshot'))[0], 6);
   assert.equal((await next(v2, 'snapshot'))[0], 2);
-  const jsonSnap = await next(jsonCurse, 'snapshot');
-  assert.ok(Array.isArray(jsonSnap.players));
+  assert.ok(Array.isArray((await next(jsonCurse, 'snapshot')).players));
+  assert.ok(Array.isArray((await next(explicitJsonCurse, 'snapshot')).players));
+  assert.ok(Array.isArray((await next(legacyJson, 'snapshot')).players));
+
+  // Verify ?snapshot=json&curses=1 receives skull tiles and player curses while ?snapshot=json hides them.
+  room.botControllers.clear();
+  for (const player of room.players) Object.assign(player, { x: 15, y: 15 });
+  const explicitClient = [...room.members].find(member => member.player.playerId === ids.get(explicitJsonCurse));
+  const explicitPlayer = explicitClient.player;
+  Object.assign(explicitPlayer, { x: 4, y: 4 });
+  room.pendingTiles.set(4 * 16 + 5, 'c');
+  server.tick();
+  const explicitUncover = await next(explicitJsonCurse, 'snapshot', s => s.tick === 1);
+  const legacyUncover = await next(legacyJson, 'snapshot', s => s.tick === 1);
+  assert.deepEqual(explicitUncover.tileChanges, [{ x: 5, y: 4, tile: 'c' }], '?snapshot=json&curses=1 sees skull tile');
+  assert.deepEqual(legacyUncover.tileChanges, [{ x: 5, y: 4, tile: '.' }], '?snapshot=json hides skull tile');
+
+  // Stepping onto the skull curses the ?snapshot=json&curses=1 player and reports player.curse in JSON.
+  explicitJsonCurse.send('input', { seq: 1, move: 'right', placeBomb: false });
+  await waitFor(() => explicitClient.pending !== null);
+  server.tick();
+  const explicitCursed = await next(explicitJsonCurse, 'snapshot', s => s.tick === 2);
+  const legacyCursed = await next(legacyJson, 'snapshot', s => s.tick === 2);
+  const explicitSelf = explicitCursed.players.find(p => p.playerId === explicitPlayer.playerId);
+  const legacyViewOfExplicit = legacyCursed.players.find(p => p.playerId === explicitPlayer.playerId);
+  assert.ok(CURSE_TYPES.includes(explicitSelf.curse?.type), '?snapshot=json&curses=1 receives active player curse');
+  assert.equal(legacyViewOfExplicit.curse, undefined, '?snapshot=json omits player curse');
+
   await Promise.all(clients.map(client => client.stream.return()));
 });

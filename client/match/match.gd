@@ -68,6 +68,7 @@ var _local_player_id := 0
 var _local_power_ups: Dictionary = {}
 ## Your active Mischief Skull curse in the latest snapshot (#322): {type, remainingMs}, or {}.
 var _local_curse: Dictionary = {}
+var _local_curse_elapsed_ms := -1
 ## Your hearts in the latest snapshot, to notice a hit or a heal. -1 before the first snapshot.
 var _local_hp := -1
 var _shake_tween: Tween
@@ -536,6 +537,7 @@ func start_match(match_start: Dictionary, local_player_id: int) -> void:
 	_overlap_badges.set_badges([])
 	_local_power_ups = {}
 	_local_curse = {}
+	_local_curse_elapsed_ms = -1
 	_local_hp = -1
 	_bomb_cells.clear()
 	var tick_rate_hz := Connection.get_tick_rate_hz()
@@ -675,6 +677,8 @@ func _ghost_states_after_cutoff(states: Dictionary) -> Dictionary:
 ## Returns true when the HUD just showed the final-stage notice.
 func _update_hud(snapshot: Dictionary) -> bool:
 	var alive_ids: Dictionary[int, bool] = {}
+	var tick_ms := ceili(1000.0 / float(maxi(1, Connection.get_tick_rate_hz())))
+	var elapsed_ms := int(snapshot.elapsedMs) if snapshot.has("elapsedMs") else -1
 	for state: Dictionary in snapshot.players:
 		if int(state.get("hp", HudView.ProtocolV0.MAX_HEARTS)) > 0 and not state.has("knockout"):
 			alive_ids[int(state.playerId)] = true
@@ -686,10 +690,11 @@ func _update_hud(snapshot: Dictionary) -> bool:
 			var curse: Variant = state.get("curse", {})
 			if not curse is Dictionary:
 				curse = {}
-			_react_to_local_changes(hp, power_ups, curse)
+			_react_to_local_changes(hp, power_ups, curse, elapsed_ms, tick_ms)
 			_local_hp = hp
 			_local_power_ups = power_ups
 			_local_curse = curse
+			_local_curse_elapsed_ms = elapsed_ms
 	_refresh_player_hud()
 	_hud.set_player_count(alive_ids.size(), _display_names.size())
 	_hud.set_controls_visible(_can_control_player())
@@ -849,7 +854,9 @@ func apply_bomb_hits(message: Dictionary) -> void:
 
 ## Feedback for what just happened to you (#145, #322): a word over your head and a sound for each power-up or curse,
 ## and a hit sound and a shake of the camera when you are hit, cursed, or your shield breaks.
-func _react_to_local_changes(hp: int, power_ups: Dictionary, curse: Dictionary = {}) -> void:
+func _react_to_local_changes(
+		hp: int, power_ups: Dictionary, curse: Dictionary = {}, elapsed_ms: int = -1, tick_ms: int = 50
+) -> void:
 	if _local_hp < 0:
 		return
 	var before := _local_power_ups
@@ -883,7 +890,14 @@ func _react_to_local_changes(hp: int, power_ups: Dictionary, curse: Dictionary =
 	if cursed_now:
 		words.append({"text": CURSE_WORDS.get(next_curse_type, "Cursed!"), "color": POP_WORD_CURSE_COLOR})
 	elif hp > 0 and not prev_curse_type.is_empty() and next_curse_type.is_empty():
-		words.append({"text": "Curse passed!" if prev_curse_ms > 200 else "Curse lifted", "color": POP_WORD_DEFAULT_COLOR})
+		var clear_word := "Curse cleared"
+		if elapsed_ms >= 0 and _local_curse_elapsed_ms >= 0:
+			var delta_ms := elapsed_ms - _local_curse_elapsed_ms
+			if delta_ms >= 0 and delta_ms < prev_curse_ms:
+				clear_word = "Curse passed!"
+			elif prev_curse_ms <= tick_ms and delta_ms >= prev_curse_ms:
+				clear_word = "Curse lifted"
+		words.append({"text": clear_word, "color": POP_WORD_DEFAULT_COLOR})
 	if hp < _local_hp or shield_broke:
 		_play_sfx(&"play_hit")
 		_shake_camera(18.0 if hp < _local_hp else 9.0)

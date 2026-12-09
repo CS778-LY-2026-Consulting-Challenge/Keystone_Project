@@ -42,7 +42,7 @@ A player knocked out by a bomb, a collapse, a vent or a disconnect drops every p
 
 ## Picking up
 
-After movement and sliding bombs each tick, every living player standing on a power-up can pick it up subject to the limits above. A successful pickup changes the tile to floor in that tick's tile changes. Human players on clients that did not negotiate `bombPass=1` (#318) leave `w` on the floor so their movement prediction and Kick behavior stay consistent with what their client displays.
+After movement and sliding bombs each tick, every living player standing on a power-up can pick it up subject to the limits above. A successful pickup changes the tile to floor in that tick's tile changes. Human players on clients that did not negotiate `bombPass=1` (#318) leave `w` on the floor so their movement prediction and Kick behavior stay consistent with what their client displays. Likewise, human players on clients that did not negotiate `curses=1` (#322) leave `c` on the floor and cannot receive curses by contact transfer so older clients are never cursed without visual feedback.
 
 ## Kicking
 
@@ -69,9 +69,9 @@ Picking up a Mischief Skull (`c`) applies one random curse for `8000 ms` (160 ti
 | `no_bomb` | The player cannot place bombs while cursed. Already placed bombs still detonate normally. |
 | `auto_bomb` | The player automatically attempts to place a bomb every tick while on open floor with bomb capacity left. |
 
-- **Contact transfer:** When a cursed living player whose transfer cooldown has elapsed shares a tile with or stands orthogonally adjacent to (Manhattan distance `<= 1`) another living uncursed player, the remaining curse transfers to that player. Ties prefer same-tile (`distance 0`) over adjacent (`distance 1`) and then ascending `playerId`. The receiver gets a `1000 ms` transfer cooldown so the curse cannot ping-pong back on the same tick or immediately while separating.
+- **Contact transfer:** When a cursed living player whose transfer cooldown has elapsed shares a tile with or stands orthogonally adjacent to (Manhattan distance `<= 1`) another living uncursed eligible player (a bot or a human whose client negotiated `curses=1`), the remaining curse transfers to that player. Ties prefer same-tile (`distance 0`) over adjacent (`distance 1`) and then ascending `playerId`. The receiver gets a `1000 ms` transfer cooldown so the curse cannot ping-pong back on the same tick or immediately while separating.
 - **Clearing:** Curses clear automatically when their timer expires or when the affected player is knocked out (by a bomb, collapse, vent, or disconnect). Ghosts cannot pick up or carry curses.
-- **Bots:** Bots never seek `c` tiles and avoid stepping onto them while roaming, seeking power-ups, or escaping danger whenever an alternative safe route exists.
+- **Bots:** Bots never seek `c` tiles, avoid stepping onto them while roaming, seeking power-ups, or escaping danger whenever an alternative safe route exists, and account for `reverse` when issuing movement commands so their planned and actual directions match.
 
 ## Tick order
 

@@ -1,5 +1,5 @@
 import { MAX_HEARTS } from './combat.js';
-import { BOT_SPEED_LIMIT, isSkull, MAX } from './power-ups.js';
+import { activeCurse, BOT_SPEED_LIMIT, isSkull, MAX, reverseMove } from './power-ups.js';
 import { directions } from './protocol.js';
 
 const moves = ['up', 'down', 'left', 'right'];
@@ -133,6 +133,9 @@ export class BotController {
   }
 
   chooseMove(player, { combat, tick }, dangerAt, moveInterval) {
+    // Keep this.move as the desired physical direction; invert the returned command while reversed so movePlayer lands there (#322).
+    const reversed = activeCurse(player, tick * combat.tickMs)?.type === 'reverse';
+    const commandFor = move => (reversed ? reverseMove(move) : move);
     const advanced = this.difficulty === 'advanced';
     const regular = this.difficulty === 'regular';
     const reactsToDanger = (x, y) => advanced ? dangerAt(x, y) !== undefined
@@ -143,7 +146,7 @@ export class BotController {
       if (advanced || escapeMove !== 'none') {
         this.move = escapeMove;
         this.nextTurnTick = tick + 8;
-        return this.move;
+        return commandFor(this.move);
       }
     }
 
@@ -151,7 +154,7 @@ export class BotController {
       const powerUpMove = findPowerUpMove(combat, player, dangerAt);
       if (powerUpMove !== 'none') {
         this.move = powerUpMove;
-        return this.move;
+        return commandFor(this.move);
       }
     }
 
@@ -166,7 +169,7 @@ export class BotController {
       const [dx, dy] = directions[move];
       return !isSkull(combat.tiles[(player.y + dy) * combat.width + (player.x + dx)]);
     };
-    if (tick < this.nextTurnTick && (this.move === 'none' || safeWithoutSkull(this.move))) return this.move;
+    if (tick < this.nextTurnTick && (this.move === 'none' || safeWithoutSkull(this.move))) return commandFor(this.move);
 
     const preferred = moves.filter(safeWithoutSkull);
     const choices = preferred.length > 0 ? preferred : moves.filter(safe);
@@ -177,7 +180,7 @@ export class BotController {
       this.move = choices[Math.floor(this.random() * choices.length)];
       this.nextTurnTick = tick + 8 + Math.floor(this.random() * 29);
     }
-    return this.move;
+    return commandFor(this.move);
   }
 
   wantsBomb(player, { combat, players, tick }, dangerAt, moveInterval, canSeeOpponent = () => true) {
