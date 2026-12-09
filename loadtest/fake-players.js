@@ -22,7 +22,26 @@ import snapshotReader from '../shared/snapshot-reader.js';
 const DIRECTIONS = ['up', 'down', 'left', 'right'];
 const SNAPSHOT_SYNC_INTERVAL_MS = 750;
 const HEARTBEAT_MS = 1000; // Same as client/match/input_handler.gd; the server drops a held key after 2 s.
+const MATCH_LEFT_CLOSE_CODE = 4001; // Same as server/src/protocol.js and client/network/connection.gd.
 const MAX_PLAYERS = 1000;
+// Match client/network/connection.gd so default load tests exercise real Godot traffic.
+const DEFAULT_SNAPSHOT_PARAMS = [
+  ['snapshot', 'binary-v2'],
+  ['squadRank', '1'],
+  ['standings', '1'],
+  ['collapseShape', '1'],
+  ['powerUps', '1'],
+  ['heal', '1'],
+  ['bombPass', '1']
+];
+const DEFAULT_FEATURE_PARAMS = [
+  ['ghosts', '1'],
+  ['ghostCooldown5s', '1'],
+  ['ghostDeadline', '1'],
+  ['hits', '1'],
+  ['spectatorStats', '1'],
+  ['combatStats', '1']
+];
 
 const { values: opts } = parseArgs({ options: {
   url: { type: 'string', default: process.env.KEYSTONE_URL ?? 'ws://localhost:3000/ws' },
@@ -120,10 +139,14 @@ class FakePlayer {
     this.onMatchFinished = onMatchFinished;
     this.state = 'connecting';
     const url = new URL(config.url);
-    if (!url.searchParams.has('snapshot')) url.searchParams.set('snapshot', 'binary-v2');
-    if (!url.searchParams.has('ghostCooldown5s')) url.searchParams.set('ghostCooldown5s', '1');
-    if (!url.searchParams.has('ghostDeadline')) url.searchParams.set('ghostDeadline', '1');
-    if (!url.searchParams.has('spectatorStats')) url.searchParams.set('spectatorStats', '1');
+    if (!url.searchParams.has('snapshot')) {
+      for (const [key, value] of DEFAULT_SNAPSHOT_PARAMS) {
+        if (!url.searchParams.has(key)) url.searchParams.set(key, value);
+      }
+    }
+    for (const [key, value] of DEFAULT_FEATURE_PARAMS) {
+      if (!url.searchParams.has(key)) url.searchParams.set(key, value);
+    }
     const ws = new WebSocket(url);
     this.ws = ws;
     ws.binaryType = 'arraybuffer';
@@ -161,7 +184,7 @@ class FakePlayer {
     this.clearTimers();
     const old = this.ws;
     this.ws = null;
-    if (old && old.readyState <= WebSocket.OPEN) old.close(1000);
+    if (old && old.readyState <= WebSocket.OPEN) old.close(MATCH_LEFT_CLOSE_CODE);
     this.restarting = true;
     this.matchFinished = false;
     this.playerId = null;
@@ -314,7 +337,9 @@ class FakePlayer {
     if (!this.map || !this.position) return true;
     const [dx, dy] = { up: [0, -1], down: [0, 1], left: [-1, 0], right: [1, 0] }[direction];
     const x = this.position.x + dx, y = this.position.y + dy;
-    return x >= 0 && y >= 0 && x < this.map.width && y < this.map.height && this.map.tiles[y * this.map.width + x] === '.';
+    if (x < 0 || y < 0 || x >= this.map.width || y >= this.map.height) return false;
+    const tile = this.map.tiles[y * this.map.width + x];
+    return Boolean(tile) && !'#+~'.includes(tile);
   }
 
   // One "key press" decision: walk somewhere, stop for a bit, or tap the bomb key.
@@ -377,7 +402,7 @@ class FakePlayer {
       this.sendInput(false); // Release keys before leaving.
       this.state = 'done';
     }
-    if (this.ws && this.ws.readyState <= WebSocket.OPEN) this.ws.close(1000);
+    if (this.ws && this.ws.readyState <= WebSocket.OPEN) this.ws.close(MATCH_LEFT_CLOSE_CODE);
   }
 }
 
