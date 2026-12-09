@@ -31,7 +31,8 @@ const DEFAULT_SNAPSHOT_PARAMS = [
   ['standings', '1'],
   ['collapseShape', '1'],
   ['powerUps', '1'],
-  ['heal', '1']
+  ['heal', '1'],
+  ['bombPass', '1']
 ];
 const DEFAULT_FEATURE_PARAMS = [
   ['ghosts', '1'],
@@ -336,7 +337,9 @@ class FakePlayer {
     if (!this.map || !this.position) return true;
     const [dx, dy] = { up: [0, -1], down: [0, 1], left: [-1, 0], right: [1, 0] }[direction];
     const x = this.position.x + dx, y = this.position.y + dy;
-    return x >= 0 && y >= 0 && x < this.map.width && y < this.map.height && this.map.tiles[y * this.map.width + x] === '.';
+    if (x < 0 || y < 0 || x >= this.map.width || y >= this.map.height) return false;
+    const tile = this.map.tiles[y * this.map.width + x];
+    return Boolean(tile) && !'#+~'.includes(tile);
   }
 
   // One "key press" decision: walk somewhere, stop for a bit, or tap the bomb key.
