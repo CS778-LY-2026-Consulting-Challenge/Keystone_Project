@@ -227,7 +227,7 @@ See [Ghost rules](ghost-rules.md) for the gameplay transitions.
 
 ### Power-ups (#145)
 
-A client opts into [power-ups](power-ups.md) with `powerUps=1` in the `/ws` query: on its own for JSON snapshots, or with the version 4 binary options for [binary version 5](binary-snapshots.md). Bomb Pass (#318) is negotiated separately with `bombPass=1` alongside `powerUps=1`. Every client plays by the same rules; a client that did not opt into `powerUps=1` sees power-up tiles as `.` and gets no `powerUps` field, and a client with `powerUps=1` but without `bombPass=1` sees `w` tiles as `.`, gets no `bombPass` flag, and omits `powerUps` for players whose only pickup is Bomb Pass.
+A client opts into [power-ups](power-ups.md) with `powerUps=1` in the `/ws` query: on its own for JSON snapshots, or with the version 4 binary options for [binary version 5](binary-snapshots.md). Bomb Pass (#318) is negotiated separately with `bombPass=1` alongside `powerUps=1`. A client that did not opt into `powerUps=1` sees power-up tiles as `.` and gets no `powerUps` field. A client without `bombPass=1` sees `w` tiles as `.`, gets no `bombPass` flag, omits `powerUps` for players whose only pickup is Bomb Pass, and its human player leaves `w` on the floor without picking up Bomb Pass so client prediction and Kick behavior stay aligned (bots and `bombPass=1` players can still collect `w`).
 
 | Location | Added fields | Meaning |
 |---|---|---|

@@ -1227,9 +1227,16 @@ export class Game {
         activeBots.push([bot, controller]);
       }
       room.combat.slideBombs(room.tick, room.players);
+      const bombPassHumans = new Set();
+      for (const client of room.members) {
+        if (client.bombPassSnapshots) bombPassHumans.add(client.player);
+      }
       for (const player of room.players) {
         if (player.hp === 0) continue;
-        const change = room.combat.collect(player, MAX_HEARTS, room.botControllers.has(player));
+        const isBot = room.botControllers.has(player);
+        // Human players only collect Bomb Pass when their client negotiated bombPass=1 (#318).
+        const change = room.combat.collect(player, MAX_HEARTS, isBot,
+          { allowBombPass: isBot || bombPassHumans.has(player) });
         if (change) tileChanges.set(change.y * this.map.width + change.x, change);
       }
       for (const [bot, controller] of activeBots) {

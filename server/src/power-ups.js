@@ -41,7 +41,7 @@ export function pickPowerUp(roll) {
 }
 
 // Gives a player the power-up on a tile. Returns false when it does nothing and should stay on the floor.
-export function applyPowerUp(player, tile, maxHearts, isBot = false) {
+export function applyPowerUp(player, tile, maxHearts, isBot = false, { allowBombPass = true } = {}) {
   switch (POWER_UPS[tile]) {
     case 'bomb':
       player.maxBombs = Math.min(MAX.bombs, player.maxBombs + 1);
@@ -66,6 +66,7 @@ export function applyPowerUp(player, tile, maxHearts, isBot = false) {
       player.pierce = true;
       return true;
     case 'bombPass':
+      if (!allowBombPass) return false;
       player.bombPass = true;
       return true;
     case 'heal':

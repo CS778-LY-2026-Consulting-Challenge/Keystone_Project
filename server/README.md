@@ -93,7 +93,7 @@ The [v0 protocol](../shared/protocol-v0.md#combat-fields-101) defines the snapsh
 Each breakable wall has an 80% chance to hide a power-up, such as an extra bomb, a longer blast, speed, kick, a shield or a heart. A remote detonator, blasts that pierce crates, and bomb pass boots (#318) are rarer. Blowing up the wall leaves the power-up on the floor for an eligible player to pick up. See the [power-up rules](../shared/power-ups.md) and the [drop weights and limits](src/power-ups.js).
 
 - `POWER_UP_SHARE` sets the chance for a wall to hide a power-up, from `0` to `1` (default `0.8`). `POWER_UP_SHARE=0 npm start --prefix server` plays without them.
-- A client sees power-ups only if it asks with `powerUps=1` in the `/ws` query, and sees Bomb Pass (`w` tiles and the `bombPass` flag, #318) only when it also asks with `bombPass=1`, as the Godot client does. Clients without `powerUps=1` (such as the load tool and the browser smoke page) see power-up tiles as floor and no `powerUps` field; older `powerUps=1` clients without `bombPass=1` see `w` as floor and get no `bombPass` flag, while the rules still apply to everyone.
+- A client sees power-ups only if it asks with `powerUps=1` in the `/ws` query, and sees Bomb Pass (`w` tiles and the `bombPass` flag, #318) only when it also asks with `bombPass=1`, as the Godot client does. Clients without `powerUps=1` (such as the load tool and the browser smoke page) see power-up tiles as floor and no `powerUps` field; clients without `bombPass=1` see `w` as floor, get no `bombPass` flag, and their human players leave `w` on the floor so movement prediction and Kick stay aligned (bots and `bombPass=1` players can still collect `w`).
 
 ## Browser smoke check
 

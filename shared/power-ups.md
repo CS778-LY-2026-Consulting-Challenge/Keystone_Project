@@ -30,7 +30,7 @@ A player starts with 1 bomb, range 1, speed 0, and no kick, shield, remote, pier
 
 ## Picking up
 
-After movement and sliding bombs each tick, every living player standing on a power-up can pick it up subject to the limits above. A successful pickup changes the tile to floor in that tick's tile changes.
+After movement and sliding bombs each tick, every living player standing on a power-up can pick it up subject to the limits above. A successful pickup changes the tile to floor in that tick's tile changes. Human players on clients that did not negotiate `bombPass=1` (#318) leave `w` on the floor so their movement prediction and Kick behavior stay consistent with what their client displays.
 
 ## Kicking
 

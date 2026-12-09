@@ -840,3 +840,142 @@ test('real WebSocket negotiates bombPass=1 separately from powerUps=1 (#318)', {
   assert.equal(Object.hasOwn(oldJsonPU, 'bombPass'), false, 'JSON powerUps=1 without bombPass=1 omits bombPass');
   await Promise.all(clients.map(client => client.stream.return()));
 });
+
+test('mixed-version room: legacy player leaves w on the floor and can still kick a bomb afterward (#318)', () => {
+  let now = 0;
+  const map = makeMap(Array(100).fill('.'.repeat(100)));
+  const game = new Game({ map, now: () => now, powerUpShare: 0, botRandom: () => 0.5 });
+  const optedIn = game.connect(() => {}, {
+    binarySnapshots: true, collapseSnapshots: true, rankedSnapshots: true,
+    standingsSnapshots: true, powerUpSnapshots: true, bombPassSnapshots: true, healSnapshots: true
+  });
+  const legacy = game.connect(() => {}, {
+    binarySnapshots: true, collapseSnapshots: true, rankedSnapshots: true,
+    standingsSnapshots: true, powerUpSnapshots: true, healSnapshots: true
+  });
+  let inviteCode;
+  optedIn.send = (type, fields) => { if (type === 'joined') inviteCode = fields.inviteCode; };
+  game.handle(optedIn, { type: 'create_room', requestId: 1, displayName: 'New' });
+  game.handle(legacy, { type: 'join_room', requestId: 1, displayName: 'Old', inviteCode });
+  game.handle(optedIn, { type: 'client_ready', ready: true });
+  game.handle(legacy, { type: 'client_ready', ready: true });
+  game.handle(optedIn, { type: 'start_match' });
+  game.tick();
+
+  const room = optedIn.room;
+  room.botControllers.clear();
+  for (const bot of room.bots) Object.assign(bot, { x: 98, y: 98 });
+  // Put legacy player with Kick at (1, 1), Bomb Pass boots 'w' at (2, 1), and a resting bomb at (3, 1).
+  Object.assign(legacy.player, { x: 1, y: 1, hp: 3, kick: true, bombPass: false });
+  Object.assign(optedIn.player, { x: 1, y: 3, hp: 3, kick: true, bombPass: false });
+  room.combat.tiles[1 * 100 + 2] = 'w';
+  room.combat.placeBomb({ playerId: 999999, squadId: 999999, x: 3, y: 1, maxBombs: 1, blastRange: 1 }, room.tick);
+
+  // Legacy player steps onto (2, 1): does not collect 'w', leaving it on the floor.
+  legacy.nextMoveTick = room.tick + 1;
+  game.handle(legacy, { type: 'input', seq: 1, move: 'right', placeBomb: false });
+  game.tick();
+  assert.deepEqual([legacy.player.x, legacy.player.y], [2, 1]);
+  assert.equal(legacy.player.bombPass, false, 'legacy client without bombPass=1 does not collect w');
+  assert.equal(room.combat.tiles[1 * 100 + 2], 'w', 'w stays on the floor for eligible players');
+
+  // Legacy player then steps right into the resting bomb at (3, 1): kicks it instead of walking onto it.
+  legacy.nextMoveTick = room.tick + 1;
+  game.handle(legacy, { type: 'input', seq: 2, move: 'right', placeBomb: false });
+  game.tick();
+  assert.deepEqual([legacy.player.x, legacy.player.y], [2, 1], 'legacy player stays put while kicking the bomb');
+  const kickedBomb = [...room.combat.bombs.values()][0];
+  assert.ok(kickedBomb.slide && kickedBomb.slide.dx === 1 && kickedBomb.slide.dy === 0,
+    'legacy player still kicks the bomb after stepping on w');
+  game.tick();
+  game.tick();
+  assert.equal(kickedBomb.x, 4, 'kicked bomb slides right as expected');
+
+  // Move legacy player out of the way and let the opted-in player step onto (2, 1): collects 'w'.
+  legacy.player.y = 5;
+  Object.assign(optedIn.player, { x: 1, y: 1 });
+  optedIn.nextMoveTick = room.tick + 1;
+  game.handle(optedIn, { type: 'input', seq: 1, move: 'right', placeBomb: false });
+  game.tick();
+  assert.equal(optedIn.player.bombPass, true, 'opted-in bombPass=1 player collects w');
+  assert.equal(room.combat.tiles[1 * 100 + 2], '.', 'w clears once an eligible player collects it');
+
+  // Bots remain eligible to collect 'w' as well.
+  const bot = room.bots[0];
+  const botController = new BotController(() => 0.5, 'beginner');
+  botController.nextMoveTick = room.tick + 10;
+  room.botControllers.set(bot, botController);
+  Object.assign(bot, { x: 10, y: 10, hp: 3, bombPass: false });
+  room.combat.tiles[10 * 100 + 10] = 'w';
+  game.tick();
+  assert.equal(bot.bombPass, true, 'bots still collect w in a mixed-version room');
+  assert.equal(room.combat.tiles[10 * 100 + 10], '.');
+});
+
+test('real WebSocket mixed-version: legacy player stepping on w still kicks a resting bomb (#318)', { timeout: 5000 }, async t => {
+  const server = createGameServer({ map: makeMap(Array(100).fill('.'.repeat(100))), powerUpShare: 0 });
+  t.after(() => server.close());
+  const { port } = await server.listen(0);
+  async function connect(query) {
+    const ws = new WebSocket(`ws://127.0.0.1:${port}/ws?${query}`);
+    const stream = on(ws, 'message', { signal: AbortSignal.timeout(4000) });
+    await once(ws, 'open');
+    return { ws, stream, send: (type, fields = {}) => ws.send(JSON.stringify({ v: 0, type, ...fields })) };
+  }
+  async function next(client, type) {
+    for (;;) {
+      const { value: [bytes, binary] } = await client.stream.next();
+      if (binary && type === 'snapshot') return bytes;
+      if (!binary) {
+        const message = JSON.parse(bytes);
+        if (message.type === type) return message;
+      }
+    }
+  }
+  const optedIn = await connect('snapshot=binary-v2&squadRank=1&standings=1&powerUps=1&heal=1&bombPass=1');
+  optedIn.send('create_room', { requestId: 1, displayName: 'New' });
+  const joined = await next(optedIn, 'joined');
+  const legacy = await connect('snapshot=binary-v2&squadRank=1&standings=1&powerUps=1&heal=1');
+  legacy.send('join_room', { requestId: 1, displayName: 'Old', inviteCode: joined.inviteCode });
+  await next(legacy, 'joined');
+  for (const client of [optedIn, legacy]) client.send('client_ready', { ready: true });
+  for (;;) {
+    const state = await next(optedIn, 'lobby_state');
+    if (state.squadMembers.length === 2 && state.squadMembers.every(member => member.ready)) break;
+  }
+  optedIn.send('start_match');
+  const legacyStart = { ...(await next(legacy, 'match_start')), map: { width: 100, height: 100 } };
+  await next(optedIn, 'match_start');
+  await next(legacy, 'snapshot');
+  await next(optedIn, 'snapshot');
+
+  const [room] = server.game.rooms.values();
+  room.botControllers.clear();
+  for (const bot of room.bots) Object.assign(bot, { x: 98, y: 98 });
+  const legacyMember = [...room.members].find(m => !m.bombPassSnapshots);
+  Object.assign(legacyMember.player, { x: 1, y: 1, hp: 3, kick: true, bombPass: false });
+  room.combat.tiles[1 * 100 + 2] = 'w';
+  room.combat.placeBomb({ playerId: 999999, squadId: 999999, x: 3, y: 1, maxBombs: 1, blastRange: 1 }, room.tick);
+
+  // Legacy client holds right over real WebSocket: steps onto (2, 1), leaves 'w', then kicks the bomb at (3, 1).
+  legacy.send('input', { seq: 1, move: 'right', placeBomb: false });
+  let kicked = false;
+  for (let i = 0; i < 40; i++) {
+    const frame = await next(legacy, 'snapshot');
+    const decoded = snapshotReader.decodeBinarySnapshot(Uint8Array.from(frame).buffer, legacyStart);
+    assert.ok(decoded, 'legacy v6 frame always decodes');
+    legacy.send('snapshot_ack', { tick: decoded.tick });
+    const me = decoded.players.find(p => p.playerId === legacyMember.player.playerId);
+    assert.equal(me.powerUps?.bombPass, false, 'legacy player never receives bombPass');
+    const bomb = decoded.bombs[0];
+    if (bomb && bomb.x > 3) {
+      assert.equal(me.x, 2, 'legacy player kicked the bomb from (2, 1) without walking onto (3, 1)');
+      kicked = true;
+      break;
+    }
+  }
+  assert.equal(kicked, true, 'legacy player kicked the bomb after stepping over w');
+  assert.equal(legacyMember.player.bombPass, false);
+  assert.equal(room.combat.tiles[1 * 100 + 2], 'w', 'w remains on the floor');
+  await Promise.all([optedIn, legacy].map(client => client.stream.return()));
+});
