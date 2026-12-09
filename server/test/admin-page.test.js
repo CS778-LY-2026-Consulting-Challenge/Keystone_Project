@@ -28,10 +28,10 @@ test('the admin settings form exposes ghost, bot fill and collapse controls with
   assert.equal(Number(maxBots.match(/\bmax="([^"]+)"/)?.[1]), MAX_BOTS);
 });
 
-const settingsScript = between('function setSettingControl(', 'function showEvents(')
+const settingsScript = between('function editableSettings(', 'function showEvents(')
   + between('function formatDuration(', 'function formatCountdown(');
 
-function settingsHarness(initial, matchDurationMs = 300_000) {
+function settingsHarness(initial, { matchDurationMs = 300_000, api } = {}) {
   const writes = [];
   const toasts = [];
   let pending;
@@ -58,13 +58,14 @@ function settingsHarness(initial, matchDurationMs = 300_000) {
   const context = vm.createContext({
     COLLAPSE_WARNING_MS,
     COLLAPSE_WAVE_COUNT,
+    session: 1,
     lastState: { nextMatchSettings: { matchDurationMs } },
     shownSettings: null,
     $(id) { return elements.get(id); },
     t: (key, ...args) => args.length ? `${key}:${args.join(',')}` : key,
     toast(text, isError) { toasts.push({ text, isError }); },
     act: (done, request) => { pending = request(); return pending; },
-    api: async (method, path, body) => { writes.push({ method, path, body: { ...body } }); },
+    api: api ?? (async (method, path, body) => { writes.push({ method, path, body: { ...body } }); }),
   });
   vm.runInContext(settingsScript, context);
   context.fillSettingsForm(initial);
@@ -131,6 +132,16 @@ test('the settings form previews, validates and saves collapse schedule changes'
   assert.equal(writes.length, 0);
   assert.deepEqual(toasts, [{ text: 'collapseExceedsMatch:5:40,5:00', isError: true }]);
 
+  // Fractional millisecond overflow preserves sub-second precision so both times remain distinct.
+  elements.get('collapse-start').value = '220.001';
+  elements.get('collapse-interval').value = '10';
+  context.markChanged();
+  assert.equal(elements.get('collapse-summary').textContent, 'collapseExceedsMatch:5:00.001,5:00');
+  assert.equal(elements.get('collapse-summary').className, 'form-note bad');
+  context.saveSettings({ preventDefault() {} });
+  assert.equal(writes.length, 0);
+  assert.deepEqual(toasts.at(-1), { text: 'collapseExceedsMatch:5:00.001,5:00', isError: true });
+
   // An unrelated server poll update preserves the user's collapse draft.
   elements.get('collapse-start').value = '45';
   elements.get('collapse-interval').value = '12.5';
@@ -150,6 +161,57 @@ test('the settings form previews, validates and saves collapse schedule changes'
     path: '/admin/api/config',
     body: { collapseStartMs: 45_000, collapseIntervalMs: 12_500 },
   }]);
+});
+
+test('a delayed settings save reconciles the response without discarding newer edits', async () => {
+  const defaults = {
+    ghostsEnabled: false,
+    ghostBombCooldownMs: 5_000,
+    botFillEnabled: true,
+    maxBots: 98,
+    collapseStartMs: 60_000,
+    collapseIntervalMs: 10_000,
+  };
+  let release;
+  const reply = new Promise(resolve => { release = resolve; });
+  const { context, elements, getPending } = settingsHarness(defaults, {
+    api: async () => reply,
+  });
+
+  // Save First collapse = 35 s, then edit Time between collapses = 12 s while the request is in flight.
+  elements.get('collapse-start').value = '35';
+  context.markChanged();
+  context.saveSettings({ preventDefault() {} });
+  elements.get('collapse-interval').value = '12';
+  context.markChanged();
+
+  const savedSettings = { ...defaults, matchDurationMs: 300_000, collapseStartMs: 35_000 };
+  release({ json: async () => ({ nextMatchSettings: savedSettings }) });
+  await getPending();
+
+  // The saved field settles, the newer interval draft survives, and a subsequent poll keeps it intact.
+  assert.equal(elements.get('collapse-start').value, 35);
+  assert.equal(elements.get('collapse-start').classes.has('changed'), false);
+  assert.equal(elements.get('collapse-interval').value, '12');
+  assert.equal(elements.get('collapse-interval').classes.has('changed'), true);
+
+  context.syncSettingsForm(context.editableSettings(savedSettings));
+  assert.equal(elements.get('collapse-interval').value, '12');
+  assert.equal(elements.get('collapse-interval').classes.has('changed'), true);
+
+  // Editing the submitted field itself (even back to the old server value) while saving is also preserved.
+  let releaseSecond;
+  const secondReply = new Promise(resolve => { releaseSecond = resolve; });
+  const second = settingsHarness(defaults, { api: async () => secondReply });
+  second.elements.get('collapse-start').value = '35';
+  second.context.markChanged();
+  second.context.saveSettings({ preventDefault() {} });
+  second.elements.get('collapse-start').value = '60';
+  second.context.markChanged();
+  releaseSecond({ json: async () => ({ nextMatchSettings: savedSettings }) });
+  await second.getPending();
+  assert.equal(second.elements.get('collapse-start').value, '60');
+  assert.equal(second.elements.get('collapse-start').classes.has('changed'), true);
 });
 
 test('the zero-bot mix preview wording fits both disabled fill and a zero cap', () => {

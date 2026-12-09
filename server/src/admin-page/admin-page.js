@@ -917,15 +917,7 @@ function saveMixNext(event) {
 // The table beside it compares one match's settings with the next.
 function showSettings(state) {
 	const next = state.nextMatchSettings;
-	const editable = {
-		ghostsEnabled: next.ghostsEnabled,
-		ghostBombCooldownMs: next.ghostBombCooldownMs,
-		botFillEnabled: next.botFillEnabled,
-		maxBots: next.maxBots,
-		collapseStartMs: next.collapseStartMs,
-		collapseIntervalMs: next.collapseIntervalMs,
-	};
-	syncSettingsForm(editable);
+	syncSettingsForm(editableSettings(next));
 
 	const matches = state.rooms.filter((room) => room.settings);
 	if (!matches.some((room) => room.roomId === settingsRoomId)) {
@@ -948,6 +940,17 @@ function showSettings(state) {
 	}
 }
 
+function editableSettings(next) {
+	return {
+		ghostsEnabled: next.ghostsEnabled,
+		ghostBombCooldownMs: next.ghostBombCooldownMs,
+		botFillEnabled: next.botFillEnabled,
+		maxBots: next.maxBots,
+		collapseStartMs: next.collapseStartMs,
+		collapseIntervalMs: next.collapseIntervalMs,
+	};
+}
+
 function setSettingControl(name, value) {
 	if (name === 'ghostsEnabled') $('ghosts-enabled').checked = value;
 	else if (name === 'ghostBombCooldownMs') $('ghost-cooldown').value = value / 1000;
@@ -963,11 +966,15 @@ function fillSettingsForm(next) {
 	markChanged();
 }
 
-function syncSettingsForm(next) {
+function syncSettingsForm(next, submitted = null) {
 	if (!shownSettings) return fillSettingsForm(next);
 	const values = settingsFormValues();
 	for (const [name, value] of Object.entries(next)) {
-		if (values[name] === shownSettings[name] && value !== shownSettings[name]) setSettingControl(name, value);
+		const isSubmitted = Boolean(submitted && Object.hasOwn(submitted, name));
+		const shouldSync = isSubmitted
+			? values[name] === submitted[name]
+			: values[name] === shownSettings[name] && value !== shownSettings[name];
+		if (shouldSync) setSettingControl(name, value);
 	}
 	shownSettings = next;
 	markChanged();
@@ -1012,13 +1019,13 @@ function updateCollapseSummary(values = settingsFormValues()) {
 	}
 	const lastWaveAtMs = collapseLastWaveAtMs(values);
 	if (lastWaveAtMs > duration) {
-		summary.textContent = t('collapseExceedsMatch', formatDuration(lastWaveAtMs), formatDuration(duration));
+		summary.textContent = t('collapseExceedsMatch', formatPreciseDuration(lastWaveAtMs), formatPreciseDuration(duration));
 		summary.className = 'form-note bad';
 		return;
 	}
 	const finalAtMs = lastWaveAtMs - COLLAPSE_WARNING_MS;
 	summary.textContent = t('collapseSummary', COLLAPSE_WAVE_COUNT,
-		formatDuration(finalAtMs), formatDuration(lastWaveAtMs), formatDuration(duration));
+		formatPreciseDuration(finalAtMs), formatPreciseDuration(lastWaveAtMs), formatPreciseDuration(duration));
 	summary.className = 'form-note muted';
 }
 
@@ -1051,12 +1058,19 @@ function saveSettings(event) {
 		const duration = settingsMatchDurationMs();
 		const lastWaveAtMs = collapseLastWaveAtMs(values);
 		if (Number.isSafeInteger(duration) && lastWaveAtMs > duration) {
-			return toast(t('collapseExceedsMatch', formatDuration(lastWaveAtMs), formatDuration(duration)), true);
+			return toast(t('collapseExceedsMatch', formatPreciseDuration(lastWaveAtMs), formatPreciseDuration(duration)), true);
 		}
 	}
+	const mine = session;
 	act(t('done.save'), async () => {
-		await api('POST', '/admin/api/config', changed);
-		shownSettings = null; // Refill the form from the server's answer.
+		const response = await api('POST', '/admin/api/config', changed);
+		const saved = await response?.json?.();
+		if (mine !== session) return;
+		if (saved?.nextMatchSettings) {
+			syncSettingsForm(editableSettings(saved.nextMatchSettings), changed);
+		} else if (shownSettings) {
+			syncSettingsForm({ ...shownSettings, ...changed }, changed);
+		}
 	});
 }
 
@@ -1277,6 +1291,17 @@ function formatDuration(ms) {
 	const h = Math.floor(s / 3600);
 	const rest = `${Math.floor(s / 60) % 60}:${String(s % 60).padStart(2, '0')}`;
 	return h > 0 ? `${h}:${rest.padStart(5, '0')}` : rest;
+}
+
+function formatPreciseDuration(ms) {
+	if (ms == null) return '–';
+	const totalMs = Math.max(0, Math.round(ms));
+	const wholeSeconds = Math.floor(totalMs / 1000);
+	const remainderMs = totalMs % 1000;
+	const base = formatDuration(wholeSeconds * 1000);
+	if (remainderMs === 0) return base;
+	const frac = String(remainderMs).padStart(3, '0').replace(/0+$/, '');
+	return `${base}.${frac}`;
 }
 
 function formatCountdown(ms) {
