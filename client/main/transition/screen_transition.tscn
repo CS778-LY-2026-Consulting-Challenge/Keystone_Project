@@ -1,0 +1,137 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://main/transition/screen_transition.gd" id="1_script"]
+[ext_resource type="Shader" path="res://main/transition/pixel_dither.gdshader" id="2_cover"]
+[ext_resource type="Theme" path="res://screens/ui/ui_theme.tres" id="3_theme"]
+[ext_resource type="Shader" path="res://main/transition/loading_pattern.gdshader" id="4_pattern"]
+[ext_resource type="Texture2D" path="res://assets/power_ups/power_ups.png" id="5_icons"]
+[ext_resource type="Shader" path="res://main/transition/loading_bar.gdshader" id="6_bar"]
+[ext_resource type="SpriteFrames" path="res://match/player/me_frames.tres" id="7_frames"]
+[ext_resource type="Script" path="res://screens/ui/action_button.gd" id="8_action_button"]
+
+[sub_resource type="ShaderMaterial" id="CoverMaterial"]
+shader = ExtResource("2_cover")
+shader_parameter/progress = 1.0
+
+[sub_resource type="ShaderMaterial" id="PatternMaterial"]
+shader = ExtResource("4_pattern")
+shader_parameter/icons = ExtResource("5_icons")
+
+[sub_resource type="ShaderMaterial" id="BarMaterial"]
+shader = ExtResource("6_bar")
+
+[node name="ScreenTransition" type="CanvasLayer"]
+layer = 50
+script = ExtResource("1_script")
+
+[node name="Frozen" type="TextureRect" parent="."]
+visible = false
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+expand_mode = 1
+
+[node name="Cover" type="ColorRect" parent="."]
+material = SubResource("CoverMaterial")
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+
+[node name="Loading" type="Control" parent="."]
+layout_mode = 3
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+theme = ExtResource("3_theme")
+
+[node name="Pattern" type="ColorRect" parent="Loading"]
+material = SubResource("PatternMaterial")
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+
+[node name="Center" type="CenterContainer" parent="Loading"]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+
+[node name="Card" type="PanelContainer" parent="Loading/Center"]
+layout_mode = 2
+theme_type_variation = &"StatusCard"
+
+[node name="Rows" type="VBoxContainer" parent="Loading/Center/Card"]
+layout_mode = 2
+theme_override_constants/separation = 18
+
+[node name="Top" type="HBoxContainer" parent="Loading/Center/Card/Rows"]
+layout_mode = 2
+theme_override_constants/separation = 24
+
+[node name="Runner" type="Control" parent="Loading/Center/Card/Rows/Top"]
+custom_minimum_size = Vector2(96, 96)
+layout_mode = 2
+mouse_filter = 2
+
+[node name="Body" type="AnimatedSprite2D" parent="Loading/Center/Card/Rows/Top/Runner"]
+position = Vector2(48, 48)
+sprite_frames = ExtResource("7_frames")
+animation = &"walk_right"
+
+[node name="Message" type="Label" parent="Loading/Center/Card/Rows/Top"]
+custom_minimum_size = Vector2(440, 0)
+layout_mode = 2
+theme_type_variation = &"Heading"
+text = "Joining room..."
+vertical_alignment = 1
+
+[node name="Bar" type="ColorRect" parent="Loading/Center/Card/Rows"]
+material = SubResource("BarMaterial")
+custom_minimum_size = Vector2(560, 20)
+layout_mode = 2
+size_flags_horizontal = 4
+mouse_filter = 2
+
+[node name="Tip" type="HBoxContainer" parent="Loading/Center/Card/Rows"]
+layout_mode = 2
+theme_override_constants/separation = 12
+
+[node name="TipChip" type="Label" parent="Loading/Center/Card/Rows/Tip"]
+layout_mode = 2
+size_flags_vertical = 0
+theme_type_variation = &"ChipYellow"
+text = "TIP"
+
+[node name="TipText" type="Label" parent="Loading/Center/Card/Rows/Tip"]
+custom_minimum_size = Vector2(500, 0)
+layout_mode = 2
+theme_type_variation = &"Hint"
+text = "Walk into a bomb with Kick to send it sliding."
+autowrap_mode = 3
+
+[node name="Actions" type="HBoxContainer" parent="Loading/Center/Card/Rows"]
+layout_mode = 2
+alignment = 2
+
+[node name="Cancel" type="Button" parent="Loading/Center/Card/Rows/Actions"]
+layout_mode = 2
+mouse_default_cursor_shape = 2
+theme_type_variation = &"SmallButton"
+text = "Cancel"
+script = ExtResource("8_action_button")

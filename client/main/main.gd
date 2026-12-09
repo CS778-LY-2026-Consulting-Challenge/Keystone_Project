@@ -1,11 +1,18 @@
 extends Node
-## Switches between the start, lobby and match screens.
+## Switches between the start, lobby and match screens. Each switch runs the screen transition
+## (main/transition/): begin() freezes the old screen under a cover, the screens change at once, and
+## finish() reveals the new one when it is ready, so the game never waits for the animation.
 
 const MATCH_SCENE := preload("res://match/match.tscn")
 const START_SCENE := preload("res://screens/start/start.tscn")
 const LOBBY_SCENE := preload("res://screens/lobby/lobby.tscn")
 const ReconnectingNotice := preload("res://main/reconnecting_notice.gd")
 const RECONNECTING_SCENE := preload("res://main/reconnecting_notice.tscn")
+const TRANSITION_SCENE := preload("res://main/transition/screen_transition.tscn")
+const ScreenTransition := preload("res://main/transition/screen_transition.gd")
+## What the loading card says while the game waits for each screen.
+const JOINING_TEXT := "Joining room"
+const MATCH_LOADING_TEXT := "Loading the match"
 
 var _home: StartScreen
 var _lobby: LobbyScreen
@@ -14,13 +21,20 @@ var _active_match_id := ""
 var _pending_match_start: Dictionary = {}
 ## Shown over the match while the connection is stalled or the view is catching up.
 var _reconnecting: ReconnectingNotice
+var _transition: ScreenTransition
+## The player's character, which runs on the loading card.
+var _character := ""
 
 
 func _ready() -> void:
 	_home = START_SCENE.instantiate()
 	add_child(_home)
-	_home.create_requested.connect(Connection.create_room)
-	_home.join_requested.connect(Connection.join_room)
+	_home.create_requested.connect(func(display_name: String, character: String) -> void:
+		_character = character
+		Connection.create_room(display_name, character))
+	_home.join_requested.connect(func(code: String, display_name: String, character: String) -> void:
+		_character = character
+		Connection.join_room(code, display_name, character))
 	_home.cancel_requested.connect(Connection.leave)
 	var invite_code := Connection.invite_code_from_page()
 	if not invite_code.is_empty():
@@ -37,12 +51,34 @@ func _ready() -> void:
 	_reconnecting = RECONNECTING_SCENE.instantiate()
 	add_child(_reconnecting)
 
+	_transition = TRANSITION_SCENE.instantiate()
+	add_child(_transition)
+	_transition.cancel_requested.connect(Connection.leave)
+	_transition.input_released.connect(_on_transition_input_released)
+
 	Connection.message_received.connect(_on_message_received)
 	Connection.status_changed.connect(_on_status_changed)
 	Connection.room_joined.connect(_on_room_joined)
 	Connection.match_stalled_changed.connect(_update_connection_notice)
 	Connection.match_resyncing_changed.connect(_update_connection_notice)
 	SoundEffects.play_lobby_music()
+	_open_first_screen()
+
+
+## The game opens covered. Compile the transition shaders while it is, tell the web page to take its
+## loading screen down, then reveal the start screen.
+func _open_first_screen() -> void:
+	_transition.warm_up()
+	await _transition.warmed_up
+	if OS.has_feature("web"):
+		JavaScriptBridge.eval("window.keystoneGameReady && window.keystoneGameReady();", true)
+	_transition.finish_opening()
+
+
+## The reveal has ended, so the match can read the movement keys now.
+func _on_transition_input_released() -> void:
+	if _match_view != null:
+		_match_view.release_input()
 
 
 func _update_connection_notice(_changed: bool) -> void:
@@ -63,6 +99,8 @@ func _on_message_received(message: Dictionary) -> void:
 			if message.get("map", {}).has("tiles"):
 				_show_match(message)
 			elif message.matchId != _active_match_id:
+				# The map comes with the first full snapshot: hold the cover until then.
+				_transition.begin(MATCH_LOADING_TEXT, _character)
 				_close_match()
 				_pending_match_start = message
 		"snapshot":
@@ -75,22 +113,29 @@ func _on_message_received(message: Dictionary) -> void:
 func _on_status_changed(status: Connection.Status) -> void:
 	match status:
 		Connection.Status.CONNECTING:
+			_transition.begin(JOINING_TEXT, _character, true)
 			_home.set_connection_status(true, "Connecting…")
 		Connection.Status.RECONNECTING:
 			_lobby.show_reconnecting()
 		Connection.Status.OFFLINE:
+			_transition.begin()
 			_close_match()
 			_lobby.close()
 			_home.show_with_status(_connection_message())
 			SoundEffects.play_lobby_music()
+			_transition.finish()
 
 
 func _on_room_joined() -> void:
+	# Rejoining after a dropped connection keeps the lobby on screen, so it needs no transition.
+	if not _lobby.visible:
+		_transition.begin(JOINING_TEXT, _character)
 	_close_match()
 	_home.hide()
 	_lobby.open(Connection.invite_code, Connection.invite_url)
 	Connection.send({"type": "client_ready", "ready": true})
 	SoundEffects.play_lobby_music()
+	_transition.finish()
 
 
 func _on_start_requested() -> void:
@@ -113,13 +158,20 @@ func _apply_snapshot(snapshot: Dictionary) -> void:
 
 
 func _show_match(match_start: Dictionary) -> void:
+	_transition.begin(MATCH_LOADING_TEXT, _character)
 	_close_match()
 	_active_match_id = match_start.matchId
 	_home.hide()
 	_lobby.close()
 	_match_view = MATCH_SCENE.instantiate()
 	add_child(_match_view)
+	# The last child hears input first: keep the transition there, so it holds the keys until its reveal
+	# ends. The match would miss a key let go before then, so it reads the held keys only once the
+	# transition lets them through.
+	move_child(_transition, -1)
+	_match_view.hold_input()
 	_match_view.start_match(match_start, Connection.player_id)
+	_transition.finish()
 
 
 func _close_match() -> void:
