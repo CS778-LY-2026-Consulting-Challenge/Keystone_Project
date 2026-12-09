@@ -691,7 +691,7 @@ export class Game {
     const state = { roomId: room.roomId, phase: 'lobby', seatCount: room.members.size, maxSeats: this.roomCapacity,
       countdownMs, hostPlayerId: lobbyHost(room).player.playerId };
     for (const client of room.members) {
-      // A join or readiness change can cancel a start before the same tick broadcasts.
+      // A join, departure or readiness change can cancel a start before the same tick broadcasts.
       if (client.startPending && countdownMs !== 0) {
         client.startPending = false;
         this.error(client, 'INVALID_ACTION');
@@ -1474,6 +1474,7 @@ export class Game {
       client.room = null;
       room.playerIds.delete(client.player.playerId);
       room.squads.get(client.player.squadId).delete(client);
+      room.startRequested = false;
       room.countdownEndsAt = null;
       room.lobbyDirty = true;
       // Readiness and broadcasts are reconsidered on the next tick. Removal
