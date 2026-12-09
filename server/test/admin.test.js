@@ -434,7 +434,9 @@ test('admin ghost settings validate updates and stay fixed once a match starts',
   assert.equal(getConfig.headers.get('allow'), 'POST');
   for (const config of [{}, [], { ghostsEnabled: 'true' }, { ghostBombCooldownMs: 4999 },
     { ghostBombCooldownMs: 5000.5 }, { ghostsEnabled: true, movementSpeed: 20 },
-    { collapseStartMs: 5000 }, { collapseIntervalMs: 5000 }, { botFillEnabled: 'false' },
+    { collapseStartMs: 4999 }, { collapseIntervalMs: 4999 }, { collapseStartMs: 10000.5 },
+    { collapseIntervalMs: '15000' }, { collapseStartMs: 180_001 }, { collapseIntervalMs: 30_001 },
+    { collapseStartMs: 260_001, collapseIntervalMs: 5_000 }, { botFillEnabled: 'false' },
     { botFillEnabled: 0 }, { botFillEnabled: null }, { maxBots: -1 }, { maxBots: 99 },
     { maxBots: 10.5 }, { maxBots: '10' }, { maxBots: null }, { maxBots: true },
     { botMix: 'advanced' },
@@ -509,6 +511,83 @@ test('WebSocket ghostDeadline opt-in selects a compatible room deadline', async 
     assert.equal(guestStart.ghostPlayEndsAtMs, guests.ghostDeadline ? expected : undefined);
     assert.equal(guestStart.ghostControls, guests.ghostControls || undefined);
   }
+});
+
+test('admin collapse timing updates next matches without altering running matches', async t => {
+  const { server, admin, connect, state } = await fixture(t);
+  const configure = config => admin('/admin/api/config', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(config)
+  });
+  const makeLobby = async displayName => {
+    const host = await connect({ binary: true });
+    host.send({ type: 'create_room', displayName, requestId: 1 });
+    await host.wait(m => m.type === 'joined');
+    host.send({ type: 'client_ready', ready: true });
+    await host.wait(m => m.type === 'lobby_state' && m.squadMembers[0].ready);
+    return host;
+  };
+  const startMatch = async host => {
+    host.send({ type: 'start_match' });
+    return host.wait(m => m.type === 'match_start');
+  };
+
+  const defaults = (await state()).nextMatchSettings;
+  const firstHost = await makeLobby('First');
+  const secondHost = await makeLobby('Second');
+  const first = await startMatch(firstHost);
+
+  // Combined payload with invalid collapse timing must reject without toggling ghosts.
+  await assertNoStore(await configure({ ghostsEnabled: true, collapseStartMs: 200_000 }), 400);
+  assert.equal((await state()).nextMatchSettings.ghostsEnabled, false);
+
+  // Update both collapse fields together, then refine collapseStartMs alone.
+  const firstUpdate = await assertNoStore(await configure({ collapseStartMs: 15_000, collapseIntervalMs: 10_000 }), 200);
+  assert.equal(firstUpdate.nextMatchSettings.collapseStartMs, 15_000);
+  assert.equal(firstUpdate.nextMatchSettings.collapseIntervalMs, 10_000);
+  assert.equal(firstUpdate.nextMatchSettings.finalStageAtMs, 15_000 + 8 * 10_000 - 5_000);
+
+  const { nextMatchSettings } = await assertNoStore(await configure({ collapseStartMs: 10_000 }), 200);
+  assert.equal(nextMatchSettings.collapseStartMs, 10_000);
+  assert.equal(nextMatchSettings.collapseIntervalMs, 10_000);
+  assert.equal(nextMatchSettings.finalStageAtMs, 85_000);
+  assert.equal(server.game.finalStageMs, 85_000);
+
+  // Start the second match (which was already in the lobby before the config change).
+  const second = await startMatch(secondHost);
+  assert.equal(first.finalStageAtMs, defaults.finalStageAtMs);
+  assert.equal(second.finalStageAtMs, 85_000);
+
+  // Verify the running first match keeps its original waves while the new match collapses at 10 s.
+  const rooms = [...server.game.rooms.values()];
+  const firstRoom = rooms.find(room => room.matchId === first.matchId);
+  const secondRoom = rooms.find(room => room.matchId === second.matchId);
+  assert.equal(firstRoom.collapseWaves[0].atMs, 60_000);
+  assert.equal(secondRoom.collapseWaves[0].atMs, 10_000);
+
+  // Advance both rooms to 10 s (tick 200): only the second room collapses wave 0.
+  firstRoom.tick = 199;
+  secondRoom.tick = 199;
+  server.game.tick();
+  assert.equal(firstRoom.collapseWave, 0);
+  assert.equal(secondRoom.collapseWave, 1);
+
+  // Advance the first room to 60 s (tick 1200): it collapses on its original schedule.
+  firstRoom.tick = 1199;
+  server.game.tick();
+  assert.equal(firstRoom.collapseWave, 1);
+
+  // Resuming the first match keeps its original finalStageAtMs; resetting it applies the new schedule.
+  const resumed = await connect({ binary: true });
+  resumed.send({ type: 'resume_match', token: first.resumeToken });
+  const resumedStart = await resumed.wait(m => m.type === 'match_start');
+  assert.equal(resumedStart.finalStageAtMs, defaults.finalStageAtMs);
+
+  const resetReply = await assertNoStore(await admin('/admin/api/match/reset', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ roomId: firstRoom.roomId, matchId: first.matchId })
+  }), 200);
+  assert.deepEqual(resetReply.settings, nextMatchSettings);
+  assert.equal(firstRoom.collapseWaves[0].atMs, 10_000);
 });
 
 test('match start keeps older clients compatible with the five-second ghost default', async t => {
