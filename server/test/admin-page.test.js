@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 import { COLLAPSE_WARNING_MS, COLLAPSE_WAVE_COUNT, MAX_BOTS, MIN_GHOST_BOMB_COOLDOWN_MS } from '../src/game.js';
+import { DEFAULT_ENABLED_POWER_UPS, POWER_UP_WEIGHTS, POWER_UPS, RARE_POWER_UPS } from '../src/power-ups.js';
 
 const html = readFileSync(new URL('../src/admin-page/index.html', import.meta.url), 'utf8');
 const source = readFileSync(new URL('../src/admin-page/admin-page.js', import.meta.url), 'utf8');
@@ -334,3 +335,227 @@ for (const changed of [false, true]) {
     assert.deepEqual(effects, changed ? [] : ['link', 'url', 'click']);
   });
 }
+
+test('admin power-ups tab and specs match server power-up definitions and translations', () => {
+  assert.match(html, /role="tab"[^>]*data-view="powerups"/);
+  for (const id of ['powerups-form', 'powerups-help', 'powerups-list', 'powerups-count', 'powerups-enable-all',
+    'powerups-disable-all', 'powerups-save', 'powerups-revert', 'powerups-note', 'powerups-room', 'powerups-rows']) {
+    assert.match(html, new RegExp(`id="${id}"`), `expected #${id}`);
+  }
+  assert.match(html, /data-i18n="powerUpDropShareCol"/);
+
+  const specsAndStrings = between('const POWER_UP_SPECS = [', '// Tick time and CPU')
+    + between('const STRINGS = {', 'const $ =');
+  const context = vm.createContext({});
+  vm.runInContext(`${specsAndStrings}\nglobalThis.POWER_UP_SPECS = POWER_UP_SPECS;\nglobalThis.STRINGS = STRINGS;`, context);
+
+  const expected = Object.entries(POWER_UPS).map(([tile, key]) => ({
+    key,
+    tile,
+    weight: POWER_UP_WEIGHTS[tile],
+    rare: RARE_POWER_UPS.includes(tile),
+  }));
+  assert.deepEqual(Array.from(context.POWER_UP_SPECS, spec => ({ ...spec })), expected);
+  for (const lang of ['en', 'zh']) {
+    for (const { key } of expected) {
+      assert.equal(typeof context.STRINGS[lang][`powerUp.${key}`], 'string', `missing ${lang} powerUp.${key}`);
+      assert.equal(typeof context.STRINGS[lang][`powerUpDesc.${key}`], 'string', `missing ${lang} powerUpDesc.${key}`);
+    }
+  }
+});
+
+const powerUpsScript = between('const POWER_UP_SPECS = [', '// Tick time and CPU')
+  + between('function editablePowerUps(', '// The form edits ghost')
+  + between('function formatSetting(', '// --- Sign-in');
+
+function powerUpsHarness(initial, { api, language = 'en', powerUpShare = 0.8 } = {}) {
+  const writes = [];
+  let pending;
+  const makeControl = () => {
+    const control = {
+      checked: false,
+      disabled: false,
+      textContent: '',
+      title: '',
+      className: '',
+      classes: new Set(),
+      classList: {
+        toggle(name, on) {
+          if (on) control.classes.add(name);
+          else control.classes.delete(name);
+        },
+      },
+    };
+    return control;
+  };
+  const elements = new Map();
+  for (const id of ['powerups-help', 'powerups-count', 'powerups-enable-all', 'powerups-disable-all', 'powerups-save', 'powerups-note']) {
+    elements.set(id, makeControl());
+  }
+  for (const key of Object.values(POWER_UPS)) {
+    elements.set(`powerup-${key}`, makeControl());
+    elements.set(`powerup-row-${key}`, makeControl());
+    elements.set(`powerup-share-${key}`, makeControl());
+  }
+  const stringsCode = between('const STRINGS = {', 'const $ =');
+  const context = vm.createContext({
+    BOT_TIERS: ['beginner', 'regular', 'advanced'],
+    language,
+    session: 1,
+    lastState: { nextMatchSettings: { powerUpShare } },
+    shownPowerUps: null,
+    lastPowerUpValues: null,
+    editedPowerUps: new Set(),
+    inFlightPowerUps: Object.create(null),
+    powerUpEditSeq: Object.create(null),
+    powerUpSavesInFlight: 0,
+    $(id) { return elements.get(id); },
+    act: (done, request) => { pending = request(); return pending; },
+    api: api ?? (async (method, path, body) => { writes.push({ method, path, body: structuredClone(body) }); }),
+    formatDuration: ms => `${ms}`,
+  });
+  vm.runInContext(
+    `${stringsCode}\nfunction t(key, ...values) { const text = STRINGS[language][key] ?? STRINGS.en[key] ?? key; return typeof text === 'function' ? text(...values) : text; }\n${powerUpsScript}`,
+    context,
+  );
+  context.fillPowerUpsForm(initial);
+  return { context, elements, writes, getPending: () => pending };
+}
+
+test('the admin power-ups form calculates live shares, sends only changed toggles and preserves drafts', async () => {
+  const defaults = { ...DEFAULT_ENABLED_POWER_UPS };
+  const { context, elements, writes, getPending } = powerUpsHarness(defaults);
+
+  assert.equal(elements.get('powerups-count').textContent, '11 / 11 on');
+  assert.equal(elements.get('powerups-enable-all').disabled, true);
+  assert.equal(elements.get('powerups-disable-all').disabled, false);
+  assert.equal(elements.get('powerups-save').disabled, false);
+  assert.match(elements.get('powerups-help').textContent, /80% drop chance/);
+  assert.equal(elements.get('powerup-share-bomb').textContent, '19.4%');
+  assert.equal(elements.get('powerup-share-bomb').title, '19.4% of actual power-up drops');
+  assert.equal(elements.get('powerup-share-fastFuse').textContent, '6.5%');
+  assert.equal(elements.get('powerup-share-remote').textContent, '3.2%');
+  assert.equal(elements.get('powerups-note').textContent, '');
+
+  // Unrelated server poll updates do not clobber a local draft toggle.
+  elements.get('powerup-remote').checked = false;
+  context.markPowerUpsChanged();
+  assert.equal(elements.get('powerup-remote').classes.has('changed'), true);
+  assert.equal(elements.get('powerup-row-remote').classes.has('off'), true);
+  assert.equal(elements.get('powerup-share-remote').textContent, '–');
+  assert.equal(elements.get('powerup-share-remote').title, '');
+  context.syncPowerUpsForm({ ...defaults, pierce: false });
+  assert.equal(elements.get('powerup-pierce').checked, false);
+  assert.equal(elements.get('powerup-pierce').classes.has('changed'), false);
+  assert.equal(elements.get('powerup-remote').checked, false);
+  assert.equal(elements.get('powerup-remote').classes.has('changed'), true);
+
+  // Saving sends only the locally edited key inside enabledPowerUps.
+  context.savePowerUps({ preventDefault() {} });
+  await getPending();
+  assert.deepEqual(writes, [{ method: 'POST', path: '/admin/api/config', body: { enabledPowerUps: { remote: false } } }]);
+
+  // Disable all updates shares to '–', enables the "Enable all" button and shows the all-off warning note.
+  context.setAllPowerUps(false);
+  assert.equal(elements.get('powerups-count').textContent, '0 / 11 on');
+  assert.equal(elements.get('powerups-enable-all').disabled, false);
+  assert.equal(elements.get('powerups-disable-all').disabled, true);
+  assert.equal(elements.get('powerup-share-bomb').textContent, '–');
+  assert.equal(elements.get('powerups-note').className, 'form-note warn');
+  assert.ok(elements.get('powerups-note').textContent.length > 0);
+
+  // Enabling only bomb and range splits their equal weights 50% / 50%.
+  elements.get('powerup-bomb').checked = true;
+  elements.get('powerup-range').checked = true;
+  context.markPowerUpsChanged();
+  assert.equal(elements.get('powerup-share-bomb').textContent, '50%');
+  assert.equal(elements.get('powerup-share-range').textContent, '50%');
+  assert.equal(elements.get('powerups-note').textContent, '');
+});
+
+test('the admin power-ups panel reflects server POWER_UP_SHARE including 0%', () => {
+  const defaults = { ...DEFAULT_ENABLED_POWER_UPS };
+  const zero = powerUpsHarness(defaults, { powerUpShare: 0 });
+  assert.match(zero.elements.get('powerups-help').textContent, /0%/);
+  assert.equal(zero.elements.get('powerups-note').className, 'form-note warn');
+  assert.match(zero.elements.get('powerups-note').textContent, /POWER_UP_SHARE is 0%/);
+
+  const custom = powerUpsHarness(defaults, { powerUpShare: 0.25 });
+  assert.match(custom.elements.get('powerups-help').textContent, /25% drop chance/);
+  assert.equal(custom.elements.get('powerups-note').textContent, '');
+});
+
+test('power-ups Save stays disabled while pending, preserves edits and submits the follow-up save cleanly', async () => {
+  const defaults = { ...DEFAULT_ENABLED_POWER_UPS };
+  const allOff = Object.fromEntries(Object.values(POWER_UPS).map(kind => [kind, false]));
+  const writes = [];
+  const releases = [];
+  const { context, elements, getPending } = powerUpsHarness(defaults, {
+    api: (method, path, body) => {
+      writes.push({ method, path, body: structuredClone(body) });
+      return new Promise(resolve => { releases.push(resolve); });
+    },
+  });
+
+  // Disable all and save; Save disables immediately while the POST is in flight.
+  context.setAllPowerUps(false);
+  context.savePowerUps({ preventDefault() {} });
+  assert.equal(elements.get('powerups-save').disabled, true);
+  assert.equal(writes.length, 1);
+  assert.deepEqual(writes[0].body, { enabledPowerUps: allOff });
+
+  // Re-enable all and attempt a second save while the first is still pending:
+  // edits stay intact, Save stays disabled, and no stale second POST fires yet.
+  context.setAllPowerUps(true);
+  assert.equal(elements.get('powerups-save').disabled, true);
+  context.savePowerUps({ preventDefault() {} });
+  assert.equal(writes.length, 1);
+
+  // Settle the first POST (server now has all items off): form preserves all-on draft,
+  // marks items changed against the new server baseline, and re-enables Save.
+  releases.shift()({ json: async () => ({ nextMatchSettings: { powerUpShare: 0.8, enabledPowerUps: allOff } }) });
+  await getPending();
+  assert.equal(elements.get('powerups-save').disabled, false);
+  for (const key of Object.values(POWER_UPS)) {
+    assert.equal(elements.get(`powerup-${key}`).checked, true);
+    assert.equal(elements.get(`powerup-${key}`).classes.has('changed'), true);
+  }
+
+  // Saving now sends all items true against the settled all-off baseline.
+  context.savePowerUps({ preventDefault() {} });
+  assert.equal(elements.get('powerups-save').disabled, true);
+  assert.equal(writes.length, 2);
+  assert.deepEqual(writes[1].body, { enabledPowerUps: defaults });
+  releases.shift()({ json: async () => ({ nextMatchSettings: { powerUpShare: 0.8, enabledPowerUps: defaults } }) });
+  await getPending();
+  assert.equal(elements.get('powerups-save').disabled, false);
+  for (const key of Object.values(POWER_UPS)) {
+    assert.equal(elements.get(`powerup-${key}`).classes.has('changed'), false);
+  }
+});
+
+test('formatSetting summarizes powerUpShare and enabledPowerUps cleanly in English and Chinese', () => {
+  const en = powerUpsHarness({ ...DEFAULT_ENABLED_POWER_UPS }, { language: 'en' }).context;
+  assert.equal(en.formatSetting('powerUpShare', 0.8), '80%');
+  assert.equal(en.formatSetting('powerUpShare', 0), '0%');
+  assert.equal(en.formatSetting('powerUpShare', 0.125), '12.5%');
+  assert.equal(en.formatSetting('enabledPowerUps', DEFAULT_ENABLED_POWER_UPS), 'All on (11/11)');
+  const allOff = Object.fromEntries(Object.values(POWER_UPS).map(kind => [kind, false]));
+  assert.equal(en.formatSetting('enabledPowerUps', allOff), 'All off (0/11)');
+  assert.equal(
+    en.formatSetting('enabledPowerUps', { ...DEFAULT_ENABLED_POWER_UPS, remote: false, fastFuse: false }),
+    '9/11 · off: Remote, Fast Fuse',
+  );
+  assert.equal(
+    en.formatSetting('enabledPowerUps', { ...allOff, bomb: true, throwGlove: true }),
+    '2/11 · on: Bomb, Throw Glove',
+  );
+
+  const zh = powerUpsHarness({ ...DEFAULT_ENABLED_POWER_UPS }, { language: 'zh' }).context;
+  assert.equal(zh.formatSetting('enabledPowerUps', DEFAULT_ENABLED_POWER_UPS), '全部开启（11/11）');
+  assert.equal(zh.formatSetting('enabledPowerUps', allOff), '全部关闭（0/11）');
+  assert.equal(
+    zh.formatSetting('enabledPowerUps', { ...DEFAULT_ENABLED_POWER_UPS, remote: false, fastFuse: false }),
+    '9/11 · 已关：遥控引爆、速爆引信',
+  );
+});

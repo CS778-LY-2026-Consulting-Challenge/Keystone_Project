@@ -2,7 +2,10 @@ import { randomInt, randomUUID } from 'node:crypto';
 import { BOT_DIFFICULTIES, BotController, forecastDanger } from './bots.js';
 import { Combat, FUSE_MS, INVULNERABILITY_MS, MAX_HEARTS } from './combat.js';
 import ghostDefaults from './ghost-config.json' with { type: 'json' };
-import { POWER_UP_SHARE, POWER_UP_TILES, START, droppedPowerUps, hasDefaultPowerUps, powerUpState } from './power-ups.js';
+import {
+  DEFAULT_ENABLED_POWER_UPS, POWER_UP_KINDS, POWER_UP_SHARE, POWER_UP_TILES, START,
+  droppedPowerUps, hasDefaultPowerUps, powerUpState,
+} from './power-ups.js';
 import { directions } from './protocol.js';
 import { fillBots, randomCharacter, shuffle, unusedId } from './roster.js';
 import { encodePlayers, encodeSnapshot, encodeCombat } from './snapshot-codec.js';
@@ -99,21 +102,33 @@ function finalStageAt(collapseWaves, matchDurationMs) {
   return (collapseWaves.at(-1)?.atMs ?? matchDurationMs) - COLLAPSE_WARNING_MS;
 }
 
+function validEnabledPowerUps(config) {
+  if (!config || typeof config !== 'object' || Array.isArray(config)) return false;
+  const entries = Object.entries(config);
+  return entries.length > 0 && entries.every(([kind, enabled]) =>
+    POWER_UP_KINDS.includes(kind) && typeof enabled === 'boolean'
+  );
+}
+
 // The next match settings the admin API may change (#111, #159, #160, #285). botMix is null for the
 // usual split between bot tiers (#269), or the percentage of bots in each tier, adding up to 100.
 function validMatchConfig(config, currentSettings) {
   if (!config || typeof config !== 'object' || Array.isArray(config)) return false;
-  const { botMix, botFillEnabled, maxBots, collapseStartMs, collapseIntervalMs, ...ghostConfig } = config;
+  const { botMix, botFillEnabled, maxBots, collapseStartMs, collapseIntervalMs, enabledPowerUps, ...ghostConfig } = config;
   const hasBotMix = Object.hasOwn(config, 'botMix');
   const hasBotFill = Object.hasOwn(config, 'botFillEnabled');
   const hasMaxBots = Object.hasOwn(config, 'maxBots');
   const hasCollapseStart = Object.hasOwn(config, 'collapseStartMs');
   const hasCollapseInterval = Object.hasOwn(config, 'collapseIntervalMs');
+  const hasEnabledPowerUps = Object.hasOwn(config, 'enabledPowerUps');
   const hasGhost = Object.keys(ghostConfig).length > 0;
-  if (!hasBotMix && !hasBotFill && !hasMaxBots && !hasCollapseStart && !hasCollapseInterval && !hasGhost) return false;
+  if (!hasBotMix && !hasBotFill && !hasMaxBots && !hasCollapseStart && !hasCollapseInterval && !hasEnabledPowerUps && !hasGhost) {
+    return false;
+  }
   if (hasBotMix && botMix !== null && !validBotMix(botMix, 100)) return false;
   if (hasBotFill && typeof botFillEnabled !== 'boolean') return false;
   if (hasMaxBots && (!Number.isSafeInteger(maxBots) || maxBots < 0 || maxBots > MAX_BOTS)) return false;
+  if (hasEnabledPowerUps && !validEnabledPowerUps(enabledPowerUps)) return false;
   if (hasGhost && !validGhostConfig(ghostConfig)) return false;
   if (hasCollapseStart || hasCollapseInterval) {
     const nextStart = hasCollapseStart ? collapseStartMs : currentSettings.collapseStartMs;
@@ -377,7 +392,9 @@ export class Game {
       map: Object.freeze({ name: this.map.name ?? null, width: map.width, height: map.height }),
       movementSpeed, countdownMs, matchDurationMs, collapseStartMs, collapseIntervalMs, finalStageAtMs: this.finalStageMs,
       ghostPlayEndsAtMs: Math.max(0, matchDurationMs - GHOST_FREE_FINAL_MS),
-      ...ghostDefaults, botFillEnabled: true, maxBots: MAX_BOTS, botMix: null
+      ...ghostDefaults, botFillEnabled: true, maxBots: MAX_BOTS, botMix: null,
+      powerUpShare,
+      enabledPowerUps: DEFAULT_ENABLED_POWER_UPS
     });
     this.spawnTiles = Array.from(map.tiles).flatMap((tile, index) => {
       if (tile !== '.') return [];
@@ -438,16 +455,27 @@ export class Game {
     return this.configure(config, saveGhostConfig);
   }
   // Updates next-match settings, persisting ghost fields before publishing any change.
-  // Collapse timing and bot settings (botFillEnabled, maxBots, botMix) stay in memory and reset on restart.
+  // Collapse timing, bot settings (botFillEnabled, maxBots, botMix) and power-up toggles stay in memory and reset on restart.
   configure(config, saveGhostConfig) {
     if (!validMatchConfig(config, this.settings)) return false;
     const botMix = config.botMix ? Object.freeze(Object.fromEntries(BOT_DIFFICULTIES.map(tier => [tier, config.botMix[tier]]))) : config.botMix;
+    const enabledPowerUps = Object.hasOwn(config, 'enabledPowerUps')
+      ? Object.freeze(Object.fromEntries(POWER_UP_KINDS.map(kind => [
+        kind,
+        Object.hasOwn(config.enabledPowerUps, kind) ? config.enabledPowerUps[kind] : this.settings.enabledPowerUps[kind]
+      ])))
+      : undefined;
     const nextStart = Object.hasOwn(config, 'collapseStartMs') ? config.collapseStartMs : this.settings.collapseStartMs;
     const nextInterval = Object.hasOwn(config, 'collapseIntervalMs') ? config.collapseIntervalMs : this.settings.collapseIntervalMs;
     const collapseChanged = nextStart !== this.settings.collapseStartMs || nextInterval !== this.settings.collapseIntervalMs;
     const collapseWaves = collapseChanged ? buildCollapseWaves(this.map, nextStart, nextInterval) : this.collapseWaves;
     const finalStageAtMs = collapseChanged ? finalStageAt(collapseWaves, this.settings.matchDurationMs) : this.settings.finalStageAtMs;
-    const nextSettings = { ...this.settings, ...config, ...(botMix !== undefined && { botMix }), finalStageAtMs };
+    const nextSettings = {
+      ...this.settings, ...config,
+      ...(botMix !== undefined && { botMix }),
+      ...(enabledPowerUps !== undefined && { enabledPowerUps }),
+      finalStageAtMs
+    };
     if (Object.hasOwn(config, 'ghostsEnabled') || Object.hasOwn(config, 'ghostBombCooldownMs')) {
       const { ghostsEnabled, ghostBombCooldownMs } = nextSettings;
       saveGhostConfig?.({ ghostsEnabled, ghostBombCooldownMs });
@@ -787,7 +815,8 @@ export class Game {
       && members.length > 0
       && members.every(member => member.coastlineCollapse);
     room.combat = new Combat(this.map, TICK_MS, { coastlineCollapse: useCoastline,
-      powerUpShare: this.powerUpShare, random: this.powerUpRandom, fuseMs: this.fuseMs, defaultRange: this.startRange });
+      powerUpShare: this.powerUpShare, enabledPowerUps: room.settings.enabledPowerUps,
+      random: this.powerUpRandom, fuseMs: this.fuseMs, defaultRange: this.startRange });
     room.collapseShape = room.combat.islandDistSq ? 'coastline' : 'rectangle';
     room.fullTiles = this.map.tiles;
     room.pendingTiles = new Map();
