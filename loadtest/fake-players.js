@@ -32,7 +32,8 @@ const DEFAULT_SNAPSHOT_PARAMS = [
   ['collapseShape', '1'],
   ['powerUps', '1'],
   ['heal', '1'],
-  ['bombPass', '1']
+  ['bombPass', '1'],
+  ['fastFuse', '1']
 ];
 const DEFAULT_FEATURE_PARAMS = [
   ['ghosts', '1'],

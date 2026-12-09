@@ -175,6 +175,10 @@ func get_fuse_remaining_ms() -> float:
 	return _fuse_remaining_ms
 
 
+func get_fuse_duration_ms() -> float:
+	return _fuse_duration_ms
+
+
 func get_blast_cells() -> Array[Vector2i]:
 	return _blast_cells.duplicate()
 
