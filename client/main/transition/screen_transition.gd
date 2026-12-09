@@ -9,6 +9,9 @@ extends CanvasLayer
 ## loading screen shows: drifting power-up icons and a card with your character running, what the game
 ## is waiting for, a running bar and a tip, and Cancel while connecting.
 ##
+## From the start of the cover to the end of the reveal, clicks and keys stop at the transition, and
+## input_released says when they reach the screens again.
+##
 ## Each transition picks one effect, and its cover and reveal are two halves of the same shader, so they
 ## always match. Each shader freezes a web page for about 0.1 s the first time it is drawn, so warm_up()
 ## draws them all while the web loading page is still up.
@@ -19,6 +22,8 @@ extends CanvasLayer
 signal cancel_requested
 ## warm_up() has drawn every shader once.
 signal warmed_up
+## The reveal has ended: clicks and keys reach the screens again.
+signal input_released
 
 enum State { IDLE, COVERING, COVERED, REVEALING }
 
@@ -107,6 +112,7 @@ func _ready() -> void:
 	_set_shader(0)
 	_material.set_shader_parameter("revealing", false)
 	_set_progress(1.0)
+	# The cover takes the clicks whenever it shows, the reveal included.
 	_cover.mouse_filter = Control.MOUSE_FILTER_STOP
 	_cover.show()
 	state = State.COVERED
@@ -131,10 +137,11 @@ func _input(event: InputEvent) -> void:
 			_last_click = get_viewport().get_mouse_position()
 			_last_click_msec = Time.get_ticks_msec()
 		return
-	if state != State.COVERING and state != State.COVERED:
+	if state == State.IDLE:
 		return
-	# While covered, keys belong to the transition, not to the screens underneath. The cover already
-	# stops the mouse. main.gd keeps this node last, so it hears keys before the match view does.
+	# Until the reveal ends, keys belong to the transition, not to the screens underneath: the reveal
+	# starts fully covered. The cover already stops the mouse. main.gd keeps this node last, so it hears
+	# keys before the match view does.
 	if event is InputEventKey or event is InputEventJoypadButton or event is InputEventJoypadMotion \
 			or event is InputEventAction:
 		get_viewport().set_input_as_handled()
@@ -161,7 +168,6 @@ func begin(message := "Loading", character := "", cancellable := false) -> void:
 			_kill_tween()
 			_material.set_shader_parameter("revealing", false)
 			_set_progress(1.0)
-			_cover.mouse_filter = Control.MOUSE_FILTER_STOP
 			_on_covered()
 
 
@@ -226,7 +232,6 @@ func _start_cover() -> void:
 	_material.set_shader_parameter("origin", _last_click if recent else _cover.size * 0.5)
 	_material.set_shader_parameter("revealing", false)
 	_set_progress(0.0)
-	_cover.mouse_filter = Control.MOUSE_FILTER_STOP
 	_cover.show()
 	state = State.COVERING
 	_kill_tween()
@@ -255,7 +260,6 @@ func _reveal() -> void:
 	_material.set_shader_parameter("origin", _cover.size * 0.5)
 	_material.set_shader_parameter("revealing", true)
 	_set_progress(0.0)
-	_cover.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_kill_tween()
 	_tween = create_tween()
 	_tween.tween_method(_set_progress, 0.0, 1.0, reveal_seconds)
@@ -265,6 +269,7 @@ func _reveal() -> void:
 func _on_revealed() -> void:
 	state = State.IDLE
 	_cover.hide()
+	input_released.emit()
 
 
 ## Copies what is on screen now into Frozen, so the screens can change under the cover while it closes.

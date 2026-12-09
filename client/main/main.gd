@@ -54,6 +54,7 @@ func _ready() -> void:
 	_transition = TRANSITION_SCENE.instantiate()
 	add_child(_transition)
 	_transition.cancel_requested.connect(Connection.leave)
+	_transition.input_released.connect(_on_transition_input_released)
 
 	Connection.message_received.connect(_on_message_received)
 	Connection.status_changed.connect(_on_status_changed)
@@ -72,6 +73,12 @@ func _open_first_screen() -> void:
 	if OS.has_feature("web"):
 		JavaScriptBridge.eval("window.keystoneGameReady && window.keystoneGameReady();", true)
 	_transition.finish_opening()
+
+
+## The reveal has ended, so the match can read the movement keys now.
+func _on_transition_input_released() -> void:
+	if _match_view != null:
+		_match_view.release_input()
 
 
 func _update_connection_notice(_changed: bool) -> void:
@@ -158,8 +165,11 @@ func _show_match(match_start: Dictionary) -> void:
 	_lobby.close()
 	_match_view = MATCH_SCENE.instantiate()
 	add_child(_match_view)
-	# The last child hears input first: keep the transition there, so it holds the keys while covered.
+	# The last child hears input first: keep the transition there, so it holds the keys until its reveal
+	# ends. The match would miss a key let go before then, so it reads the held keys only once the
+	# transition lets them through.
 	move_child(_transition, -1)
+	_match_view.hold_input()
 	_match_view.start_match(match_start, Connection.player_id)
 	_transition.finish()
 

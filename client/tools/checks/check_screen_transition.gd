@@ -12,6 +12,8 @@ const TRANSITION_SCENE_PATH := "res://main/transition/screen_transition.tscn"
 const MAIN_SCENE_PATH := "res://main/main.tscn"
 ## Short enough for quick checks, long enough to see each state.
 const FAST_SECONDS := 0.05
+## Long enough to press keys during a reveal.
+const SLOW_SECONDS := 0.5
 const WAIT_SECONDS := 3.0
 const MAP_TILES := "........................."
 
@@ -54,14 +56,21 @@ func _check_transition() -> void:
 	_check(transition.state == states.COVERED and cover.visible and cover.mouse_filter == Control.MOUSE_FILTER_STOP,
 		"opens covered, and the cover takes the clicks")
 
+	var releases := [0]
+	transition.input_released.connect(func() -> void: releases[0] += 1)
+	transition.reveal_seconds = SLOW_SECONDS
 	transition.warm_up()
 	transition.finish()
 	_check(transition.state == states.COVERED, "finish() during the warm-up waits for it")
 	await transition.warmed_up
-	_check(transition.state == states.REVEALING and not loading.visible and cover.mouse_filter == Control.MOUSE_FILTER_IGNORE,
-		"then reveals, and clicks reach the screen at once")
+	_check(transition.state == states.REVEALING and not loading.visible and cover.mouse_filter == Control.MOUSE_FILTER_STOP,
+		"then reveals, and the cover still takes the clicks")
+	await _press_key(KEY_SPACE)
+	_check(transition.state == states.REVEALING and _probe.presses == 0 and releases[0] == 0,
+		"revealing: keys do not reach the screen yet")
 	_check(await _wait_until(func() -> bool: return transition.state == states.IDLE), "the reveal ends")
-	_check(not cover.visible, "idle: the cover is hidden")
+	_check(not cover.visible and releases[0] == 1, "idle: the cover is hidden, and input_released says so")
+	transition.reveal_seconds = FAST_SECONDS
 	await _press_key(KEY_SPACE)
 	_check(_probe.presses == 1, "idle: keys reach the screen")
 
@@ -182,6 +191,30 @@ func _check_main() -> void:
 	_check(not main._match_view._match_menu.is_open(), "main: Esc during the cover does not open the match menu")
 	_check(await _wait_until(idle), "main: and reveals the match")
 
+	# Hold D as the match loads and let go under the cover, then hold Left through the reveal.
+	transition.reveal_seconds = SLOW_SECONDS
+	await _set_key(KEY_D, true)
+	main._show_match({
+		"matchId": "held-keys", "tick": 0,
+		"map": {"width": 5, "height": 5, "tiles": MAP_TILES},
+		"roster": [{"playerId": 1, "squadId": 1, "displayName": "Player"}],
+	})
+	var input_handler: Node = main._match_view._input_handler
+	await process_frame
+	_check(not input_handler._in_match, "main: the match does not read the keys under the cover")
+	await _set_key(KEY_D, false)
+	_check(await _wait_until(func() -> bool: return transition.state == states.REVEALING), "main: the reveal starts")
+	await _set_key(KEY_LEFT, true)
+	await _press_key(KEY_ESCAPE)
+	_check(transition.state == states.REVEALING and not main._match_view._match_menu.is_open(),
+		"main: Esc during the reveal does not open the match menu")
+	_check(await _wait_until(idle) and input_handler._in_match, "main: the match reads the keys once the reveal ends")
+	_check(input_handler._current_move() == "left",
+		"main: a key let go under the cover does not stay held, and one held through it counts")
+	await _set_key(KEY_LEFT, false)
+	_check(input_handler._current_move() == "none", "main: then letting go stops the player")
+	transition.reveal_seconds = FAST_SECONDS
+
 	# Play again on a closed socket: leave, then create a new room straight away.
 	connection._stop(reasons.LEFT)
 	connection._set_status(statuses.CONNECTING)
@@ -224,13 +257,18 @@ func _check_opening_taken_over() -> void:
 
 ## Presses and releases a key, and waits until the game has handled both.
 func _press_key(keycode: Key) -> void:
-	for pressed in [true, false]:
-		var event := InputEventKey.new()
-		event.keycode = keycode
-		event.physical_keycode = keycode
-		event.pressed = pressed
-		Input.parse_input_event(event)
-		await process_frame
+	await _set_key(keycode, true)
+	await _set_key(keycode, false)
+
+
+## Presses or lets go of a key, and waits until the game has handled it.
+func _set_key(keycode: Key, pressed: bool) -> void:
+	var event := InputEventKey.new()
+	event.keycode = keycode
+	event.physical_keycode = keycode
+	event.pressed = pressed
+	Input.parse_input_event(event)
+	await process_frame
 
 
 ## Presses and releases Esc as the ui_cancel action, and waits until the game has handled both.

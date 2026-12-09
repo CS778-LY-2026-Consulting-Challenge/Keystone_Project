@@ -24,6 +24,8 @@ var _held_keys: Dictionary[int, String] = {}
 var _in_match := false
 var _pending_start := false
 var _sample_held_on_start := true
+## Set by hold(): start() waits for release() before it reads the keys.
+var _held_back := false
 var _heartbeat: Timer
 
 ## Emitted with each input sent to the server. Checks listen to it.
@@ -55,6 +57,22 @@ func start(sample_held: bool = true) -> void:
 	_start_input.call_deferred()
 
 
+## Call before start() while something over the match takes the keys, such as the screen transition
+## (main.gd). start() then waits for release() to read the held keys, so a key let go in between, which
+## this handler never hears, does not stay held.
+func hold() -> void:
+	_held_back = true
+
+
+## Ends hold(), and runs a start() that waited for it.
+func release() -> void:
+	if not _held_back:
+		return
+	_held_back = false
+	if _pending_start:
+		_start_input()
+
+
 ## Stops accepting input and cancels the heartbeat. Call when the match ends
 ## but MatchView has not been freed yet (e.g. a results screen is shown).
 ## Also cancels a start() whose deferred sampling has not run yet.
@@ -73,11 +91,12 @@ func suspend() -> void:
 
 
 ## Reads already-held direction keys and sends the initial input to the server.
-## Runs one idle frame after start(), after the join screen is hidden.
+## Runs one idle frame after start(), after the join screen is hidden, or at
+## release() if held back then.
 ## Sets _in_match here (not in start()) to avoid a race where keys pressed
 ## between start() and this callback corrupt the press order.
 func _start_input() -> void:
-	if not _pending_start:
+	if not _pending_start or _held_back:
 		return
 	_pending_start = false
 	var window := get_window()
