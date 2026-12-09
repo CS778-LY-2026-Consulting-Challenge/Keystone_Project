@@ -127,11 +127,11 @@ function decodeBinarySnapshot(bytes, match) {
   if (mode === 1) {
     const tiles = new TextDecoder().decode(new Uint8Array(bytes, dataOffset, tileCount));
     if (tileCount !== cells || mapBaseTick !== tick || tiles.length !== tileCount ||
-        (hasCurses ? /[^.#+~brskphdxtwc]/ : hasPowerUps ? /[^.#+~brskphdxtw]/ : collapse ? /[^.#+~]/ : /[^.#+]/).test(tiles)) return null;
+        (hasCurses ? /[^.#+~brskphdxtwfc]/ : hasPowerUps ? /[^.#+~brskphdxtwf]/ : collapse ? /[^.#+~]/ : /[^.#+]/).test(tiles)) return null;
     snapshot.fullTiles = tiles;
   } else {
     const changes = new Map();
-    const allowedTiles = hasCurses ? '.#+~brskphdxtwc' : hasPowerUps ? '.#+~brskphdxtw' : collapse ? '.#+~' : '.#+';
+    const allowedTiles = hasCurses ? '.#+~brskphdxtwfc' : hasPowerUps ? '.#+~brskphdxtwf' : collapse ? '.#+~' : '.#+';
     for (let i = 0; i < tileCount; i++) {
       const offset = dataOffset + i * 5;
       const index = view.getUint32(offset, true);
@@ -182,12 +182,12 @@ function decodeBinarySnapshot(bytes, match) {
       const player = playersBySlot.get(view.getUint8(offset));
       const flags = view.getUint8(offset + 4);
       // Bombs and range start at 1, so 0 is malformed, as in the client's snapshot_codec.gd.
-      // Flags bits 0-3 (kick, shield, remote, pierce), bit 4 (bombPass) and bit 5 (throwGlove) are valid.
-      if (!player || seen.has(player) || (flags & ~0x3f) !== 0 || view.getUint8(offset + 1) === 0 || view.getUint8(offset + 2) === 0) return null;
+      // Flags bits 0-3 (kick, shield, remote, pierce), bit 4 (bombPass, #318), bit 5 (throwGlove, #319) and bit 6 (fastFuse, #320) are valid.
+      if (!player || seen.has(player) || (flags & ~0x7f) !== 0 || view.getUint8(offset + 1) === 0 || view.getUint8(offset + 2) === 0) return null;
       seen.add(player);
       player.powerUps = { bombs: view.getUint8(offset + 1), range: view.getUint8(offset + 2), speed: view.getUint8(offset + 3),
         kick: (flags & 1) === 1, shield: (flags & 2) === 2, remote: (flags & 4) === 4, pierce: (flags & 8) === 8,
-        bombPass: (flags & 16) === 16, throwGlove: (flags & 32) === 32 };
+        bombPass: (flags & 16) === 16, throwGlove: (flags & 32) === 32, fastFuse: (flags & 64) === 64 };
     }
   }
   if (version >= 6) {

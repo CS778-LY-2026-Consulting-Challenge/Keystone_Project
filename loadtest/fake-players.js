@@ -33,6 +33,7 @@ const DEFAULT_SNAPSHOT_PARAMS = [
   ['powerUps', '1'],
   ['heal', '1'],
   ['bombPass', '1'],
+  ['fastFuse', '1'],
   ['curses', '1']
 ];
 const DEFAULT_FEATURE_PARAMS = [

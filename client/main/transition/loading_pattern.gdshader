@@ -6,7 +6,7 @@ shader_type canvas_item;
 
 uniform vec2 rect_size = vec2(1920.0, 1080.0);
 uniform sampler2D icons : source_color, filter_nearest;
-uniform float icon_count = 8.0;
+uniform float icon_count = 12.0;
 // Pixels of each icon in the sheet, across and down.
 uniform float icon_art = 16.0;
 uniform float art_pixel = 4.0;

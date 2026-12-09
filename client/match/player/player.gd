@@ -5,7 +5,7 @@ const ArtStyle = preload("res://match/art_style.gd")
 const SELF_ARROW_SCENE := preload("res://match/player/self_arrow.tscn")
 const POWER_UPS_TEX := preload("res://assets/power_ups/power_ups.png")
 ## Mischief Skull frame index in assets/power_ups/power_ups.png (#322).
-const SKULL_ICON_INDEX := 10
+const SKULL_ICON_INDEX := 11
 const CURSE_DEFAULT_DURATION_MS := 8000
 const CURSE_ICON_SIZE := 9.0
 const CURSE_BAR_WIDTH := 10.0

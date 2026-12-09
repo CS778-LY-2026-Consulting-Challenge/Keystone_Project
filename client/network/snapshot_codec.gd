@@ -21,12 +21,12 @@ const MAP_HEADER_BYTES := 9
 const ENTITY_COUNT_BYTES := 6
 const FACINGS := ["up", "down", "left", "right"]
 const TILE_TYPES := {46: ".", 35: "#", 43: "+", 126: "~"}
-## Power-up tiles (#145, #318, #319, #322): extra bomb, longer blast, speed, kick, shield, heal,
-## rare remote, pierce, throw glove and bomb pass, plus Mischief Skull in v7.
-const LEGACY_POWER_UP_TILES := "brskphdxtw"
-const POWER_UP_TILES := "brskphdxtwc"
-## Valid power-up flag bits: kick (0), shield (1), remote (2), pierce (3), bombPass (4), throwGlove (5).
-const ALLOWED_POWER_UP_FLAGS := 0x3f
+## Power-up tiles (#145, #318, #319, #320, #322): extra bomb, longer blast, speed, kick, shield, heal,
+## the rare remote, pierce, throw glove and bomb pass, fast fuse, plus Mischief Skull in v7.
+const LEGACY_POWER_UP_TILES := "brskphdxtwf"
+const POWER_UP_TILES := "brskphdxtwfc"
+## Valid power-up flag bits: kick (0), shield (1), remote (2), pierce (3), bombPass (4), throwGlove (5), fastFuse (6).
+const ALLOWED_POWER_UP_FLAGS := 0x7f
 const RESULT_REASONS := ["", "last_squad", "all_eliminated", "time_limit"]
 
 
@@ -190,7 +190,7 @@ static func _read_curses(packet: PackedByteArray, offset: int, count: int, playe
 	return true
 
 
-## Sets "powerUps" on each listed player: {bombs, range, speed, kick, shield, remote, pierce, bombPass, throwGlove}. Players not listed have the starting ones.
+## Sets "powerUps" on each listed player: {bombs, range, speed, kick, shield, remote, pierce, bombPass, throwGlove, fastFuse}. Players not listed have the starting ones.
 static func _read_power_ups(packet: PackedByteArray, offset: int, count: int, players_by_slot: Dictionary) -> bool:
 	var seen := {}
 	for i in range(count):
@@ -203,7 +203,7 @@ static func _read_power_ups(packet: PackedByteArray, offset: int, count: int, pl
 		players_by_slot[slot]["powerUps"] = {
 			"bombs": packet[at + 1], "range": packet[at + 2], "speed": packet[at + 3],
 			"kick": flags & 1 != 0, "shield": flags & 2 != 0, "remote": flags & 4 != 0, "pierce": flags & 8 != 0,
-			"bombPass": flags & 16 != 0, "throwGlove": flags & 0x20 != 0,
+			"bombPass": flags & 0x10 != 0, "throwGlove": flags & 0x20 != 0, "fastFuse": flags & 0x40 != 0,
 		}
 	return true
 

@@ -97,6 +97,7 @@ function wantsPowerUp(player, tile) {
     case 'h': return player.hp < MAX_HEARTS;
     case 'x': return !player.pierce;
     case 'w': return !player.bombPass;
+    case 'f': return !player.fastFuse;
     default: return false;
   }
 }
@@ -199,7 +200,7 @@ export class BotController {
     if (this.difficulty === 'regular') return true;
 
     const additionalBlastTicks = new Map();
-    markBlast(combat, player, tick + combat.fuseMs / combat.tickMs, additionalBlastTicks, new Set());
+    markBlast(combat, player, tick + combat.fuseFor(player) / combat.tickMs, additionalBlastTicks, new Set());
     const dangerWithBombAt = (x, y) => {
       const existing = dangerAt(x, y);
       const additional = additionalBlastTicks.get(y * combat.width + x);

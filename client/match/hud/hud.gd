@@ -36,8 +36,8 @@ const BANNER_TIME := 1.6
 const BANNER_FADE_TIME := 0.35
 const STREAK_WINDOW_MSEC := 4000
 const STREAK_TITLES: Array[String] = ["KNOCKOUT!", "DOUBLE KNOCKOUT!", "TRIPLE KNOCKOUT!", "QUAD KNOCKOUT!"]
-## Power-up icons (#145, #318, #319, #322), one 96 px tile each in the order of map.gd's POWER_UP_TILES: bomb, blast,
-## speed, kick, shield, heal, remote, pierce, throw glove, bomb pass, skull.
+## Power-up icons (#145, #318, #319, #320, #322), one 96 px tile each in the order of map.gd's POWER_UP_TILES: bomb, blast,
+## speed, kick, shield, heal, remote, pierce, throw glove, bomb pass, fast fuse, skull.
 const POWER_UPS_TEX := preload("res://assets/power_ups/power_ups.png")
 const POWER_UP_ICON_SIZE := 44
 ## The width of the keys in a row of the controls hint, as in hud.tscn, and the size of a power-up icon there.
@@ -49,7 +49,8 @@ const REMOTE_ICON := 6
 const PIERCE_ICON := 7
 const THROW_GLOVE_ICON := 8
 const BOMB_PASS_ICON := 9
-const SKULL_ICON := 10
+const FAST_FUSE_ICON := 10
+const SKULL_ICON := 11
 const CURSE_LABELS := {
 	"reverse": "Reverse",
 	"slow": "Slow",
@@ -63,7 +64,7 @@ const CURSE_TOOLTIPS := {
 	"auto_bomb": "Curse (Auto-bomb): bombs drop automatically on open floor — touch another player to pass it",
 }
 const CURSE_LABEL_COLOR := Color("ef9597")
-## What each power-up icon in the HUD does, shown when you hover it (#246, #318, #319).
+## What each power-up icon in the HUD does, shown when you hover it (#246, #318, #319, #320).
 const POWER_UP_TOOLTIPS := {
 	"bombs": "Bombs: how many you can have out at once",
 	"range": "Range: how far your blasts reach",
@@ -74,16 +75,18 @@ const POWER_UP_TOOLTIPS := {
 	"pierce": "Pierce: your blasts go through crates",
 	"throwGlove": "Throw Glove: press F to lob a bomb over walls",
 	"bombPass": "Bomb Pass: walk right through bombs",
+	"fastFuse": "Fast Fuse: your bombs detonate in 1.2s",
 }
 ## Shown on the Kick icon while Bomb Pass is also held, since Bomb Pass takes precedence (#318).
 const KICK_OVERRIDDEN_TOOLTIP := "Kick: overridden by Bomb Pass (you walk through bombs instead)"
-## Extra rows in the controls hint while you hold these power-ups (#246, #318, #319), in this order.
+## Extra rows in the controls hint while you hold these power-ups (#246, #318, #319, #320), in this order.
 const POWER_UP_HINT_ROWS := [
 	{"key": "kick", "icon": KICK_ICON, "action": "Walk into a bomb: kick it"},
 	{"key": "remote", "cap": "E", "action": "Set off your bombs"},
 	{"key": "pierce", "icon": PIERCE_ICON, "action": "Blasts go through crates"},
 	{"key": "throwGlove", "cap": "F", "action": "Throw a bomb"},
 	{"key": "bombPass", "icon": BOMB_PASS_ICON, "action": "Walk through bombs"},
+	{"key": "fastFuse", "icon": FAST_FUSE_ICON, "action": "Bombs detonate in 1.2s"},
 ]
 
 ## match_start.matchDurationMs and match_start.finalStageAtMs, or -1 when match_start had none.
@@ -224,6 +227,8 @@ func set_power_ups(power_ups: Dictionary, curse: Dictionary = {}) -> void:
 			_add_power_up(THROW_GLOVE_ICON, "F", "throwGlove")
 		if has_bomb_pass:
 			_add_power_up(BOMB_PASS_ICON, "", "bombPass")
+		if power_ups.get("fastFuse", false):
+			_add_power_up(FAST_FUSE_ICON, "", "fastFuse")
 	if has_curse:
 		_add_curse_badge(curse_type, curse_remaining_ms)
 

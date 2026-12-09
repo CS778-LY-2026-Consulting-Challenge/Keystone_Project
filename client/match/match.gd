@@ -759,7 +759,7 @@ func _refresh_player_hud() -> void:
 ## Pop-up words keep this far from the screen edge, in screen pixels, and have an outline this thick.
 const POP_WORD_MARGIN := 16.0
 const POP_WORD_OUTLINE := 10.0
-## What pops up over your head when you pick up these power-ups. The action ones say how to use them (#246, #319).
+## What pops up over your head when you pick up these power-ups. The action ones say how to use them (#246, #318, #319, #320).
 const POWER_UP_WORDS := {
 	"kick": "Kick: walk into a bomb",
 	"shield": "Shield",
@@ -767,6 +767,7 @@ const POWER_UP_WORDS := {
 	"pierce": "Pierce: blasts go through crates",
 	"throwGlove": "Throw Glove: press F",
 	"bombPass": "Bomb Pass: walk through bombs",
+	"fastFuse": "Fast Fuse: 1.2s bombs",
 }
 ## What pops up over your head when a Mischief Skull curse hits you (#322).
 const CURSE_WORDS := {
@@ -867,7 +868,7 @@ func _react_to_local_changes(
 		words.append({"text": "+1 Range", "color": POP_WORD_DEFAULT_COLOR})
 	if int(power_ups.get("speed", 0)) > int(before.get("speed", 0)):
 		words.append({"text": "Speed up", "color": POP_WORD_DEFAULT_COLOR})
-	for key: String in ["kick", "shield", "remote", "pierce", "throwGlove", "bombPass"]:
+	for key: String in ["kick", "shield", "remote", "pierce", "throwGlove", "bombPass", "fastFuse"]:
 		if power_ups.get(key, false) and not before.get(key, false):
 			words.append({"text": POWER_UP_WORDS[key], "color": POP_WORD_DEFAULT_COLOR})
 	if not words.is_empty():
