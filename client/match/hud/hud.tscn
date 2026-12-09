@@ -2,6 +2,7 @@
 
 [ext_resource type="Script" uid="uid://c1qxgu74fpvsg" path="res://match/hud/hud.gd" id="1_hud"]
 [ext_resource type="Script" uid="uid://dultk8r11tok5" path="res://match/hud/hearts.gd" id="2_hearts"]
+[ext_resource type="Theme" path="res://screens/ui/ui_theme.tres" id="3_theme"]
 
 [node name="HUD" type="CanvasLayer"]
 layer = 10
@@ -17,21 +18,30 @@ offset_bottom = 72.0
 mouse_filter = 2
 script = ExtResource("2_hearts")
 
+[node name="PowerUps" type="HBoxContainer" parent="."]
+visible = false
+layout_mode = 3
+offset_left = 32.0
+offset_top = 84.0
+offset_right = 32.0
+offset_bottom = 84.0
+mouse_filter = 2
+theme = ExtResource("3_theme")
+theme_override_constants/separation = 14
+
 [node name="Timer" type="Label" parent="."]
 layout_mode = 3
 anchors_preset = 5
 anchor_left = 0.5
 anchor_right = 0.5
-offset_left = -120.0
+offset_left = -92.0
 offset_top = 20.0
-offset_right = 120.0
-offset_bottom = 84.0
+offset_right = 92.0
+offset_bottom = 87.0
 grow_horizontal = 2
-theme_override_colors/font_color = Color(0.957, 0.945, 0.91, 1)
-theme_override_colors/font_outline_color = Color(0.106, 0.094, 0.149, 1)
-theme_override_constants/outline_size = 12
-theme_override_font_sizes/font_size = 48
-text = "0:00"
+theme = ExtResource("3_theme")
+theme_type_variation = &"HudTimer"
+text = "4:59"
 horizontal_alignment = 1
 vertical_alignment = 1
 
@@ -46,10 +56,197 @@ offset_top = 200.0
 offset_right = 480.0
 offset_bottom = 330.0
 grow_horizontal = 2
-theme_override_colors/font_color = Color(1, 0.42, 0.341, 1)
-theme_override_colors/font_outline_color = Color(0.106, 0.094, 0.149, 1)
-theme_override_constants/outline_size = 20
-theme_override_font_sizes/font_size = 96
+theme = ExtResource("3_theme")
+theme_type_variation = &"FinalStageText"
 text = "FINAL STAGE"
 horizontal_alignment = 1
+vertical_alignment = 1
+
+[node name="MatchCounters" type="HBoxContainer" parent="."]
+layout_mode = 3
+anchors_preset = 1
+anchor_left = 1.0
+anchor_right = 1.0
+offset_left = -32.0
+offset_top = 32.0
+offset_right = -32.0
+offset_bottom = 76.0
+grow_horizontal = 0
+mouse_filter = 2
+theme = ExtResource("3_theme")
+theme_override_constants/separation = 12
+alignment = 2
+
+[node name="PlayerCount" type="Label" parent="MatchCounters"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_vertical = 4
+theme_type_variation = &"HudCount"
+text = "Alive 99 / 99"
+horizontal_alignment = 2
+vertical_alignment = 1
+
+[node name="Feedback" type="VBoxContainer" parent="."]
+layout_mode = 3
+anchors_preset = 1
+anchor_left = 1.0
+anchor_right = 1.0
+offset_left = -432.0
+offset_top = 92.0
+offset_right = -32.0
+offset_bottom = 92.0
+grow_horizontal = 0
+mouse_filter = 2
+theme = ExtResource("3_theme")
+theme_override_constants/separation = 6
+
+[node name="KnockoutBanner" type="VBoxContainer" parent="."]
+visible = false
+layout_mode = 3
+anchors_preset = -1
+anchor_left = 0.5
+anchor_top = 0.31
+anchor_right = 0.5
+anchor_bottom = 0.31
+offset_left = -600.0
+offset_right = 600.0
+offset_bottom = 150.0
+grow_horizontal = 2
+pivot_offset = Vector2(600, 60)
+mouse_filter = 2
+theme = ExtResource("3_theme")
+theme_override_constants/separation = -12
+
+[node name="Title" type="Label" parent="KnockoutBanner"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_type_variation = &"BannerTitle"
+text = "KNOCKOUT!"
+horizontal_alignment = 1
+
+[node name="Names" type="Label" parent="KnockoutBanner"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_type_variation = &"BannerName"
+text = "BraveOtter42"
+horizontal_alignment = 1
+text_overrun_behavior = 3
+
+[node name="ControlsHint" type="PanelContainer" parent="."]
+layout_mode = 3
+anchors_preset = 2
+anchor_top = 1.0
+anchor_bottom = 1.0
+offset_left = 32.0
+offset_top = -180.0
+offset_right = 379.0
+offset_bottom = -32.0
+grow_vertical = 0
+mouse_filter = 2
+theme = ExtResource("3_theme")
+theme_type_variation = &"ControlsHint"
+
+[node name="Rows" type="VBoxContainer" parent="ControlsHint"]
+unique_name_in_owner = true
+layout_mode = 2
+mouse_filter = 2
+theme_override_constants/separation = 8
+
+[node name="Move" type="HBoxContainer" parent="ControlsHint/Rows"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_constants/separation = 14
+
+[node name="Keys" type="HBoxContainer" parent="ControlsHint/Rows/Move"]
+custom_minimum_size = Vector2(162, 0)
+layout_mode = 2
+mouse_filter = 2
+theme_override_constants/separation = 6
+
+[node name="W" type="Label" parent="ControlsHint/Rows/Move/Keys"]
+custom_minimum_size = Vector2(36, 0)
+layout_mode = 2
+theme_type_variation = &"HudKeyCap"
+text = "W"
+horizontal_alignment = 1
+vertical_alignment = 1
+
+[node name="A" type="Label" parent="ControlsHint/Rows/Move/Keys"]
+custom_minimum_size = Vector2(36, 0)
+layout_mode = 2
+theme_type_variation = &"HudKeyCap"
+text = "A"
+horizontal_alignment = 1
+vertical_alignment = 1
+
+[node name="S" type="Label" parent="ControlsHint/Rows/Move/Keys"]
+custom_minimum_size = Vector2(36, 0)
+layout_mode = 2
+theme_type_variation = &"HudKeyCap"
+text = "S"
+horizontal_alignment = 1
+vertical_alignment = 1
+
+[node name="D" type="Label" parent="ControlsHint/Rows/Move/Keys"]
+custom_minimum_size = Vector2(36, 0)
+layout_mode = 2
+theme_type_variation = &"HudKeyCap"
+text = "D"
+horizontal_alignment = 1
+vertical_alignment = 1
+
+[node name="Action" type="Label" parent="ControlsHint/Rows/Move"]
+layout_mode = 2
+theme_type_variation = &"HudKeyAction"
+text = "Move"
+vertical_alignment = 1
+
+[node name="Bomb" type="HBoxContainer" parent="ControlsHint/Rows"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_constants/separation = 14
+
+[node name="Keys" type="HBoxContainer" parent="ControlsHint/Rows/Bomb"]
+custom_minimum_size = Vector2(162, 0)
+layout_mode = 2
+mouse_filter = 2
+theme_override_constants/separation = 6
+
+[node name="Space" type="Label" parent="ControlsHint/Rows/Bomb/Keys"]
+custom_minimum_size = Vector2(162, 0)
+layout_mode = 2
+theme_type_variation = &"HudKeyCap"
+text = "Space"
+horizontal_alignment = 1
+vertical_alignment = 1
+
+[node name="Action" type="Label" parent="ControlsHint/Rows/Bomb"]
+layout_mode = 2
+theme_type_variation = &"HudKeyAction"
+text = "Place bomb"
+vertical_alignment = 1
+
+[node name="Menu" type="HBoxContainer" parent="ControlsHint/Rows"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_constants/separation = 14
+
+[node name="Keys" type="HBoxContainer" parent="ControlsHint/Rows/Menu"]
+custom_minimum_size = Vector2(162, 0)
+layout_mode = 2
+mouse_filter = 2
+theme_override_constants/separation = 6
+
+[node name="Esc" type="Label" parent="ControlsHint/Rows/Menu/Keys"]
+custom_minimum_size = Vector2(68, 0)
+layout_mode = 2
+theme_type_variation = &"HudKeyCap"
+text = "Esc"
+horizontal_alignment = 1
+vertical_alignment = 1
+
+[node name="Action" type="Label" parent="ControlsHint/Rows/Menu"]
+layout_mode = 2
+theme_type_variation = &"HudKeyAction"
+text = "Menu"
 vertical_alignment = 1

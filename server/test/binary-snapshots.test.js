@@ -25,7 +25,7 @@ function setup({ secondBinary = true, secondCollapse = false, secondRanked = fal
   function connect(binarySnapshots = true, collapse = false, ranked = false, standings = false) {
     const messages = [];
     const client = game.connect((type, fields) => messages.push([type, fields]),
-      { binarySnapshots, collapseSnapshots: collapse, rankedSnapshots: ranked, standingsSnapshots: standings });
+      { binarySnapshots, collapseSnapshots: collapse, rankedSnapshots: ranked, standingsSnapshots: standings, ghostDeadline: true });
     return { client, messages, send: fields => game.handle(client, fields),
       last: (type = 'snapshot') => messages.findLast(message => message[0] === type)?.[1] };
   }
@@ -45,6 +45,7 @@ test('binary v2 carries collapse warnings, hole deltas, knockouts and the result
   const start = first.last('match_start');
   assert.equal(start.matchDurationMs, 300_000);
   assert.equal(start.finalStageAtMs, 175_000);
+  assert.equal(start.ghostPlayEndsAtMs, 240_000);
   assert.equal(first.last()[0], 2);
   assert.equal(readSnapshot(first.last(), start).remainingMs, 300_000);
 
@@ -74,6 +75,7 @@ test('binary v2 carries collapse warnings, hole deltas, knockouts and the result
   const resumedStart = resumed.last('match_start');
   assert.equal(resumedStart.matchDurationMs, 300_000);
   assert.equal(resumedStart.finalStageAtMs, 175_000);
+  assert.equal(resumedStart.ghostPlayEndsAtMs, start.ghostPlayEndsAtMs);
   assert.deepEqual(resumedStart.roster, start.roster, 'a resumed client sees the same characters');
   const recovered = readSnapshot(resumed.last(), resumedStart);
   assert.deepEqual(recovered.result, result);
@@ -433,7 +435,7 @@ test('binary v6 carries healing tile cooldowns after the power-ups', () => {
   const { first } = setup();
   const room = first.client.room;
   const start = { ...first.last('match_start'), map };
-  const powerUps = { bombs: 2, range: 3, speed: 1, kick: true, shield: false, remote: false, pierce: true, bombPass: true };
+  const powerUps = { bombs: 2, range: 3, speed: 1, kick: true, shield: false, remote: false, pierce: true, bombPass: true, throwGlove: true };
   const players = room.players.map((player, index) => (index === 0 ? { ...player, powerUps } : player));
   const snapshot = { tick: 7, ackSeq: 0, players, remainingMs: 1000, finalStage: false,
     collapseWarning: null, result: null, healCooldowns: [{ x: 15, y: 15, remainingMs: 20_000 }, { x: 99, y: 2, remainingMs: 1 }] };

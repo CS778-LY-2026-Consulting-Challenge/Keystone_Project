@@ -1,0 +1,266 @@
+[gd_resource type="Theme" format=3]
+
+[ext_resource type="Script" path="res://screens/ui/pixel_box.gd" id="1_pixel_box"]
+[ext_resource type="Script" path="res://screens/ui/ui_theme.gd" id="2_palette_theme"]
+
+[sub_resource type="FontVariation" id="HeavyFont"]
+variation_embolden = 1.1
+
+[sub_resource type="StyleBox" id="Panel"]
+content_margin_left = 24.0
+content_margin_top = 20.0
+content_margin_right = 24.0
+content_margin_bottom = 25.0
+script = ExtResource("1_pixel_box")
+opacity = 0.96
+shine = Color(1, 1, 1, 0.05)
+depth = 8
+
+[sub_resource type="StyleBox" id="Kills"]
+content_margin_left = 16.0
+content_margin_top = 8.0
+content_margin_right = 16.0
+content_margin_bottom = 12.0
+script = ExtResource("1_pixel_box")
+fill = "inset"
+tint = "gold"
+tint_amount = 0.12
+depth = 4
+
+[sub_resource type="StyleBox" id="Damage"]
+content_margin_left = 16.0
+content_margin_top = 8.0
+content_margin_right = 16.0
+content_margin_bottom = 12.0
+script = ExtResource("1_pixel_box")
+fill = "inset"
+tint = "peach"
+tint_amount = 0.14
+depth = 4
+
+[sub_resource type="StyleBox" id="KickedBombs"]
+content_margin_left = 9.0
+content_margin_top = 6.0
+content_margin_right = 9.0
+content_margin_bottom = 6.0
+script = ExtResource("1_pixel_box")
+fill = "inset"
+outline_width = 0
+notch = 4
+
+[sub_resource type="StyleBox" id="Standings"]
+content_margin_left = 7.0
+content_margin_top = 7.0
+content_margin_right = 7.0
+content_margin_bottom = 7.0
+script = ExtResource("1_pixel_box")
+fill = "inset"
+notch = 4
+
+[sub_resource type="StyleBox" id="Row"]
+content_margin_left = 10.0
+content_margin_top = 5.0
+content_margin_right = 10.0
+content_margin_bottom = 5.0
+script = ExtResource("1_pixel_box")
+fill = "panel"
+outline_width = 0
+notch = 4
+
+[sub_resource type="StyleBox" id="LocalRow"]
+content_margin_left = 10.0
+content_margin_top = 5.0
+content_margin_right = 10.0
+content_margin_bottom = 5.0
+script = ExtResource("1_pixel_box")
+fill = "panel_light"
+outline = "yellow"
+outline_width = 2
+notch = 4
+
+[sub_resource type="StyleBox" id="WinnerRow"]
+content_margin_left = 10.0
+content_margin_top = 5.0
+content_margin_right = 10.0
+content_margin_bottom = 5.0
+script = ExtResource("1_pixel_box")
+fill = "panel_light"
+tint = "gold"
+tint_amount = 0.18
+outline_width = 0
+notch = 4
+
+[sub_resource type="StyleBox" id="WinnerBadge"]
+content_margin_left = 11.0
+content_margin_top = 2.0
+content_margin_right = 11.0
+content_margin_bottom = 4.0
+script = ExtResource("1_pixel_box")
+fill = "yellow"
+edge = "yellow_dark"
+depth = 3
+outline_width = 2
+notch = 4
+
+[sub_resource type="StyleBox" id="TableHeader"]
+content_margin_left = 7.0
+content_margin_top = 4.0
+content_margin_right = 7.0
+content_margin_bottom = 4.0
+script = ExtResource("1_pixel_box")
+fill = "panel_light"
+outline_width = 0
+notch = 0
+
+[sub_resource type="StyleBox" id="ScrollTrack"]
+content_margin_left = 5.0
+content_margin_top = 0.0
+content_margin_right = 5.0
+content_margin_bottom = 0.0
+script = ExtResource("1_pixel_box")
+fill = "panel_dark"
+outline_width = 0
+notch = 0
+
+[sub_resource type="StyleBox" id="ScrollThumb"]
+content_margin_left = 5.0
+content_margin_top = 0.0
+content_margin_right = 5.0
+content_margin_bottom = 0.0
+script = ExtResource("1_pixel_box")
+fill = "faded"
+outline_width = 0
+notch = 3
+
+[sub_resource type="StyleBox" id="ScrollThumbActive"]
+content_margin_left = 5.0
+content_margin_top = 0.0
+content_margin_right = 5.0
+content_margin_bottom = 0.0
+script = ExtResource("1_pixel_box")
+fill = "muted"
+outline_width = 0
+notch = 3
+
+[sub_resource type="StyleBox" id="MemberPortrait"]
+content_margin_left = 5.0
+content_margin_top = 5.0
+content_margin_right = 5.0
+content_margin_bottom = 5.0
+script = ExtResource("1_pixel_box")
+fill = "inset"
+outline_width = 2
+notch = 4
+
+[sub_resource type="StyleBox" id="OwnMemberPortrait"]
+content_margin_left = 5.0
+content_margin_top = 5.0
+content_margin_right = 5.0
+content_margin_bottom = 5.0
+script = ExtResource("1_pixel_box")
+fill = "inset"
+outline = "yellow"
+outline_width = 2
+notch = 4
+
+[resource]
+default_font_size = 24
+DamageMetric/base_type = &"PanelContainer"
+DamageMetric/styles/panel = SubResource("Damage")
+DamageValue/base_type = &"Label"
+DamageValue/font_sizes/font_size = 44
+DamageValue/fonts/font = SubResource("HeavyFont")
+DetailsPanel/base_type = &"PanelContainer"
+DetailsPanel/styles/panel = SubResource("Panel")
+DrawTitle/base_type = &"Label"
+DrawTitle/constants/outline_size = 10
+DrawTitle/font_sizes/font_size = 68
+DrawTitle/fonts/font = SubResource("HeavyFont")
+KickDamage/base_type = &"Label"
+KickDamage/font_sizes/font_size = 20
+KickKills/base_type = &"Label"
+KickKills/font_sizes/font_size = 20
+KickMetric/base_type = &"PanelContainer"
+KickMetric/styles/panel = SubResource("KickedBombs")
+KillMetric/base_type = &"PanelContainer"
+KillMetric/styles/panel = SubResource("Kills")
+KillsValue/base_type = &"Label"
+KillsValue/font_sizes/font_size = 44
+KillsValue/fonts/font = SubResource("HeavyFont")
+LocalStandingRow/base_type = &"PanelContainer"
+LocalStandingRow/styles/panel = SubResource("LocalRow")
+LossTitle/base_type = &"Label"
+LossTitle/constants/outline_size = 10
+LossTitle/font_sizes/font_size = 68
+LossTitle/fonts/font = SubResource("HeavyFont")
+MemberPortrait/base_type = &"PanelContainer"
+MemberPortrait/styles/panel = SubResource("MemberPortrait")
+MetricLabel/base_type = &"Label"
+MetricLabel/font_sizes/font_size = 21
+Muted/base_type = &"Label"
+Muted/font_sizes/font_size = 20
+OutcomeText/base_type = &"Label"
+OutcomeText/constants/outline_size = 5
+OutcomeText/font_sizes/font_size = 25
+OwnMemberPortrait/base_type = &"PanelContainer"
+OwnMemberPortrait/styles/panel = SubResource("OwnMemberPortrait")
+RankLabel/base_type = &"Label"
+RankLabel/font_sizes/font_size = 28
+RankLabel/fonts/font = SubResource("HeavyFont")
+RecapPanel/base_type = &"PanelContainer"
+RecapPanel/styles/panel = SubResource("Panel")
+RosterText/base_type = &"Label"
+RosterText/font_sizes/font_size = 23
+SectionHeading/base_type = &"Label"
+SectionHeading/font_sizes/font_size = 32
+SectionHeading/fonts/font = SubResource("HeavyFont")
+StandingName/base_type = &"Label"
+StandingName/font_sizes/font_size = 23
+StandingName/fonts/font = SubResource("HeavyFont")
+StandingRow/base_type = &"PanelContainer"
+StandingRow/styles/panel = SubResource("Row")
+StandingsPanel/base_type = &"PanelContainer"
+StandingsPanel/styles/panel = SubResource("Standings")
+Tree/styles/panel = SubResource("Standings")
+Tree/styles/title_button_hover = SubResource("TableHeader")
+Tree/styles/title_button_normal = SubResource("TableHeader")
+Tree/styles/title_button_pressed = SubResource("TableHeader")
+VScrollBar/styles/grabber = SubResource("ScrollThumb")
+VScrollBar/styles/grabber_highlight = SubResource("ScrollThumbActive")
+VScrollBar/styles/grabber_pressed = SubResource("ScrollThumbActive")
+VScrollBar/styles/scroll = SubResource("ScrollTrack")
+WinTitle/base_type = &"Label"
+WinTitle/constants/outline_size = 10
+WinTitle/font_sizes/font_size = 68
+WinTitle/fonts/font = SubResource("HeavyFont")
+WinnerBadge/base_type = &"Label"
+WinnerBadge/font_sizes/font_size = 19
+WinnerBadge/fonts/font = SubResource("HeavyFont")
+WinnerBadge/styles/normal = SubResource("WinnerBadge")
+WinnerStandingRow/base_type = &"PanelContainer"
+WinnerStandingRow/styles/panel = SubResource("WinnerRow")
+script = ExtResource("2_palette_theme")
+colors = Dictionary[String, String]({
+"DamageValue/font_color": "peach",
+"DrawTitle/font_color": "text",
+"DrawTitle/font_outline_color": "ink",
+"KickDamage/font_color": "peach",
+"KickKills/font_color": "gold",
+"KillsValue/font_color": "gold",
+"Label/font_color": "text",
+"LossTitle/font_color": "pink",
+"LossTitle/font_outline_color": "ink",
+"MetricLabel/font_color": "text",
+"Muted/font_color": "muted",
+"OutcomeText/font_color": "text",
+"OutcomeText/font_outline_color": "ink",
+"RankLabel/font_color": "gold",
+"RosterText/font_color": "text",
+"SectionHeading/font_color": "text",
+"StandingName/font_color": "text",
+"Tree/font_color": "text",
+"Tree/title_button_color": "muted",
+"WinTitle/font_color": "yellow",
+"WinTitle/font_outline_color": "ink",
+"WinnerBadge/font_color": "ink"
+})

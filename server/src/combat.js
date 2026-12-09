@@ -1,5 +1,5 @@
 import { directions } from './protocol.js';
-import { applyPowerUp, isPowerUp, pickPowerUp, SLIDE_TICKS, START } from './power-ups.js';
+import { applyPowerUp, isPowerUp, pickPowerUp, SLIDE_TICKS, START, THROW_DISTANCE } from './power-ups.js';
 
 export const FUSE_MS = 2000;
 export const INVULNERABILITY_MS = 1000;
@@ -9,6 +9,16 @@ export const ISLAND_INSET_SCALE = 87;
 const ISLAND_MAP_SIZE = 100;
 
 const blastDirections = [directions.up, directions.down, directions.left, directions.right];
+// How far from a knocked-out player their power-ups can land (#270).
+export const DROP_RADIUS = 2;
+// Offsets within DROP_RADIUS steps (Manhattan distance), nearest first, then top to bottom, left to right.
+const DROP_OFFSETS = [];
+for (let dy = -DROP_RADIUS; dy <= DROP_RADIUS; dy++) {
+  for (let dx = -DROP_RADIUS; dx <= DROP_RADIUS; dx++) {
+    if (Math.abs(dx) + Math.abs(dy) <= DROP_RADIUS) DROP_OFFSETS.push([dx, dy]);
+  }
+}
+DROP_OFFSETS.sort(([ax, ay], [bx, by]) => Math.abs(ax) + Math.abs(ay) - Math.abs(bx) - Math.abs(by) || ay - by || ax - bx);
 
 // Exact integer squared Euclidean distance from exterior ocean ('#' connected to map borders).
 // Matches CollapseWarningView.build_island_dist_sq() bit-for-bit using pure integer arithmetic.
@@ -259,18 +269,18 @@ export class Combat {
     return bomb;
   }
 
-  // Starts a bomb sliding away from a player who walks into it with the kick power-up.
-  kickBomb(x, y, [dx, dy], tick) {
+  // Starts a bomb sliding away from an eligible player who walks into it.
+  kickBomb(x, y, [dx, dy], tick, { playerId, squadId }) {
     // Without this a step past the left or right edge would wrap to the next row (#234 review).
     if (!this.inBounds(x, y)) return false;
     const bomb = this.bombs.get(y * this.width + x);
     if (!bomb || bomb.slide) return false;
-    bomb.slide = { dx, dy, nextTick: tick + SLIDE_TICKS };
+    bomb.slide = { dx, dy, nextTick: tick + SLIDE_TICKS, kicker: { playerId, squadId } };
     return true;
   }
 
-  // Moves sliding bombs one tile through open floor. Living players block the path during a step.
-  slideBombs(tick, players) {
+  // Tiles occupied by living players, including the tile a stepping player is still leaving.
+  occupiedTiles(tick, players) {
     const occupied = new Set();
     for (const player of players) {
       if (player.hp > 0) {
@@ -278,6 +288,12 @@ export class Combat {
         if (player.stepEndsAtTick > tick) occupied.add(player.stepFromTile);
       }
     }
+    return occupied;
+  }
+
+  // Moves sliding bombs one tile through open floor. Living players block the path during a step.
+  slideBombs(tick, players) {
+    const occupied = this.occupiedTiles(tick, players);
     for (const bomb of [...this.bombs.values()].sort((a, b) => a.bombId - b.bombId)) {
       if (!bomb.slide || bomb.slide.nextTick > tick) continue;
       const fromTile = bomb.y * this.width + bomb.x;
@@ -289,9 +305,76 @@ export class Combat {
       }
       this.bombs.delete(fromTile);
       Object.assign(bomb, { x, y });
+      // Award credit once the bomb actually moves. A blocked attempt or detonation
+      // before the first slide step leaves the previous attacker in place.
+      bomb.lastKicker = bomb.slide.kicker;
       this.bombs.set(tile, bomb);
       bomb.slide.nextTick = tick + SLIDE_TICKS;
     }
+  }
+
+  // Lobs a resting bomb under or directly in front of the player along their facing direction (#319).
+  // Passes over walls, bombs and players; bounces forward 1 tile at a time if the landing tile is blocked,
+  // stopping safely before map bounds or collapsed '~' tiles. Keeps fuse, owner, range and pierce.
+  throwBomb(player, tick, players = []) {
+    if (player.hp === 0) return false;
+    const delta = directions[player.facing];
+    if (!delta || (delta[0] === 0 && delta[1] === 0)) return false;
+    const [dx, dy] = delta;
+
+    let fromX = player.x, fromY = player.y;
+    let fromTile = fromY * this.width + fromX;
+    let bomb = this.bombs.get(fromTile);
+    if (!bomb || bomb.slide) {
+      fromX = player.x + dx;
+      fromY = player.y + dy;
+      if (!this.inBounds(fromX, fromY)) return false;
+      fromTile = fromY * this.width + fromX;
+      bomb = this.bombs.get(fromTile);
+      if (!bomb || bomb.slide) return false;
+    }
+
+    let maxStep = 0;
+    while (true) {
+      const nextX = fromX + (maxStep + 1) * dx;
+      const nextY = fromY + (maxStep + 1) * dy;
+      if (!this.inBounds(nextX, nextY) || this.tiles[nextY * this.width + nextX] === '~') break;
+      maxStep++;
+    }
+    if (maxStep === 0) return false;
+
+    const occupied = this.occupiedTiles(tick, players);
+    const canLand = step => {
+      const x = fromX + step * dx;
+      const y = fromY + step * dy;
+      return this.isOpenFloor(x, y) && !occupied.has(y * this.width + x);
+    };
+
+    const initialStep = Math.min(THROW_DISTANCE, maxStep);
+    let landStep = 0;
+    for (let step = initialStep; step <= maxStep; step++) {
+      if (canLand(step)) {
+        landStep = step;
+        break;
+      }
+    }
+    if (landStep === 0) {
+      for (let step = initialStep - 1; step >= 1; step--) {
+        if (canLand(step)) {
+          landStep = step;
+          break;
+        }
+      }
+    }
+    if (landStep === 0) return false;
+
+    const x = fromX + landStep * dx;
+    const y = fromY + landStep * dy;
+    const landTile = y * this.width + x;
+    this.bombs.delete(fromTile);
+    Object.assign(bomb, { x, y });
+    this.bombs.set(landTile, bomb);
+    return true;
   }
 
   // Gives a player the power-up under them. Returns the tile change, or null.
@@ -301,6 +384,28 @@ export class Combat {
     if (!isPowerUp(powerUp) || !applyPowerUp(player, powerUp, maxHearts, isBot, options)) return null;
     this.tiles[tile] = '.';
     return { x: player.x, y: player.y, tile: '.' };
+  }
+
+  // Lays power-up tiles on the empty floor nearest (x, y) (#270): plain floor with no power-up, no bomb and no
+  // active blast. Tiles that find no room within DROP_RADIUS are lost. Returns the tile changes.
+  drop(x, y, powerUps) {
+    if (!powerUps.length) return [];
+    const burning = new Set();
+    for (const explosion of this.explosions) {
+      for (const cell of explosion.cells) burning.add(cell.y * this.width + cell.x);
+    }
+    const changes = [];
+    let next = 0;
+    for (const [dx, dy] of DROP_OFFSETS) {
+      if (next === powerUps.length) break;
+      const tileX = x + dx, tileY = y + dy;
+      if (!this.inBounds(tileX, tileY)) continue;
+      const tile = tileY * this.width + tileX;
+      if (this.tiles[tile] !== '.' || this.bombs.has(tile) || burning.has(tile)) continue;
+      this.tiles[tile] = powerUps[next++];
+      changes.push({ x: tileX, y: tileY, tile: this.tiles[tile] });
+    }
+    return changes;
   }
 
   // The tiles a bomb's blast covers. A player stands in for a bomb they might place.
@@ -415,20 +520,25 @@ export class Combat {
       }
       if (!source) continue;
 
+      // The placer determines who can take damage. Credit for the resolved hit
+      // follows the last successful kick of this bomb, including in a chain.
+      const attribution = { cause: 'bomb', bombId: source.bombId,
+        ownerPlayerId: source.lastKicker?.playerId ?? source.ownerPlayerId,
+        ownerSquadId: source.lastKicker?.squadId ?? source.ownerSquadId };
+      const kickedOtherBomb = attribution.ownerPlayerId !== source.ownerPlayerId;
       if (player.shield) {
         player.shield = false;
         player.invulnerableUntilMs = elapsedMs + INVULNERABILITY_MS;
-        onHit?.(player, source, 0);
+        onHit?.(player, attribution, 0, kickedOtherBomb);
         continue;
       }
       player.hp--;
       if (player.hp === 0) {
-        player.knockout = { cause: 'bomb', tick, bombId: source.bombId,
-          ownerPlayerId: source.ownerPlayerId, ownerSquadId: source.ownerSquadId };
+        player.knockout = { ...attribution, tick };
       } else {
         player.invulnerableUntilMs = elapsedMs + INVULNERABILITY_MS;
       }
-      onHit?.(player, source, 1);
+      onHit?.(player, attribution, 1, kickedOtherBomb);
     }
     return changed.map(tile => ({ ...this.coordinates(tile), tile: this.tiles[tile] }));
   }

@@ -9,22 +9,27 @@ export const POWER_UPS = Object.freeze({
   h: 'heal', // One heart back. It stays on the floor while you have all your hearts.
   d: 'remote', // Rare: the detonate key sets off all your bombs at once.
   x: 'pierce', // Rare: your blasts go through breakable walls, breaking each one.
+  t: 'throwGlove', // Rare: the throw key lobs a bomb over walls, bombs and players.
   w: 'bombPass', // Rare: walk through bombs instead of being blocked by them.
 });
 // Rare kinds. The client draws them with a coloured outline.
-export const RARE_POWER_UPS = 'dxw';
+export const RARE_POWER_UPS = 'dxtw';
 export const POWER_UP_TILES = Object.keys(POWER_UPS).join('');
 // Share of breakable walls that hide a power-up when a match starts.
 export const POWER_UP_SHARE = 0.8;
 // How often each kind turns up, relative to the others.
-const WEIGHTS = Object.freeze({ b: 24, r: 24, s: 14, k: 10, p: 12, h: 16, d: 4, x: 4, w: 4 });
+const WEIGHTS = Object.freeze({ b: 24, r: 24, s: 14, k: 10, p: 12, h: 16, d: 4, x: 4, t: 4, w: 4 });
 const TOTAL_WEIGHT = Object.values(WEIGHTS).reduce((sum, weight) => sum + weight, 0);
-export const START = Object.freeze({ bombs: 1, range: 1, speed: 0, kick: false, shield: false, remote: false, pierce: false, bombPass: false });
+export const START = Object.freeze({
+  bombs: 1, range: 1, speed: 0, kick: false, shield: false, remote: false, pierce: false, bombPass: false, throwGlove: false,
+});
 // Range stops after three range power-ups.
 export const MAX = Object.freeze({ bombs: 4, range: 4, speed: 2 });
 export const BOT_SPEED_LIMIT = 1;
 // A kicked bomb moves one tile every this many ticks: 10 tiles a second at 20 Hz.
 export const SLIDE_TICKS = 2;
+// How many tiles ahead a Throw Glove lobs a bomb before bouncing past blocked tiles (#319).
+export const THROW_DISTANCE = 3;
 
 export function isPowerUp(tile) {
   return tile.length === 1 && POWER_UP_TILES.includes(tile);
@@ -69,6 +74,9 @@ export function applyPowerUp(player, tile, maxHearts, isBot = false, { allowBomb
       if (!allowBombPass) return false;
       player.bombPass = true;
       return true;
+    case 'throwGlove':
+      player.throwGlove = true;
+      return true;
     case 'heal':
       if (player.hp >= maxHearts) return false;
       player.hp++;
@@ -79,11 +87,29 @@ export function applyPowerUp(player, tile, maxHearts, isBot = false, { allowBomb
 }
 
 // What a snapshot says about one player's power-ups.
-export function powerUpState({ maxBombs, blastRange, speed, kick, shield, remote = false, pierce = false, bombPass = false }) {
-  return { bombs: maxBombs, range: blastRange, speed, kick, shield, remote, pierce, bombPass };
+export function powerUpState({
+  maxBombs, blastRange, speed, kick, shield, remote = false, pierce = false, bombPass = false, throwGlove = false,
+}) {
+  return { bombs: maxBombs, range: blastRange, speed, kick, shield, remote, pierce, bombPass, throwGlove };
+}
+
+// The power-ups a knocked-out player drops (#270): one tile for each pick-up above the start, in a fixed order.
+// Heal is never held, so it never drops.
+export function droppedPowerUps(player, start = START) {
+  const tiles = [];
+  for (let i = start.bombs; i < player.maxBombs; i++) tiles.push('b');
+  for (let i = start.range; i < player.blastRange; i++) tiles.push('r');
+  for (let i = start.speed; i < player.speed; i++) tiles.push('s');
+  if (player.kick) tiles.push('k');
+  if (player.shield) tiles.push('p');
+  if (player.remote) tiles.push('d');
+  if (player.pierce) tiles.push('x');
+  if (player.throwGlove) tiles.push('t');
+  if (player.bombPass) tiles.push('w');
+  return tiles;
 }
 
 export function hasDefaultPowerUps(player, start = START) {
   return player.maxBombs === start.bombs && player.blastRange === start.range && player.speed === start.speed &&
-    !player.kick && !player.shield && !player.remote && !player.pierce && !player.bombPass;
+    !player.kick && !player.shield && !player.remote && !player.pierce && !player.bombPass && !player.throwGlove;
 }

@@ -30,7 +30,7 @@ WebSocket connect
 - Each `create_room` creates a room for up to 27 connected people, the room capacity (`maxSeats`). The room has a fixed list of squads of three, enough for its capacity (nine for 27 people). People who join are placed in the order they arrive: each joiner takes the first squad in the list with a free seat, so a seat freed in the lobby goes to the next joiner. In the lobby, a player can send `switch_squad` to move to any squad with a free seat, including an empty one. When the connection drops in the lobby, the client rejoins with `join_room` and the `squadId` from its latest `joined` or `lobby_state`, so the player gets their squad back while it still has a free seat. Older servers ignore `squadId` and seat the player in the first squad with a free seat. Every squad with players plays in the same match; empty squads are dropped. Each `joined` reply includes the same absolute `inviteUrl` for that room. The URL contains the six-character `inviteCode` in its `invite` query parameter. The web client builds the shareable link from its current page, replaces the `invite` query parameter with this code and removes the fragment. Native clients use the server URL. The browser pre-fills the code and sends it with the player's chosen name in `join_room`.
 - When the room is full and everyone in it is ready, the server starts a 10-second countdown. A departure or a readiness withdrawal cancels it. When the room is full of ready players again, a full countdown starts.
 - The creator is the host. If the host leaves the lobby, the earliest remaining member becomes host. The host can send `start_match` to start immediately once everyone in the room is ready, however many players there are. A new arrival or readiness withdrawal before the start tick cancels the request. The host receives a non-fatal `INVALID_ACTION` before the updated lobby state and can retry when everyone is ready. A departure keeps an accepted manual start in effect for the remaining ready players.
-- The server reports `countdownMs: null` when the lobby is waiting and otherwise the remaining whole milliseconds rounded up. Clients round up to seconds for display. The server sends an update when the displayed second changes and sends `countdownMs: 0` before each match, including a manual start. At start, it completes every squad in the room with bots and adds squads of three until the match has 99 players. The server randomly assigns 5 to 10 bots to the advanced tier and randomly splits the remaining bots between the beginner and regular tiers. Either of those two tiers can be empty. For playtests, the [admin API](../server/ADMIN.md#bot-controls-285) can set the share of each tier for the next match instead, or change tiers during a match. Difficulty stays internal to the server. See [bot behavior](../server/README.md#bot-difficulty).
+- The server reports `countdownMs: null` when the lobby is waiting and otherwise the remaining whole milliseconds rounded up. Clients round up to seconds for display. The server sends an update when the displayed second changes and sends `countdownMs: 0` before each match, including a manual start. At start, it completes every squad in the room with bots and adds squads of three until the match has 99 players (or fewer when bot filling is switched off or capped through the [admin API](../server/ADMIN.md#post-adminapiconfig)). The server randomly assigns 5 to 10 bots (capped to the bot count) to the advanced tier and randomly splits the remaining bots between the beginner and regular tiers. Either of those two tiers can be empty. For playtests, the [admin API](../server/ADMIN.md#bot-controls-285) can set the share of each tier for the next match instead, or change tiers during a match. Difficulty stays internal to the server. See [bot behavior](../server/README.md#bot-difficulty).
 - Send `match_start` with `tick: 0`, then an initial `snapshot` with `tick: 0`, `elapsedMs: 0`, `ackSeq: 0` and every player's spawn position. For clients with ghost controls, a `ghost_state` message precedes that snapshot. Humans and bots draw distinct spawn positions from the same shuffled floor tiles. Clients keep the initial map for the match.
 
 ## Client → server
@@ -44,7 +44,7 @@ Every message in both tables also requires the common fields `v: 0` and `type: s
 | `start_match` | None beyond the common fields | Ask to start immediately. Returns non-fatal `INVALID_ACTION` outside the lobby, for a non-host, or while a member is unready. |
 | `client_ready` | `ready: boolean` | Assets are ready, or the player has withdrawn readiness. |
 | `switch_squad` | `squadId: integer >= 1` | In the lobby, move to that squad of the room. Readiness is kept. The server ignores a switch to the player's own squad, answers a full squad with non-fatal `SQUAD_FULL` and an unknown squad or a switch outside the lobby with `INVALID_ACTION`. |
-| `input` | `seq: integer >= 1`, `move: "none" \| "up" \| "down" \| "left" \| "right"`, `placeBomb: boolean`, optional `detonate: boolean` | Current held movement direction, one bomb key press and, with the remote [power-up](power-ups.md) (#145), one detonate key press. Presses in a burst fold together like `placeBomb`. |
+| `input` | `seq: integer >= 1`, `move: "none" \| "up" \| "down" \| "left" \| "right"`, `placeBomb: boolean`, optional `detonate: boolean`, optional `throwBomb: boolean` | Current held movement direction, one bomb key press, one detonate key press with the remote [power-up](power-ups.md) (#145), and one throw key press with the throw glove (#319). Presses in a burst fold together like `placeBomb`. |
 | `knockout_choice` | `choice: "ghost" \| "spectate"`, optional `targetPlayerId: integer >= 1` | Choose after knockout or switch between ghost and spectator modes while eligible. A spectator returning to ghost mode may supply the player they are following. |
 | `play_again` | `requestId: integer >= 1` | Leave a finished match, or an active match after knockout (`hp == 0`), and enter an auto-starting play-again lobby on the same connection (#147). Returns non-fatal `INVALID_ACTION` (echoing `requestId`) outside a match or while still alive in a playing match. |
 
@@ -66,10 +66,11 @@ Send movement changes and key releases (`move: "none"`). On browser focus loss o
 | `snapshot` | `matchId: string`, `tick: integer >= 0`, `ackSeq: integer >= 0`, `elapsedMs: integer >= 0`, `players: Player[]` | Full current player state, sent to each client. Servers with #101 also send the combat fields below. |
 | `ghost_state` | `matchId: string`, `tick: integer >= 0`, `players: GhostState[]` | Full post-knockout state for human players, sent to clients that opt in. |
 | `bomb_hits` | `matchId: string`, `tick: integer >= 0`, `hits: {playerId: integer >= 1, hp: integer >= 0}[]` | The players the recipient's bombs took a heart from on that tick, sent to clients that opt in. See [Bomb hit feedback](#bomb-hit-feedback-238). |
-| `combat_stats` | `matchId: string`, `tick: integer >= 0`, `kills: integer >= 0`, `damage: integer >= 0` | The recipient's cumulative kills and enemy hearts removed this match, sent to clients that opt in. |
+| `combat_stats` | `matchId: string`, `tick: integer >= 0`, `kills: integer >= 0`, `damage: integer >= 0`, optional `kickedBombs: {kills, damage}`, `targets` and `sources` with rows `{playerId, damage, killed}[]` | The recipient's cumulative kills and hearts removed from other players this match, sent to clients that opt in. |
+| `spectator_stats` | `matchId: string`, `tick: integer >= 0`, `players: {playerId: integer >= 1, kills: integer >= 0, damage: integer >= 1}[]` | Match totals for the spectator HUD, sent to spectators who opt in and to opted-in clients at match end. |
 | `error` | `code: string`, `message: string`, `fatal: boolean`, optional `requestId: integer >= 1` | Validation or action error. `requestId` links a failed create/join. Clients branch on `code`, not text. |
 
-`tickRateHz` is `20` and `maxSeats` is `27` in v0; clients read these values from the messages instead of hardcoding them. `maxSeats` counts the people a room admits, and bots still fill the match to 99 players. `seatCount` is the room-wide occupied seat count during the lobby. The full roster first appears in `match_start`. `lobby_state.squadId` and `squadMembers` describe only the recipient’s squad. `squads` lists every squad of the room in a fixed order, the recipient's and empty ones included, each with its members in the order they joined that squad. Clients number squads by their place in this list. Older servers omit `squads`; a client then shows `squadMembers` only. Send every member of the room an update when anyone in the room joins, leaves, switches squad or changes readiness.
+`tickRateHz` is `20` and `maxSeats` is `27` in v0; clients read these values from the messages instead of hardcoding them. `maxSeats` counts the people a room admits, and bots fill the match up to 99 players unless bot filling is switched off or capped through the [admin API](../server/ADMIN.md#post-adminapiconfig). `seatCount` is the room-wide occupied seat count during the lobby. The full roster first appears in `match_start`. `lobby_state.squadId` and `squadMembers` describe only the recipient’s squad. `squads` lists every squad of the room in a fixed order, the recipient's and empty ones included, each with its members in the order they joined that squad. Clients number squads by their place in this list. Older servers omit `squads`; a client then shows `squadMembers` only. Send every member of the room an update when anyone in the room joins, leaves, switches squad or changes readiness.
 
 `map.tiles` is a row-major ASCII string of exactly `width * height` characters: `.` means floor, `#` means solid wall and `+` means breakable wall. No other characters are valid. Tile `(x, y)` is the character at index `y * width + x`. Both wall kinds block movement while present. `Player` is `{playerId: integer >= 1, squadId: integer >= 1, x: integer >= 0, y: integer >= 0, facing: "up" | "down" | "left" | "right"}` with `x < map.width` and `y < map.height`. `roster` maps IDs to names and squads. Neither IDs, roster ordering nor `lobby_state` may identify bots to players.
 
@@ -126,7 +127,7 @@ Servers with combat enabled include all three snapshot arrays and both player fi
 | `Bomb` | `bombId: integer >= 1`, `x`, `y`, `fuseRemainingMs: integer >= 1`, `fuseDurationMs: integer >= 1`, `blastCells: Cell[]` |
 | `Explosion` | `explosionId: integer >= 1`, `x`, `y`, `remainingMs: integer >= 1`, `durationMs: integer >= 1`, `cells: Cell[]` |
 | `Cell` | `{x: integer >= 0, y: integer >= 0}`, in bounds of the `match_start` map |
-| `Knockout` | `cause: "bomb" or "collapse"`, `tick: integer >= 0`. Only bomb knockouts include `bombId`, `ownerPlayerId` and `ownerSquadId`. |
+| `Knockout` | `cause: "bomb" or "collapse"`, `tick: integer >= 0`. Only bomb knockouts include `bombId`, `ownerPlayerId` and `ownerSquadId`. The last two identify the player credited for the blast and their squad. |
 
 The `Cell` bounds apply to `x` and `y` on bombs, explosions and tile changes. An explosion uses the detonated bomb's `bombId` as its `explosionId`. For bombs and explosions, `x` and `y` identify the blast origin.
 
@@ -138,7 +139,7 @@ Apply `tileChanges` from every received snapshot to the initial map before disca
 
 Clients ask for `bomb_hits` with `hits=1` on `/ws`, with any snapshot format. Older servers ignore the parameter and send none, and older clients ignore the message.
 
-On a tick when your bombs take a heart from other players, the server sends you one `bomb_hits` message immediately before that tick's snapshot. `hits` has one entry per player hit, with the hearts they have left: `hp: 0` is a knockout. A hit that a shield absorbs, and a hit from your own bomb on you, are not in it. Your squadmates can't be hit by your bombs, so they never appear either. Bots get no messages, and a ghost's bombs count as the ghost player's. A client whose binary snapshots are paused (no `snapshot_ack` for a second, see [binary snapshots](binary-snapshots.md)) gets no `bomb_hits` either, like no `ghost_state`: it would come with a snapshot that isn't sent. A client that reconnects with `resume_match` asks again with `hits=1` on its new connection.
+On a tick when you are credited with taking a heart from another player, the server sends you one `bomb_hits` message immediately before that tick's snapshot. Each entry in `hits` gives the remaining hearts for one player hit. Zero hearts means a knockout. Shield blocks and self-hits give no feedback. The server sends feedback to human players, including ghosts. A client whose binary snapshots are paused (no `snapshot_ack` for a second, see [binary snapshots](binary-snapshots.md)) gets no `bomb_hits` either, like no `ghost_state`: it would come with a snapshot that isn't sent. A client that reconnects with `resume_match` asks again with `hits=1` on its new connection.
 
 ```json
 {"v":0,"type":"bomb_hits","matchId":"m1","tick":412,"hits":[{"playerId":42,"hp":2}]}
@@ -155,10 +156,10 @@ either total changes, including damage dealt on the final tick. Keep the latest
 message for the current match and use it for snapshots at that tick or later.
 Clients without the opt-in keep receiving their existing messages.
 
-This example shows two kills and four hearts taken from enemies at tick 80.
+This example shows two kills and four hearts of damage at tick 80. One kill and two hearts came from kicking bombs placed by other players.
 
 ```json
-{"v":0,"type":"combat_stats","matchId":"example-match","tick":80,"kills":2,"damage":4}
+{"v":0,"type":"combat_stats","matchId":"example-match","tick":80,"kills":2,"damage":4,"kickedBombs":{"kills":1,"damage":2}}
 ```
 
 Each message carries cumulative totals, so applying the same message again
@@ -166,17 +167,56 @@ after a sync leaves the totals unchanged. Ignore stats for a different match or
 with a tick older than the most recent accepted stats message. Each kill
 requires a damaging hit, so `kills` is at most `damage`.
 
-Damage counts actual hearts lost to your bombs by players on other squads,
-including bots. A kill adds one when that damage reduces an opponent to zero
-hearts. Shields, invulnerability, self-hits, collapse and disconnect knockouts
-add nothing. When bombs chain or overlap, use the same bomb owner as the
-resolved damage. Bombs placed as a ghost count toward the same match totals.
+When present, `kickedBombs` is an object containing nonnegative integer `kills`
+and `damage`. It counts the subset already included in the personal totals
+earned by kicking bombs placed by other players. The kick must move the bomb
+and be the last successful kick. Both the subset and the remaining totals must
+have at least one heart of damage per kill. The server omits the field until
+the first such hit. Clients without the breakdown still show the total kills
+and damage. Only the personal results use the breakdown.
+
+Damage counts hearts the credited attacker takes from any other player, including
+bots and teammates who can take damage under the bomb's immunity rules. Whoever
+takes the victim's last heart gets one kill and that heart of damage. Earlier hits
+keep their own damage credit. Shields, invulnerability, self-hits, environmental
+damage and disconnect knockouts add nothing.
+Each damaging bomb credits the last player whose kick moved it, or the placer
+if no one has moved it. A chain reaction resolves credit separately for each
+bomb that deals damage. Bombs placed as a ghost count toward the same match totals.
 The values persist through spectating and resume and start at zero in a new
 match. If the server sends no stats, the UI omits the counters.
+
+The final personal stats include `targets` for damage the recipient dealt and
+`sources` for damage the recipient took from another player. The server sends
+only the nonempty arrays and sends the report before the final snapshot even if
+the recipient's offensive totals did not change on that tick. Resume and full
+sync on a finished match include the same report.
+
+Each array contains up to 98 entries with unique `playerId` values from the
+match roster, a positive integer `damage`, and a boolean `killed`. In `targets`,
+the damage is hearts the recipient took from the listed player and `killed`
+marks a knockout credited to the recipient. The rows sum to the personal
+damage and kill totals. In `sources`, the damage is hearts the listed player
+took from the recipient, with at most one row marked `killed` for the player
+credited with taking the last heart. Environmental damage, self-hits and
+shield blocks are outside both arrays. The report fields are sent at match end.
+The combat details button is available when at least one array has rows.
+
+### Spectator combat stats
+
+Clients ask for `spectator_stats` with `spectatorStats=1` on `/ws`, with any snapshot format. While a match is running, the server sends this message only to opted-in players in spectator mode. At match end, any opted-in recipient may spectate, so the server sends it to all of them. Active ghosts and living players do not receive a live table.
+
+The server sends the table before the corresponding snapshot when a client first spectates, on changes, at match end, and on resume or full sync while eligible. It contains up to 99 unique player IDs, with identical fields for bots and humans. A player with no entry has zero kills and damage. An absent table means the server has not supplied spectator stats. Scoring follows the same rules as `combat_stats`.
+
+The latest matching table applies to snapshots at its tick or later. Select the watched player's entry by `playerId` and read their hearts and held power-ups from that player's snapshot state. The player's own `combat_stats` remain separate for their results.
 
 ### Ghost play (#111)
 
 `match_start` can carry `ghostsEnabled: boolean` and `ghostBombCooldownMs: integer >= 5000`. The server freezes the match settings at the start. Clients that accept values below 10,000 ms advertise `ghostCooldown5s=1` on `/ws`. A lobby with any client that has not advertised it starts with at least 10,000 ms. A client resuming a short-cooldown match without the capability receives 10,000 ms in `match_start`. The server keeps the original placement rule for that match. Older servers may omit the ghost settings, in which case clients should treat ghosts as disabled.
+
+Clients that can use a separate ghost deadline advertise `ghostDeadline=1` on `/ws`. They receive `ghostPlayEndsAtMs` as the frozen elapsed match time when ghost controls end. It is a nonnegative integer. A room where every ghost-capable client supports the field uses `max(0, matchDurationMs - 60000)`. If any ghost-capable client in the starting lobby lacks the flag, the room uses `finalStageAtMs` for everyone. Clients that do not request ghost controls do not affect that choice. Ghost play is unavailable if the match time limit is one minute or less.
+
+Clients use the final collapse warning when `ghostPlayEndsAtMs` is absent. If an older client resumes a room whose frozen ghost deadline differs from the final warning, `match_start` omits `ghostControls` for that connection. Its living player can continue, and a player who was choosing or playing as a ghost resumes as a spectator. The room deadline stays fixed.
 
 Clients advertise ghost controls with `ghosts=1` on `/ws` alongside JSON or `snapshot=binary-v2` (including its rank and standings options). The server replies with `ghostControls: true` in `match_start` when it recognizes the capability. Clients without it get the usual knockout appearance and go straight to spectating.
 
@@ -184,7 +224,7 @@ Clients advertise ghost controls with `ghosts=1` on `/ws` alongside JSON or `sna
 
 A client in `choosing` can use `knockout_choice` to become a ghost or spectate.
 An active ghost can send `"spectate"`. A spectator can send `"ghost"` while
-ghosts are enabled and `elapsedMs < finalStageAtMs`. The server rejects
+ghosts are enabled and `elapsedMs < ghostPlayEndsAtMs`. The server rejects
 unavailable choices with non-fatal `INVALID_ACTION`. Clear locally held keys
 on entering ghost mode and send fresh input using the existing sequence.
 
@@ -200,7 +240,7 @@ returning beside player 42 can send this request.
 The server uses the current map and target position. A missing or knocked-out
 target, or a target without an open cardinal neighbor, falls back to the ghost's
 previous position under the [landing rules](ghost-rules.md#spectating-and-possession).
-A pending return receives `INVALID_ACTION` if the warning begins or the match
+A pending return receives `INVALID_ACTION` if the ghost deadline is reached or the match
 ends on the tick that would resolve it.
 The server reports the landing coordinates in the snapshot.
 
@@ -214,7 +254,7 @@ it when a later snapshot arrives without another `ghost_state`. This message
 confirms the player's mode. Use the snapshot for positions, health and bombs.
 The mode list omits living players and bots.
 
-- `wasGhost?: true` marks players who entered ghost mode during this match. Fade their sprite when they choose to spectate before the final warning. At the warning, hide the sprite and remove its minimap marker on the same snapshot. Hide former ghosts immediately when a resumed client first sees them spectating.
+- `wasGhost?: true` marks players who entered ghost mode during this match. Fade their sprite when they choose to spectate before the ghost deadline. At the deadline, hide the sprite and remove its minimap marker on the same snapshot. Hide former ghosts immediately when a resumed client first sees them spectating.
 - `lastBombAtMs?: integer >= 0` records the elapsed time of the last successful ghost placement and stays fixed when the player switches modes. For a ghost with this field, the remaining cooldown is `max(0, ghostBombCooldownMs - (elapsedMs - lastBombAtMs))`. Without it, the ghost has no cooldown from a previous placement.
 - `disconnected?: true` identifies a knockout caused by a disconnect timeout or an intentional exit. Base snapshots use the existing non-bomb knockout encoding for compatibility. An opted-in client uses this flag to display the disconnect reason.
 
@@ -231,8 +271,8 @@ A client opts into [power-ups](power-ups.md) with `powerUps=1` in the `/ws` quer
 
 | Location | Added fields | Meaning |
 |---|---|---|
-| `Player` | Optional `powerUps: {bombs: integer 1–4, range: integer 1–4, speed: integer 0–2, kick: boolean, shield: boolean, remote: boolean, pierce: boolean, optional bombPass: boolean}` | Present only while the player's power-ups differ from the start: 1 bomb, range 1, speed 0, no kick, shield, remote, pierce or bomb pass. `bombPass` is sent only when `bombPass=1` is negotiated (#318). |
-| `snapshot` | `tileChanges[].tile` may also be `b`, `r`, `s`, `k`, `p`, `h`, `d`, `x`, or `w` (with `bombPass=1`) | A wall broke and left that power-up. |
+| `Player` | Optional `powerUps: {bombs: integer 1–4, range: integer 1–4, speed: integer 0–2, kick: boolean, shield: boolean, remote: boolean, pierce: boolean, bombPass?: boolean, throwGlove?: boolean}` | Present only while the player's power-ups differ from the start: 1 bomb, range 1, speed 0, no kick, shield, remote, pierce, bomb pass or throw glove. `bombPass` is sent only when `bombPass=1` is negotiated (#318), and `throwGlove` is optional for backward compatibility with older servers (#319). |
+| `snapshot` | `tileChanges[].tile` may also be `b`, `r`, `s`, `k`, `p`, `h`, `d`, `x`, `t`, or `w` (with `bombPass=1`) | A wall broke and left that power-up. |
 
 `map.tiles` in `match_start` never shows a power-up, because they are all hidden when a match starts.
 
@@ -264,9 +304,9 @@ Both are simulation times, like `elapsedMs`, so snapshots carry nothing new for 
 | `squadRank` | Final snapshots carry the recipient's squad rank as a positive integer. Older servers may omit it. |
 | `standings` | Final snapshots carry all squads in rank order as `[{squadId, rank}, ...]`. Older servers may omit it. |
 
-The last surviving squad wins. If multiple squads are alive when time runs out, all surviving squads share first place and the result is a draw (`winnerSquadId: null`). Eliminated squads rank below survivors. Later elimination ticks rank higher. For squads eliminated on the same tick, compare their total hearts at the start of that tick, before collapse or bomb damage. Equal totals within the same group share a rank and subsequent ranks skip the occupied places (1, 1, 3). A tie for first is a draw.
+The last surviving squad wins in a multi-squad match. A match that starts with only one squad (for example when bot filling is disabled) does not end immediately with `last_squad`; it runs until that squad is eliminated (`all_eliminated` with `winnerSquadId: null`) or `time_limit`. If multiple squads are alive when time runs out, all surviving squads share first place and the result is a draw (`winnerSquadId: null`). Eliminated squads rank below survivors. Later elimination ticks rank higher. For squads eliminated on the same tick, compare their total hearts at the start of that tick, before collapse or bomb damage. Equal totals within the same group share a rank and subsequent ranks skip the occupied places (1, 1, 3). A tie for first is a draw.
 
-Collapse warnings last 5 seconds and leave tiles passable. At 60 seconds and every 15 seconds through 180 seconds, the arena shrinks by 5 inset steps. Clients advertise coastline-collapse support with `?collapseShape=1` on `/ws`; the server enables `"coastline"` collapse for an `island` match (and includes optional `collapseShape: "coastline"` in `match_start`) only when every human client in the room advertises `collapseShape=1`, falling back to rectangular collapse otherwise so older clients never miss collapsing tiles. Exterior ocean tiles stay `#` under coastline collapse. Each collapsed cell becomes impassable, stops blasts and loses any bomb on it. Any player still on that cell is knocked out. The server resolves all eliminations for the tick before deciding the result.
+Collapse warnings last 5 seconds and leave tiles passable. By default, the arena shrinks by 5 inset steps starting at 60 seconds and repeating every 15 seconds through 180 seconds (9 waves). Each match takes and freezes its collapse schedule from the server's settings at match start (configurable live through the [admin API](../server/ADMIN.md#post-adminapiconfig)), so updates affect later matches without changing matches already in progress. Clients advertise coastline-collapse support with `?collapseShape=1` on `/ws`; the server enables `"coastline"` collapse for an `island` match (and includes optional `collapseShape: "coastline"` in `match_start`) only when every human client in the room advertises `collapseShape=1`, falling back to rectangular collapse otherwise so older clients never miss collapsing tiles. Exterior ocean tiles stay `#` under coastline collapse. Each collapsed cell becomes impassable, stops blasts and loses any bomb on it. Any player still on that cell is knocked out. The server resolves all eliminations for the tick before deciding the result.
 
 #### Values and resolution
 
@@ -284,8 +324,8 @@ Collapse warnings last 5 seconds and leave tiles passable. At 60 seconds and eve
 - Players already on a tile when a bomb is placed can move off it. An active bomb blocks all movement into its tile, including a return by a player who left it. A blocked step updates `facing` and uses the usual movement cooldown, as with a wall. Players can enter the tile starting on the tick after detonation, subject to normal movement rules.
 - A bomb placed on tick `T` starts with `fuseRemainingMs: 2000` and counts down by 50 ms per tick. A chain reaction or Remote can trigger it sooner. Otherwise the last bomb snapshot is on `T + 39` with 50 ms left, and it detonates on `T + 40`. A bomb that detonates on its placement tick appears only as an explosion. An explosion starts with `remainingMs: 650` on detonation tick `D`, has 50 ms left on `D + 12` and is absent from `D + 13` onward.
 - A solid wall stops a blast before its tile. A breakable wall is included in the blast and stops it there. Any bomb reached detonates immediately in the same tick. All blasts in that tick use the same pre-detonation walls. Destroyed walls become floor before the next tick.
-- Damage happens on the detonation tick. Each bomb keeps the player who placed it as its owner, including when triggered by another bomb. Each blast can damage its own bomb's owner and opponents. Other members of that owner's squad are immune. A living player can take damage again when `elapsedMs >= invulnerableUntilMs`. A dropped connection leaves the player vulnerable for up to 10 seconds, as described in the [ghost rules](ghost-rules.md#disconnects-and-intentional-exits). Bombs they already placed still detonate.
-- Everyone who reaches 0 hearts on the same tick is knocked out together. If several bombs can damage a player that tick, the lowest `bombId` among them supplies the cause. Record that bomb's ID, placer's player ID and placer's squad ID in `knockout.bombId`, `knockout.ownerPlayerId` and `knockout.ownerSquadId`. For example, if A's Bomb 1 triggers B's Bomb 2 and only Bomb 2 hits C, check C's immunity against B's squad. If that blast knocks C out, record Bomb 2 and B's player and squad IDs.
+- Damage happens on the detonation tick. Each bomb keeps the player who placed it as its owner, including when kicked or triggered by another bomb. Each blast can damage its own bomb's owner and opponents. Other members of that owner's squad are immune. A living player can take damage again when `elapsedMs >= invulnerableUntilMs`. A dropped connection leaves the player vulnerable for up to 10 seconds, as described in the [ghost rules](ghost-rules.md#disconnects-and-intentional-exits). Bombs they already placed still detonate.
+- Everyone who reaches 0 hearts on the same tick is knocked out together. If several bombs can damage a player that tick, the lowest `bombId` among them supplies the cause. Record the resolved bomb ID as `knockout.bombId` and the credited attacker's player and squad IDs as `knockout.ownerPlayerId` and `knockout.ownerSquadId`. If a player moved that bomb by kicking it, the last successful kicker is the attacker. Otherwise the placer is the attacker. For example, if A's Bomb 1 triggers B's Bomb 2 and only Bomb 2 hits C, check C's immunity against B's squad. If that blast knocks C out, record Bomb 2 and B's player and squad IDs. If D had kicked Bomb 2 and moved it before the blast, record D's IDs instead.
 
 ### Errors
 
@@ -319,7 +359,7 @@ A knocked-out player in a running match (`hp == 0`), or any player in a finished
 - The server invalidates any binary `resumeToken` for the old match, fades an active ghost out to `spectating` for remaining players in the old match, and removes the connection from the old room. Other players in the old match continue unaffected; the old room is discarded only when no connected or resumable members remain.
 - The server seats the player in an open play-again lobby that has a free seat and is not already on its start tick, or creates a new one. Players from the same previous room and squad keep the same squad in the new lobby while it has a free seat.
 - The server resets input sequence tracking (`highestSeq` and `ackSeq` return to `0`) and match snapshot state for the connection, then replies with `joined` (echoing `requestId`) for the new lobby. The client resets its local input `seq` to `0`, opens the new lobby and sends `client_ready: true` as usual.
-- Unlike an ordinary lobby that waits for `maxSeats` players before starting an automatic countdown, a play-again lobby starts its countdown (default 5 seconds) as soon as every member in the lobby is ready, even when the lobby is not full. When the countdown finishes (or the host sends `start_match`), bots fill the remaining seats to 99 and the new match starts with `tick: 0` and `ackSeq: 0`.
+- Unlike an ordinary lobby that waits for `maxSeats` players before starting an automatic countdown, a play-again lobby starts its countdown (default 5 seconds) as soon as every member in the lobby is ready, even when the lobby is not full. When the countdown finishes (or the host sends `start_match`), bots fill the remaining seats according to the server's bot-fill settings (up to 99 players by default) and the new match starts with `tick: 0` and `ackSeq: 0`.
 - Reconnection behaviour belongs to #96 (2.3). A fresh `join_room` after a match begins still returns `MATCH_ALREADY_STARTED`.
 
 ## Original walking-skeleton example (before #99)

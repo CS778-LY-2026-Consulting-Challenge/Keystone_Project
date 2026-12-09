@@ -11,11 +11,11 @@ const BYTE_FLOOR := 46 # '.'
 const BYTE_SOLID := 35 # '#'
 const BYTE_BREAKABLE := 43 # '+'
 const BYTE_HOLE := 126 # '~'
-## Power-up tiles (#145, #318), in the order of assets/power_ups/power_ups.png: extra bomb, longer blast, speed, kick,
-## shield, heal, and the rare remote, pierce and bomb pass. They are floor that a player picks up by walking onto it.
-const POWER_UP_TILES := "brskphdxw"
+## Power-up tiles (#145, #318, #319), in the order of assets/power_ups/power_ups.png: extra bomb, longer blast, speed,
+## kick, shield, heal, and the rare remote, pierce, throw glove and bomb pass. They are floor that a player picks up by walking onto it.
+const POWER_UP_TILES := "brskphdxtw"
 ## Rare power-ups. Their icons have a coloured outline and pulse on the map.
-const RARE_POWER_UPS := "dxw"
+const RARE_POWER_UPS := "dxtw"
 const RARE_PULSE_SECONDS := 0.6
 const POWER_UPS_TEX := preload("res://assets/power_ups/power_ups.png")
 const MAP_TILES_TEX := preload("res://assets/map/map_tiles.png")
@@ -112,6 +112,9 @@ var _fade_tweens: Dictionary[Sprite2D, Tween] = {}
 ## The icon on each power-up tile, in a layer over the tiles (#145).
 var _power_up_layer: Node2D
 var _power_up_sprites: Dictionary[Vector2i, Sprite2D] = {}
+## Power-ups that appeared on plain floor in tile changes since take_dropped_power_ups() (#270). A wall that breaks
+## uncovers its power-up from '+', so a power-up that appears on '.' is one a knocked-out player dropped.
+var _dropped_power_ups: Array[Vector2i] = []
 
 @onready var _tiles: TileMapLayer = $Tiles
 
@@ -867,6 +870,8 @@ func apply_tile_changes(changes: Variant) -> int:
 			_tile_bytes[idx] = next_byte
 			changed.append(Vector2i(tx, ty))
 			_sync_power_up(Vector2i(tx, ty), next_byte)
+			if prev_byte == BYTE_FLOOR and is_power_up_byte(next_byte):
+				_dropped_power_ups.append(Vector2i(tx, ty))
 			if next_byte == BYTE_HOLE:
 				collapsed_count += 1
 				var depth := _collapse_depth(tx, ty, idx)
@@ -911,6 +916,8 @@ func apply_tile_changes(changes: Variant) -> int:
 			_tile_bytes[idx] = next_byte
 			changed.append(Vector2i(tx, ty))
 			_sync_power_up(Vector2i(tx, ty), next_byte)
+			if prev_byte == BYTE_FLOOR and is_power_up_byte(next_byte):
+				_dropped_power_ups.append(Vector2i(tx, ty))
 			if next_byte == BYTE_HOLE:
 				collapsed_count += 1
 				var depth := _collapse_depth(tx, ty, idx)
@@ -1030,6 +1037,23 @@ func _clear_power_ups() -> void:
 	for sprite: Sprite2D in _power_up_sprites.values():
 		sprite.queue_free()
 	_power_up_sprites.clear()
+	_dropped_power_ups.clear()
+
+
+## The tiles where dropped power-ups appeared since the last call (#270), in the order they arrived, and forgets them.
+## Ones already picked up or burnt again are left out.
+func take_dropped_power_ups() -> Array[Vector2i]:
+	var dropped: Array[Vector2i] = []
+	for tile in _dropped_power_ups:
+		if _power_up_sprites.has(tile) and not dropped.has(tile):
+			dropped.append(tile)
+	_dropped_power_ups.clear()
+	return dropped
+
+
+## The icon drawn on a power-up tile, or null when the tile has none.
+func power_up_icon(tile: Vector2i) -> Sprite2D:
+	return _power_up_sprites.get(tile)
 
 
 ## The power-up tiles on the map now, by tile, as their characters in POWER_UP_TILES.

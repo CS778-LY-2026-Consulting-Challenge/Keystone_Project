@@ -23,7 +23,7 @@ See [Protocol v0](protocol-v0.md#combat-fields-101) for the message fields and c
 
 ## Damage and knockout
 
-- Players start with three hearts. A bomb can damage its owner and players on opposing squads. The owner's other squadmates are immune. A bomb keeps its original owner and squad during a chain reaction.
+- Players start with three hearts. A bomb can damage its owner and players on opposing squads. The owner's other squadmates are immune. The placer determines immunity even if someone kicks the bomb or triggers it in a chain. Damage and kill credit goes to the last player who successfully moved the bomb with a kick, or to the placer if it has never moved. Each heart lost by another player counts as damage for the credited player, including a squadmate who can take damage from the bomb. The hit removing the last heart also awards one kill. Self-hits and deaths from the map or a disconnect award no personal credit.
 - Damage is applied only on the detonation tick. A player takes at most one hit per tick and loses one heart. Explosions display for 650 ms (13 ticks). Walking into a lingering visual effect causes no damage.
 - A player who survives a hit is invulnerable for one second (20 ticks). The player can take damage again on the tick when the invulnerability expires.
 - Players who reach zero hearts on the same tick are knocked out together. Knocked-out players stop moving and placing bombs until they choose to play as a [ghost](ghost-rules.md), when available. If more than one bomb could damage a player on the knockout tick, the lowest eligible bomb ID determines the recorded bomb, player and squad.
