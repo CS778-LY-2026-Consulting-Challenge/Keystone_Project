@@ -840,10 +840,86 @@ test('the host can retry when a new player joins and readies before the start ti
   assert.equal(lobby.countdownMs, 1000);
   assert.ok(!guest.messages.some(message => message.type === 'error'));
   game.handle(host.client, { type: 'start_match' });
-  game.disconnect(host.client);
   game.tick();
   assert.equal(guest.messages.at(-1).type, 'snapshot');
   assert.equal(guest.messages.filter(message => message.type === 'match_start').length, 1);
+});
+
+test('a lobby disconnect right after start_match before the start tick cancels the start', () => {
+  const { game, clients } = setup({ countdownMs: 10_000 });
+  const [host, guest] = clients;
+  const room = host.client.room;
+  for (const { client } of clients) game.handle(client, { type: 'client_ready', ready: true });
+  game.tick();
+
+  game.handle(host.client, { type: 'start_match' });
+  game.disconnect(host.client);
+  game.tick();
+  assert.equal(room.phase, 'lobby');
+  assert.equal(room.startRequested, false);
+  assert.equal(guest.messages.at(-1).type, 'lobby_state');
+  assert.equal(guest.messages.at(-1).hostPlayerId, guest.client.player.playerId);
+  assert.equal(guest.messages.at(-1).seatCount, 1);
+  assert.equal(guest.messages.at(-1).countdownMs, null);
+  assert.ok(!guest.messages.some(message => message.type === 'match_start'));
+
+  // Subsequent ticks keep waiting until the new host starts.
+  game.tick();
+  assert.equal(room.phase, 'lobby');
+  game.handle(guest.client, { type: 'start_match' });
+  game.tick();
+  assert.equal(guest.messages.at(-1).type, 'snapshot');
+  assert.equal(guest.messages.filter(message => message.type === 'match_start').length, 1);
+});
+
+test('a non-host disconnect right after start_match cancels the start and lets the host retry', () => {
+  const { game, clients } = setup({ countdownMs: 10_000 });
+  const [host, guest] = clients;
+  const room = host.client.room;
+  for (const { client } of clients) game.handle(client, { type: 'client_ready', ready: true });
+  game.tick();
+
+  game.handle(host.client, { type: 'start_match' });
+  game.disconnect(guest.client);
+  game.tick();
+  assert.equal(room.phase, 'lobby');
+  const [error, lobby] = host.messages.slice(-2);
+  assert.equal(error.code, 'INVALID_ACTION');
+  assert.equal(error.fatal, false);
+  assert.equal(lobby.type, 'lobby_state');
+  assert.equal(lobby.seatCount, 1);
+  assert.equal(lobby.countdownMs, null);
+  assert.ok(!host.messages.some(message => message.type === 'match_start'));
+
+  game.handle(host.client, { type: 'start_match' });
+  game.tick();
+  assert.equal(host.messages.at(-1).type, 'snapshot');
+  assert.equal(host.messages.filter(message => message.type === 'match_start').length, 1);
+});
+
+test('a synchronous disconnect during the start broadcast cancels the start on the next tick', () => {
+  const { game, clients } = setup({ countdownMs: 10_000 });
+  const [host, guest] = clients;
+  const room = host.client.room;
+  const send = guest.client.send;
+  guest.client.send = (type, state) => {
+    send(type, state);
+    if (type === 'lobby_state' && state.countdownMs === 0) game.disconnect(guest.client);
+  };
+  for (const { client } of clients) game.handle(client, { type: 'client_ready', ready: true });
+  game.handle(host.client, { type: 'start_match' });
+  game.tick();
+  assert.equal(room.phase, 'lobby');
+  assert.equal(room.startRequested, false);
+
+  game.tick();
+  assert.equal(room.phase, 'lobby');
+  const [error, lobby] = host.messages.slice(-2);
+  assert.equal(error.code, 'INVALID_ACTION');
+  assert.equal(lobby.type, 'lobby_state');
+  assert.equal(lobby.seatCount, 1);
+  assert.equal(lobby.countdownMs, null);
+  assert.ok(!host.messages.some(message => message.type === 'match_start'));
 });
 
 test('a deferred start can still notify the host when a new arrival cancels it', () => {

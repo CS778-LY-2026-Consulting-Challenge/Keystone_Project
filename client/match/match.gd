@@ -733,6 +733,7 @@ const POWER_UP_WORDS := {
 	"remote": "Remote: press E",
 	"pierce": "Pierce: blasts go through crates",
 	"throwGlove": "Throw Glove: press F",
+	"bombPass": "Bomb Pass: walk through bombs",
 }
 
 
@@ -822,7 +823,7 @@ func _react_to_local_changes(hp: int, power_ups: Dictionary) -> void:
 		words.append("+1 Range")
 	if int(power_ups.get("speed", 0)) > int(before.get("speed", 0)):
 		words.append("Speed up")
-	for key: String in ["kick", "shield", "remote", "pierce", "throwGlove"]:
+	for key: String in ["kick", "shield", "remote", "pierce", "throwGlove", "bombPass"]:
 		if power_ups.get(key, false) and not before.get(key, false):
 			words.append(POWER_UP_WORDS[key])
 	if not words.is_empty():
@@ -1100,8 +1101,12 @@ func _now_ms() -> float:
 	return clock_override_ms if clock_override_ms >= 0.0 else Time.get_ticks_usec() / 1000.0
 
 
+func _local_can_pass_bombs() -> bool:
+	return _local_hp > 0 and bool(_local_power_ups.get("bombPass", false))
+
+
 func _can_enter_tile(tile: Vector2i) -> bool:
-	return _map.is_floor_tile(tile) and not _bomb_cells.has(tile)
+	return _map.is_floor_tile(tile) and (_local_can_pass_bombs() or not _bomb_cells.has(tile))
 
 
 func _terrain_at(tile: Vector2i) -> String:

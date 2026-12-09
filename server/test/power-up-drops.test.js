@@ -50,7 +50,8 @@ test('each power-up above the start drops as one tile, and heal never drops', ()
   assert.deepEqual(droppedPowerUps({ ...START, maxBombs: START.bombs, blastRange: START.range }), []);
   assert.deepEqual(droppedPowerUps({ maxBombs: 3, blastRange: 1, speed: 0 }), ['b', 'b']);
   assert.deepEqual(droppedPowerUps({ maxBombs: MAX.bombs, blastRange: MAX.range, speed: MAX.speed,
-    kick: true, shield: true, remote: true, pierce: true }), ['b', 'b', 'b', 'r', 'r', 'r', 's', 's', 'k', 'p', 'd', 'x']);
+    kick: true, shield: true, remote: true, pierce: true, throwGlove: true, bombPass: true }),
+    ['b', 'b', 'b', 'r', 'r', 'r', 's', 's', 'k', 'p', 'd', 'x', 't', 'w']);
   assert.deepEqual(droppedPowerUps({ maxBombs: 1, blastRange: 3, speed: 0 }, { ...START, range: 2 }), ['r'],
     'counted from the match start range');
 });

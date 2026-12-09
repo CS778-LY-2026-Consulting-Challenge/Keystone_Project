@@ -17,12 +17,13 @@ Each kind is one lowercase tile character, next to `.`, `#`, `+` and `~`.
 | `d` | Remote (rare) | The detonate key sets off all of the player's bombs on that tick. Fuses still run, so bombs also go off on their own. | Once |
 | `x` | Pierce (rare) | The player's blasts go through breakable walls and break every one they reach. Solid walls still stop them. A bomb keeps the pierce its owner had when placing it. | Once |
 | `t` | Throw Glove (rare) | Press the throw key (**F**) while standing on a bomb or facing an adjacent resting bomb to lob it 3 tiles forward over walls, bombs and players. | Once |
+| `w` | Bomb Pass (rare) | Lets living players walk onto tiles containing bombs instead of being blocked by them (#318). When held alongside Kick (`k`), Bomb Pass takes precedence so walking into a bomb steps onto it rather than kicking it. Placing a second bomb on top of an existing bomb is still disallowed. | Once |
 
-A player starts with 1 bomb, range 1, speed 0, and no kick, shield, remote, pierce or throw glove. Picking up a kind at its limit uses it up and does nothing. A full-health player leaves a heal on the floor, and a bot that has already picked up a speed power-up leaves further speed power-ups on the floor.
+A player starts with 1 bomb, range 1, speed 0, and no kick, shield, remote, pierce, throw glove or bomb pass. Picking up a kind at its limit uses it up and does nothing. A full-health player leaves a heal on the floor, and a bot that has already picked up a speed power-up leaves further speed power-ups on the floor.
 
 ## Hiding and uncovering
 
-- When a match starts, each breakable wall has an 80% chance to hide a power-up (the server's `POWER_UP_SHARE`). The kind is drawn at random with these weights: bomb 24, range 24, speed 14, kick 10, shield 12, heal 16, remote 4, pierce 4, throw glove 4. About one power-up in 9 is a rare remote, pierce or throw glove. The client draws them with a coloured outline. Nobody can see a hidden power-up.
+- When a match starts, each breakable wall has an 80% chance to hide a power-up (the server's `POWER_UP_SHARE`). The kind is drawn at random with these weights: bomb 24, range 24, speed 14, kick 10, shield 12, heal 16, remote 4, pierce 4, throw glove 4, bomb pass 4. About one power-up in 7 is a rare remote, pierce, throw glove or bomb pass. The client draws them with a coloured outline. Nobody can see a hidden power-up.
 - A blast that breaks a wall turns it into its power-up, or into floor if it hid none. The tile change says which.
 - A blast burns the power-ups already lying in it: they become floor. A power-up uncovered by a blast in the same tick is not burned.
 - A tile that collapses takes its power-up, hidden or not, with it.
@@ -30,21 +31,21 @@ A player starts with 1 bomb, range 1, speed 0, and no kick, shield, remote, pier
 
 ## Dropping on knockout (#270)
 
-A player knocked out by a bomb, a collapse, a vent or a disconnect drops every power-up they had above the start, bots included. Each pick-up becomes one power-up tile: a player with 3 bombs drops two `b`, one with range 3 drops two `r`, and kick, shield, remote, pierce and throw glove drop one tile each. Heal is never held, so it never drops.
+A player knocked out by a bomb, a collapse, a vent or a disconnect drops every power-up they had above the start, bots included. Each pick-up becomes one power-up tile: a player with 3 bombs drops two `b`, one with range 3 drops two `r`, and kick, shield, remote, pierce, throw glove and bomb pass drop one tile each. Heal is never held, so it never drops.
 
 - The server places the drops at the end of the knockout tick, after collapse, blasts and vents, in ascending `playerId` order when several players fall together. A disconnect knockout between ticks, such as a leave or a resume at the end of the grace period, takes the power-ups from the player at once, where they are, and places them at the end of the next tick. Each tile is sent in that tick's `tileChanges` like any other power-up tile.
-- The drops go in the order `b`, `r`, `s`, `k`, `p`, `d`, `x`, `t`, first onto the tile where the player fell, then onto the tiles within 2 steps (Manhattan distance): nearest first, and among tiles at the same distance, top to bottom and then left to right. Walls are not in the way of a drop.
+- The drops go in the order `b`, `r`, `s`, `k`, `p`, `d`, `x`, `t`, `w`, first onto the tile where the player fell, then onto the tiles within 2 steps (Manhattan distance): nearest first, and among tiles at the same distance, top to bottom and then left to right. Walls are not in the way of a drop.
 - A drop only lands on plain floor: never on a wall, a crate, a collapsed tile, a tile that already holds a power-up, a bomb, or a tile in an explosion that is still showing. A bomb knockout therefore usually puts the drops just outside the blast. Drops that find no room within 2 steps are lost.
 - A player drops once per match. Afterwards they are back to the start values, so a ghost has no power-ups, as the [ghost rules](ghost-rules.md#movement-power-ups-and-bombs) say. Bombs placed before the knockout keep the range and pierce they were placed with.
 - Dropped power-ups are ordinary power-up tiles: anyone alive can pick them up with the usual limits, blasts burn them and collapses take them.
 
 ## Picking up
 
-After movement and sliding bombs each tick, every living player standing on a power-up can pick it up subject to the limits above. A successful pickup changes the tile to floor in that tick's tile changes.
+After movement and sliding bombs each tick, every living player standing on a power-up can pick it up subject to the limits above. A successful pickup changes the tile to floor in that tick's tile changes. Human players on clients that did not negotiate `bombPass=1` (#318) leave `w` on the floor so their movement prediction and Kick behavior stay consistent with what their client displays.
 
 ## Kicking
 
-- A ghost or living player with Kick who tries to step into a tile with a bomb sends that bomb sliding in the direction of the step. The player stays where they are. A bomb that is already sliding cannot be kicked again until it stops.
+- A ghost or living player with Kick who tries to step into a tile with a bomb sends that bomb sliding in the direction of the step, unless the living player also holds Bomb Pass (`w`), which takes precedence so they walk onto the bomb tile instead (#318). The player stays where they are. A bomb that is already sliding cannot be kicked again until it stops.
 - A sliding bomb moves one tile every 2 ticks (10 tiles a second). It stops before a blocked tile, another bomb or a living player. Both cells of a living player's step block the bomb until the step ends. A bomb under a living player stays in that tile. Sliding bombs pass through ghosts. A stopped bomb keeps its fuse, owner and range and can be kicked again once the path clears.
 - Damage and knockouts against other players go to the last player whose kick moved the bomb at least one tile. A blocked kick or a bomb that goes off before its first slide step gives no credit to the new kicker. The original placer still controls remote detonation and determines which teammates are immune.
 - Sliding bombs move after players and before placement requests, in ascending bomb ID order.

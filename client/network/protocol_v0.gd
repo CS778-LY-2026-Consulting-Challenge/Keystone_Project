@@ -6,13 +6,13 @@ const MAX_MAP_DIMENSION := 0x7fffffff # Vector2i stores signed 32-bit coordinate
 const MAX_HEARTS := 3
 const MIN_GHOST_BOMB_COOLDOWN_MS := 5000
 const FACINGS := ["up", "down", "left", "right"]
-## Power-up tiles a JSON snapshot can show after a wall breaks (#145, #319), the same as SnapshotCodec.POWER_UP_TILES.
-const POWER_UP_TILES := "brskphdxt"
+## Power-up tiles a JSON snapshot can show after a wall breaks (#145, #318, #319), the same as SnapshotCodec.POWER_UP_TILES.
+const POWER_UP_TILES := "brskphdxtw"
 ## Each player power-up count and its allowed range, from shared/protocol-v0.md.
 const POWER_UP_RANGES := {"bombs": [1, 4], "range": [1, 4], "speed": [0, 2]}
 const POWER_UP_FLAGS := ["kick", "shield", "remote", "pierce"]
-## Optional boolean flags added after #145 so older servers omitting them stay compatible (#319).
-const OPTIONAL_POWER_UP_FLAGS := ["throwGlove"]
+## Optional boolean flags added after #145 so older servers omitting them stay compatible (#318, #319).
+const OPTIONAL_POWER_UP_FLAGS := ["bombPass", "throwGlove"]
 
 
 static func is_safe_int(value: Variant, minimum := 0) -> bool:
