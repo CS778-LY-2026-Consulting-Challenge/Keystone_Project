@@ -58,9 +58,9 @@ const EXPLOSION_FRAMES: Array[int] = [2, 3, 4, 5]
 const BLAST_EDGE := Color("e46d3a")
 ## How many pixels the edge of a blast tile moves in, for each pixel along it.
 const BLAST_WAVE: Array[int] = [1, 0, 0, 0, 0, 1, 1, 0, 0, 0, 0, 1, 1, 0, 0, 1]
-## Power-up icons (#145, #322), in the order of their map tiles b, r, s, k, p, h, d, x, c: extra bomb, longer blast,
-## speed, kick, shield, heal, the rare remote and pierce (with a rainbow edge), and the cursed Mischief Skull (with a
-## purple aura and glowing crimson eyes). They are drawn here at 16 px after icons in the Ninja Adventure pack
+## Power-up icons (#145, #318, #319, #322), in the order of their map tiles b, r, s, k, p, h, d, x, t, w, c: extra bomb,
+## longer blast, speed, kick, shield, heal, the rare remote, pierce, throw glove and bomb pass boots (with a rainbow edge),
+## and the cursed Mischief Skull (with a purple aura and glowing crimson eyes). They are drawn here at 16 px after icons in the Ninja Adventure pack
 ## (Items/Projectile/Bomb.png, Ui/Skill Icon/Items & Weapon/Boot.png, Ui/Skill Icon/Job & Action/Punch.png,
 ## Ui/Skill Icon/Spell/DefenseUpgrade.png and Ui/Receptacle/IconHeart.png), because most of those are 24 px.
 ## In each picture "." is clear and "o" is the outline; the other letters are colours from the palette.
@@ -190,6 +190,44 @@ const POWER_UP_ARROW: Array[String] = [
 	"ooooooooooooooRo",
 	".............oo.",
 	".............o..",
+]
+## The rare throw glove (#319): a red and gold throwing glove with an upward lob arrow.
+const POWER_UP_THROW: Array[String] = [
+	"........oo......",
+	".......owwo.....",
+	"......owggwo....",
+	".....owggggwo...",
+	"......oowwoo....",
+	"..oooo.owwo.....",
+	".oPPRo.oooo.....",
+	".oPRRoooooooo...",
+	".oPRRoPRRRRRPo..",
+	".oPRRRRRRRRRPo..",
+	".oRRRRRRRRRRRo..",
+	"..oRRRRRRRRRo...",
+	"..ooooooooooo...",
+	"..ogggggggggo...",
+	"..oyyyyyyyyyo...",
+	"...ooooooooo....",
+]
+## The rare bomb pass boots (#318): a golden winged boot that walks right through bombs.
+const POWER_UP_BOMB_PASS: Array[String] = [
+	"................",
+	"......ooooo.....",
+	".....owwwwwo....",
+	"..oo.owgggwo....",
+	".owwoowgggwo....",
+	".owwwowgggwo....",
+	"..owwowyyywo....",
+	"...owowyyywo....",
+	"....oowyyywoo...",
+	".....owgggyyyo..",
+	"....owgggggyyyo.",
+	"....owggggggyyo.",
+	"....oowwggggyyo.",
+	"......ooowwwyyo.",
+	"........oooooo..",
+	"................",
 ]
 ## The Mischief Skull (#322): bone skull with glowing crimson eyes and a purple aura.
 const POWER_UP_SKULL: Array[String] = [
@@ -351,7 +389,8 @@ func _power_ups() -> Image:
 	var pierce := _picture(POWER_UP_CRATE)
 	_draw(pierce, POWER_UP_ARROW, Vector2i.ZERO)
 	return _strip([bomb, _blast_icon(), _picture(POWER_UP_SPEED), _picture(POWER_UP_KICK), _picture(POWER_UP_SHIELD), heal,
-		_rainbow_edge(_picture(POWER_UP_REMOTE)), _rainbow_edge(pierce), _picture(POWER_UP_SKULL)])
+		_rainbow_edge(_picture(POWER_UP_REMOTE)), _rainbow_edge(pierce), _rainbow_edge(_picture(POWER_UP_THROW)),
+		_rainbow_edge(_picture(POWER_UP_BOMB_PASS)), _picture(POWER_UP_SKULL)])
 
 
 ## Colours the outer edge of a rare icon: every pixel next to a clear one or the tile's border, in RAINBOW order.

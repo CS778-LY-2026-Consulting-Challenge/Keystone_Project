@@ -21,9 +21,12 @@ const MAP_HEADER_BYTES := 9
 const ENTITY_COUNT_BYTES := 6
 const FACINGS := ["up", "down", "left", "right"]
 const TILE_TYPES := {46: ".", 35: "#", 43: "+", 126: "~"}
-## Power-up tiles (#145, #322): extra bomb, longer blast, speed, kick, shield, heal, rare remote and pierce, plus Mischief Skull in v7.
-const LEGACY_POWER_UP_TILES := "brskphdx"
-const POWER_UP_TILES := "brskphdxc"
+## Power-up tiles (#145, #318, #319, #322): extra bomb, longer blast, speed, kick, shield, heal,
+## rare remote, pierce, throw glove and bomb pass, plus Mischief Skull in v7.
+const LEGACY_POWER_UP_TILES := "brskphdxtw"
+const POWER_UP_TILES := "brskphdxtwc"
+## Valid power-up flag bits: kick (0), shield (1), remote (2), pierce (3), bombPass (4), throwGlove (5).
+const ALLOWED_POWER_UP_FLAGS := 0x3f
 const RESULT_REASONS := ["", "last_squad", "all_eliminated", "time_limit"]
 
 
@@ -187,19 +190,20 @@ static func _read_curses(packet: PackedByteArray, offset: int, count: int, playe
 	return true
 
 
-## Sets "powerUps" on each listed player: {bombs, range, speed, kick, shield, remote, pierce}. Players not listed have the starting ones.
+## Sets "powerUps" on each listed player: {bombs, range, speed, kick, shield, remote, pierce, bombPass, throwGlove}. Players not listed have the starting ones.
 static func _read_power_ups(packet: PackedByteArray, offset: int, count: int, players_by_slot: Dictionary) -> bool:
 	var seen := {}
 	for i in range(count):
 		var at := offset + i * POWER_UP_BYTES
 		var slot := packet[at]
 		var flags := packet[at + 4]
-		if not players_by_slot.has(slot) or seen.has(slot) or packet[at + 1] == 0 or packet[at + 2] == 0 or flags > 15:
+		if not players_by_slot.has(slot) or seen.has(slot) or packet[at + 1] == 0 or packet[at + 2] == 0 or (flags & ~ALLOWED_POWER_UP_FLAGS) != 0:
 			return false
 		seen[slot] = true
 		players_by_slot[slot]["powerUps"] = {
 			"bombs": packet[at + 1], "range": packet[at + 2], "speed": packet[at + 3],
 			"kick": flags & 1 != 0, "shield": flags & 2 != 0, "remote": flags & 4 != 0, "pierce": flags & 8 != 0,
+			"bombPass": flags & 16 != 0, "throwGlove": flags & 0x20 != 0,
 		}
 	return true
 

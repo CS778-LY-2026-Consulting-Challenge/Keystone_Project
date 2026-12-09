@@ -15,6 +15,8 @@ const HEARTBEAT_SEC := 1.0
 const ACTIONS: Array[String] = ["move_up", "move_down", "move_left", "move_right"]
 ## Sets off all your bombs when you have the remote power-up (#145). A physical key, so project.godot keeps its input map.
 const DETONATE_KEY := KEY_E
+## Lobs a bomb when you have the throw glove power-up (#319). A physical key, so project.godot keeps its input map.
+const THROW_BOMB_KEY := KEY_F
 
 ## Held direction keys: physical keycode -> direction, oldest press first.
 ## Dictionaries keep insertion order, so the last entry is the newest press.
@@ -25,7 +27,7 @@ var _sample_held_on_start := true
 var _heartbeat: Timer
 
 ## Emitted with each input sent to the server. Checks listen to it.
-signal input_sent(move: String, place_bomb: bool, detonate: bool)
+signal input_sent(move: String, place_bomb: bool, detonate: bool, throw_bomb: bool)
 ## Emitted with each input's direction and sequence number, for movement prediction (local_predictor.gd). seq is 0
 ## when the input could not be sent.
 signal move_input_changed(move: String, seq: int)
@@ -125,8 +127,9 @@ func _unhandled_input(event: InputEvent) -> void:
 
 	var bomb_pressed := key.pressed and key.is_action("place_bomb")
 	var detonate_pressed := key.pressed and key.physical_keycode == DETONATE_KEY
-	if changed or bomb_pressed or detonate_pressed:
-		_send_current(bomb_pressed, detonate_pressed)
+	var throw_pressed := key.pressed and key.physical_keycode == THROW_BOMB_KEY
+	if changed or bomb_pressed or detonate_pressed or throw_pressed:
+		_send_current(bomb_pressed, detonate_pressed, throw_pressed)
 
 
 func _notification(what: int) -> void:
@@ -143,15 +146,15 @@ func _clear_held_input() -> void:
 func _on_heartbeat() -> void:
 	if _in_match:
 		var move := _current_move()
-		var seq := _dispatch_input(move, false, false)
+		var seq := _dispatch_input(move, false, false, false)
 		move_input_changed.emit(move, seq)
 
 
 ## Sends the current direction and starts or stops the heartbeat to match.
-func _send_current(place_bomb: bool, detonate := false) -> void:
+func _send_current(place_bomb: bool, detonate := false, throw_bomb := false) -> void:
 	var move := _current_move()
-	var seq := _dispatch_input(move, place_bomb, detonate)
-	input_sent.emit(move, place_bomb, detonate)
+	var seq := _dispatch_input(move, place_bomb, detonate, throw_bomb)
+	input_sent.emit(move, place_bomb, detonate, throw_bomb)
 	move_input_changed.emit(move, seq)
 	if _held_keys.is_empty():
 		_heartbeat.stop()
@@ -160,8 +163,8 @@ func _send_current(place_bomb: bool, detonate := false) -> void:
 
 
 ## Sends one input. Returns its sequence number, or 0 if it could not be sent.
-func _dispatch_input(move: String, place_bomb: bool, detonate: bool) -> int:
-	return Connection.get_input_seq() if Connection.send_input(move, place_bomb, detonate) else 0
+func _dispatch_input(move: String, place_bomb: bool, detonate: bool, throw_bomb: bool) -> int:
+	return Connection.get_input_seq() if Connection.send_input(move, place_bomb, detonate, throw_bomb) else 0
 
 
 func _current_move() -> String:

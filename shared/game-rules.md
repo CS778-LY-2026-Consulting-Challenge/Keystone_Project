@@ -55,7 +55,7 @@ An exposed item sits on ordinary floor. Players and sliding bombs can pass over 
 
 Choose **Items** in the in-game **How to Play** guide to see an animated example for each pickup.
 
-A coloured outline on the item identifies Remote and Pierce. Together those two account for about one hidden item in fourteen. The 80% chance applies to finding any item in a wall.
+A coloured outline on the item identifies Remote, Pierce, Throw Glove and Bomb Pass. Together those four account for about one hidden item in seven. The 80% chance applies to finding any item in a wall.
 
 | Item | What happens | Limit or example |
 |---|---|---|
@@ -67,6 +67,8 @@ A coloured outline on the item identifies Remote and Pierce. Together those two 
 | **Heal** | Restores one heart on pickup. | At two hearts, it brings you to three. At three hearts, it stays on the ground for someone else. |
 | **Remote** | Press **E** to trigger all the active bombs you placed. Normal fuses and chain reactions still apply. | One pickup unlocks Remote. A bomb can still explode before you press **E**. |
 | **Pierce** | Your later bombs blast through breakable walls and break every one they can reach. Solid walls and collapsed ground stop the blast. | One pickup unlocks Pierce. A bomb you placed earlier retains its original reach and pierce setting. |
+| **Throw Glove** | Press **F** while standing on a bomb or facing an adjacent resting bomb to lob it 3 tiles forward over walls, bombs and players. If the landing tile is blocked, the bomb bounces forward one tile at a time until it finds open floor, stopping safely before collapsed ground or the map edge. | One pickup unlocks Throw Glove (living players only). A thrown bomb keeps its fuse, owner, reach and pierce setting. |
+| **Bomb Pass** | Lets you walk right through active bombs instead of being blocked by them. | One pickup unlocks Bomb Pass (living players only). If you also hold Kick, walking into a bomb steps onto it rather than kicking it. You still cannot place a second bomb on top of an existing one. |
 | **Mischief Skull** | Applies a random 8-second curse: reversed movement, slowed steps, no bomb placement, or automatic bomb drops. Touch another living uncursed player to pass the remaining curse. | Not held or dropped on knockout. Clears on expiry or knockout, and blasts burn skulls on the floor. |
 
 ## Ghosts and spectating

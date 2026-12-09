@@ -7,7 +7,7 @@ import { createHttpApp } from './http-app.js';
 import { decode, MATCH_LEFT_CLOSE_CODE } from './protocol.js';
 
 export function createGameServer({ movementSpeed = 5, countdownMs, playAgainCountdownMs, inviteBaseUrl, roomCapacity,
-  collapseStartMs, collapseIntervalMs, matchDurationMs, map, powerUpShare, adminToken, eventLogPath, ghostConfigPath,
+  collapseStartMs, collapseIntervalMs, matchDurationMs, map, powerUpShare, adminToken, adminGithub, adminGithubFetch, eventLogPath, ghostConfigPath,
   admissionMs = 30000, pingMs = 30000,
   burst = 240, rate = 60, maxPayload = 4096, maxBuffered = 262144, onError = (error) => console.error('Server error:', error) } = {}) {
   const game = new Game({ movementSpeed, countdownMs, playAgainCountdownMs, inviteBaseUrl, roomCapacity, collapseStartMs, collapseIntervalMs, matchDurationMs, map,
@@ -50,7 +50,7 @@ export function createGameServer({ movementSpeed = 5, countdownMs, playAgainCoun
       };
     }
   };
-  http.on('request', createHttpApp({ game, metrics, adminToken, eventLog, saveGhostConfig, onError }));
+  http.on('request', createHttpApp({ game, metrics, adminToken, adminGithub, adminGithubFetch, eventLog, saveGhostConfig, onError }));
 
   const sockets = new Set();
   let closedSocketBytes = 0;
@@ -110,6 +110,8 @@ export function createGameServer({ movementSpeed = 5, countdownMs, playAgainCoun
     const rankedSnapshots = collapseSnapshots && query.get('squadRank') === '1';
     const standingsSnapshots = rankedSnapshots && query.get('standings') === '1';
     const powerUpSnapshots = query.get('powerUps') === '1' && (standingsSnapshots || snapshotFormat === null);
+    // Bomb Pass (#318) adds tile 'w' and power-up flag bit 4, which older powerUps=1 decoders reject.
+    const bombPassSnapshots = powerUpSnapshots && query.get('bombPass') === '1';
     // Binary version 6 adds healing tile cooldowns (#144) after the power-ups of version 5.
     const healSnapshots = powerUpSnapshots && standingsSnapshots && query.get('heal') === '1';
     // Binary version 7 adds Mischief Skull tiles ('c') and active player curses (#322) after version 6.
@@ -138,8 +140,9 @@ export function createGameServer({ movementSpeed = 5, countdownMs, playAgainCoun
       if (socket.bufferedAmount > maxBuffered) { close(1008); return; }
       const payload = Buffer.isBuffer(fields) ? fields : JSON.stringify({ v: 0, type, ...fields });
       socket.send(payload);
-    }, { binarySnapshots, collapseSnapshots, rankedSnapshots, standingsSnapshots, powerUpSnapshots, healSnapshots, curseSnapshots,
-      coastlineCollapse, ghostControls, shortGhostCooldown, ghostDeadline, hitFeedback, combatStats, spectatorStats, close });
+    }, { binarySnapshots, collapseSnapshots, rankedSnapshots, standingsSnapshots, powerUpSnapshots, bombPassSnapshots,
+      healSnapshots, curseSnapshots, coastlineCollapse, ghostControls, shortGhostCooldown, ghostDeadline, hitFeedback,
+      combatStats, spectatorStats, close });
     let tokens = burst, last = performance.now(), alive = true;
     const admission = setTimeout(() => { if (!client.room) close(1008); }, admissionMs);
     const heartbeat = setInterval(() => {

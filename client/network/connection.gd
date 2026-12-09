@@ -233,15 +233,17 @@ func send(message: Dictionary) -> bool:
 	return _socket.send_text(JSON.stringify(data)) == OK
 
 
-## Sends an `input` message with the next `seq`. `seq` starts at 1 on each connection. `detonate` is only sent when true,
-## so servers without power-ups (#145) see the same message as before.
-func send_input(move: String, place_bomb: bool, detonate := false) -> bool:
+## Sends an `input` message with the next `seq`. `seq` starts at 1 on each connection. `detonate` and `throwBomb` are
+## only sent when true, so older servers without those power-ups (#145, #319) see the same message as before.
+func send_input(move: String, place_bomb: bool, detonate := false, throw_bomb := false) -> bool:
 	if _socket == null or _socket.get_ready_state() != WebSocketPeer.STATE_OPEN:
 		return false
 	_input_seq += 1
 	var message := {"type": "input", "seq": _input_seq, "move": move, "placeBomb": place_bomb}
 	if detonate:
 		message["detonate"] = true
+	if throw_bomb:
+		message["throwBomb"] = true
 	return send(message)
 
 
@@ -405,7 +407,7 @@ func _open_socket() -> void:
 	_socket_opened_msec = Time.get_ticks_msec()
 	var url := server_url
 	if not url.contains("snapshot="):
-		url += ("&" if url.contains("?") else "?") + "snapshot=binary-v2&squadRank=1&standings=1&collapseShape=1&powerUps=1&heal=1&curses=1"
+		url += ("&" if url.contains("?") else "?") + "snapshot=binary-v2&squadRank=1&standings=1&collapseShape=1&powerUps=1&heal=1&bombPass=1&curses=1"
 	if not url.contains("ghosts="):
 		url += ("&" if url.contains("?") else "?") + "ghosts=1"
 	if not url.contains("ghostCooldown5s="):

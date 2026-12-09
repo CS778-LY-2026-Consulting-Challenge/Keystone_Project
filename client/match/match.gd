@@ -744,12 +744,14 @@ func _refresh_player_hud() -> void:
 ## Pop-up words keep this far from the screen edge, in screen pixels, and have an outline this thick.
 const POP_WORD_MARGIN := 16.0
 const POP_WORD_OUTLINE := 10.0
-## What pops up over your head when you pick up these power-ups. The action ones say how to use them (#246).
+## What pops up over your head when you pick up these power-ups. The action ones say how to use them (#246, #319).
 const POWER_UP_WORDS := {
 	"kick": "Kick: walk into a bomb",
 	"shield": "Shield",
 	"remote": "Remote: press E",
 	"pierce": "Pierce: blasts go through crates",
+	"throwGlove": "Throw Glove: press F",
+	"bombPass": "Bomb Pass: walk through bombs",
 }
 ## What pops up over your head when a Mischief Skull curse hits you (#322).
 const CURSE_WORDS := {
@@ -848,7 +850,7 @@ func _react_to_local_changes(hp: int, power_ups: Dictionary, curse: Dictionary =
 		words.append({"text": "+1 Range", "color": POP_WORD_DEFAULT_COLOR})
 	if int(power_ups.get("speed", 0)) > int(before.get("speed", 0)):
 		words.append({"text": "Speed up", "color": POP_WORD_DEFAULT_COLOR})
-	for key: String in ["kick", "shield", "remote", "pierce"]:
+	for key: String in ["kick", "shield", "remote", "pierce", "throwGlove", "bombPass"]:
 		if power_ups.get(key, false) and not before.get(key, false):
 			words.append({"text": POWER_UP_WORDS[key], "color": POP_WORD_DEFAULT_COLOR})
 	if not words.is_empty():
@@ -1145,8 +1147,12 @@ func _now_ms() -> float:
 	return clock_override_ms if clock_override_ms >= 0.0 else Time.get_ticks_usec() / 1000.0
 
 
+func _local_can_pass_bombs() -> bool:
+	return _local_hp > 0 and bool(_local_power_ups.get("bombPass", false))
+
+
 func _can_enter_tile(tile: Vector2i) -> bool:
-	return _map.is_floor_tile(tile) and not _bomb_cells.has(tile)
+	return _map.is_floor_tile(tile) and (_local_can_pass_bombs() or not _bomb_cells.has(tile))
 
 
 func _terrain_at(tile: Vector2i) -> String:
@@ -1485,9 +1491,14 @@ func apply_bombs(bombs: Variant) -> void:
 			if audible_rect.has_point(_map.to_global(bomb.position)):
 				spawned_audible_bomb = true
 		elif bomb.get_cell() != cell:
-			bomb.position = _map.tile_center(cell)
+			var from_pos := bomb.position + bomb.get_visual_offset()
+			var from_cell := bomb.get_cell()
+			var next_pos := _map.tile_center(cell)
+			bomb.position = next_pos
 			var next_duration := fuse_duration_ms if fuse_duration_ms > 0.0 else fuse_remaining_ms
 			bomb.configure(cell, fuse_remaining_ms, next_duration, blast_cells, tile_size, camera_zoom)
+			var steps := absi(cell.x - from_cell.x) + absi(cell.y - from_cell.y)
+			bomb.animate_move(from_pos - next_pos, steps)
 		else:
 			bomb.update_state(fuse_remaining_ms, blast_cells, fuse_duration_ms)
 

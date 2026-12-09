@@ -32,12 +32,12 @@ const INVITE_BASE_URL = 'https://cs778.gaoharry.com/dev/';
 const MAP_WIDTH = 100;
 const MAP_HEIGHT = 100;
 const ARENA_BLOCK_SIZE = 10;
-const COLLAPSE_WARNING_MS = 5_000;
+export const COLLAPSE_WARNING_MS = 5_000;
 const COLLAPSE_START_MS = 60_000;
 const COLLAPSE_INTERVAL_MS = 15_000;
 const MATCH_DURATION_MS = 300_000;
 const GHOST_FREE_FINAL_MS = 60_000;
-const COLLAPSE_WAVE_COUNT = 9;
+export const COLLAPSE_WAVE_COUNT = 9;
 const COLLAPSE_STEP = ARENA_BLOCK_SIZE / 2;
 // A healing tile ('h' in map.terrain) gives one heart, then rests this long.
 export const HEAL_COOLDOWN_MS = 20_000;
@@ -85,16 +85,46 @@ export function validBotMix(mix, total) {
     && Number.isSafeInteger(mix[tier]) && mix[tier] >= 0) && BOT_DIFFICULTIES.reduce((sum, tier) => sum + mix[tier], 0) === total;
 }
 
-// The next match settings the admin API may change (#111, #159, #285). botMix is null for the
+function validCollapseTiming(collapseStartMs, collapseIntervalMs, matchDurationMs) {
+  if (!Number.isSafeInteger(collapseStartMs) || collapseStartMs < COLLAPSE_WARNING_MS) return false;
+  if (!Number.isSafeInteger(collapseIntervalMs) || collapseIntervalMs < COLLAPSE_WARNING_MS) return false;
+  const lastWaveAtMs = collapseStartMs + (COLLAPSE_WAVE_COUNT - 1) * collapseIntervalMs;
+  return lastWaveAtMs <= matchDurationMs;
+}
+
+function buildCollapseWaves(map, collapseStartMs, collapseIntervalMs) {
+  return Array.from({ length: COLLAPSE_WAVE_COUNT }, (_, index) => ({
+    atMs: collapseStartMs + index * collapseIntervalMs,
+    inset: Math.floor((index + 1) * COLLAPSE_STEP * Math.min(map.width, map.height) / MAP_WIDTH)
+  })).filter((wave, index, waves) => wave.inset > (waves[index - 1]?.inset ?? 0));
+}
+
+function finalStageAt(collapseWaves, matchDurationMs) {
+  return (collapseWaves.at(-1)?.atMs ?? matchDurationMs) - COLLAPSE_WARNING_MS;
+}
+
+// The next match settings the admin API may change (#111, #159, #160, #285). botMix is null for the
 // usual split between bot tiers (#269), or the percentage of bots in each tier, adding up to 100.
-function validMatchConfig(config) {
+function validMatchConfig(config, currentSettings) {
   if (!config || typeof config !== 'object' || Array.isArray(config)) return false;
-  const { botMix, botFillEnabled, maxBots, ...ghostConfig } = config;
-  if (botMix !== undefined && botMix !== null && !validBotMix(botMix, 100)) return false;
-  if (botFillEnabled !== undefined && typeof botFillEnabled !== 'boolean') return false;
-  if (maxBots !== undefined && (!Number.isSafeInteger(maxBots) || maxBots < 0 || maxBots > MAX_BOTS)) return false;
-  const hasBotFields = botMix !== undefined || botFillEnabled !== undefined || maxBots !== undefined;
-  return Object.keys(ghostConfig).length === 0 ? hasBotFields : validGhostConfig(ghostConfig);
+  const { botMix, botFillEnabled, maxBots, collapseStartMs, collapseIntervalMs, ...ghostConfig } = config;
+  const hasBotMix = Object.hasOwn(config, 'botMix');
+  const hasBotFill = Object.hasOwn(config, 'botFillEnabled');
+  const hasMaxBots = Object.hasOwn(config, 'maxBots');
+  const hasCollapseStart = Object.hasOwn(config, 'collapseStartMs');
+  const hasCollapseInterval = Object.hasOwn(config, 'collapseIntervalMs');
+  const hasGhost = Object.keys(ghostConfig).length > 0;
+  if (!hasBotMix && !hasBotFill && !hasMaxBots && !hasCollapseStart && !hasCollapseInterval && !hasGhost) return false;
+  if (hasBotMix && botMix !== null && !validBotMix(botMix, 100)) return false;
+  if (hasBotFill && typeof botFillEnabled !== 'boolean') return false;
+  if (hasMaxBots && (!Number.isSafeInteger(maxBots) || maxBots < 0 || maxBots > MAX_BOTS)) return false;
+  if (hasGhost && !validGhostConfig(ghostConfig)) return false;
+  if (hasCollapseStart || hasCollapseInterval) {
+    const nextStart = hasCollapseStart ? collapseStartMs : currentSettings.collapseStartMs;
+    const nextInterval = hasCollapseInterval ? collapseIntervalMs : currentSettings.collapseIntervalMs;
+    if (!validCollapseTiming(nextStart, nextInterval, currentSettings.matchDurationMs)) return false;
+  }
+  return true;
 }
 
 function squadHealth(players) {
@@ -353,11 +383,8 @@ export class Game {
     // name and terrain are optional. Clients use name to pick the art.
     this.map = { width: map.width, height: map.height, tiles: map.tiles,
       ...(map.name && { name: map.name }), ...(map.terrain && { terrain: map.terrain }) };
-    this.collapseWaves = Array.from({ length: COLLAPSE_WAVE_COUNT }, (_, index) => ({
-      atMs: collapseStartMs + index * collapseIntervalMs,
-      inset: Math.floor((index + 1) * COLLAPSE_STEP * Math.min(map.width, map.height) / MAP_WIDTH)
-    })).filter((wave, index, waves) => wave.inset > (waves[index - 1]?.inset ?? 0));
-    this.finalStageMs = (this.collapseWaves.at(-1)?.atMs ?? matchDurationMs) - COLLAPSE_WARNING_MS;
+    this.collapseWaves = buildCollapseWaves(map, collapseStartMs, collapseIntervalMs);
+    this.finalStageMs = finalStageAt(this.collapseWaves, matchDurationMs);
     if (!validGhostConfig(ghostDefaults) || Object.keys(ghostDefaults).length !== 2) {
       throw new Error('Invalid ghost defaults');
     }
@@ -427,15 +454,22 @@ export class Game {
     return this.configure(config, saveGhostConfig);
   }
   // Updates next-match settings, persisting ghost fields before publishing any change.
-  // Bot settings (botFillEnabled, maxBots, botMix) stay in memory and reset on restart.
+  // Collapse timing and bot settings (botFillEnabled, maxBots, botMix) stay in memory and reset on restart.
   configure(config, saveGhostConfig) {
-    if (!validMatchConfig(config)) return false;
+    if (!validMatchConfig(config, this.settings)) return false;
     const botMix = config.botMix ? Object.freeze(Object.fromEntries(BOT_DIFFICULTIES.map(tier => [tier, config.botMix[tier]]))) : config.botMix;
-    const nextSettings = { ...this.settings, ...config, ...(botMix !== undefined && { botMix }) };
+    const nextStart = Object.hasOwn(config, 'collapseStartMs') ? config.collapseStartMs : this.settings.collapseStartMs;
+    const nextInterval = Object.hasOwn(config, 'collapseIntervalMs') ? config.collapseIntervalMs : this.settings.collapseIntervalMs;
+    const collapseChanged = nextStart !== this.settings.collapseStartMs || nextInterval !== this.settings.collapseIntervalMs;
+    const collapseWaves = collapseChanged ? buildCollapseWaves(this.map, nextStart, nextInterval) : this.collapseWaves;
+    const finalStageAtMs = collapseChanged ? finalStageAt(collapseWaves, this.settings.matchDurationMs) : this.settings.finalStageAtMs;
+    const nextSettings = { ...this.settings, ...config, ...(botMix !== undefined && { botMix }), finalStageAtMs };
     if (Object.hasOwn(config, 'ghostsEnabled') || Object.hasOwn(config, 'ghostBombCooldownMs')) {
       const { ghostsEnabled, ghostBombCooldownMs } = nextSettings;
       saveGhostConfig?.({ ghostsEnabled, ghostBombCooldownMs });
     }
+    this.collapseWaves = collapseWaves;
+    this.finalStageMs = finalStageAtMs;
     this.settings = Object.freeze(nextSettings);
     return true;
   }
@@ -470,10 +504,12 @@ export class Game {
     return true;
   }
   connect(send, { binarySnapshots = false, collapseSnapshots = false, rankedSnapshots = false, standingsSnapshots = false,
-    powerUpSnapshots = false, healSnapshots = false, curseSnapshots = false, coastlineCollapse = false, ghostControls = false,
-    shortGhostCooldown = false, ghostDeadline = false, hitFeedback = false, combatStats = false, spectatorStats = false, close } = {}) {
-    return { send, close, binarySnapshots, collapseSnapshots, rankedSnapshots, standingsSnapshots, powerUpSnapshots, healSnapshots,
-      curseSnapshots, coastlineCollapse,
+    powerUpSnapshots = false, bombPassSnapshots = false, healSnapshots = false, curseSnapshots = false,
+    coastlineCollapse = false, ghostControls = false, shortGhostCooldown = false, ghostDeadline = false,
+    hitFeedback = false, combatStats = false, spectatorStats = false, close } = {}) {
+    const canSeeBombPass = powerUpSnapshots && bombPassSnapshots;
+    return { send, close, binarySnapshots, collapseSnapshots, rankedSnapshots, standingsSnapshots, powerUpSnapshots,
+      bombPassSnapshots: canSeeBombPass, healSnapshots, curseSnapshots, coastlineCollapse,
       ghostControls, shortGhostCooldown, ghostDeadline, hitFeedback, lastGhostRevision: -1, combatStats, lastCombatDamage: -1,
       spectatorStats, lastSpectatorStatsRevision: -1,
       room: null, player: null, ready: false, startPending: false, highestSeq: 0, ackSeq: 0,
@@ -512,7 +548,8 @@ export class Game {
       if (client.room?.phase !== 'playing' || message.seq <= client.highestSeq) return;
       client.highestSeq = message.seq;
       client.pending = { move: message.move, placeBomb: (client.pending?.placeBomb ?? false) || message.placeBomb,
-        detonate: (client.pending?.detonate ?? false) || message.detonate === true, lastSeq: message.seq };
+        detonate: (client.pending?.detonate ?? false) || message.detonate === true,
+        throwBomb: (client.pending?.throwBomb ?? false) || message.throwBomb === true, lastSeq: message.seq };
       client.lastInput = this.now();
       return;
     }
@@ -673,7 +710,7 @@ export class Game {
     const state = { roomId: room.roomId, phase: 'lobby', seatCount: room.members.size, maxSeats: this.roomCapacity,
       countdownMs, hostPlayerId: lobbyHost(room).player.playerId };
     for (const client of room.members) {
-      // A join or readiness change can cancel a start before the same tick broadcasts.
+      // A join, departure or readiness change can cancel a start before the same tick broadcasts.
       if (client.startPending && countdownMs !== 0) {
         client.startPending = false;
         this.error(client, 'INVALID_ACTION');
@@ -758,6 +795,7 @@ export class Game {
         ...(needsLegacyDeadline && { ghostPlayEndsAtMs: this.settings.finalStageAtMs }),
       })
       : this.settings;
+    room.collapseWaves = this.collapseWaves;
     room.ghostRevision = 0;
     room.disconnectHealth = new Map();
     const useCoastline = this.map.name === 'island'
@@ -803,7 +841,7 @@ export class Game {
       Object.assign(player, { x: tile % this.map.width, y: Math.floor(tile / this.map.width), facing: 'down',
         hp: MAX_HEARTS, invulnerableUntilMs: 0, character: player.chosenCharacter ?? randomCharacter(), maxBombs: START.bombs,
         blastRange: this.startRange, speed: START.speed, kick: START.kick, shield: START.shield, remote: START.remote,
-        pierce: START.pierce, curse: null, droppedPowerUps: false });
+        pierce: START.pierce, bombPass: START.bombPass, throwGlove: START.throwGlove, curse: null, droppedPowerUps: false });
     });
     // Keep participant IDs and wire order independent of human or bot status.
     room.players = shuffle(players);
@@ -934,10 +972,11 @@ export class Game {
   }
   snapshot(room, recipients = room.members, { forceFull = false, sync = false, tileChanges = [], hitsByAttacker } = {}) {
     const elapsedMs = room.tick * TICK_MS;
-    const wave = this.collapseWaves[room.collapseWave];
+    const wave = room.collapseWaves[room.collapseWave];
     const warning = !room.result && wave && elapsedMs >= wave.atMs - COLLAPSE_WARNING_MS
-      ? { currentInset: this.collapseWaves[room.collapseWave - 1]?.inset ?? 0, nextInset: wave.inset }
+      ? { currentInset: room.collapseWaves[room.collapseWave - 1]?.inset ?? 0, nextInset: wave.inset }
       : null;
+    const startPowerUps = { ...START, range: this.startRange };
     const players = room.players.map(player => {
       const { playerId, squadId, x, y, facing, hp, invulnerableUntilMs, knockout } = player;
       const curse = activeCurse(player, elapsedMs);
@@ -945,21 +984,43 @@ export class Game {
         // Legacy snapshots use the non-bomb knockout form. ghost_state adds the disconnect reason.
         ...(knockout && { knockout: knockout.cause === 'disconnect' || knockout.cause === 'vent'
           ? { ...knockout, cause: 'collapse' } : knockout }),
-        ...(!hasDefaultPowerUps(player, { ...START, range: this.startRange }) && { powerUps: powerUpState(player) }),
+        ...(!hasDefaultPowerUps(player, startPowerUps) && { powerUps: powerUpState(player) }),
         ...(curse && { curse }) };
     });
-    // Mask power-ups and Mischief Skull curses for clients that did not opt into them.
-    const powerUpOnlyPlayers = players.map(({ curse, ...player }) => player);
-    const curseOnlyPlayers = players.map(({ powerUps, ...player }) => player);
-    const plainPlayers = players.map(({ powerUps, curse, ...player }) => player);
+    // Mask power-ups, Bomb Pass (#318), and Mischief Skull curses (#322) for clients that did not opt into them.
+    const stripCurse = ({ curse, ...player }) => player;
+    const stripBombPass = ({ powerUps, ...player }) => {
+      if (!powerUps) return player;
+      const { bombPass, ...rest } = powerUps;
+      if (rest.bombs === startPowerUps.bombs && rest.range === startPowerUps.range && rest.speed === startPowerUps.speed &&
+          !rest.kick && !rest.shield && !rest.remote && !rest.pierce && !rest.throwGlove) return player;
+      return { ...player, powerUps: rest };
+    };
+    const playerViews = new Map();
+    const playersForClient = client => {
+      const key = (client.powerUpSnapshots ? 1 : 0) | (client.bombPassSnapshots ? 2 : 0) | (client.curseSnapshots ? 4 : 0);
+      let view = playerViews.get(key);
+      if (!view) {
+        view = players.map(player => {
+          let next = client.curseSnapshots ? player : stripCurse(player);
+          if (!client.powerUpSnapshots) {
+            const { powerUps, ...withoutPowerUps } = next;
+            next = withoutPowerUps;
+          } else if (!client.bombPassSnapshots) {
+            next = stripBombPass(next);
+          }
+          return next;
+        });
+        playerViews.set(key, view);
+      }
+      return view;
+    };
     const tileForClient = (tile, client) => {
       if (isSkull(tile)) return client.curseSnapshots ? tile : '.';
+      if (tile === 'w') return client.bombPassSnapshots ? tile : '.';
       if (POWER_UP_PATTERN.test(tile)) return client.powerUpSnapshots ? tile : '.';
       return tile;
     };
-    const playersForClient = client => (client.powerUpSnapshots
-      ? (client.curseSnapshots ? players : powerUpOnlyPlayers)
-      : (client.curseSnapshots ? curseOnlyPlayers : plainPlayers));
     const ghostRevision = room.ghostRevision;
     const clients = [...recipients];
     const needsGhostState = client => client.connected && hasMatchGhostControls(client) &&
@@ -1047,7 +1108,7 @@ export class Game {
         healCooldowns,
       };
       if (!client.binarySnapshots) {
-        const changes = client.powerUpSnapshots && client.curseSnapshots
+        const changes = client.powerUpSnapshots && client.bombPassSnapshots && client.curseSnapshots
           ? tileChanges
           : tileChanges.map(change => ({ ...change, tile: tileForClient(change.tile, client) }));
         client.send('snapshot', { ...snapshot, ...combat, tileChanges: changes });
@@ -1060,8 +1121,11 @@ export class Game {
         room.fullTiles ??= room.combat.tiles.join('');
         let tiles = room.fullTiles;
         if (!client.powerUpSnapshots && !client.curseSnapshots) tiles = tiles.replace(POWER_UP_PATTERN_ALL, '.');
-        else if (client.powerUpSnapshots && !client.curseSnapshots) tiles = tiles.replaceAll('c', '.');
-        else if (!client.powerUpSnapshots && client.curseSnapshots) tiles = tiles.replace(LEGACY_POWER_UP_PATTERN_ALL, '.');
+        else {
+          if (!client.powerUpSnapshots) tiles = tiles.replace(LEGACY_POWER_UP_PATTERN_ALL, '.');
+          else if (!client.bombPassSnapshots) tiles = tiles.replaceAll('w', '.');
+          if (!client.curseSnapshots) tiles = tiles.replaceAll('c', '.');
+        }
         if (!client.collapseSnapshots) tiles = tiles.replaceAll('~', '#');
         map = { tiles };
         client.fullMapTick = room.tick;
@@ -1081,7 +1145,7 @@ export class Game {
       if (client.collapseSnapshots) {
         playerBytes ??= encodePlayers(players, room.rosterSlots);
         combatBytes ??= encodeCombat(players, room.rosterSlots, combat);
-        client.send('snapshot', encodeSnapshot({ ...snapshot, players }, room.rosterSlots, map, playerBytes, combatBytes,
+        client.send('snapshot', encodeSnapshot(snapshot, room.rosterSlots, map, playerBytes, combatBytes,
           client.curseSnapshots ? 7 : client.healSnapshots ? 6 : client.powerUpSnapshots ? 5
             : client.standingsSnapshots ? 4 : client.rankedSnapshots ? 3 : 2));
       } else {
@@ -1254,8 +1318,9 @@ export class Game {
     }
     const [dx, dy] = directions[effectiveMove];
     const x = player.x + dx, y = player.y + dy;
-    // Check the destination so players already on a bomb tile can leave it.
-    if (room.combat.isOpenFloor(x, y)) {
+    const canPassBombs = player.hp > 0 && Boolean(player.bombPass);
+    // Check the destination so players already on a bomb tile can leave it, and Bomb Pass lets living players cross bombs (#318).
+    if (room.combat.canEnter(x, y, canPassBombs)) {
       if (player.hp > 0) {
         // The tile a living player is leaving also blocks sliding bombs until the step ends.
         player.stepFromTile = player.y * room.combat.width + player.x;
@@ -1332,6 +1397,7 @@ export class Game {
       }
       room.pendingTiles.clear();
       const bombPlacements = [];
+      const bombThrows = [];
       const detonations = [];
       const arrivals = [];
       for (const client of room.members) {
@@ -1345,10 +1411,11 @@ export class Game {
         if (now - client.lastInput >= 2000) client.move = 'none';
         if (this.movePlayer(client.player, client, client.move, room)) arrivals.push(client.player);
         if (pending?.placeBomb) bombPlacements.push(client.player);
-        // The remote is checked after pick-ups below, so a player who steps onto it can use it the same tick.
+        // Throw Glove and Remote are checked after pick-ups below, so a player who steps onto one can use it the same tick.
+        if (pending?.throwBomb && client.player.hp > 0) bombThrows.push(client.player);
         if (pending?.detonate) detonations.push(client.player);
       }
-      const nextWave = this.collapseWaves[room.collapseWave];
+      const nextWave = room.collapseWaves[room.collapseWave];
       const warnedWave = nextWave && elapsedMs >= nextWave.atMs - COLLAPSE_WARNING_MS ? nextWave : null;
       const dangerAt = forecastDanger(room.combat, warnedWave, this.ventDangerForBots(room, elapsedMs));
       const activeBots = [];
@@ -1362,10 +1429,20 @@ export class Game {
       }
       room.combat.slideBombs(room.tick, room.players);
       this.transferCurses(room, elapsedMs);
-      const collectOptions = { elapsedMs, curseRandom: this.curseRandom, curseDurationMs: this.curseDurationMs };
+      const bombPassHumans = new Set();
+      for (const client of room.members) {
+        if (client.bombPassSnapshots) bombPassHumans.add(client.player);
+      }
       for (const player of room.players) {
         if (player.hp === 0) continue;
-        const change = room.combat.collect(player, MAX_HEARTS, room.botControllers.has(player), collectOptions);
+        const isBot = room.botControllers.has(player);
+        // Human players only collect Bomb Pass when their client negotiated bombPass=1 (#318).
+        const change = room.combat.collect(player, MAX_HEARTS, isBot, {
+          allowBombPass: isBot || bombPassHumans.has(player),
+          elapsedMs,
+          curseRandom: this.curseRandom,
+          curseDurationMs: this.curseDurationMs,
+        });
         if (change) tileChanges.set(change.y * this.map.width + change.x, change);
       }
       for (const [bot, controller] of activeBots) {
@@ -1392,13 +1469,17 @@ export class Game {
           this.recordPlayerEvent(room, 'ghost_bomb', player, { x: player.x, y: player.y });
         }
       }
+      bombThrows.sort((a, b) => a.playerId - b.playerId);
+      for (const player of bombThrows) {
+        if (player.hp > 0 && player.throwGlove) room.combat.throwBomb(player, room.tick, room.players);
+      }
       for (const player of detonations) if (player.remote) room.combat.detonateOwn(player, room.tick);
       const healthBefore = squadHealth(room.players);
       // Count hearts lost to disconnect knockouts before combat for simultaneous ranks.
       for (const [squadId, hp] of room.disconnectHealth) healthBefore.set(squadId, healthBefore.get(squadId) + hp);
       room.disconnectHealth.clear();
-      while (this.collapseWaves[room.collapseWave]?.atMs <= elapsedMs) {
-        const wave = this.collapseWaves[room.collapseWave++];
+      while (room.collapseWaves[room.collapseWave]?.atMs <= elapsedMs) {
+        const wave = room.collapseWaves[room.collapseWave++];
         for (const change of room.combat.collapse(wave.inset, room.tick, room.players, player => {
           this.recordPlayerEvent(room, 'knockout', player, { cause: 'collapse' });
         })) {
@@ -1478,7 +1559,7 @@ export class Game {
     player.droppedPowerUps = true;
     const tiles = droppedPowerUps(player, { ...START, range: this.startRange });
     Object.assign(player, { maxBombs: START.bombs, blastRange: this.startRange, speed: START.speed, kick: START.kick,
-      shield: START.shield, remote: START.remote, pierce: START.pierce });
+      shield: START.shield, remote: START.remote, pierce: START.pierce, bombPass: START.bombPass, throwGlove: START.throwGlove });
     if (tiles.length) room.pendingDrops.push({ playerId: player.playerId, x: player.x, y: player.y, tiles });
   }
   // At the end of each tick: knocked-out players drop the power-ups they picked up, in playerId order (#270). This
@@ -1530,6 +1611,7 @@ export class Game {
       client.room = null;
       room.playerIds.delete(client.player.playerId);
       room.squads.get(client.player.squadId).delete(client);
+      room.startRequested = false;
       room.countdownEndsAt = null;
       room.lobbyDirty = true;
       // Readiness and broadcasts are reconsidered on the next tick. Removal

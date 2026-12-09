@@ -559,3 +559,50 @@ test('only the current host can start immediately once everyone is ready', async
   await b.wait(m => m.type === 'snapshot' && m.tick >= 1);
   assert.equal(b.messages.filter(m => m.type === 'match_start').length, 1);
 });
+
+test('host disconnecting right after start_match before the start tick does not start the lobby', async t => {
+  t.mock.timers.enable({ apis: ['setInterval'] });
+  const peers = captureServerPeers(t);
+  const { server, connect } = await fixture(t, { countdownMs: 10_000 });
+  const a = await connect(), b = await connect();
+  a.send({ type: 'create_room', requestId: 1, displayName: 'ReproHost' });
+  const joined = await a.wait(m => m.type === 'joined', 'host admission');
+  b.send({ type: 'join_room', requestId: 1, displayName: 'ReproGuest', inviteCode: joined.inviteCode });
+  const guest = await b.wait(m => m.type === 'joined', 'guest admission');
+  const room = server.game.rooms.get(joined.inviteCode);
+
+  const readyProcessed = Promise.all([once(peers[0], 'message'), once(peers[1], 'message')]);
+  a.send({ type: 'client_ready', ready: true });
+  b.send({ type: 'client_ready', ready: true });
+  await readyProcessed;
+  t.mock.timers.tick(50);
+  await b.wait(m => m.type === 'lobby_state' && m.seatCount === 2 && m.squadMembers.every(p => p.ready));
+
+  let sawStartRequested = false;
+  peers[0].on('message', () => {
+    if (room.startRequested) sawStartRequested = true;
+  });
+  const serverClosed = once(peers[0], 'close');
+  a.send({ type: 'start_match' });
+  a.socket.close();
+  await serverClosed;
+  assert.equal(sawStartRequested, true);
+  assert.equal(room.startRequested, false);
+
+  t.mock.timers.tick(50);
+  const promoted = await b.wait(m => m.type === 'lobby_state' && m.seatCount === 1 && m.hostPlayerId === guest.playerId);
+  assert.equal(promoted.countdownMs, null);
+  assert.equal(room.phase, 'lobby');
+  t.mock.timers.tick(200);
+  assert.equal(room.phase, 'lobby');
+  assert.ok(!b.messages.some(m => m.type === 'match_start'));
+
+  const guestStartProcessed = once(peers[1], 'message');
+  b.send({ type: 'start_match' });
+  await guestStartProcessed;
+  t.mock.timers.tick(50);
+  const start = await b.wait(m => m.type === 'match_start');
+  assert.equal(start.roster.length, 99);
+  assert.ok(!start.roster.some(p => p.playerId === joined.playerId));
+  assert.ok(start.roster.some(p => p.playerId === guest.playerId));
+});

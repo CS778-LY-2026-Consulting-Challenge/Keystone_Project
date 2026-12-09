@@ -11,11 +11,12 @@ const BYTE_FLOOR := 46 # '.'
 const BYTE_SOLID := 35 # '#'
 const BYTE_BREAKABLE := 43 # '+'
 const BYTE_HOLE := 126 # '~'
-## Power-up tiles (#145, #322), in the order of assets/power_ups/power_ups.png: extra bomb, longer blast, speed, kick,
-## shield, heal, rare remote and pierce, and the cursed Mischief Skull. They are floor that a player picks up by walking onto it.
-const POWER_UP_TILES := "brskphdxc"
+## Power-up tiles (#145, #318, #319, #322), in the order of assets/power_ups/power_ups.png: extra bomb, longer blast, speed,
+## kick, shield, heal, rare remote, pierce, throw glove and bomb pass, plus the cursed Mischief Skull.
+## They are floor that a player picks up by walking onto it.
+const POWER_UP_TILES := "brskphdxtwc"
 ## Rare power-ups. Their icons have a coloured outline and pulse on the map.
-const RARE_POWER_UPS := "dx"
+const RARE_POWER_UPS := "dxtw"
 ## Cursed pickups (#322). Their icons have a purple aura and pulse on the map.
 const CURSED_POWER_UPS := "c"
 const RARE_PULSE_SECONDS := 0.6
