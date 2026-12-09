@@ -70,14 +70,19 @@ function decodeBinarySnapshot(bytes, match) {
   const headerBytes = 14, playerBytes = 6, mapHeaderBytes = 9, entityBytes = 6;
   if (view.byteLength < headerBytes + mapHeaderBytes + entityBytes) return null;
   const version = view.getUint8(0);
-  if (version < 1 || version > 6) return null;
+  if (version < 1 || version > 7) return null;
   const collapse = version >= 2;
   const ranked = version >= 3;
   const hasStandings = version >= 4;
   const hasPowerUps = version >= 5;
-  // Version 6 ends with the healing tile cooldowns (#144): 6 bytes a tile, then a u16 count.
-  const healCount = version >= 6 ? view.getUint16(view.byteLength - 2, true) : 0;
-  const healStart = view.byteLength - (version >= 6 ? 2 + healCount * 6 : 0);
+  const hasCurses = version >= 7;
+  // Version 7 ends with active Mischief Skull curses (#322): 4 bytes a player, then a u8 count.
+  const curseCount = hasCurses ? view.getUint8(view.byteLength - 1) : 0;
+  const curseStart = view.byteLength - (hasCurses ? 1 + curseCount * 4 : 0);
+  if (curseStart < (version >= 6 ? 2 : 1)) return null;
+  // Before that, version 6 ends with the healing tile cooldowns (#144): 6 bytes a tile, then a u16 count.
+  const healCount = version >= 6 ? view.getUint16(curseStart - 2, true) : 0;
+  const healStart = curseStart - (version >= 6 ? 2 + healCount * 6 : 0);
   if (healStart < 1) return null;
   // Before that, version 5 and later end with the power-up section: 5 bytes a player, then their count.
   const powerUpCount = hasPowerUps ? view.getUint8(healStart - 1) : 0;
@@ -122,15 +127,16 @@ function decodeBinarySnapshot(bytes, match) {
   if (mode === 1) {
     const tiles = new TextDecoder().decode(new Uint8Array(bytes, dataOffset, tileCount));
     if (tileCount !== cells || mapBaseTick !== tick || tiles.length !== tileCount ||
-        (hasPowerUps ? /[^.#+~brskphdx]/ : collapse ? /[^.#+~]/ : /[^.#+]/).test(tiles)) return null;
+        (hasCurses ? /[^.#+~brskphdxc]/ : hasPowerUps ? /[^.#+~brskphdx]/ : collapse ? /[^.#+~]/ : /[^.#+]/).test(tiles)) return null;
     snapshot.fullTiles = tiles;
   } else {
     const changes = new Map();
+    const allowedTiles = hasCurses ? '.#+~brskphdxc' : hasPowerUps ? '.#+~brskphdx' : collapse ? '.#+~' : '.#+';
     for (let i = 0; i < tileCount; i++) {
       const offset = dataOffset + i * 5;
       const index = view.getUint32(offset, true);
       const tile = String.fromCharCode(view.getUint8(offset + 4));
-      if (index >= cells || changes.has(index) || !(hasPowerUps ? '.#+~brskphdx' : collapse ? '.#+~' : '.#+').includes(tile)) return null;
+      if (index >= cells || changes.has(index) || !allowedTiles.includes(tile)) return null;
       changes.set(index, tile);
     }
     snapshot.tileChanges = changes;
@@ -192,6 +198,19 @@ function decodeBinarySnapshot(bytes, match) {
       healCooldowns.push({ x, y, remainingMs });
     }
     snapshot.healCooldowns = healCooldowns;
+  }
+  if (hasCurses) {
+    const curseTypes = [null, 'reverse', 'slow', 'no_bomb', 'auto_bomb'];
+    const seen = new Set();
+    for (let i = 0; i < curseCount; i++) {
+      const offset = curseStart + i * 4;
+      const player = playersBySlot.get(view.getUint8(offset));
+      const curseType = curseTypes[view.getUint8(offset + 1)];
+      const remainingMs = view.getUint16(offset + 2, true);
+      if (!player || seen.has(player) || !curseType || !remainingMs) return null;
+      seen.add(player);
+      player.curse = { type: curseType, remainingMs };
+    }
   }
   return snapshot;
 }

@@ -276,6 +276,15 @@ A client opts into [power-ups](power-ups.md) with `powerUps=1` in the `/ws` quer
 
 `map.tiles` in `match_start` never shows a power-up, because they are all hidden when a match starts.
 
+### Mischief Skull curses (#322)
+
+A client opts into [Mischief Skull](power-ups.md#mischief-skull-curses-322) tiles (`c`) and active player curses with `curses=1` in the `/ws` query: on its own or with `powerUps=1` for JSON snapshots, or with the version 6 binary options for [binary version 7](binary-snapshots.md). Every client plays by the same server-authoritative curse rules; a client without `curses=1` sees `c` tiles as `.` and receives no `curse` field so older clients keep working unchanged.
+
+| Location | Added fields | Meaning |
+|---|---|---|
+| `Player` | Optional `curse: {type: "reverse" \| "slow" \| "no_bomb" \| "auto_bomb", remainingMs: integer >= 1}` | Present only while the living player has an active Mischief Skull curse. Omitted once expired or knocked out. |
+| `snapshot` | `tileChanges[].tile` may also be `c` | A breakable wall uncovered a Mischief Skull (or a skull became floor `.` when picked up or burned). |
+
 ### Player characters (#236)
 
 Each `match_start.roster` entry can carry an optional `character: string`, the look of that player for the whole match. A player can pick one on the start screen: the client sends it as `character` in `create_room` or `join_room`, and the server keeps it on the player's seat, through `play_again`, for every match they play from there. At match start the server uses each player's pick and chooses one at random for everyone else, bots included, then sends the same roster to every client, so everyone sees the same character for the same player. A `character` that is not a string returns `INVALID_MESSAGE`; a name the server does not know is ignored, and that player gets a random one. A resumed client gets the same roster again. The names are lowercase snake_case, such as `knight` or `ninja_blue_2`. The full list, 88 names, is [`server/src/characters.json`](../server/src/characters.json), which `client/tools/sprites/make_sprites.gd` writes along with the sprites. New names may be added at any time. The character says nothing about side: several players, on any squads, can share one, and clients show who is you, your squad or an enemy with the ring, arrow and name colour as before. A client draws its default player sprites for a missing or unknown name, and older clients ignore the field. Snapshots carry nothing new: binary snapshots name players by roster index, and the roster comes from `match_start`.

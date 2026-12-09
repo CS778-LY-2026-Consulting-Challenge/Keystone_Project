@@ -16,20 +16,21 @@ Each kind is one lowercase tile character, next to `.`, `#`, `+` and `~`.
 | `h` | Heal | One heart back. A player with all three hearts leaves it on the floor. | 3 hearts |
 | `d` | Remote (rare) | The detonate key sets off all of the player's bombs on that tick. Fuses still run, so bombs also go off on their own. | Once |
 | `x` | Pierce (rare) | The player's blasts go through breakable walls and break every one they reach. Solid walls still stop them. A bomb keeps the pierce its owner had when placing it. | Once |
+| `c` | Mischief Skull (cursed) | Applies a random temporary curse (`8000 ms`) from `reverse`, `slow`, `no_bomb`, or `auto_bomb`. Transfers on contact to another living uncursed player. | Temporary; picking up another skull replaces the curse and resets its timer |
 
 A player starts with 1 bomb, range 1, speed 0, and no kick, shield, remote or pierce. Picking up a kind at its limit uses it up and does nothing. A full-health player leaves a heal on the floor, and a bot that has already picked up a speed power-up leaves further speed power-ups on the floor.
 
 ## Hiding and uncovering
 
-- When a match starts, each breakable wall has an 80% chance to hide a power-up (the server's `POWER_UP_SHARE`). The kind is drawn at random with these weights: bomb 24, range 24, speed 14, kick 10, shield 12, heal 16, remote 4, pierce 4. About one power-up in 14 is a remote or pierce. The client draws them with a coloured outline. Nobody can see a hidden power-up.
+- When a match starts, each breakable wall has an 80% chance to hide a power-up (the server's `POWER_UP_SHARE`). The kind is drawn at random with these weights: bomb 24, range 24, speed 14, kick 10, shield 12, heal 16, remote 4, pierce 4, skull 6. About one power-up in 14 is a remote or pierce, and about one in 19 is a Mischief Skull. The client draws rare items with a rainbow outline and the Mischief Skull with a purple aura. Nobody can see a hidden power-up.
 - A blast that breaks a wall turns it into its power-up, or into floor if it hid none. The tile change says which.
-- A blast burns the power-ups already lying in it: they become floor. A power-up uncovered by a blast in the same tick is not burned.
+- A blast burns the power-ups already lying in it, including Mischief Skulls: they become floor. A power-up uncovered by a blast in the same tick is not burned.
 - A tile that collapses takes its power-up, hidden or not, with it.
 - A power-up tile is floor in every other way: players walk on it, bombs can be placed and slide on it, and blasts pass over it.
 
 ## Dropping on knockout (#270)
 
-A player knocked out by a bomb, a collapse, a vent or a disconnect drops every power-up they had above the start, bots included. Each pick-up becomes one power-up tile: a player with 3 bombs drops two `b`, one with range 3 drops two `r`, and kick, shield, remote and pierce drop one tile each. Heal is never held, so it never drops.
+A player knocked out by a bomb, a collapse, a vent or a disconnect drops every power-up they had above the start, bots included. Each pick-up becomes one power-up tile: a player with 3 bombs drops two `b`, one with range 3 drops two `r`, and kick, shield, remote and pierce drop one tile each. Heal and Mischief Skull are never held as items, so they never drop. Active curses clear on knockout.
 
 - The server places the drops at the end of the knockout tick, after collapse, blasts and vents, in ascending `playerId` order when several players fall together. A disconnect knockout between ticks, such as a leave or a resume at the end of the grace period, takes the power-ups from the player at once, where they are, and places them at the end of the next tick. Each tile is sent in that tick's `tileChanges` like any other power-up tile.
 - The drops go in the order `b`, `r`, `s`, `k`, `p`, `d`, `x`, first onto the tile where the player fell, then onto the tiles within 2 steps (Manhattan distance): nearest first, and among tiles at the same distance, top to bottom and then left to right. Walls are not in the way of a drop.
@@ -48,12 +49,29 @@ After movement and sliding bombs each tick, every living player standing on a po
 - Damage and knockouts against other players go to the last player whose kick moved the bomb at least one tile. A blocked kick or a bomb that goes off before its first slide step gives no credit to the new kicker. The original placer still controls remote detonation and determines which teammates are immune.
 - Sliding bombs move after players and before placement requests, in ascending bomb ID order.
 
+## Mischief Skull curses (#322)
+
+Picking up a Mischief Skull (`c`) applies one random curse for `8000 ms` (160 ticks at 20 Hz):
+
+| Curse | Effect |
+|---|---|
+| `reverse` | Movement directions are inverted (`up` ↔ `down`, `left` ↔ `right`), including facing and bomb kicks. |
+| `slow` | Every step takes `+2` extra ticks (on top of speed upgrades and terrain modifiers). |
+| `no_bomb` | The player cannot place bombs while cursed. Already placed bombs still detonate normally. |
+| `auto_bomb` | The player automatically attempts to place a bomb every tick while on open floor with bomb capacity left. |
+
+- **Contact transfer:** When a cursed living player whose transfer cooldown has elapsed shares a tile with or stands orthogonally adjacent to (Manhattan distance `<= 1`) another living uncursed player, the remaining curse transfers to that player. Ties prefer same-tile (`distance 0`) over adjacent (`distance 1`) and then ascending `playerId`. The receiver gets a `1000 ms` transfer cooldown so the curse cannot ping-pong back on the same tick or immediately while separating.
+- **Clearing:** Curses clear automatically when their timer expires or when the affected player is knocked out (by a bomb, collapse, vent, or disconnect). Ghosts cannot pick up or carry curses.
+- **Bots:** Bots never seek `c` tiles and avoid stepping onto them while roaming, seeking power-ups, or escaping danger whenever an alternative safe route exists.
+
 ## Tick order
 
 These steps join the [bomb rules](bomb-rules.md#server-tick-and-snapshots) order between movement and placement:
 
-1. Apply player movement. A kick starts here.
-2. Move sliding bombs.
-3. Pick up power-ups.
-4. Process placement requests, then detonate-key presses from players with the remote, then timed detonations, wall changes and damage as before.
-5. After damage, drop the power-ups of players knocked out this tick or between ticks.
+1. Expire finished curses (`expiresAtMs <= elapsedMs`).
+2. Apply player movement (`reverse` inverts direction, `slow` adds `+2` ticks to the step interval). A kick starts here.
+3. Move sliding bombs.
+4. Transfer eligible active curses on contact (`distance <= 1` to an uncursed living player).
+5. Pick up power-ups (including `c`, which rolls a new `8000 ms` curse).
+6. Process placement requests (including automatic attempts from `auto_bomb` and blocking `no_bomb`), then detonate-key presses from players with the remote, then timed detonations, wall changes and damage as before.
+7. After damage, clear curses on newly knocked-out players and drop the held power-ups of players knocked out this tick or between ticks.

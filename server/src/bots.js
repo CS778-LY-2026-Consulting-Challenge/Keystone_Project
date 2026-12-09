@@ -1,5 +1,5 @@
 import { MAX_HEARTS } from './combat.js';
-import { BOT_SPEED_LIMIT, MAX } from './power-ups.js';
+import { BOT_SPEED_LIMIT, isSkull, MAX } from './power-ups.js';
 import { directions } from './protocol.js';
 
 const moves = ['up', 'down', 'left', 'right'];
@@ -59,7 +59,7 @@ export function forecastDanger(combat, warnedWave, ventDanger = null) {
   };
 }
 
-function findEscape(combat, player, dangerAt, firstMoveTick, moveInterval, maxSteps) {
+function findEscape(combat, player, dangerAt, firstMoveTick, moveInterval, maxSteps, avoidSkulls = true) {
   const start = player.y * combat.width + player.x;
   const queue = [{ x: player.x, y: player.y, steps: 0, firstMove: 'none' }];
   const visited = new Set([start]);
@@ -73,6 +73,7 @@ function findEscape(combat, player, dangerAt, firstMoveTick, moveInterval, maxSt
       if (!combat.isOpenFloor(nextX, nextY)) continue;
       const nextTile = nextY * combat.width + nextX;
       if (visited.has(nextTile)) continue;
+      if (avoidSkulls && isSkull(combat.tiles[nextTile])) continue;
       const escapeMove = steps === 0 ? move : firstMove;
       const dangerTick = dangerAt(nextX, nextY);
       if (dangerTick === undefined) return escapeMove;
@@ -81,9 +82,10 @@ function findEscape(combat, player, dangerAt, firstMoveTick, moveInterval, maxSt
       queue.push({ x: nextX, y: nextY, steps: steps + 1, firstMove: escapeMove });
     }
   }
-  return 'none';
+  return avoidSkulls ? findEscape(combat, player, dangerAt, firstMoveTick, moveInterval, maxSteps, false) : 'none';
 }
 
+// Mischief Skulls ('c') are never sought.
 function wantsPowerUp(player, tile) {
   switch (tile) {
     case 'b': return player.maxBombs < MAX.bombs;
@@ -106,7 +108,8 @@ function findPowerUpMove(combat, player, dangerAt) {
       const [dx, dy] = directions[move];
       const nextX = x + dx, nextY = y + dy;
       const tile = nextY * combat.width + nextX;
-      if (visited.has(tile) || !combat.isOpenFloor(nextX, nextY) || dangerAt(nextX, nextY) !== undefined) continue;
+      if (visited.has(tile) || !combat.isOpenFloor(nextX, nextY) || isSkull(combat.tiles[tile]) ||
+          dangerAt(nextX, nextY) !== undefined) continue;
       visited.add(tile);
       const routeMove = steps === 0 ? move : firstMove;
       if (wantsPowerUp(player, combat.tiles[tile])) return routeMove;
@@ -154,9 +157,15 @@ export class BotController {
       const x = player.x + dx, y = player.y + dy;
       return combat.isOpenFloor(x, y) && !reactsToDanger(x, y);
     };
-    if (tick < this.nextTurnTick && (this.move === 'none' || safe(this.move))) return this.move;
+    const safeWithoutSkull = move => {
+      if (!safe(move)) return false;
+      const [dx, dy] = directions[move];
+      return !isSkull(combat.tiles[(player.y + dy) * combat.width + (player.x + dx)]);
+    };
+    if (tick < this.nextTurnTick && (this.move === 'none' || safeWithoutSkull(this.move))) return this.move;
 
-    const choices = moves.filter(safe);
+    const preferred = moves.filter(safeWithoutSkull);
+    const choices = preferred.length > 0 ? preferred : moves.filter(safe);
     if (choices.length === 0 || this.random() < 0.15) {
       this.move = 'none';
       this.nextTurnTick = tick + 4 + Math.floor(this.random() * 9);

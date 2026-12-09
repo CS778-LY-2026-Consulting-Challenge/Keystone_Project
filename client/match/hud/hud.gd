@@ -36,8 +36,8 @@ const BANNER_TIME := 1.6
 const BANNER_FADE_TIME := 0.35
 const STREAK_WINDOW_MSEC := 4000
 const STREAK_TITLES: Array[String] = ["KNOCKOUT!", "DOUBLE KNOCKOUT!", "TRIPLE KNOCKOUT!", "QUAD KNOCKOUT!"]
-## Power-up icons (#145), one 96 px tile each in the order of map.gd's POWER_UP_TILES: bomb, blast, speed, kick, shield, heal,
-## remote, pierce.
+## Power-up icons (#145, #322), one 96 px tile each in the order of map.gd's POWER_UP_TILES: bomb, blast, speed, kick,
+## shield, heal, remote, pierce, skull.
 const POWER_UPS_TEX := preload("res://assets/power_ups/power_ups.png")
 const POWER_UP_ICON_SIZE := 44
 ## The width of the keys in a row of the controls hint, as in hud.tscn, and the size of a power-up icon there.
@@ -47,6 +47,20 @@ const HINT_ICON_SIZE := 36
 const KICK_ICON := 3
 const REMOTE_ICON := 6
 const PIERCE_ICON := 7
+const SKULL_ICON := 8
+const CURSE_LABELS := {
+	"reverse": "Reverse",
+	"slow": "Slow",
+	"no_bomb": "No bomb",
+	"auto_bomb": "Auto-bomb",
+}
+const CURSE_TOOLTIPS := {
+	"reverse": "Curse (Reverse): movement directions are inverted — touch another player to pass it",
+	"slow": "Curse (Slow): movement steps take longer — touch another player to pass it",
+	"no_bomb": "Curse (No bomb): you cannot place bombs — touch another player to pass it",
+	"auto_bomb": "Curse (Auto-bomb): bombs drop automatically on open floor — touch another player to pass it",
+}
+const CURSE_LABEL_COLOR := Color("ef9597")
 ## What each power-up icon in the HUD does, shown when you hover it (#246).
 const POWER_UP_TOOLTIPS := {
 	"bombs": "Bombs: how many you can have out at once",
@@ -172,29 +186,33 @@ func start(match_duration_ms: int, final_stage_at_ms: int) -> void:
 	_combat_stats.show_totals({})
 
 
-## Your power-ups from the latest snapshot: {bombs, range, speed, kick, shield}, or {} for the ones you start with.
-## Shows how many bombs you may have out, your blast range and speed, and whether you can kick bombs or have a shield.
-func set_power_ups(power_ups: Dictionary) -> void:
+## Your power-ups and optional active curse (#322) from the latest snapshot.
+## Shows how many bombs you may have out, your blast range and speed, action items, and any active Mischief Skull curse.
+func set_power_ups(power_ups: Dictionary, curse: Dictionary = {}) -> void:
 	# Take the old icons out now, not at the end of the frame, so old and new never show together.
 	for child in _power_ups.get_children():
 		_power_ups.remove_child(child)
 		child.queue_free()
-	_power_ups.visible = not power_ups.is_empty()
+	var curse_type := str(curse.get("type", ""))
+	var curse_remaining_ms := int(curse.get("remainingMs", 0))
+	var has_curse := CURSE_LABELS.has(curse_type) and curse_remaining_ms > 0
+	_power_ups.visible = not power_ups.is_empty() or has_curse
 	_set_power_up_hints(power_ups)
-	if power_ups.is_empty():
-		return
-	_add_power_up(0, "x%d" % int(power_ups.get("bombs", 1)), "bombs")
-	_add_power_up(1, "x%d" % int(power_ups.get("range", 1)), "range")
-	if int(power_ups.get("speed", 0)) > 0:
-		_add_power_up(2, "+%d" % int(power_ups.speed), "speed")
-	if power_ups.get("kick", false):
-		_add_power_up(KICK_ICON, "", "kick")
-	if power_ups.get("shield", false):
-		_add_power_up(4, "", "shield")
-	if power_ups.get("remote", false):
-		_add_power_up(REMOTE_ICON, "E", "remote")
-	if power_ups.get("pierce", false):
-		_add_power_up(PIERCE_ICON, "", "pierce")
+	if not power_ups.is_empty():
+		_add_power_up(0, "x%d" % int(power_ups.get("bombs", 1)), "bombs")
+		_add_power_up(1, "x%d" % int(power_ups.get("range", 1)), "range")
+		if int(power_ups.get("speed", 0)) > 0:
+			_add_power_up(2, "+%d" % int(power_ups.speed), "speed")
+		if power_ups.get("kick", false):
+			_add_power_up(KICK_ICON, "", "kick")
+		if power_ups.get("shield", false):
+			_add_power_up(4, "", "shield")
+		if power_ups.get("remote", false):
+			_add_power_up(REMOTE_ICON, "E", "remote")
+		if power_ups.get("pierce", false):
+			_add_power_up(PIERCE_ICON, "", "pierce")
+	if has_curse:
+		_add_curse_badge(curse_type, curse_remaining_ms)
 
 
 ## Adds a controls hint row for each action power-up you hold and takes away the rest (#246).
@@ -259,6 +277,22 @@ func _add_power_up(kind: int, text: String, key: String) -> void:
 	row.add_child(icon)
 	if not text.is_empty():
 		row.add_child(_label(text, &"HudValue"))
+	_power_ups.add_child(row)
+
+
+func _add_curse_badge(curse_type: String, remaining_ms: int) -> void:
+	var row := HBoxContainer.new()
+	row.name = "CurseBadge"
+	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	row.add_theme_constant_override("separation", 4)
+	var icon := _power_up_icon(SKULL_ICON, POWER_UP_ICON_SIZE)
+	icon.tooltip_text = CURSE_TOOLTIPS[curse_type]
+	icon.mouse_filter = Control.MOUSE_FILTER_PASS
+	row.add_child(icon)
+	var seconds := ceili(float(remaining_ms) / 1000.0)
+	var label := _label("%s %ds" % [CURSE_LABELS[curse_type], seconds], &"HudValue")
+	label.add_theme_color_override("font_color", CURSE_LABEL_COLOR)
+	row.add_child(label)
 	_power_ups.add_child(row)
 
 

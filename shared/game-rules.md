@@ -67,6 +67,7 @@ A coloured outline on the item identifies Remote and Pierce. Together those two 
 | **Heal** | Restores one heart on pickup. | At two hearts, it brings you to three. At three hearts, it stays on the ground for someone else. |
 | **Remote** | Press **E** to trigger all the active bombs you placed. Normal fuses and chain reactions still apply. | One pickup unlocks Remote. A bomb can still explode before you press **E**. |
 | **Pierce** | Your later bombs blast through breakable walls and break every one they can reach. Solid walls and collapsed ground stop the blast. | One pickup unlocks Pierce. A bomb you placed earlier retains its original reach and pierce setting. |
+| **Mischief Skull** | Applies a random 8-second curse: reversed movement, slowed steps, no bomb placement, or automatic bomb drops. Touch another living uncursed player to pass the remaining curse. | Not held or dropped on knockout. Clears on expiry or knockout, and blasts burn skulls on the floor. |
 
 ## Ghosts and spectating
 

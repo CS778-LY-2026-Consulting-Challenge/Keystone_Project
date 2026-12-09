@@ -11,11 +11,13 @@ const BYTE_FLOOR := 46 # '.'
 const BYTE_SOLID := 35 # '#'
 const BYTE_BREAKABLE := 43 # '+'
 const BYTE_HOLE := 126 # '~'
-## Power-up tiles (#145), in the order of assets/power_ups/power_ups.png: extra bomb, longer blast, speed, kick,
-## shield, heal, and the rare remote and pierce. They are floor that a player picks up by walking onto it.
-const POWER_UP_TILES := "brskphdx"
+## Power-up tiles (#145, #322), in the order of assets/power_ups/power_ups.png: extra bomb, longer blast, speed, kick,
+## shield, heal, rare remote and pierce, and the cursed Mischief Skull. They are floor that a player picks up by walking onto it.
+const POWER_UP_TILES := "brskphdxc"
 ## Rare power-ups. Their icons have a coloured outline and pulse on the map.
 const RARE_POWER_UPS := "dx"
+## Cursed pickups (#322). Their icons have a purple aura and pulse on the map.
+const CURSED_POWER_UPS := "c"
 const RARE_PULSE_SECONDS := 0.6
 const POWER_UPS_TEX := preload("res://assets/power_ups/power_ups.png")
 const MAP_TILES_TEX := preload("res://assets/map/map_tiles.png")
@@ -1025,8 +1027,9 @@ func _sync_power_up(tile: Vector2i, tile_byte: int) -> void:
 	sprite.texture = atlas
 	sprite.scale = Vector2(tile_size()) / Vector2(icon, POWER_UPS_TEX.get_height())
 	sprite.position = tile_center(tile)
-	if RARE_POWER_UPS.contains(POWER_UP_TILES[kind]) and not sprite.has_meta("pulse"):
-		# Grow and shrink a little, so rare ones catch the eye.
+	var tile_char := POWER_UP_TILES[kind]
+	if (RARE_POWER_UPS.contains(tile_char) or CURSED_POWER_UPS.contains(tile_char)) and not sprite.has_meta("pulse"):
+		# Grow and shrink a little, so rare and cursed ones catch the eye.
 		var pulse := sprite.create_tween().set_loops()
 		pulse.tween_property(sprite, "scale", sprite.scale * 1.12, RARE_PULSE_SECONDS).set_trans(Tween.TRANS_SINE)
 		pulse.tween_property(sprite, "scale", sprite.scale, RARE_PULSE_SECONDS).set_trans(Tween.TRANS_SINE)

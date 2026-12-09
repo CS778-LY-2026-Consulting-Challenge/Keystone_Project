@@ -112,6 +112,8 @@ export function createGameServer({ movementSpeed = 5, countdownMs, playAgainCoun
     const powerUpSnapshots = query.get('powerUps') === '1' && (standingsSnapshots || snapshotFormat === null);
     // Binary version 6 adds healing tile cooldowns (#144) after the power-ups of version 5.
     const healSnapshots = powerUpSnapshots && standingsSnapshots && query.get('heal') === '1';
+    // Binary version 7 adds Mischief Skull tiles ('c') and active player curses (#322) after version 6.
+    const curseSnapshots = query.get('curses') === '1' && (healSnapshots || snapshotFormat === null);
     const coastlineCollapse = query.get('collapseShape') === '1';
     const ghostControls = query.get('ghosts') === '1' && snapshotFormat !== 'binary';
     const shortGhostCooldown = query.get('ghostCooldown5s') === '1';
@@ -136,7 +138,7 @@ export function createGameServer({ movementSpeed = 5, countdownMs, playAgainCoun
       if (socket.bufferedAmount > maxBuffered) { close(1008); return; }
       const payload = Buffer.isBuffer(fields) ? fields : JSON.stringify({ v: 0, type, ...fields });
       socket.send(payload);
-    }, { binarySnapshots, collapseSnapshots, rankedSnapshots, standingsSnapshots, powerUpSnapshots, healSnapshots,
+    }, { binarySnapshots, collapseSnapshots, rankedSnapshots, standingsSnapshots, powerUpSnapshots, healSnapshots, curseSnapshots,
       coastlineCollapse, ghostControls, shortGhostCooldown, ghostDeadline, hitFeedback, combatStats, spectatorStats, close });
     let tokens = burst, last = performance.now(), alive = true;
     const admission = setTimeout(() => { if (!client.room) close(1008); }, admissionMs);

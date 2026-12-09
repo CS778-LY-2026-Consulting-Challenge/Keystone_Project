@@ -2,7 +2,11 @@ import { randomInt, randomUUID } from 'node:crypto';
 import { BOT_DIFFICULTIES, BotController, forecastDanger } from './bots.js';
 import { Combat, FUSE_MS, INVULNERABILITY_MS, MAX_HEARTS } from './combat.js';
 import ghostDefaults from './ghost-config.json' with { type: 'json' };
-import { POWER_UP_SHARE, POWER_UP_TILES, START, droppedPowerUps, hasDefaultPowerUps, powerUpState } from './power-ups.js';
+import {
+  CURSE_DURATION_MS, CURSE_SLOW_EXTRA_TICKS, CURSE_TRANSFER_COOLDOWN_MS,
+  LEGACY_POWER_UP_TILES, POWER_UP_SHARE, POWER_UP_TILES, START,
+  activeCurse, droppedPowerUps, hasDefaultPowerUps, isSkull, powerUpState, reverseMove
+} from './power-ups.js';
 import { directions } from './protocol.js';
 import { fillBots, randomCharacter, shuffle, unusedId } from './roster.js';
 import { encodePlayers, encodeSnapshot, encodeCombat } from './snapshot-codec.js';
@@ -166,6 +170,7 @@ export const MAP = Object.freeze({
 const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
 const POWER_UP_PATTERN = new RegExp(`^[${POWER_UP_TILES}]$`);
 const POWER_UP_PATTERN_ALL = new RegExp(`[${POWER_UP_TILES}]`, 'g');
+const LEGACY_POWER_UP_PATTERN_ALL = new RegExp(`[${LEGACY_POWER_UP_TILES}]`, 'g');
 
 // 5 to 10 advanced bots (capped to count), and the rest split at random between beginner and regular (#269).
 function mixedBotDifficulties(count, random) {
@@ -289,7 +294,9 @@ export class Game {
     playAgainCountdownMs = Math.min(countdownMs, PLAY_AGAIN_COUNTDOWN_MS), inviteBaseUrl = INVITE_BASE_URL, roomCapacity = ROOM_CAPACITY,
     collapseStartMs = COLLAPSE_START_MS, collapseIntervalMs = COLLAPSE_INTERVAL_MS,
     matchDurationMs = MATCH_DURATION_MS, map = MAP, now = () => performance.now(), botRandom = Math.random,
-    powerUpShare = POWER_UP_SHARE, powerUpRandom = Math.random, fuseMs = FUSE_MS, startRange = START.range, onEvent } = {}) {
+    powerUpShare = POWER_UP_SHARE, powerUpRandom = Math.random, curseRandom = powerUpRandom,
+    curseDurationMs = CURSE_DURATION_MS, curseTransferCooldownMs = CURSE_TRANSFER_COOLDOWN_MS,
+    fuseMs = FUSE_MS, startRange = START.range, onEvent } = {}) {
     if (![1, 2, 4, 5, 10, 20].includes(movementSpeed)) throw new Error('Movement speed must be one of 1, 2, 4, 5, 10, 20');
     if (!Number.isSafeInteger(countdownMs) || countdownMs <= 0) throw new Error('Countdown must be a positive number of milliseconds');
     if (!Number.isSafeInteger(playAgainCountdownMs) || playAgainCountdownMs <= 0) {
@@ -311,8 +318,17 @@ export class Game {
     if (typeof powerUpShare !== 'number' || !(powerUpShare >= 0 && powerUpShare <= 1)) {
       throw new Error('Power-up share must be from 0 to 1');
     }
+    if (!Number.isSafeInteger(curseDurationMs) || curseDurationMs < TICK_MS || curseDurationMs > 60_000) {
+      throw new Error('Curse duration must be from 50 to 60000 ms');
+    }
+    if (!Number.isSafeInteger(curseTransferCooldownMs) || curseTransferCooldownMs < 0 || curseTransferCooldownMs > 60_000) {
+      throw new Error('Curse transfer cooldown must be from 0 to 60000 ms');
+    }
     this.powerUpShare = powerUpShare;
     this.powerUpRandom = powerUpRandom;
+    this.curseRandom = curseRandom;
+    this.curseDurationMs = curseDurationMs;
+    this.curseTransferCooldownMs = curseTransferCooldownMs;
     this.fuseMs = fuseMs;
     this.startRange = startRange;
     const invitePage = new URL(inviteBaseUrl);
@@ -454,9 +470,10 @@ export class Game {
     return true;
   }
   connect(send, { binarySnapshots = false, collapseSnapshots = false, rankedSnapshots = false, standingsSnapshots = false,
-    powerUpSnapshots = false, healSnapshots = false, coastlineCollapse = false, ghostControls = false,
+    powerUpSnapshots = false, healSnapshots = false, curseSnapshots = false, coastlineCollapse = false, ghostControls = false,
     shortGhostCooldown = false, ghostDeadline = false, hitFeedback = false, combatStats = false, spectatorStats = false, close } = {}) {
-    return { send, close, binarySnapshots, collapseSnapshots, rankedSnapshots, standingsSnapshots, powerUpSnapshots, healSnapshots, coastlineCollapse,
+    return { send, close, binarySnapshots, collapseSnapshots, rankedSnapshots, standingsSnapshots, powerUpSnapshots, healSnapshots,
+      curseSnapshots, coastlineCollapse,
       ghostControls, shortGhostCooldown, ghostDeadline, hitFeedback, lastGhostRevision: -1, combatStats, lastCombatDamage: -1,
       spectatorStats, lastSpectatorStatsRevision: -1,
       room: null, player: null, ready: false, startPending: false, highestSeq: 0, ackSeq: 0,
@@ -786,7 +803,7 @@ export class Game {
       Object.assign(player, { x: tile % this.map.width, y: Math.floor(tile / this.map.width), facing: 'down',
         hp: MAX_HEARTS, invulnerableUntilMs: 0, character: player.chosenCharacter ?? randomCharacter(), maxBombs: START.bombs,
         blastRange: this.startRange, speed: START.speed, kick: START.kick, shield: START.shield, remote: START.remote,
-        pierce: START.pierce, droppedPowerUps: false });
+        pierce: START.pierce, curse: null, droppedPowerUps: false });
     });
     // Keep participant IDs and wire order independent of human or bot status.
     room.players = shuffle(players);
@@ -923,16 +940,26 @@ export class Game {
       : null;
     const players = room.players.map(player => {
       const { playerId, squadId, x, y, facing, hp, invulnerableUntilMs, knockout } = player;
+      const curse = activeCurse(player, elapsedMs);
       return { playerId, squadId, x, y, facing, hp, invulnerableUntilMs,
         // Legacy snapshots use the non-bomb knockout form. ghost_state adds the disconnect reason.
         ...(knockout && { knockout: knockout.cause === 'disconnect' || knockout.cause === 'vent'
           ? { ...knockout, cause: 'collapse' } : knockout }),
-        ...(!hasDefaultPowerUps(player, { ...START, range: this.startRange }) && { powerUps: powerUpState(player) }) };
+        ...(!hasDefaultPowerUps(player, { ...START, range: this.startRange }) && { powerUps: powerUpState(player) }),
+        ...(curse && { curse }) };
     });
-    // Clients that did not ask for power-ups see them as floor.
-    const plainPlayers = players.map(({ powerUps, ...player }) => player);
-    const plainTile = tile => (POWER_UP_PATTERN.test(tile) ? '.' : tile);
-    const plainChanges = tileChanges.map(change => ({ ...change, tile: plainTile(change.tile) }));
+    // Mask power-ups and Mischief Skull curses for clients that did not opt into them.
+    const powerUpOnlyPlayers = players.map(({ curse, ...player }) => player);
+    const curseOnlyPlayers = players.map(({ powerUps, ...player }) => player);
+    const plainPlayers = players.map(({ powerUps, curse, ...player }) => player);
+    const tileForClient = (tile, client) => {
+      if (isSkull(tile)) return client.curseSnapshots ? tile : '.';
+      if (POWER_UP_PATTERN.test(tile)) return client.powerUpSnapshots ? tile : '.';
+      return tile;
+    };
+    const playersForClient = client => (client.powerUpSnapshots
+      ? (client.curseSnapshots ? players : powerUpOnlyPlayers)
+      : (client.curseSnapshots ? curseOnlyPlayers : plainPlayers));
     const ghostRevision = room.ghostRevision;
     const clients = [...recipients];
     const needsGhostState = client => client.connected && hasMatchGhostControls(client) &&
@@ -1002,7 +1029,7 @@ export class Game {
           hits: [...hits].map(([playerId, hp]) => ({ playerId, hp })) });
         if (!client.connected) continue;
       }
-      const shown = client.powerUpSnapshots ? players : plainPlayers;
+      const shown = playersForClient(client);
       const snapshot = {
         matchId: room.matchId,
         tick: room.tick,
@@ -1020,7 +1047,10 @@ export class Game {
         healCooldowns,
       };
       if (!client.binarySnapshots) {
-        client.send('snapshot', { ...snapshot, ...combat, tileChanges: client.powerUpSnapshots ? tileChanges : plainChanges });
+        const changes = client.powerUpSnapshots && client.curseSnapshots
+          ? tileChanges
+          : tileChanges.map(change => ({ ...change, tile: tileForClient(change.tile, client) }));
+        client.send('snapshot', { ...snapshot, ...combat, tileChanges: changes });
         continue;
       }
       const baseTick = Math.max(client.lastAckTick, client.fullMapTick);
@@ -1028,7 +1058,10 @@ export class Game {
       let map;
       if (full) {
         room.fullTiles ??= room.combat.tiles.join('');
-        let tiles = client.powerUpSnapshots ? room.fullTiles : room.fullTiles.replace(POWER_UP_PATTERN_ALL, '.');
+        let tiles = room.fullTiles;
+        if (!client.powerUpSnapshots && !client.curseSnapshots) tiles = tiles.replace(POWER_UP_PATTERN_ALL, '.');
+        else if (client.powerUpSnapshots && !client.curseSnapshots) tiles = tiles.replaceAll('c', '.');
+        else if (!client.powerUpSnapshots && client.curseSnapshots) tiles = tiles.replace(LEGACY_POWER_UP_PATTERN_ALL, '.');
         if (!client.collapseSnapshots) tiles = tiles.replaceAll('~', '#');
         map = { tiles };
         client.fullMapTick = room.tick;
@@ -1037,8 +1070,7 @@ export class Game {
         if (room.lastMapChangeTick > baseTick) {
           for (const [index, changedAt] of room.mapChanges) {
             if (changedAt > baseTick) {
-              let tile = room.combat.tiles[index];
-              if (!client.powerUpSnapshots) tile = plainTile(tile);
+              const tile = tileForClient(room.combat.tiles[index], client);
               changes.push([index, tile === '~' && !client.collapseSnapshots ? '#' : tile]);
             }
           }
@@ -1050,7 +1082,8 @@ export class Game {
         playerBytes ??= encodePlayers(players, room.rosterSlots);
         combatBytes ??= encodeCombat(players, room.rosterSlots, combat);
         client.send('snapshot', encodeSnapshot({ ...snapshot, players }, room.rosterSlots, map, playerBytes, combatBytes,
-          client.healSnapshots ? 6 : client.powerUpSnapshots ? 5 : client.standingsSnapshots ? 4 : client.rankedSnapshots ? 3 : 2));
+          client.curseSnapshots ? 7 : client.healSnapshots ? 6 : client.powerUpSnapshots ? 5
+            : client.standingsSnapshots ? 4 : client.rankedSnapshots ? 3 : 2));
       } else {
         legacyPlayers ??= players.filter(player => player.knockout?.cause !== 'collapse');
         legacyPlayerBytes ??= encodePlayers(legacyPlayers, room.rosterSlots);
@@ -1127,6 +1160,7 @@ export class Game {
       }
       player.hp--;
       if (player.hp === 0) {
+        player.curse = null;
         player.knockout = { cause: 'vent', tick: room.tick };
         this.recordPlayerEvent(room, 'hit', player, { cause: 'vent', damage: 1, hp: 0 });
         this.recordPlayerEvent(room, 'knockout', player, { cause: 'vent' });
@@ -1138,27 +1172,79 @@ export class Game {
   }
   // How long a step away from a tile takes. Stepping away from an intact ice ('i'), mud ('m') or quicksand ('q')
   // tile adjusts the step interval. Keep the result a whole number of ticks. Each speed power-up makes steps about
-  // a quarter quicker.
-  ticksPerStep(x, y, speed = 0, combat = null) {
+  // a quarter quicker. The 'slow' Mischief Skull curse adds CURSE_SLOW_EXTRA_TICKS ticks per step (#322).
+  ticksPerStep(x, y, speed = 0, combat = null, cursedSlow = false) {
     const base = Math.max(1, Math.round(this.moveInterval * 3 / (3 + speed)));
     const collapsed = combat?.inBounds(x, y) && combat.tiles[y * this.map.width + x] === '~';
-    if (collapsed) return base;
-    const terrain = this.terrainAt(x, y);
-    if (terrain === 'i') return Math.max(1, Math.round(base * ICE_STEP_FACTOR));
-    if (terrain === 'm') return Math.max(base + 1, Math.round(base * MUD_STEP_FACTOR));
-    if (terrain === 'q') return Math.max(base + 2, Math.round(base * QUICKSAND_STEP_FACTOR));
-    return base;
+    let interval = base;
+    if (!collapsed) {
+      const terrain = this.terrainAt(x, y);
+      if (terrain === 'i') interval = Math.max(1, Math.round(base * ICE_STEP_FACTOR));
+      else if (terrain === 'm') interval = Math.max(base + 1, Math.round(base * MUD_STEP_FACTOR));
+      else if (terrain === 'q') interval = Math.max(base + 2, Math.round(base * QUICKSAND_STEP_FACTOR));
+    }
+    return cursedSlow ? interval + CURSE_SLOW_EXTRA_TICKS : interval;
+  }
+  activeCurseType(player, elapsedMs) {
+    return activeCurse(player, elapsedMs)?.type ?? null;
+  }
+  // Clears expired curses and curses on knocked-out players (#322).
+  expireCurses(room, elapsedMs) {
+    for (const player of room.players) {
+      if (player.curse && (player.hp === 0 || player.curse.expiresAtMs <= elapsedMs)) {
+        player.curse = null;
+      }
+    }
+  }
+  // Contact transfer (#322): a cursed living player sharing a tile with or orthogonally adjacent to an uncursed
+  // living player passes the remaining curse, with a transfer cooldown on the receiver to avoid ping-ponging.
+  transferCurses(room, elapsedMs) {
+    const wasCursed = new Set();
+    const senders = [];
+    for (const player of room.players) {
+      if (player.hp > 0 && player.curse && player.curse.expiresAtMs > elapsedMs) {
+        wasCursed.add(player);
+        if (elapsedMs >= player.curse.transferCooldownUntilMs) senders.push(player);
+      }
+    }
+    if (senders.length === 0) return;
+    senders.sort((a, b) => a.playerId - b.playerId);
+    for (const sender of senders) {
+      if (!sender.curse || sender.curse.expiresAtMs <= elapsedMs) continue;
+      let target = null;
+      let bestDist = Infinity;
+      for (const candidate of room.players) {
+        if (candidate === sender || candidate.hp === 0 || wasCursed.has(candidate)) continue;
+        if (candidate.curse && candidate.curse.expiresAtMs > elapsedMs) continue;
+        const dist = Math.abs(candidate.x - sender.x) + Math.abs(candidate.y - sender.y);
+        if (dist > 1) continue;
+        if (dist < bestDist || (dist === bestDist && candidate.playerId < target.playerId)) {
+          bestDist = dist;
+          target = candidate;
+        }
+      }
+      if (!target) continue;
+      target.curse = {
+        type: sender.curse.type,
+        expiresAtMs: sender.curse.expiresAtMs,
+        transferCooldownUntilMs: elapsedMs + this.curseTransferCooldownMs,
+      };
+      sender.curse = null;
+    }
   }
   // Returns true when the player stepped onto a new tile this tick.
   movePlayer(player, movement, move, room) {
+    const elapsedMs = room.tick * TICK_MS;
+    const curseType = this.activeCurseType(player, elapsedMs);
+    const effectiveMove = curseType === 'reverse' ? reverseMove(move) : move;
     // Idle ticks expire old cooldowns without shortening a future one.
-    if (move === 'none') {
+    if (effectiveMove === 'none') {
       movement.nextMoveTick = Math.max(movement.nextMoveTick, room.tick + 1);
       return false;
     }
-    player.facing = move;
+    player.facing = effectiveMove;
     if (room.tick < movement.nextMoveTick) return false;
-    const interval = this.ticksPerStep(player.x, player.y, player.speed, room.combat);
+    const interval = this.ticksPerStep(player.x, player.y, player.speed, room.combat, curseType === 'slow');
     if (player.ghostMode === 'ghost') {
       // Keep the fractional part when a held direction reaches its next step.
       const stepAt = room.tick - movement.nextMoveTick < 1 ? movement.nextMoveTick : room.tick;
@@ -1166,7 +1252,7 @@ export class Game {
     } else {
       movement.nextMoveTick = room.tick + interval;
     }
-    const [dx, dy] = directions[move];
+    const [dx, dy] = directions[effectiveMove];
     const x = player.x + dx, y = player.y + dy;
     // Check the destination so players already on a bomb tile can leave it.
     if (room.combat.isOpenFloor(x, y)) {
@@ -1237,6 +1323,7 @@ export class Game {
       // Shut down ghost controls before consuming this tick's queued input.
       // Already placed bombs continue through the normal combat steps below.
       if (ghostCutoffBegins) endGhostPlay(room);
+      this.expireCurses(room, elapsedMs);
       const tileChanges = new Map();
       for (const [index, tile] of room.pendingTiles) {
         if (room.combat.tiles[index] === tile) continue;
@@ -1267,26 +1354,36 @@ export class Game {
       const activeBots = [];
       for (const [bot, controller] of room.botControllers) {
         if (bot.hp === 0 || room.tick < controller.nextMoveTick) continue;
-        const moveInterval = this.ticksPerStep(bot.x, bot.y, bot.speed, room.combat);
+        const moveInterval = this.ticksPerStep(bot.x, bot.y, bot.speed, room.combat,
+          this.activeCurseType(bot, elapsedMs) === 'slow');
         const move = controller.chooseMove(bot, room, dangerAt, moveInterval);
         if (this.movePlayer(bot, controller, move, room)) arrivals.push(bot);
         activeBots.push([bot, controller]);
       }
       room.combat.slideBombs(room.tick, room.players);
+      this.transferCurses(room, elapsedMs);
+      const collectOptions = { elapsedMs, curseRandom: this.curseRandom, curseDurationMs: this.curseDurationMs };
       for (const player of room.players) {
         if (player.hp === 0) continue;
-        const change = room.combat.collect(player, MAX_HEARTS, room.botControllers.has(player));
+        const change = room.combat.collect(player, MAX_HEARTS, room.botControllers.has(player), collectOptions);
         if (change) tileChanges.set(change.y * this.map.width + change.x, change);
       }
       for (const [bot, controller] of activeBots) {
-        const moveInterval = this.ticksPerStep(bot.x, bot.y, bot.speed, room.combat);
+        const curseType = this.activeCurseType(bot, elapsedMs);
+        if (curseType === 'no_bomb') continue;
+        const moveInterval = this.ticksPerStep(bot.x, bot.y, bot.speed, room.combat, curseType === 'slow');
         if (controller.wantsBomb(bot, room, dangerAt, moveInterval,
           opponent => !this.isConcealedFromSquad(opponent, bot.squadId, room))) bombPlacements.push(bot);
       }
-      bombPlacements.sort((a, b) => a.playerId - b.playerId);
+      const placementSet = new Set(bombPlacements);
+      for (const player of room.players) {
+        if (player.hp > 0 && this.activeCurseType(player, elapsedMs) === 'auto_bomb') placementSet.add(player);
+      }
+      const orderedPlacements = [...placementSet].sort((a, b) => a.playerId - b.playerId);
       // Only a successful placement starts a cooldown, using the match clock shared with the HUD.
-      for (const player of bombPlacements) {
+      for (const player of orderedPlacements) {
         const isGhost = player.ghostMode === 'ghost';
+        if (!isGhost && this.activeCurseType(player, elapsedMs) === 'no_bomb') continue;
         if (isGhost && player.lastGhostBombAtMs !== undefined &&
             elapsedMs - player.lastGhostBombAtMs < room.settings.ghostBombCooldownMs) continue;
         if (room.combat.placeBomb(player, room.tick) && isGhost) {
@@ -1376,6 +1473,7 @@ export class Game {
   // their ghost, back to the start. Bombs already placed keep the range and pierce they had. A disconnect knockout
   // calls this at once, even between ticks, so a ghost resumed before the next tick never uses them.
   takePowerUps(room, player) {
+    player.curse = null;
     if (player.droppedPowerUps) return;
     player.droppedPowerUps = true;
     const tiles = droppedPowerUps(player, { ...START, range: this.startRange });

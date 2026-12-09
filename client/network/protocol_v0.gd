@@ -6,11 +6,12 @@ const MAX_MAP_DIMENSION := 0x7fffffff # Vector2i stores signed 32-bit coordinate
 const MAX_HEARTS := 3
 const MIN_GHOST_BOMB_COOLDOWN_MS := 5000
 const FACINGS := ["up", "down", "left", "right"]
-## Power-up tiles a JSON snapshot can show after a wall breaks (#145), the same as SnapshotCodec.POWER_UP_TILES.
-const POWER_UP_TILES := "brskphdx"
+## Power-up tiles a JSON snapshot can show after a wall breaks (#145, #322), the same as SnapshotCodec.POWER_UP_TILES.
+const POWER_UP_TILES := "brskphdxc"
 ## Each player power-up count and its allowed range, from shared/protocol-v0.md.
 const POWER_UP_RANGES := {"bombs": [1, 4], "range": [1, 4], "speed": [0, 2]}
 const POWER_UP_FLAGS := ["kick", "shield", "remote", "pierce"]
+const CURSE_TYPES := ["reverse", "slow", "no_bomb", "auto_bomb"]
 
 
 static func is_safe_int(value: Variant, minimum := 0) -> bool:
@@ -338,6 +339,8 @@ static func _read_player(player: Variant, map_size: Vector2i) -> bool:
 	player.invulnerableUntilMs = int(invulnerable_until)
 	if player.has("powerUps") and not _read_power_ups(player.powerUps):
 		return false
+	if player.has("curse") and not _read_curse(player.curse):
+		return false
 	if not player.has("knockout"):
 		return true
 	var knockout: Variant = player.knockout
@@ -365,6 +368,16 @@ static func _read_power_ups(power_ups: Variant) -> bool:
 		if not power_ups.get(key) is bool:
 			return false
 	return true
+
+
+## Optional player.curse (#322): active Mischief Skull curse type and remaining duration in milliseconds.
+static func _read_curse(curse: Variant) -> bool:
+	if not curse is Dictionary:
+		return false
+	var curse_type: Variant = curse.get("type")
+	if not (curse_type is String) or curse_type not in CURSE_TYPES:
+		return false
+	return _read_ints(curse, ["remainingMs"], 1)
 
 
 static func _read_effects(entries: Array, map_size: Vector2i, id: String, remaining: String, duration: String, cells_key: String) -> bool:

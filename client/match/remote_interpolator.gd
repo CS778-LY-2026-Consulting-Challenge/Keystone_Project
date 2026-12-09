@@ -77,7 +77,9 @@ func push_snapshot(tick: int, players: Array, local_player_id: int, ghost_states
 		var is_ghost := ghost_state is Dictionary and str(ghost_state.get("mode", "")) == "ghost"
 		var power_ups: Variant = state.get("powerUps", {})
 		var speed := int(power_ups.get("speed", 0)) if power_ups is Dictionary else 0
-		var step_ticks := MovementSim.step_interval_ticks(_move_interval, speed, is_ghost, _terrain_of(tile))
+		var curse: Variant = state.get("curse", {})
+		var cursed_slow := curse is Dictionary and str(curse.get("type", "")) == "slow" and not knocked_out and not is_ghost
+		var step_ticks := MovementSim.step_interval_ticks(_move_interval, speed, is_ghost, _terrain_of(tile), cursed_slow)
 
 		var known: Variant = _players.get(player_id)
 		var offset := Vector2i.ZERO if known == null else tile - Vector2i(known.tile)

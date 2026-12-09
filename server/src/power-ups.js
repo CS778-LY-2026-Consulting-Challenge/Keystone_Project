@@ -9,14 +9,17 @@ export const POWER_UPS = Object.freeze({
   h: 'heal', // One heart back. It stays on the floor while you have all your hearts.
   d: 'remote', // Rare: the detonate key sets off all your bombs at once.
   x: 'pierce', // Rare: your blasts go through breakable walls, breaking each one.
+  c: 'skull', // Mischief Skull (#322): applies a random temporary curse that transfers on contact.
 });
 // Rare kinds. The client draws them with a coloured outline.
 export const RARE_POWER_UPS = 'dx';
+// Power-ups known to binary snapshot v5/v6 clients before Mischief Skull (#322).
+export const LEGACY_POWER_UP_TILES = 'brskphdx';
 export const POWER_UP_TILES = Object.keys(POWER_UPS).join('');
 // Share of breakable walls that hide a power-up when a match starts.
 export const POWER_UP_SHARE = 0.8;
 // How often each kind turns up, relative to the others.
-const WEIGHTS = Object.freeze({ b: 24, r: 24, s: 14, k: 10, p: 12, h: 16, d: 4, x: 4 });
+const WEIGHTS = Object.freeze({ b: 24, r: 24, s: 14, k: 10, p: 12, h: 16, d: 4, x: 4, c: 6 });
 const TOTAL_WEIGHT = Object.values(WEIGHTS).reduce((sum, weight) => sum + weight, 0);
 export const START = Object.freeze({ bombs: 1, range: 1, speed: 0, kick: false, shield: false, remote: false, pierce: false });
 // Range stops after three range power-ups.
@@ -25,8 +28,37 @@ export const BOT_SPEED_LIMIT = 1;
 // A kicked bomb moves one tile every this many ticks: 10 tiles a second at 20 Hz.
 export const SLIDE_TICKS = 2;
 
+// Mischief Skull (#322) curses: temporary effects that transfer on contact and clear on expiry or knockout.
+export const CURSE_TYPES = Object.freeze(['reverse', 'slow', 'no_bomb', 'auto_bomb']);
+export const CURSE_DURATION_MS = 8_000;
+export const CURSE_TRANSFER_COOLDOWN_MS = 1_000;
+export const CURSE_SLOW_EXTRA_TICKS = 2;
+const REVERSE_MOVES = Object.freeze({ up: 'down', down: 'up', left: 'right', right: 'left', none: 'none' });
+
 export function isPowerUp(tile) {
   return tile.length === 1 && POWER_UP_TILES.includes(tile);
+}
+
+export function isSkull(tile) {
+  return tile === 'c';
+}
+
+// Picks a curse type deterministically from `roll` in [0, 1).
+export function pickCurse(roll) {
+  const clamped = Math.min(Math.max(0, Number.isFinite(roll) ? roll : 0), 1 - Number.EPSILON);
+  return CURSE_TYPES[Math.min(CURSE_TYPES.length - 1, Math.floor(clamped * CURSE_TYPES.length))];
+}
+
+export function reverseMove(move) {
+  return REVERSE_MOVES[move] ?? move;
+}
+
+// Active curse summary for a living player at `elapsedMs`, or null when uncursed/expired.
+export function activeCurse(player, elapsedMs) {
+  if (!player || player.hp === 0 || !player.curse) return null;
+  const remainingMs = player.curse.expiresAtMs - elapsedMs;
+  if (remainingMs <= 0) return null;
+  return { type: player.curse.type, remainingMs };
 }
 
 // Picks a kind for a hidden power-up. `roll` is a number in [0, 1).
@@ -40,7 +72,8 @@ export function pickPowerUp(roll) {
 }
 
 // Gives a player the power-up on a tile. Returns false when it does nothing and should stay on the floor.
-export function applyPowerUp(player, tile, maxHearts, isBot = false) {
+export function applyPowerUp(player, tile, maxHearts, isBot = false,
+  { elapsedMs = 0, curseRandom = Math.random, curseDurationMs = CURSE_DURATION_MS } = {}) {
   switch (POWER_UPS[tile]) {
     case 'bomb':
       player.maxBombs = Math.min(MAX.bombs, player.maxBombs + 1);
@@ -67,6 +100,13 @@ export function applyPowerUp(player, tile, maxHearts, isBot = false) {
     case 'heal':
       if (player.hp >= maxHearts) return false;
       player.hp++;
+      return true;
+    case 'skull':
+      player.curse = {
+        type: pickCurse(curseRandom()),
+        expiresAtMs: elapsedMs + curseDurationMs,
+        transferCooldownUntilMs: elapsedMs,
+      };
       return true;
     default:
       return false;

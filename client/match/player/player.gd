@@ -3,6 +3,21 @@ extends Node2D
 
 const ArtStyle = preload("res://match/art_style.gd")
 const SELF_ARROW_SCENE := preload("res://match/player/self_arrow.tscn")
+const POWER_UPS_TEX := preload("res://assets/power_ups/power_ups.png")
+## Mischief Skull frame index in assets/power_ups/power_ups.png (#322).
+const SKULL_ICON_INDEX := 8
+const CURSE_DEFAULT_DURATION_MS := 8000
+const CURSE_ICON_SIZE := 9.0
+const CURSE_BAR_WIDTH := 10.0
+const CURSE_BAR_HEIGHT := 2.0
+const CURSE_BOB_AMPLITUDE := 1.0
+const CURSE_BOB_SPEED := 5.5
+const CURSE_ACCENT_COLORS := {
+	"reverse": Color("a5608b"),
+	"slow": Color("79b8ce"),
+	"no_bomb": Color("e0394c"),
+	"auto_bomb": Color("ff9554"),
+}
 ## Facings a snapshot can send. Every character's SpriteFrames has idle_<facing> and walk_<facing>
 ## for each of them. How many frames each one has, and how fast it plays, is up to that SpriteFrames.
 const FACINGS: Array[String] = ["down", "left", "right", "up"]
@@ -101,6 +116,12 @@ var _ghost_fade: Tween
 var _invulnerable_left := 0.0
 ## Seconds since the blink started, so the blink keeps its rhythm when a snapshot updates _invulnerable_left.
 var _blink_time := 0.0
+## Active Mischief Skull curse visual indicator (#322), built in code so player.tscn stays untouched.
+var _curse_indicator: Node2D
+var _curse_type := ""
+var _curse_remaining_ms := 0
+var _curse_duration_ms := CURSE_DEFAULT_DURATION_MS
+var _curse_time := 0.0
 
 @onready var _body: AnimatedSprite2D = $Body
 @onready var _name_label: Label = $NameLabel
@@ -166,6 +187,7 @@ func set_knocked_out(knocked_out: bool) -> void:
 	if knocked_out:
 		_in_cover = false
 		_hidden_in_cover = false
+		set_curse("", 0)
 	if not _ghost and not _ghost_gone:
 		_body.material = _grey() if knocked_out else null
 		_apply_living_or_ko_modulate()
@@ -238,6 +260,7 @@ func set_ghost_state(active: bool, gone: bool, hide_immediately := false) -> voi
 	if not gone:
 		show()
 	if active:
+		set_curse("", 0)
 		_body.material = null
 		_body.speed_scale = GHOST_SPEED_SCALE
 		_ghost_bob_time = 0.0
@@ -286,6 +309,56 @@ func is_blinking() -> bool:
 ## True in the dim half of each blink. A player hidden on a shared tile blinks on their overlap marker instead.
 func is_dimmed() -> bool:
 	return _invulnerable_left > 0.0 and fmod(_blink_time, ArtStyle.BLINK_PERIOD) < ArtStyle.BLINK_PERIOD / 2.0
+
+
+## Shows or clears the Mischief Skull curse indicator above a living player (#322).
+func set_curse(curse_type: String, remaining_ms: int, duration_ms: int = CURSE_DEFAULT_DURATION_MS) -> void:
+	var active := not curse_type.is_empty() and remaining_ms > 0 and not _knocked_out and not _ghost and not _ghost_gone
+	if not active:
+		if _curse_type.is_empty() and _curse_remaining_ms == 0:
+			return
+		_curse_type = ""
+		_curse_remaining_ms = 0
+		_curse_duration_ms = CURSE_DEFAULT_DURATION_MS
+		if _curse_indicator != null:
+			_curse_indicator.hide()
+		_update_self_arrow_position()
+		return
+	if curse_type != _curse_type or remaining_ms > _curse_remaining_ms:
+		_curse_time = 0.0
+		_curse_duration_ms = maxi(remaining_ms, duration_ms)
+	else:
+		_curse_duration_ms = maxi(_curse_duration_ms, remaining_ms)
+	_curse_type = curse_type
+	_curse_remaining_ms = remaining_ms
+	if _curse_indicator == null:
+		_curse_indicator = Node2D.new()
+		_curse_indicator.name = "CurseIndicator"
+		_curse_indicator.z_index = 11
+		_curse_indicator.z_as_relative = false
+		_curse_indicator.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+		_curse_indicator.draw.connect(_draw_curse_indicator)
+		add_child(_curse_indicator, false, INTERNAL_MODE_BACK)
+	_curse_indicator.show()
+	_update_self_arrow_position()
+	_curse_indicator.queue_redraw()
+	set_process(true)
+
+
+func is_cursed() -> bool:
+	return not _curse_type.is_empty() and _curse_remaining_ms > 0
+
+
+func get_curse_type() -> String:
+	return _curse_type
+
+
+func get_curse_remaining_ms() -> int:
+	return _curse_remaining_ms
+
+
+func has_curse_indicator_visible() -> bool:
+	return _curse_indicator != null and _curse_indicator.visible
 
 
 ## Facing from the latest snapshot.
@@ -363,6 +436,10 @@ func _process(delta: float) -> void:
 	if _ghost:
 		_ghost_bob_time += delta
 		_update_body_position()
+	if is_cursed():
+		_curse_time += delta
+		if _curse_indicator != null:
+			_curse_indicator.queue_redraw()
 	if _invulnerable_left > 0.0:
 		_invulnerable_left = maxf(_invulnerable_left - delta, 0.0)
 		_blink_time += delta
@@ -371,7 +448,7 @@ func _process(delta: float) -> void:
 		_walk_left -= delta
 		if _walk_left <= 0.0:
 			_show_state()
-	if _walk_left <= 0.0 and _invulnerable_left <= 0.0 and not _ghost:
+	if _walk_left <= 0.0 and _invulnerable_left <= 0.0 and not _ghost and not is_cursed():
 		set_process(false)
 
 
@@ -386,8 +463,36 @@ func _update_body_position() -> void:
 
 
 func _update_self_arrow_position() -> void:
+	var top := _body.position.y - _body_height() / 2.0 - ARROW_GAP * _art_scale
+	if _curse_indicator != null:
+		_curse_indicator.position = Vector2(0.0, top)
 	if _self_arrow != null:
-		_self_arrow.position.y = _body.position.y - _body_height() / 2.0 - ARROW_GAP * _art_scale
+		var extra := (CURSE_ICON_SIZE + CURSE_BAR_HEIGHT + 3.0) * _art_scale if is_cursed() else 0.0
+		_self_arrow.position.y = top - extra
+
+
+func _draw_curse_indicator() -> void:
+	if _curse_indicator == null or not is_cursed():
+		return
+	var s := _art_scale
+	var accent: Color = CURSE_ACCENT_COLORS.get(_curse_type, Color("a5608b"))
+	var ratio := clampf(float(_curse_remaining_ms) / float(maxi(1, _curse_duration_ms)), 0.0, 1.0)
+	var bar_w := CURSE_BAR_WIDTH * s
+	var bar_h := CURSE_BAR_HEIGHT * s
+	var bar_rect := Rect2(-bar_w * 0.5, -bar_h, bar_w, bar_h)
+	_curse_indicator.draw_rect(bar_rect.grow(0.75 * s), ArtStyle.MARKER_OUTLINE_COLOR)
+	_curse_indicator.draw_rect(bar_rect, Color("33304c"))
+	if ratio > 0.0:
+		_curse_indicator.draw_rect(Rect2(bar_rect.position, Vector2(bar_w * ratio, bar_h)), accent)
+	var icon_size := CURSE_ICON_SIZE * s
+	var bob := sin(_curse_time * CURSE_BOB_SPEED) * CURSE_BOB_AMPLITUDE * s
+	var icon_pos := Vector2(-icon_size * 0.5, -bar_h - 1.5 * s - icon_size + bob)
+	var frame_px := float(POWER_UPS_TEX.get_height())
+	var src := Rect2(float(SKULL_ICON_INDEX) * frame_px, 0.0, frame_px, frame_px)
+	var alpha := 0.55 + 0.45 * absf(sin(_curse_time * 12.0)) if _curse_remaining_ms <= 2000 else 1.0
+	_curse_indicator.draw_texture_rect_region(
+		POWER_UPS_TEX, Rect2(icon_pos, Vector2(icon_size, icon_size)), src, Color(1.0, 1.0, 1.0, alpha)
+	)
 
 
 ## Dims Body in the first half of each BLINK_PERIOD while invulnerable, so a hit shows at once.
