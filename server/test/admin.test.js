@@ -395,7 +395,7 @@ test('admin state reports per-interval tick p95 and expires history by sample ti
   let now = 0;
   t.mock.method(performance, 'now', () => now);
   t.mock.timers.enable({ apis: ['setInterval'] });
-  const { server, state } = await fixture(t);
+  const { server, state } = await fixture(t, { autoTick: false });
   t.mock.method(server.game, 'tick', () => {
     now += now === 1_500 ? 50 : now > 1_000 ? 12 : 2;
   });
@@ -403,6 +403,7 @@ test('admin state reports per-interval tick p95 and expires history by sample ti
   assert.deepEqual((await state()).metricHistory, { endMs: 0, windowMs: 300_000, samples: [] });
   for (let at = 50; at <= 2_000; at += 50) {
     now = at;
+    server.tick();
     t.mock.timers.tick(50);
   }
 

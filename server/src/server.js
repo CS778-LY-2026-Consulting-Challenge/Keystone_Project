@@ -5,10 +5,11 @@ import { EventLog } from './event-log.js';
 import { readGhostConfig, writeGhostConfig } from './ghost-config-store.js';
 import { createHttpApp } from './http-app.js';
 import { decode, MATCH_LEFT_CLOSE_CODE } from './protocol.js';
+import { createTickScheduler } from './tick-scheduler.js';
 
 export function createGameServer({ movementSpeed = 5, countdownMs, playAgainCountdownMs, inviteBaseUrl, roomCapacity,
   collapseStartMs, collapseIntervalMs, matchDurationMs, map, powerUpShare, adminToken, adminGithub, adminGithubFetch, eventLogPath, ghostConfigPath,
-  admissionMs = 30000, pingMs = 30000,
+  admissionMs = 30000, pingMs = 30000, maxCatchUpTicks, autoTick = true,
   burst = 240, rate = 60, maxPayload = 4096, maxBuffered = 262144, onError = (error) => console.error('Server error:', error) } = {}) {
   const game = new Game({ movementSpeed, countdownMs, playAgainCountdownMs, inviteBaseUrl, roomCapacity, collapseStartMs, collapseIntervalMs, matchDurationMs, map,
     powerUpShare });
@@ -171,18 +172,24 @@ export function createGameServer({ movementSpeed = 5, countdownMs, playAgainCoun
       game.disconnect(client, { voluntary: code === MATCH_LEFT_CLOSE_CODE });
     });
   });
-  const tick = setInterval(() => {
+  const runTick = () => {
     const start = performance.now();
     game.tick();
     metrics.tickDurationMs = performance.now() - start;
     tickDurations.push(metrics.tickDurationMs);
-  }, 1000 / TICK_RATE);
-  return { http, game, metrics,
+  };
+  const tickLoop = createTickScheduler({
+    intervalMs: 1000 / TICK_RATE,
+    maxCatchUpTicks,
+    onTick: runTick,
+  });
+  if (autoTick) tickLoop.start();
+  return { http, game, metrics, tick: runTick,
     listen(port = 3000, host = '127.0.0.1') { return new Promise((resolve, reject) => {
       http.once('error', reject); http.listen(port, host, () => { http.off('error', reject); resolve(http.address()); });
     }); },
     async close() {
-      clearInterval(tick);
+      tickLoop.stop();
       clearInterval(sampleMetrics);
       for (const timer of timers) clearTimeout(timer);
       for (const socket of wss.clients) socket.terminate();
