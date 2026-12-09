@@ -23,7 +23,7 @@ A player starts with 1 bomb, range 1, speed 0, and no kick, shield, remote, pier
 
 ## Hiding and uncovering
 
-- When a match starts, each breakable wall has an 80% chance to hide a power-up (the server's `POWER_UP_SHARE`). The kind is drawn at random with these weights: bomb 24, range 24, speed 14, kick 10, shield 12, heal 16, remote 4, pierce 4, throw glove 4, bomb pass 4. About one power-up in 7 is a rare remote, pierce, throw glove or bomb pass. The client draws them with a coloured outline. Nobody can see a hidden power-up.
+- When a match starts, each breakable wall has an 80% chance to hide a power-up (the server's `POWER_UP_SHARE`). The kind is drawn at random from the enabled power-ups (all enabled by default; admins can toggle individual kinds for upcoming matches via `enabledPowerUps` in [`POST /admin/api/config`](../server/ADMIN.md#post-adminapiconfig) or the admin page's **Power-ups** tab) with these relative weights: bomb 24, range 24, speed 14, kick 10, shield 12, heal 16, remote 4, pierce 4, throw glove 4, bomb pass 4. When all kinds are disabled, no power-ups hide in breakable walls. With all kinds enabled, about one power-up in 7 is a rare remote, pierce, throw glove or bomb pass. The client draws them with a coloured outline. Nobody can see a hidden power-up.
 - A blast that breaks a wall turns it into its power-up, or into floor if it hid none. The tile change says which.
 - A blast burns the power-ups already lying in it: they become floor. A power-up uncovered by a blast in the same tick is not burned.
 - A tile that collapses takes its power-up, hidden or not, with it.

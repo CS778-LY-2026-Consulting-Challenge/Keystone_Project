@@ -25,6 +25,7 @@
 				<button type="button" role="tab" data-view="rooms"><span data-i18n="tab.rooms">Rooms</span> <span id="rooms-count" class="count">0</span></button>
 				<button type="button" role="tab" data-view="bots" data-i18n="tab.bots">Bots</button>
 				<button type="button" role="tab" data-view="mix" data-i18n="tab.mix">Bot mix</button>
+				<button type="button" role="tab" data-view="powerups" data-i18n="tab.powerups">Power-ups</button>
 				<button type="button" role="tab" data-view="settings" data-i18n="tab.settings">Settings</button>
 				<button type="button" role="tab" data-view="events" data-i18n="tab.events">Events</button>
 			</nav>
@@ -194,6 +195,42 @@
 							<button type="button" id="mix-next-undo" data-i18n="undo">Undo</button>
 						</div>
 					</form>
+				</div>
+			</section>
+
+			<!-- Power-ups -->
+			<section data-view="powerups" role="tabpanel" hidden>
+				<div class="columns powerups-layout">
+					<form id="powerups-form" class="panel">
+						<div class="panel-title">
+							<h2 data-i18n="powerUpsNext">Power-ups in next match</h2>
+							<span id="powerups-count" class="badge"></span>
+						</div>
+						<p class="muted" data-i18n="powerUpsHelp">Toggle which power-ups can appear inside breakable walls in matches that start after you save. Enabled power-ups keep their relative weights and share the 80% wall drop chance. These toggles reset to all on after a server restart.</p>
+						<div class="buttons compact">
+							<button id="powerups-enable-all" type="button" data-i18n="powerUpsEnableAll">Enable all</button>
+							<button id="powerups-disable-all" type="button" data-i18n="powerUpsDisableAll">Disable all</button>
+						</div>
+						<div id="powerups-list" class="powerup-list"></div>
+						<p id="powerups-note" class="form-note muted"></p>
+						<div class="buttons">
+							<button type="submit" class="primary" data-i18n="save">Save</button>
+							<button id="powerups-revert" type="button" data-i18n="undo">Undo</button>
+						</div>
+					</form>
+
+					<div class="panel flush">
+						<div class="panel-head">
+							<h2 data-i18n="powerUpsCompare">Current vs next match</h2>
+							<select id="powerups-room" aria-label="Match to compare with" data-i18n-label="pickMatch"></select>
+						</div>
+						<div class="scroll">
+							<table>
+								<thead><tr><th data-i18n="powerUpCol">Power-up</th><th data-i18n="currentMatch">Current match</th><th data-i18n="nextMatch">Next match</th></tr></thead>
+								<tbody id="powerups-rows"></tbody>
+							</table>
+						</div>
+					</div>
 				</div>
 			</section>
 

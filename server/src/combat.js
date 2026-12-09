@@ -1,5 +1,7 @@
 import { directions } from './protocol.js';
-import { applyPowerUp, isPowerUp, pickPowerUp, SLIDE_TICKS, START, THROW_DISTANCE } from './power-ups.js';
+import {
+  applyPowerUp, DEFAULT_ENABLED_POWER_UPS, hasEnabledPowerUps, isPowerUp, pickPowerUp, SLIDE_TICKS, START, THROW_DISTANCE,
+} from './power-ups.js';
 
 export const FUSE_MS = 2000;
 export const INVULNERABILITY_MS = 1000;
@@ -179,8 +181,8 @@ export function buildIslandSafeMask(width, height, solid, distSq, inset) {
 }
 
 export class Combat {
-  constructor({ width, height, tiles, name }, tickMs, { coastlineCollapse = false, powerUpShare = 0, random = Math.random,
-    fuseMs = FUSE_MS, defaultRange = START.range } = {}) {
+  constructor({ width, height, tiles, name }, tickMs, { coastlineCollapse = false, powerUpShare = 0,
+    enabledPowerUps = DEFAULT_ENABLED_POWER_UPS, random = Math.random, fuseMs = FUSE_MS, defaultRange = START.range } = {}) {
     // How long a fuse burns, and the blast range of a player with no blastRange of their own.
     this.fuseMs = fuseMs;
     this.defaultRange = defaultRange;
@@ -189,9 +191,12 @@ export class Combat {
     this.tiles = Array.from(tiles);
     // Breakable walls that hide a power-up: tile index to its tile character (#145).
     this.hiddenPowerUps = new Map();
-    if (powerUpShare > 0) {
+    if (powerUpShare > 0 && hasEnabledPowerUps(enabledPowerUps)) {
       this.tiles.forEach((tile, index) => {
-        if (tile === '+' && random() < powerUpShare) this.hiddenPowerUps.set(index, pickPowerUp(random()));
+        if (tile === '+' && random() < powerUpShare) {
+          const picked = pickPowerUp(random(), enabledPowerUps);
+          if (picked) this.hiddenPowerUps.set(index, picked);
+        }
       });
     }
     this.islandDistSq = coastlineCollapse && name === 'island' && width === ISLAND_MAP_SIZE && height === ISLAND_MAP_SIZE
