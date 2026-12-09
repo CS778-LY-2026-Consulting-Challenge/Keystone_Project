@@ -5,7 +5,9 @@ import { WebSocket } from 'ws';
 import { BotController, forecastDanger } from '../src/bots.js';
 import { Combat, FAST_FUSE_MS, FUSE_MS, MAX_HEARTS } from '../src/combat.js';
 import { Game } from '../src/game.js';
-import { MAX, pickPowerUp, POWER_UP_TILES, RARE_POWER_UPS, START, THROW_DISTANCE } from '../src/power-ups.js';
+import {
+  DEFAULT_ENABLED_POWER_UPS, MAX, pickPowerUp, POWER_UP_KINDS, POWER_UP_TILES, RARE_POWER_UPS, START, THROW_DISTANCE,
+} from '../src/power-ups.js';
 import { decode, directions } from '../src/protocol.js';
 import { createGameServer } from '../src/server.js';
 import snapshotReader from '../../shared/snapshot-reader.js';
@@ -41,6 +43,36 @@ test('each power-up kind can be picked and the share decides how many walls hide
   assert.equal(none.hiddenPowerUps.size, 0);
   const all = combatWith(['+++', '+.+', '+++']);
   assert.equal(all.hiddenPowerUps.size, 8);
+});
+
+test('enabledPowerUps restricts hidden power-ups while keeping powerUpShare and relative weights', () => {
+  const onlyBombAndRemote = Object.fromEntries(POWER_UP_KINDS.map(kind => [kind, kind === 'bomb' || kind === 'remote']));
+  // Bomb has weight 24, remote has weight 4 (total 28): threshold is 24/28.
+  assert.equal(pickPowerUp(0, onlyBombAndRemote), 'b');
+  assert.equal(pickPowerUp(23.9 / 28, onlyBombAndRemote), 'b');
+  assert.equal(pickPowerUp(24 / 28, onlyBombAndRemote), 'd');
+  assert.equal(pickPowerUp(0.999999, onlyBombAndRemote), 'd');
+
+  // With powerUpShare = 1 and only bomb+remote enabled, every wall still hides a power-up, drawn only from {b, d}.
+  let rollIndex = 0;
+  const rolls = [0, 0.1, 0, 0.9, 0, 0.5, 0, 0.95];
+  const filtered = new Combat(makeMap(['++++']), TICK_MS, {
+    powerUpShare: 1,
+    enabledPowerUps: onlyBombAndRemote,
+    random: () => rolls[rollIndex++],
+  });
+  assert.deepEqual([...filtered.hiddenPowerUps.values()], ['b', 'd', 'b', 'd']);
+
+  // Disabling every power-up hides nothing in breakable walls.
+  const allOff = Object.fromEntries(POWER_UP_KINDS.map(kind => [kind, false]));
+  assert.equal(pickPowerUp(0.5, allOff), null);
+  const disabled = new Combat(makeMap(['+++', '+.+', '+++']), TICK_MS, {
+    powerUpShare: 1,
+    enabledPowerUps: allOff,
+    random: () => 0,
+  });
+  assert.equal(disabled.hiddenPowerUps.size, 0);
+  assert.equal(DEFAULT_ENABLED_POWER_UPS.bomb, true);
 });
 
 test('new matches hide a power-up when a wall roll is below the default 80% threshold', () => {

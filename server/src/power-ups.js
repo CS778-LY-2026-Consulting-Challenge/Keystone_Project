@@ -19,11 +19,14 @@ export const RARE_POWER_UPS = 'dxtw';
 // Power-ups known before Mischief Skull (#322).
 export const LEGACY_POWER_UP_TILES = 'brskphdxtwf';
 export const POWER_UP_TILES = Object.keys(POWER_UPS).join('');
+export const POWER_UP_KINDS = Object.freeze(Object.values(POWER_UPS));
+export const DEFAULT_ENABLED_POWER_UPS = Object.freeze(
+  Object.fromEntries(POWER_UP_KINDS.map(kind => [kind, true]))
+);
 // Share of breakable walls that hide a power-up when a match starts.
 export const POWER_UP_SHARE = 0.8;
 // How often each kind turns up, relative to the others.
-const WEIGHTS = Object.freeze({ b: 24, r: 24, s: 14, k: 10, p: 12, h: 16, d: 4, x: 4, t: 4, w: 4, f: 8, c: 6 });
-const TOTAL_WEIGHT = Object.values(WEIGHTS).reduce((sum, weight) => sum + weight, 0);
+export const POWER_UP_WEIGHTS = Object.freeze({ b: 24, r: 24, s: 14, k: 10, p: 12, h: 16, d: 4, x: 4, t: 4, w: 4, f: 8, c: 6 });
 export const START = Object.freeze({
   bombs: 1, range: 1, speed: 0, kick: false, shield: false, remote: false, pierce: false, bombPass: false, throwGlove: false, fastFuse: false,
 });
@@ -68,14 +71,28 @@ export function activeCurse(player, elapsedMs) {
   return { type: player.curse.type, remainingMs };
 }
 
-// Picks a kind for a hidden power-up. `roll` is a number in [0, 1).
-export function pickPowerUp(roll) {
-  let left = roll * TOTAL_WEIGHT;
-  for (const [tile, weight] of Object.entries(WEIGHTS)) {
+export function hasEnabledPowerUps(enabledPowerUps = DEFAULT_ENABLED_POWER_UPS) {
+  return POWER_UP_KINDS.some(kind => enabledPowerUps?.[kind] !== false);
+}
+
+// Picks a kind for a hidden power-up among the enabled kinds. `roll` is a number in [0, 1).
+// Returns null when every power-up kind is disabled.
+export function pickPowerUp(roll, enabledPowerUps = DEFAULT_ENABLED_POWER_UPS) {
+  let totalWeight = 0;
+  let lastEnabled = null;
+  for (const [tile, weight] of Object.entries(POWER_UP_WEIGHTS)) {
+    if (enabledPowerUps?.[POWER_UPS[tile]] === false) continue;
+    totalWeight += weight;
+    lastEnabled = tile;
+  }
+  if (totalWeight === 0) return null;
+  let left = roll * totalWeight;
+  for (const [tile, weight] of Object.entries(POWER_UP_WEIGHTS)) {
+    if (enabledPowerUps?.[POWER_UPS[tile]] === false) continue;
     left -= weight;
     if (left < 0) return tile;
   }
-  return 'b';
+  return lastEnabled;
 }
 
 // Gives a player the power-up on a tile. Returns false when it does nothing and should stay on the floor.

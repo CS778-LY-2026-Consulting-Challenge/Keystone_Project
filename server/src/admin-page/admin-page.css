@@ -283,8 +283,13 @@ main {
 	align-items: start;
 }
 
+.columns.powerups-layout {
+	grid-template-columns: minmax(22rem, 32rem) 1fr;
+}
+
 @media (max-width: 52rem) {
-	.columns {
+	.columns,
+	.columns.powerups-layout {
 		grid-template-columns: 1fr;
 	}
 
@@ -654,6 +659,11 @@ input.changed {
 	font-variant-numeric: tabular-nums;
 }
 
+.form-note.warn {
+	color: var(--warn);
+	font-weight: 500;
+}
+
 .form-note.bad {
 	color: var(--danger);
 	font-weight: 500;
@@ -1014,4 +1024,81 @@ tr.down td {
 	padding: 2rem 0 1rem;
 	text-align: center;
 	color: var(--muted);
+}
+
+/* --- Power-ups --------------------------------------------------------------------- */
+
+.buttons.compact {
+	margin-top: 0.75rem;
+}
+
+.powerup-list-head {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 1rem;
+	margin-top: 0.75rem;
+	padding: 0 3.35rem 0.35rem 0;
+	font-size: 0.78rem;
+	font-weight: 500;
+}
+
+.powerup-list {
+	border-top: 1px solid var(--line);
+}
+
+.powerup-row {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 1rem;
+	padding: 0.65rem 0;
+	border-bottom: 1px solid var(--line);
+}
+
+.powerup-info {
+	display: flex;
+	flex-direction: column;
+	gap: 0.15rem;
+	min-width: 0;
+}
+
+.powerup-head {
+	display: flex;
+	align-items: center;
+	gap: 0.45rem;
+	flex-wrap: wrap;
+}
+
+.powerup-name {
+	font-weight: 600;
+	cursor: pointer;
+}
+
+.powerup-row.off .powerup-name {
+	color: var(--muted);
+}
+
+.powerup-desc {
+	font-size: 0.8rem;
+}
+
+.powerup-control {
+	display: flex;
+	align-items: center;
+	gap: 0.75rem;
+	flex-shrink: 0;
+}
+
+.powerup-share {
+	min-width: 3.4rem;
+	text-align: right;
+	color: var(--muted);
+	font-size: 0.82rem;
+	font-variant-numeric: tabular-nums;
+}
+
+.badge.rare {
+	background: var(--warn-soft);
+	color: var(--warn);
 }
