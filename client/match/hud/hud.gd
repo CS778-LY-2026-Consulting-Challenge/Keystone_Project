@@ -1,8 +1,9 @@
 extends CanvasLayer
 ## The match HUD (#106): your hearts, your power-ups (#145), the match timer and the notice when the final stage starts,
-## the match counters, the notices for your hits and knockouts (#238) and the controls hint. It is laid out in hud.tscn
-## in the shared menu style (screens/ui), and its look comes from ui_theme.tres. This script adds only what comes from
-## the server: power-up icons, combat stats, notices and the power-up rows of the controls hint.
+## the 3, 2, 1, GO! before the match starts, the match counters, the notices for your hits and knockouts (#238) and the
+## controls hint. It is laid out in hud.tscn in the shared menu style (screens/ui), and its look comes from
+## ui_theme.tres. This script adds only what comes from the server: power-up icons, combat stats, notices and the
+## power-up rows of the controls hint.
 ## MatchView adds it from match.gd, calls start() with match_start and feeds it from each snapshot.
 ## It is a CanvasLayer, so it stays put on screen while the match camera moves.
 
@@ -16,6 +17,15 @@ const FINAL_STAGE_NOTICE_TIME := 3.0
 const NOTICE_POP_SCALE := 1.4
 const NOTICE_POP_TIME := 0.25
 const NOTICE_FADE_TIME := 0.5
+## The start countdown shows the last START_COUNTDOWN_SHOWN whole seconds before the match starts: 3, 2, 1, then GO!
+## Each pops in from START_POP_SCALE over START_POP_TIME. GO! stays START_GO_TIME seconds and grows to START_GO_END_SCALE
+## as it fades out over its last START_GO_FADE_TIME.
+const START_COUNTDOWN_SHOWN := 3
+const START_POP_SCALE := 1.8
+const START_POP_TIME := 0.25
+const START_GO_TIME := 0.8
+const START_GO_FADE_TIME := 0.35
+const START_GO_END_SCALE := 1.3
 ## Notices for your bomb hits (#238) sit in the top-right corner under the match counters (which end at 76),
 ## right-aligned, so they keep clear of the timer, the area name, the collapse warning and the final stage notice in
 ## the middle. Each is as wide as its text, up to FEEDBACK_WIDTH (the width of Feedback in hud.tscn); a longer name
@@ -77,6 +87,9 @@ var _match_duration_ms := -1
 var _final_stage_at_ms := -1
 var _in_final_stage := false
 var _notice_tween: Tween
+var _start_tween: Tween
+## The start countdown number on screen, or 0 when none is.
+var _start_seconds := 0
 ## The controls hint rows for power-ups you hold, by key in POWER_UP_HINT_ROWS.
 var _power_up_hint_rows := {}
 var _combat_stats: CombatStatsView
@@ -91,6 +104,7 @@ var _hint_offset_right := 0.0
 @onready var _hearts: Hearts = $Hearts
 @onready var _timer: Label = $Timer
 @onready var _final_stage: Label = $FinalStage
+@onready var _start_countdown: Label = $StartCountdown
 @onready var _player_count: Label = %PlayerCount
 @onready var _power_ups: HBoxContainer = $PowerUps
 @onready var _feedback: VBoxContainer = $Feedback
@@ -165,6 +179,7 @@ func start(match_duration_ms: int, final_stage_at_ms: int) -> void:
 	if _notice_tween != null:
 		_notice_tween.kill()
 	_final_stage.hide()
+	hide_start_countdown()
 	_timer.theme_type_variation = &"HudTimer"
 	_timer.text = _format_time(0)
 	_hearts.show()
@@ -377,6 +392,57 @@ func set_elapsed(elapsed_ms: int) -> bool:
 		return false
 	_show_final_stage_notice(notice_left)
 	return true
+
+
+## The whole seconds left before the match starts, rounded up, as match.gd counts down match_start.startCountdownMs.
+## Shows 3, 2 and 1 as each comes, and nothing while more than START_COUNTDOWN_SHOWN are left. Returns true only when
+## this call pops in a new number, for its beep.
+func set_start_countdown(seconds_left: int) -> bool:
+	if seconds_left == _start_seconds:
+		return false
+	if seconds_left < 1 or seconds_left > START_COUNTDOWN_SHOWN:
+		hide_start_countdown()
+		return false
+	_start_seconds = seconds_left
+	_pop_start_countdown(str(seconds_left), &"StartCountdownText")
+	return true
+
+
+## The match has started: GO! pops in, then grows and fades out.
+func show_start_go() -> void:
+	_start_seconds = 0
+	_pop_start_countdown("GO!", &"StartCountdownGo")
+	_start_tween.tween_interval(START_GO_TIME - START_POP_TIME - START_GO_FADE_TIME)
+	_start_tween.tween_property(_start_countdown, "modulate:a", 0.0, START_GO_FADE_TIME)
+	_start_tween.parallel().tween_property(_start_countdown, "scale", Vector2.ONE * START_GO_END_SCALE, START_GO_FADE_TIME)
+	_start_tween.tween_callback(_start_countdown.hide)
+
+
+## The start countdown's text on screen, or "" when it is hidden. For the checks.
+func start_countdown_text() -> String:
+	return _start_countdown.text if _start_countdown.visible else ""
+
+
+func _pop_start_countdown(text: String, type: StringName) -> void:
+	if _start_tween != null:
+		_start_tween.kill()
+	_start_countdown.text = text
+	_start_countdown.theme_type_variation = type
+	_start_countdown.pivot_offset = _start_countdown.size / 2.0
+	_start_countdown.scale = Vector2.ONE * START_POP_SCALE
+	_start_countdown.modulate.a = 1.0
+	_start_countdown.show()
+	_start_tween = create_tween()
+	_start_tween.tween_property(_start_countdown, "scale", Vector2.ONE, START_POP_TIME) \
+		.set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+
+
+## Takes the start countdown off the screen at once, GO! included.
+func hide_start_countdown() -> void:
+	if _start_tween != null:
+		_start_tween.kill()
+	_start_seconds = 0
+	_start_countdown.hide()
 
 
 func _format_time(elapsed_ms: int) -> String:

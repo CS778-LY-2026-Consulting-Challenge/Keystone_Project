@@ -187,6 +187,9 @@ static func _read_match_start(message: Dictionary) -> bool:
 		return false
 	if message.has("healCooldownMs") and not _read_ints(message, ["healCooldownMs"], 1):
 		return false
+	# How long the server holds tick 0 for the 3, 2, 1 countdown. Only sent to clients that ask with startCountdown=1.
+	if message.has("startCountdownMs") and not _read_ints(message, ["startCountdownMs"]):
+		return false
 	if message.has("movementSpeed"):
 		var speed: Variant = message.movementSpeed
 		if not ((speed is int or speed is float) and is_finite(float(speed)) and float(speed) > 0.0):

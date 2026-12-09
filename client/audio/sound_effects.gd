@@ -1,7 +1,8 @@
 extends Node
-## Plays open-source bomb and danger warning sound effects (#143), the power-up, heal, hit and knockout sounds and
-## the lobby and match music. Remembers the volume and mute between visits. The volume control in Settings and in the
-## match menu (screens/ui/volume_control.tscn) changes them, and M mutes and unmutes on every screen.
+## Plays open-source bomb and danger warning sound effects (#143), the power-up, heal, hit and knockout sounds, the
+## start countdown's beeps and the lobby and match music. Remembers the volume and mute between visits. The volume
+## control in Settings and in the match menu (screens/ui/volume_control.tscn) changes them, and M mutes and unmutes on
+## every screen.
 ##
 ## Runs as the autoload `SoundEffects` so any match or screen script can play
 ## audio without modifying another owner's scene. Uses a fixed pool of
@@ -20,6 +21,8 @@ enum Sound {
 	HEAL,
 	HIT,
 	KNOCKOUT,
+	COUNTDOWN_BEEP,
+	COUNTDOWN_GO,
 }
 
 const POOL_SIZE := 8
@@ -63,6 +66,8 @@ const _STREAM_PATHS: Dictionary[Sound, String] = {
 	Sound.HEAL: "res://assets/sounds/heal.wav",
 	Sound.HIT: "res://assets/sounds/hit.wav",
 	Sound.KNOCKOUT: "res://assets/sounds/knockout.wav",
+	Sound.COUNTDOWN_BEEP: "res://assets/sounds/countdown_beep.wav",
+	Sound.COUNTDOWN_GO: "res://assets/sounds/countdown_go.wav",
 }
 
 const _BASE_VOLUME_DB: Dictionary[Sound, float] = {
@@ -73,6 +78,9 @@ const _BASE_VOLUME_DB: Dictionary[Sound, float] = {
 	Sound.HEAL: -6.0,
 	Sound.HIT: -3.0,
 	Sound.KNOCKOUT: -4.0,
+	# Plain tones carry further than the other sounds at the same level.
+	Sound.COUNTDOWN_BEEP: -9.0,
+	Sound.COUNTDOWN_GO: -7.0,
 }
 
 ## Minimum time between two plays of the same sound so bursts in a 99-player
@@ -85,6 +93,8 @@ const _MIN_INTERVAL_MSEC: Dictionary[Sound, int] = {
 	Sound.HEAL: 100,
 	Sound.HIT: 100,
 	Sound.KNOCKOUT: 150,
+	Sound.COUNTDOWN_BEEP: 300,
+	Sound.COUNTDOWN_GO: 300,
 }
 
 var _streams: Dictionary[Sound, AudioStream] = {}
@@ -164,6 +174,16 @@ func play_hit() -> bool:
 ## Only for a player your own bomb knocks out: match.gd plays nothing for knockouts between other players.
 func play_knockout() -> bool:
 	return play(Sound.KNOCKOUT)
+
+
+## 3, 2 and 1 of the start countdown, one beep each.
+func play_countdown_beep() -> bool:
+	return play(Sound.COUNTDOWN_BEEP)
+
+
+## GO! at the end of the start countdown: the same tone an octave higher, held longer.
+func play_countdown_go() -> bool:
+	return play(Sound.COUNTDOWN_GO)
 
 
 ## Starts the lobby track, looping, unless it is already playing. Fades out the match music first.

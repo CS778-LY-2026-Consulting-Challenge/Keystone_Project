@@ -83,6 +83,11 @@ var _explosion_views: Dictionary[int, ExplosionView] = {}
 var _bombs: Node2D
 var _explosions: Node2D
 var _input_handler: InputHandler
+## Set by hold_input() while the screen transition takes the keys.
+var _transition_holds_input := false
+## When the start countdown ends (match_start.startCountdownMs), in _now_ms() time, or -1 when none is running. The keys
+## wait for it too.
+var _start_countdown_ends_ms := -1.0
 ## Where players are drawn (#97): your own player is predicted from your keys, everyone else is drawn from buffered
 ## snapshots, both timed by one estimate of the server's tick, and a GridFollower per player walks the drawn sprite
 ## there along the tile grid.
@@ -266,6 +271,8 @@ func _on_leave_match_requested() -> void:
 
 
 func _process(delta: float) -> void:
+	if _start_countdown_ends_ms >= 0.0:
+		_update_start_countdown()
 	var moved := false
 	if not _match_id.is_empty():
 		moved = _move_players(delta)
@@ -551,6 +558,14 @@ func start_match(match_start: Dictionary, local_player_id: int) -> void:
 	_final_stage_at_ms = _optional_ms(match_start, "finalStageAtMs", 0)
 	_hud.start(_optional_ms(match_start, "matchDurationMs", 1), _final_stage_at_ms)
 	_hud.set_player_count(_display_names.size(), _display_names.size())
+	# The server holds tick 0 for startCountdownMs (shared/protocol-v0.md): 3, 2, 1, GO!, and the keys wait for GO.
+	var start_countdown_ms := _optional_ms(match_start, "startCountdownMs", 1)
+	_start_countdown_ends_ms = _now_ms() + start_countdown_ms if start_countdown_ms > 0 else -1.0
+	if _start_countdown_ends_ms >= 0.0:
+		_input_handler.hold()
+		_update_start_countdown()
+	else:
+		_release_input_if_free()
 	_last_warning_inset = 0
 	_match_status.text = ""
 	_knockout_cause = ""
@@ -576,13 +591,51 @@ func start_match(match_start: Dictionary, local_player_id: int) -> void:
 
 
 ## Call before start_match() while the screen transition covers the match. The match runs as usual,
-## but it reads the movement keys only at release_input(), when the transition lets the keys through.
+## but it reads the movement keys only at release_input(), when the transition lets the keys through, and not before
+## the start countdown ends.
 func hold_input() -> void:
+	_transition_holds_input = true
 	_input_handler.hold()
 
 
 func release_input() -> void:
-	_input_handler.release()
+	_transition_holds_input = false
+	_release_input_if_free()
+
+
+func _release_input_if_free() -> void:
+	if not _transition_holds_input and _start_countdown_ends_ms < 0.0:
+		_input_handler.release()
+
+
+## Shows the seconds left of the start countdown with a beep for each, and ends it when none are.
+func _update_start_countdown() -> void:
+	var left := _start_countdown_ends_ms - _now_ms()
+	if left <= 0.0:
+		_end_start_countdown()
+	elif _hud.set_start_countdown(ceili(left / 1000.0)):
+		_play_sfx(&"play_countdown_beep")
+
+
+## GO!: the keys move your player from now on.
+func _end_start_countdown() -> void:
+	if _start_countdown_ends_ms < 0.0:
+		return
+	_start_countdown_ends_ms = -1.0
+	_hud.show_start_go()
+	_play_sfx(&"play_countdown_go")
+	_release_input_if_free()
+
+
+## A match that ends during the start countdown: no GO!, no sound, and the keys stay held.
+func _cancel_start_countdown() -> void:
+	_start_countdown_ends_ms = -1.0
+	_hud.hide_start_countdown()
+
+
+## True from match_start until the start countdown ends.
+func is_start_counting_down() -> bool:
+	return _start_countdown_ends_ms >= 0.0
 
 
 func _exit_tree() -> void:
@@ -962,7 +1015,10 @@ func _apply_entities(snapshot: Dictionary, ghost_play_ended: bool) -> void:
 	var present_players: Dictionary[int, bool] = {}
 	var tick := int(snapshot.tick)
 	var now := _now_ms()
-	_clock.observe(tick, now)
+	# The server holds tick 0 through the countdown. The clock starts with the first tick after it, so it does not take
+	# that pause for time passing at tick 0.
+	if tick > 0 or _start_countdown_ends_ms < 0.0:
+		_clock.observe(tick, now)
 	# Others who spawned, were knocked out, changed ghost mode or jumped: put on their tile at once.
 	var placed := _remote_interpolator.push_snapshot(tick, snapshot.players, _local_player_id, _ghost_states)
 	for state: Dictionary in snapshot.players:
@@ -1030,6 +1086,11 @@ func _apply_entities(snapshot: Dictionary, ghost_play_ended: bool) -> void:
 	apply_bombs(snapshot.get("bombs", []))
 	apply_explosions(snapshot.get("explosions", []))
 	_update_match_status(snapshot, local_state)
+	# The server's first tick after the countdown ends it here, if it comes before the countdown runs out here. Last, so
+	# the keys it lets through start from this tick's clock and player, and a match that ended during the countdown has
+	# already cancelled it.
+	if tick > 0:
+		_end_start_countdown()
 	_update_overlaps()
 	if _results.visible:
 		_update_spectator_candidates()
@@ -1230,6 +1291,7 @@ func _show_match_result(snapshot: Dictionary, result: Dictionary, was_ghost: boo
 	_can_return_as_ghost = false
 	_showing_ghost_end_notice = false
 	_update_overlaps()
+	_cancel_start_countdown()
 	_input_handler.stop()
 	_match_menu.close()
 	_play_sfx(&"stop_music")

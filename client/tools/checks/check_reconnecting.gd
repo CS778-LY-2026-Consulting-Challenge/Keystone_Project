@@ -1,4 +1,5 @@
-## Checks the match notice for stalls (#114) and resyncs (#148), including snapshots applied by the match view.
+## Checks the match notice for stalls (#114) and resyncs (#148), including snapshots applied by the match view, and
+## that the quiet start countdown is not taken for a stall.
 ## It needs no server: it sets Connection's match state by hand.
 ## Run from the repo root. The first command is only needed once on a fresh clone, to import the art:
 ##   godot --headless --path client --import
@@ -72,11 +73,37 @@ func _initialize() -> void:
 	connection._update_match_stalled()
 	_check(_reports == [true, false] and not notice.visible, "match finished: no stall while waiting at the result")
 
+	_check_start_countdown(connection, notice)
 	_check_resync(connection, main, notice)
 	main.free()
 	if _failures == 0:
 		print("All %d reconnecting notice checks passed." % _checks)
 	quit(1 if _failures > 0 else 0)
+
+
+## The server sends no snapshots during the start countdown (match_start.startCountdownMs), so the stall notice counts
+## from its end.
+func _check_start_countdown(connection: Node, notice: CanvasLayer) -> void:
+	_reports.clear()
+	connection._in_match = false
+	connection._match_finished = false
+	connection._on_match_start({"type": "match_start", "matchId": "countdown", "tick": 0,
+		"map": {"width": 5, "height": 5}, "roster": [], "startCountdownMs": 4000})
+	connection._last_message_msec = Time.get_ticks_msec() - 3000
+	connection._update_match_stalled()
+	_check(_reports.is_empty() and not notice.visible, "start countdown: no stall notice while it runs")
+	connection._quiet_until_msec = Time.get_ticks_msec() - connection.STALL_NOTICE_MSEC - 100
+	connection._update_match_stalled()
+	_check(_reports == [true] and notice.visible, "start countdown: the stall notice counts from its end")
+	connection._last_message_msec = Time.get_ticks_msec()
+	connection._update_match_stalled()
+	_check(_reports == [true, false] and not notice.visible, "start countdown: the first snapshot after it clears it")
+	connection._on_match_start({"type": "match_start", "matchId": "no-countdown", "tick": 0,
+		"map": {"width": 5, "height": 5}, "roster": []})
+	_check(connection._quiet_until_msec == 0, "no startCountdownMs: no quiet time")
+	connection._in_match = false
+	connection._update_match_stalled()
+	_reports.clear()
 
 
 func _check_resync(connection: Node, main: Node, notice: CanvasLayer) -> void:
