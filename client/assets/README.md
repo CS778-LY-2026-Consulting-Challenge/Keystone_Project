@@ -114,6 +114,8 @@ Every file in `assets/` is listed here with where it came from, whether we may u
 | `sounds/heal.wav` | [Ninja Adventure](https://pixel-boy.itch.io/ninja-adventure-asset-pack) by pixel-boy: `Audio/Sounds/Magic & Skill/Heal.wav` (#145, #144) | CC0 1.0 | Renamed to `heal.wav`. | No |
 | `sounds/hit.wav` | [Ninja Adventure](https://pixel-boy.itch.io/ninja-adventure-asset-pack) by pixel-boy: `Audio/Sounds/Hit & Impact/Hit1.wav` (#145) | CC0 1.0 | Renamed to `hit.wav`. | No |
 | `sounds/knockout.wav` | [Ninja Adventure](https://pixel-boy.itch.io/ninja-adventure-asset-pack) by pixel-boy: `Audio/Jingles/Success1.wav` (#238) | CC0 1.0 | Renamed to `knockout.wav`. | No |
+| `sounds/countdown_beep.wav` | Made by [`make_sounds.gd`](../tools/sounds/make_sounds.gd) from a plain tone, A5 (880 Hz), with no recording or sample: the beep for 3, 2 and 1 of the start countdown | Ours, made for this project | None. Change the script and run it again to change the sound. | No |
+| `sounds/countdown_go.wav` | Made by [`make_sounds.gd`](../tools/sounds/make_sounds.gd) from plain tones, A6 (1760 Hz) over A5, with no recording or sample: GO! at the end of the start countdown | Ours, made for this project | None. Change the script and run it again to change the sound. | No |
 | `music/match.ogg` | `OGG/SpriteSprint_Loop.ogg` from [SUPER 16-BIT SOUNDS](https://dylanntaylor.itch.io/super-16bit-sounds) by Dylann Taylor | CC0 1.0 | Renamed to `match.ogg`. Loops in the game until the final stage. | No |
 | `music/lobby.ogg` | [Ninja Adventure](https://pixel-boy.itch.io/ninja-adventure-asset-pack) by pixel-boy: `Audio/Musics/31 - Sunny.ogg` | CC0 1.0 | Renamed to `lobby.ogg`. Loops on the home and lobby screens. | No |
 | `music/final_stage.ogg` | [Ninja Adventure](https://pixel-boy.itch.io/ninja-adventure-asset-pack) by pixel-boy: `Audio/Musics/24 - Final Area.ogg` | CC0 1.0 | Renamed to `final_stage.ogg`. Loops in the game from the final stage. | No |
@@ -147,4 +149,5 @@ These have no file: the HUD hearts and timer, bomb countdowns and blast previews
 - The power-up, heal, hit and knockout sounds and the final-stage and lobby music are from the Ninja Adventure pack, under the same "No generative AI was used" note.
 - The match music is from Dylann Taylor's SUPER 16-BIT SOUNDS. Its page and README say no AI is used in the music, and the itch.io page carries the "No generative AI was used" tag. Credit is not required; the author suggests "Music by Dylann Taylor". The README asks that the original files not be shared as standalone downloads or repackaged as an asset collection, so link to the author's page instead of passing the file on.
 - The git history shows who added each file and from which source: `git log --follow client/assets/<file>`.
-- AI coding assistants helped write scripts such as `make_sprites.gd`. No image, sound or text generation model made any asset.
+- The two countdown sounds are sums of sine waves that `make_sounds.gd` works out sample by sample.
+- AI coding assistants helped write scripts such as `make_sprites.gd` and `make_sounds.gd`. No image, sound or text generation model made any asset.

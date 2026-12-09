@@ -62,6 +62,27 @@ text = "FINAL STAGE"
 horizontal_alignment = 1
 vertical_alignment = 1
 
+[node name="StartCountdown" type="Label" parent="."]
+visible = false
+layout_mode = 3
+anchors_preset = -1
+anchor_left = 0.5
+anchor_top = 0.3
+anchor_right = 0.5
+anchor_bottom = 0.3
+offset_left = -400.0
+offset_top = -140.0
+offset_right = 400.0
+offset_bottom = 140.0
+grow_horizontal = 2
+grow_vertical = 2
+pivot_offset = Vector2(400, 140)
+theme = ExtResource("3_theme")
+theme_type_variation = &"StartCountdownText"
+text = "3"
+horizontal_alignment = 1
+vertical_alignment = 1
+
 [node name="MatchCounters" type="HBoxContainer" parent="."]
 layout_mode = 3
 anchors_preset = 1

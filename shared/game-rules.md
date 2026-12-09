@@ -2,6 +2,8 @@
 
 Stay on the island until your squad is the last one standing. Use **WASD** or the **arrow keys** to move and **Space** to place a bomb. **Esc** opens the match menu. A gold arrow follows your character. You start with three hearts, one bomb slot and a blast that reaches one tile in each direction.
 
+Each match starts with a **3, 2, 1** countdown over the island, so you can see where you and everyone else start. Nobody moves until **GO!**, bots included. Hold a direction during the countdown and you set off at GO.
+
 Bombs explode **2 seconds** after you plant them (or **1.2 seconds** with **Fast Fuse**). A chain reaction or Remote can set them off sooner.
 
 - [Winning and ranking](#winning-and-ranking)

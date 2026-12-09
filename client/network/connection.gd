@@ -99,6 +99,9 @@ var _input_seq := 0
 var _retry_count := 0
 var _retry_at_msec := -1
 var _last_message_msec := 0
+## Until this time the match is in its start countdown (match_start.startCountdownMs), when the server sends no
+## snapshots. The stall notice and the silence checks count from here. Each match_start sets it.
+var _quiet_until_msec := 0
 var _match_id := ""
 var _match_map_size := Vector2i.ZERO
 var _last_json_snapshot_tick := -1
@@ -289,11 +292,11 @@ func _process(_delta: float) -> void:
 			leave()
 			create_room(_display_name, _character)
 		elif _in_match and not _match_finished and _joined_on_socket and _page_visible:
-			if now - _last_message_msec > MATCH_SILENCE_LIMIT_MSEC:
+			if _silence_msec(now) > MATCH_SILENCE_LIMIT_MSEC:
 				_close_socket()
 				_on_closed(-1)
 			elif not _resume_token.is_empty():
-				if now - _last_message_msec > SYNC_INTERVAL_MSEC:
+				if _silence_msec(now) > SYNC_INTERVAL_MSEC:
 					_request_snapshot(false)
 				if now - _last_ack_msec >= ACK_INTERVAL_MSEC:
 					_ack_snapshot()
@@ -421,6 +424,9 @@ func _open_socket() -> void:
 		url += ("&" if url.contains("?") else "?") + "spectatorStats=1"
 	if not url.contains("combatStats="):
 		url += ("&" if url.contains("?") else "?") + "combatStats=1"
+	# The match shows a 3, 2, 1 countdown while the server holds tick 0 (match_start.startCountdownMs).
+	if not url.contains("startCountdown="):
+		url += ("&" if url.contains("?") else "?") + "startCountdown=1"
 	var err := _socket.connect_to_url(url)
 	if err != OK:
 		push_warning("Connection: could not open %s (error %d)." % [server_url, err])
@@ -588,6 +594,8 @@ func _on_match_start(message: Dictionary) -> void:
 	_match_roster.clear()
 	_match_map_size = Vector2i(message.map.width, message.map.height)
 	_last_message_msec = Time.get_ticks_msec()
+	var start_countdown_ms := int(message.get("startCountdownMs", 0))
+	_quiet_until_msec = _last_message_msec + start_countdown_ms if start_countdown_ms > 0 else 0
 	_update_match_stalled()
 	if _resume_token.is_empty():
 		return
@@ -739,11 +747,16 @@ func _update_match_resyncing() -> void:
 		match_resyncing_changed.emit(resyncing)
 
 
+## How long the match has been quiet, in ms: since the last message, or since the start countdown ended.
+func _silence_msec(now: int) -> int:
+	return now - maxi(_last_message_msec, _quiet_until_msec)
+
+
 func _update_match_stalled() -> void:
 	# Finished matches stop sending snapshots, and hidden pages ignore them.
 	var stalled := (
 		_in_match and not _match_finished and _page_visible
-		and Time.get_ticks_msec() - _last_message_msec > STALL_NOTICE_MSEC
+		and _silence_msec(Time.get_ticks_msec()) > STALL_NOTICE_MSEC
 	)
 	if stalled != match_stalled:
 		match_stalled = stalled

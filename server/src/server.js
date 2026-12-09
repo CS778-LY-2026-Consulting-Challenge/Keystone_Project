@@ -7,7 +7,7 @@ import { createHttpApp } from './http-app.js';
 import { decode, MATCH_LEFT_CLOSE_CODE } from './protocol.js';
 import { createTickScheduler } from './tick-scheduler.js';
 
-export function createGameServer({ movementSpeed = 5, countdownMs, playAgainCountdownMs, inviteBaseUrl, roomCapacity,
+export function createGameServer({ movementSpeed = 5, countdownMs, playAgainCountdownMs, startCountdownMs, inviteBaseUrl, roomCapacity,
   collapseStartMs, collapseIntervalMs, matchDurationMs, map, powerUpShare, adminToken, adminGithub, adminGithubFetch, eventLogPath, ghostConfigPath,
   admissionMs = 30000, pingMs = 30000, maxCatchUpTicks, autoTick = true,
   burst = 240, rate = 60, maxPayload = 4096, maxBuffered = 262144, onError = (error) => console.error('Server error:', error) } = {}) {
@@ -26,7 +26,7 @@ export function createGameServer({ movementSpeed = 5, countdownMs, playAgainCoun
     maxCatchUpTicks,
     onTick: runTick,
   });
-  game = new Game({ movementSpeed, countdownMs, playAgainCountdownMs, inviteBaseUrl, roomCapacity, collapseStartMs, collapseIntervalMs, matchDurationMs, map,
+  game = new Game({ movementSpeed, countdownMs, playAgainCountdownMs, startCountdownMs, inviteBaseUrl, roomCapacity, collapseStartMs, collapseIntervalMs, matchDurationMs, map,
     powerUpShare });
   let saveGhostConfig;
   if (ghostConfigPath) {
@@ -142,6 +142,8 @@ export function createGameServer({ movementSpeed = 5, countdownMs, playAgainCoun
     const hitFeedback = query.get('hits') === '1';
     const combatStats = query.get('combatStats') === '1';
     const spectatorStats = query.get('spectatorStats') === '1';
+    // The client shows a 3, 2, 1 countdown while the match holds tick 0.
+    const startCountdown = query.get('startCountdown') === '1';
     let stopping = false;
     const close = (code) => {
       if (stopping) return;
@@ -159,7 +161,7 @@ export function createGameServer({ movementSpeed = 5, countdownMs, playAgainCoun
       socket.send(payload);
     }, { binarySnapshots, collapseSnapshots, rankedSnapshots, standingsSnapshots, powerUpSnapshots, bombPassSnapshots,
       fastFuseSnapshots, healSnapshots, curseSnapshots, coastlineCollapse, ghostControls, shortGhostCooldown,
-      ghostDeadline, hitFeedback, combatStats, spectatorStats, close });
+      ghostDeadline, hitFeedback, combatStats, spectatorStats, startCountdown, close });
     let tokens = burst, last = performance.now(), alive = true;
     const admission = setTimeout(() => { if (!client.room) close(1008); }, admissionMs);
     const heartbeat = setInterval(() => {

@@ -1,4 +1,5 @@
-## Checks the match HUD (#106): hearts, the timer, the final stage notice and its warning sound (#204).
+## Checks the match HUD (#106): hearts, the timer, the final stage notice and its warning sound (#204), and the 3, 2, 1,
+## GO! start countdown with its beeps and the keys it holds back.
 ## It needs no server: it feeds match_start and snapshots straight to match.tscn, and match_start through
 ## the JSON checks in network/protocol_v0.gd (#103).
 ## Run from the repo root. The first command is only needed once on a fresh clone, to import the art:
@@ -26,6 +27,17 @@ class WarningSoundSpy extends Node:
 		plays += 1
 
 
+## Stands in for SoundEffects and lists the start countdown sounds played.
+class CountdownSoundSpy extends Node:
+	var plays: Array[String] = []
+
+	func play_countdown_beep() -> void:
+		plays.append("beep")
+
+	func play_countdown_go() -> void:
+		plays.append("go")
+
+
 var _checks := 0
 var _failures := 0
 
@@ -43,6 +55,12 @@ func _initialize() -> void:
 	await _check_without_timer_fields()
 	await _check_late_arrival()
 	await _check_warning_sound()
+	_check_start_countdown_protocol()
+	_check_start_countdown_sounds()
+	await _check_start_countdown()
+	await _check_start_countdown_ends_with_first_tick()
+	await _check_start_countdown_match_ends()
+	await _check_start_countdown_and_transition()
 	if _failures == 0:
 		print("All %d HUD checks passed." % _checks)
 	quit(1 if _failures > 0 else 0)
@@ -399,6 +417,158 @@ func _apply(view: Node2D, match_id: String, tick: int, players: Array, fields: D
 		"bombs": [], "explosions": [], "tileChanges": []}
 	snapshot.merge(fields)
 	_check(view.apply_snapshot(snapshot), "snapshot %d applied" % tick)
+
+
+func _check_start_countdown_protocol() -> void:
+	var message := _json_match_start({"startCountdownMs": 4000})
+	_check(ProtocolV0.decode_fields(message, Vector2i.ZERO) and message.startCountdownMs is int,
+		"JSON match_start with startCountdownMs: valid, an int")
+	_check(ProtocolV0.decode_fields(_json_match_start({"startCountdownMs": 0}), Vector2i.ZERO),
+		"JSON match_start: startCountdownMs 0 valid")
+	for bad: Variant in [-1, 1.5, "4000"]:
+		_check(not ProtocolV0.decode_fields(_json_match_start({"startCountdownMs": bad}), Vector2i.ZERO),
+			"JSON match_start: startCountdownMs %s rejected" % var_to_str(bad))
+
+
+## The beep and GO! sounds that tools/sounds/make_sounds.gd writes load, and SoundEffects can play them.
+func _check_start_countdown_sounds() -> void:
+	for entry: Array in [["countdown_beep", 0.1, 0.3], ["countdown_go", 0.4, 1.0]]:
+		var stream := load("res://assets/sounds/%s.wav" % entry[0]) as AudioStreamWAV
+		_check(stream != null and stream.get_length() >= entry[1] and stream.get_length() <= entry[2],
+			"start countdown sounds: %s.wav loads, %.1f-%.1f s long" % entry)
+	var sound_effects := root.get_node("SoundEffects")
+	_check(sound_effects.has_method("play_countdown_beep") and sound_effects.has_method("play_countdown_go"),
+		"start countdown sounds: SoundEffects plays them")
+
+
+## 4 s on the server's hold: nothing for the first second (the screen transition), then 3, 2, 1 and GO!, a beep with each
+## number and the GO! sound. The keys reach the server only at GO, and the clock starts with the first tick after it.
+func _check_start_countdown() -> void:
+	var view := await _start_countdown_match("start", 4000, 1000.0)
+	var hud := _hud(view)
+	var sound_effects := root.get_node("SoundEffects")
+	sound_effects.name = "RealSoundEffects"
+	var spy := CountdownSoundSpy.new()
+	spy.name = "SoundEffects"
+	root.add_child(spy)
+	var sent := [0]
+	view._input_handler.input_sent.connect(func(_move: String, _bomb: bool, _detonate: bool, _throw: bool) -> void:
+		sent[0] += 1)
+	_apply(view, "start", 0, [_player(YOU, 3), _player(2, 3)])
+	await process_frame
+	_check(view.is_start_counting_down(), "start countdown: running")
+	_check(hud.start_countdown_text() == "", "start countdown: nothing while more than 3 s are left")
+	_check(not view._clock.has_samples(), "start countdown: tick 0 does not start the clock")
+	_check(spy.plays.is_empty(), "start countdown: no beep while nothing shows")
+	for step: Array in [[2000.0, "3", 1], [2999.0, "3", 1], [3001.0, "2", 2], [4500.0, "1", 3]]:
+		view.clock_override_ms = step[0]
+		await process_frame
+		_check(hud.start_countdown_text() == step[1], "start countdown: %s at %d ms" % [step[1], step[0]])
+		_check(spy.plays.size() == step[2], "start countdown: one beep per number, %d by %d ms" % [step[2], step[0]])
+	_check(spy.plays == ["beep", "beep", "beep"], "start countdown: 3, 2 and 1 beep")
+	_check(sent[0] == 0, "start countdown: no input before GO")
+	_check(hud._timer.text == "0:30", "start countdown: the timer waits at the full time")
+
+	view.clock_override_ms = 5000.0
+	await process_frame
+	_check(not view.is_start_counting_down(), "start countdown: over at 0")
+	_check(hud.start_countdown_text() == "GO!", "start countdown: GO! at 0")
+	_check(sent[0] == 1, "start countdown: the held keys go to the server at GO")
+	_check(spy.plays == ["beep", "beep", "beep", "go"], "start countdown: the GO! sound at GO")
+	_apply(view, "start", 1, [_player(YOU, 3), _player(2, 3)])
+	_check(view._clock.has_samples(), "start countdown: the first tick starts the clock")
+	_check(spy.plays.size() == 4, "start countdown: the first tick does not play GO! again")
+	hud._start_tween.custom_step(HudView.START_GO_TIME + 0.1)
+	_check(hud.start_countdown_text() == "", "start countdown: GO! goes after START_GO_TIME")
+
+	# A match without the field starts at once.
+	_restart(view, "start-2", {"matchDurationMs": MATCH_DURATION_MS})
+	_check(not view.is_start_counting_down() and hud.start_countdown_text() == "", "no startCountdownMs: no countdown")
+	_check(spy.plays.size() == 4, "no startCountdownMs: no countdown sounds")
+	spy.free()
+	sound_effects.name = "SoundEffects"
+	view.free()
+
+
+## The server's first moving tick ends the countdown even if the local one has not run out, as when match_start
+## arrived late.
+func _check_start_countdown_ends_with_first_tick() -> void:
+	var view := await _start_countdown_match("early", 4000, 0.0)
+	# The keys go out only after that tick reached the clock, so the first input is timed from it.
+	var clock_at_input := []
+	view._input_handler.input_sent.connect(func(_move: String, _bomb: bool, _detonate: bool, _throw: bool) -> void:
+		clock_at_input.append(view._clock.latest_tick()))
+	view.clock_override_ms = 3900.0
+	await process_frame
+	_check(_hud(view).start_countdown_text() == "1", "early first tick: 1 before it")
+	_apply(view, "early", 1, [_player(YOU, 3)])
+	_check(not view.is_start_counting_down() and _hud(view).start_countdown_text() == "GO!",
+		"early first tick: GO! with it")
+	_check(clock_at_input == [1], "early first tick: the keys go out after the clock has the tick")
+	view.free()
+
+
+## A match that ends during the countdown, as when an admin ends it: the result comes with the first tick, and no
+## GO!, GO! sound or input comes with it.
+func _check_start_countdown_match_ends() -> void:
+	var view := await _start_countdown_match("ended", 4000, 0.0)
+	var sound_effects := root.get_node("SoundEffects")
+	sound_effects.name = "RealSoundEffects"
+	var spy := CountdownSoundSpy.new()
+	spy.name = "SoundEffects"
+	root.add_child(spy)
+	var sent := [0]
+	view._input_handler.input_sent.connect(func(_move: String, _bomb: bool, _detonate: bool, _throw: bool) -> void:
+		sent[0] += 1)
+	view.clock_override_ms = 2000.0
+	await process_frame
+	_apply(view, "ended", 1, [_player(YOU, 3)], {"result": {"winnerSquadId": 1, "reason": "last_squad"}})
+	_check(not view.is_start_counting_down(), "match ends in the countdown: the countdown stops")
+	_check(_hud(view).start_countdown_text() == "", "match ends in the countdown: no number and no GO!")
+	_check(not spy.plays.has("go") and sent[0] == 0, "match ends in the countdown: no GO! sound and no input")
+	view.clock_override_ms = 5000.0
+	await process_frame
+	_check(not spy.plays.has("go") and sent[0] == 0, "match ends in the countdown: nothing when its time runs out")
+	spy.free()
+	sound_effects.name = "SoundEffects"
+	view.free()
+
+
+## The keys wait for both the screen transition and the countdown, whichever ends last.
+func _check_start_countdown_and_transition() -> void:
+	for transition_last: bool in [true, false]:
+		var view: Node2D = (load(MATCH_SCENE_PATH) as PackedScene).instantiate()
+		root.add_child(view)
+		await process_frame
+		view.clock_override_ms = 0.0
+		view.hold_input()
+		_restart(view, "both", {"startCountdownMs": 3000})
+		var sent := [0]
+		view._input_handler.input_sent.connect(func(_move: String, _bomb: bool, _detonate: bool, _throw: bool) -> void:
+			sent[0] += 1)
+		await process_frame
+		if transition_last:
+			view.clock_override_ms = 3000.0
+			await process_frame
+			_check(sent[0] == 0, "countdown over, transition still covering: no input")
+			view.release_input()
+		else:
+			view.release_input()
+			await process_frame
+			_check(sent[0] == 0, "transition over, countdown still running: no input")
+			view.clock_override_ms = 3000.0
+			await process_frame
+		_check(sent[0] == 1, "both over (%s last): the keys go to the server" % ("transition" if transition_last else "countdown"))
+		view.free()
+
+
+func _start_countdown_match(match_id: String, countdown_ms: int, now_ms: float) -> Node2D:
+	var view: Node2D = (load(MATCH_SCENE_PATH) as PackedScene).instantiate()
+	root.add_child(view)
+	await process_frame
+	view.clock_override_ms = now_ms
+	_restart(view, match_id, {"matchDurationMs": MATCH_DURATION_MS, "startCountdownMs": countdown_ms})
+	return view
 
 
 ## The snapshot tick at a time in ms: 50 ms per tick at 20 Hz.

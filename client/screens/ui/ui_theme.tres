@@ -1412,6 +1412,16 @@ SquadTitleEmpty/colors/font_color = Color(0.7294118, 0.7058824, 0.8117647, 1)
 SquadTitleEmpty/constants/outline_size = 8
 SquadTitleEmpty/font_sizes/font_size = 30
 SquadTitleEmpty/fonts/font = SubResource("HeavyFont")
+StartCountdownGo/base_type = &"Label"
+StartCountdownGo/colors/font_color = Color(0.49411765, 0.8784314, 0.6313726, 1)
+StartCountdownGo/constants/outline_size = 32
+StartCountdownGo/font_sizes/font_size = 200
+StartCountdownGo/fonts/font = SubResource("TitleFont")
+StartCountdownText/base_type = &"Label"
+StartCountdownText/colors/font_color = Color(1, 0.84705883, 0.2901961, 1)
+StartCountdownText/constants/outline_size = 32
+StartCountdownText/font_sizes/font_size = 200
+StartCountdownText/fonts/font = SubResource("TitleFont")
 StatValue/base_type = &"Label"
 StatValue/colors/font_color = Color(0.9647059, 0.9490196, 0.9019608, 1)
 StatValue/constants/outline_size = 10
@@ -1586,6 +1596,8 @@ colors = Dictionary[String, String]({
 "SmallButton/font_pressed_color": "text",
 "SquadTitle/font_color": "text",
 "SquadTitleEmpty/font_color": "muted",
+"StartCountdownGo/font_color": "green",
+"StartCountdownText/font_color": "yellow",
 "StatValue/font_color": "text",
 "StatValueLive/font_color": "yellow",
 "TabButton/font_color": "text",

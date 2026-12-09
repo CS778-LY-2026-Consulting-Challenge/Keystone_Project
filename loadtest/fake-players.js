@@ -42,7 +42,8 @@ const DEFAULT_FEATURE_PARAMS = [
   ['ghostDeadline', '1'],
   ['hits', '1'],
   ['spectatorStats', '1'],
-  ['combatStats', '1']
+  ['combatStats', '1'],
+  ['startCountdown', '1']
 ];
 
 const { values: opts } = parseArgs({ options: {
@@ -132,6 +133,8 @@ class FakePlayer {
     this.windowSnapshots = 0;
     this.lastTick = -1;
     this.position = null;
+    this.playing = false; // Set at GO of the first match: after match_start and its start countdown.
+    this.quietUntil = 0; // The end of the start countdown, when the server sends no snapshots.
   }
 
   connect({ inviteCode, isHost, groupSize, onJoined, onMatchFinished }) {
@@ -228,10 +231,15 @@ class FakePlayer {
   // Like the Godot client (MATCH_SILENCE_LIMIT_MSEC): an open socket with no fresh
   // snapshots for this long counts as a dead connection.
   checkSilence(now) {
-    if (this.state !== 'playing' || this.matchFinished || this.restarting || now - this.lastSnapshotAt <= config.silenceMs) return;
+    if (this.state !== 'playing' || this.matchFinished || this.restarting || this.quietFor(now) <= config.silenceMs) return;
     this.stopping = true; // Closing it here is part of the failure, not a second one.
     this.giveUp(`no snapshot for ${config.silenceMs / 1000} s`);
     if (this.ws.readyState <= WebSocket.OPEN) this.ws.close(1000);
+  }
+
+  // How long the match has been quiet: since the last snapshot, or since the start countdown ended.
+  quietFor(now) {
+    return now - Math.max(this.lastSnapshotAt, this.quietUntil);
   }
 
   requestSync(tick, now) {
@@ -257,7 +265,10 @@ class FakePlayer {
         }
         break;
       }
-      case 'match_start':
+      case 'match_start': {
+        // The server holds tick 0 and sends no snapshots for startCountdownMs. Like the Godot client, send input
+        // from GO, and count the silence, the snapshot rate and the step's setup up to GO.
+        const countdownMs = message.startCountdownMs ?? 0;
         this.clearTimers();
         if (message.matchId !== this.matchId) this.sentAt.clear();
         this.state = 'playing';
@@ -267,14 +278,22 @@ class FakePlayer {
         this.match = message;
         this.map = message.map;
         this.lastTick = -1;
-        this.startedAt ??= performance.now();
+        this.startedAt ??= performance.now() + countdownMs;
         this.lastSnapshotAt = performance.now();
+        this.quietUntil = performance.now() + countdownMs;
         this.lastSyncAt = -Infinity;
         this.lastAckAt = undefined;
-        this.sendInput(false); // Protocol: send the current held state on match_start.
-        this.schedule(() => this.decide(), random(200, 800));
+        const go = () => {
+          this.playing = true;
+          this.sendInput(false); // Protocol: send the current held state on match_start, or at GO after a countdown.
+          this.onChange();
+        };
+        if (countdownMs > 0) this.schedule(go, countdownMs);
+        else go();
+        this.schedule(() => this.decide(), countdownMs + random(200, 800));
         this.onChange();
         break;
+      }
       case 'snapshot':
         this.onSnapshot(message);
         break;
@@ -468,7 +487,8 @@ function report(final = false) {
   const counts = {};
   for (const p of players) counts[p.state] = (counts[p.state] ?? 0) + 1;
   const now = performance.now();
-  const rates = players.filter((p) => p.startedAt).map((p) => p.stats.snapshots / ((now - p.startedAt) / 1000));
+  const rates = players.filter((p) => p.startedAt && now > p.startedAt)
+    .map((p) => p.stats.snapshots / ((now - p.startedAt) / 1000));
   const acks = players.flatMap((p) => p.stats.acks).sort((a, b) => a - b);
   const sum = (key) => players.reduce((total, p) => total + p.stats[key], 0);
   const line = [
@@ -535,11 +555,11 @@ let t0, currentStep = -1, stepStartedAt = 0, stepReady = null, setupTimedOut = f
 let startedAtIso = null, interrupted = false;
 let setupTimer, holdTimer, stepEnd = null, watchdog, reporter;
 
-// A step's setup ends once each of its players is in a match or has failed.
+// A step's setup ends once each of its players is playing a match (past its start countdown) or has failed.
 function onPlayerChange() {
   if (stopping || !stepReady) return;
   const mine = players.filter((p) => p.step === currentStep);
-  if (mine.every((p) => p.startedAt || p.failed)) { const resolve = stepReady; stepReady = null; resolve(); }
+  if (mine.every((p) => p.playing || p.failed)) { const resolve = stepReady; stepReady = null; resolve(); }
 }
 
 // Waits until a performance.now() time, or until finish() ends the run.
@@ -648,7 +668,7 @@ watchdog = setInterval(() => {
   const now = performance.now();
   for (const p of players) {
     p.checkSilence(now);
-    if (p.state === 'playing' && !p.matchFinished && !p.restarting && p.match?.resumeToken && now - p.lastSnapshotAt >= SNAPSHOT_SYNC_INTERVAL_MS) {
+    if (p.state === 'playing' && !p.matchFinished && !p.restarting && p.match?.resumeToken && p.quietFor(now) >= SNAPSHOT_SYNC_INTERVAL_MS) {
       p.requestSync(p.lastTick, now);
     }
   }

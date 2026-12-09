@@ -22,6 +22,9 @@ export const SQUAD_SIZE = 3;
 export const ROOM_CAPACITY = 27;
 const COUNTDOWN_MS = 10_000;
 const PLAY_AGAIN_COUNTDOWN_MS = 5_000;
+// The match holds tick 0 this long after match_start when every human in the room advertises startCountdown=1.
+// About the first second passes under the client's screen transition, so players see 3, 2, 1 and then GO.
+export const START_COUNTDOWN_MS = 4_000;
 const ACK_TIMEOUT_MS = 1000;
 const SYNC_COOLDOWN_MS = 250;
 const MAP_HISTORY_TICKS = 100;
@@ -333,7 +336,8 @@ function holdsSeat(client) {
 
 export class Game {
   constructor({ movementSpeed = 5, countdownMs = COUNTDOWN_MS,
-    playAgainCountdownMs = Math.min(countdownMs, PLAY_AGAIN_COUNTDOWN_MS), inviteBaseUrl = INVITE_BASE_URL, roomCapacity = ROOM_CAPACITY,
+    playAgainCountdownMs = Math.min(countdownMs, PLAY_AGAIN_COUNTDOWN_MS), startCountdownMs = START_COUNTDOWN_MS,
+    inviteBaseUrl = INVITE_BASE_URL, roomCapacity = ROOM_CAPACITY,
     collapseStartMs = COLLAPSE_START_MS, collapseIntervalMs = COLLAPSE_INTERVAL_MS,
     matchDurationMs = MATCH_DURATION_MS, map = MAP, now = () => performance.now(), botRandom = Math.random,
     powerUpShare = POWER_UP_SHARE, powerUpRandom = Math.random, curseRandom = powerUpRandom,
@@ -343,6 +347,9 @@ export class Game {
     if (!Number.isSafeInteger(countdownMs) || countdownMs <= 0) throw new Error('Countdown must be a positive number of milliseconds');
     if (!Number.isSafeInteger(playAgainCountdownMs) || playAgainCountdownMs <= 0) {
       throw new Error('Play-again countdown must be a positive number of milliseconds');
+    }
+    if (!Number.isSafeInteger(startCountdownMs) || startCountdownMs < 0) {
+      throw new Error('Start countdown must be zero or a positive number of milliseconds');
     }
     if (!Number.isSafeInteger(roomCapacity) || roomCapacity < 1 || roomCapacity > MAX_SEATS) {
       throw new Error(`Room capacity must be from 1 to ${MAX_SEATS}`);
@@ -380,6 +387,7 @@ export class Game {
     this.invitePage = invitePage.href;
     this.countdownMs = countdownMs;
     this.playAgainCountdownMs = playAgainCountdownMs;
+    this.startCountdownMs = startCountdownMs;
     this.roomCapacity = roomCapacity;
     this.moveInterval = TICK_RATE / movementSpeed;
     this.now = now;
@@ -531,11 +539,13 @@ export class Game {
   connect(send, { binarySnapshots = false, collapseSnapshots = false, rankedSnapshots = false, standingsSnapshots = false,
     powerUpSnapshots = false, bombPassSnapshots = false, fastFuseSnapshots = false, healSnapshots = false,
     curseSnapshots = false, coastlineCollapse = false, ghostControls = false, shortGhostCooldown = false,
-    ghostDeadline = false, hitFeedback = false, combatStats = false, spectatorStats = false, close } = {}) {
+    ghostDeadline = false, hitFeedback = false, combatStats = false, spectatorStats = false, startCountdown = false,
+    close } = {}) {
     const canSeeBombPass = powerUpSnapshots && bombPassSnapshots;
     const canSeeFastFuse = powerUpSnapshots && fastFuseSnapshots;
     return { send, close, binarySnapshots, collapseSnapshots, rankedSnapshots, standingsSnapshots, powerUpSnapshots,
       bombPassSnapshots: canSeeBombPass, fastFuseSnapshots: canSeeFastFuse, healSnapshots, curseSnapshots, coastlineCollapse,
+      startCountdown,
       ghostControls, shortGhostCooldown, ghostDeadline, hitFeedback, lastGhostRevision: -1, combatStats, lastCombatDamage: -1,
       spectatorStats, lastSpectatorStatsRevision: -1,
       room: null, player: null, ready: false, startPending: false, highestSeq: 0, ackSeq: 0,
@@ -573,9 +583,13 @@ export class Game {
     if (type === 'input') {
       if (client.room?.phase !== 'playing' || message.seq <= client.highestSeq) return;
       client.highestSeq = message.seq;
-      client.pending = { move: message.move, placeBomb: (client.pending?.placeBomb ?? false) || message.placeBomb,
-        detonate: (client.pending?.detonate ?? false) || message.detonate === true,
-        throwBomb: (client.pending?.throwBomb ?? false) || message.throwBomb === true, lastSeq: message.seq };
+      // During the start countdown only the held direction counts, so it moves the player from the first tick.
+      // Bombs, detonations and throws pressed before GO are dropped.
+      const actions = !this.startCountingDown(client.room);
+      client.pending = { move: message.move,
+        placeBomb: (client.pending?.placeBomb ?? false) || (actions && message.placeBomb),
+        detonate: (client.pending?.detonate ?? false) || (actions && message.detonate === true),
+        throwBomb: (client.pending?.throwBomb ?? false) || (actions && message.throwBomb === true), lastSeq: message.seq };
       client.lastInput = this.now();
       return;
     }
@@ -766,6 +780,10 @@ export class Game {
     // A lobby send can disconnect a member synchronously. Publish that change before starting.
     if (countdownMs === 0 && !room.lobbyDirty) this.start(room, room.playAgain ? 'play_again' : 'lobby');
   }
+  // True while a match holds tick 0 for its start countdown.
+  startCountingDown(room, now = this.now()) {
+    return room?.phase === 'playing' && room.startCountdownEndsAt != null && now < room.startCountdownEndsAt;
+  }
   controlMatch(room, command) {
     if (command === 'start' && room.phase === 'lobby' && room.members.size > 0) {
       this.start(room, 'admin_start');
@@ -831,6 +849,11 @@ export class Game {
       powerUpShare: this.powerUpShare, enabledPowerUps: room.settings.enabledPowerUps,
       random: this.powerUpRandom, fuseMs: this.fuseMs, defaultRange: this.startRange });
     room.collapseShape = room.combat.islandDistSq ? 'coastline' : 'rectangle';
+    // Hold tick 0 for the start countdown only when every human can show it, so an older client never stands still
+    // without knowing why.
+    const startCountdownMs = members.length > 0 && members.every(member => member.startCountdown)
+      ? this.startCountdownMs : 0;
+    room.startCountdownEndsAt = startCountdownMs > 0 ? this.now() + startCountdownMs : null;
     room.fullTiles = this.map.tiles;
     room.pendingTiles = new Map();
     // Power-ups taken from knocked-out players, placed on the map at the end of the next tick (#270).
@@ -877,7 +900,7 @@ export class Game {
       playerId, squadId, displayName, character }));
     room.rosterSlots = new Map(room.roster.map((player, index) => [player.playerId, index]));
     const settings = { ...room.settings, collapseShape: room.collapseShape, powerUpShare: this.powerUpShare,
-      fuseMs: this.fuseMs, startRange: this.startRange, healCooldownMs: HEAL_COOLDOWN_MS };
+      fuseMs: this.fuseMs, startRange: this.startRange, healCooldownMs: HEAL_COOLDOWN_MS, startCountdownMs };
     this.recordEvent(room, 'match_start', { reason, settings, humans: humans.length, bots: room.bots.length });
     for (const client of room.members) {
       // Input sequence numbers belong to the socket. Discard any queued input from the old match.
@@ -904,8 +927,12 @@ export class Game {
     const ghostBombCooldownMs = client.shortGhostCooldown
       ? room.settings.ghostBombCooldownMs
       : Math.max(room.settings.ghostBombCooldownMs, LEGACY_GHOST_BOMB_COOLDOWN_MS);
+    // A resume during the countdown gets what is left of it.
+    const now = this.now();
+    const startCountdownMs = this.startCountingDown(room, now) ? Math.ceil(room.startCountdownEndsAt - now) : 0;
     client.send('match_start', { matchId: room.matchId, tick: room.tick, map, roster: room.roster,
       movementSpeed, matchDurationMs, finalStageAtMs, ghostsEnabled, ghostBombCooldownMs, healCooldownMs: HEAL_COOLDOWN_MS,
+      ...(client.startCountdown && startCountdownMs > 0 && { startCountdownMs }),
       ...(client.ghostDeadline && { ghostPlayEndsAtMs }),
       ...(hasMatchGhostControls(client) && { ghostControls: true }),
       ...(room.collapseShape === 'coastline' && { collapseShape: 'coastline' }),
@@ -1422,7 +1449,9 @@ export class Game {
         continue;
       }
       const playing = room.phase === 'playing';
-      if (playing) room.tick++;
+      // The start countdown holds tick 0: nothing moves and no snapshots go out until it ends.
+      const countingDown = playing && this.startCountingDown(room, now);
+      if (playing && !countingDown) room.tick++;
       for (const member of room.members) {
         if (member.disconnectKnockoutAt !== null && (!playing || member.disconnectKnockoutAt <= now)) {
           this.settleDisconnectedPlayer(member);
@@ -1437,7 +1466,12 @@ export class Game {
         this.discardRoom(room);
         continue;
       }
-      if (!playing) continue;
+      if (!playing || countingDown) continue;
+      if (room.startCountdownEndsAt !== null) {
+        room.startCountdownEndsAt = null;
+        // Binary clients had no snapshot to acknowledge during the countdown. Don't take that for a stalled client.
+        for (const client of room.members) client.lastAckAt = now;
+      }
       const elapsedMs = room.tick * TICK_MS;
       const ghostEndsAtMs = room.settings.ghostPlayEndsAtMs;
       const ghostCutoffBegins = elapsedMs >= ghostEndsAtMs && elapsedMs - TICK_MS < ghostEndsAtMs;
