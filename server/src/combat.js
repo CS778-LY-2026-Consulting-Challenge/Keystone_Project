@@ -2,6 +2,7 @@ import { directions } from './protocol.js';
 import { applyPowerUp, isPowerUp, pickPowerUp, SLIDE_TICKS, START } from './power-ups.js';
 
 export const FUSE_MS = 2000;
+export const FAST_FUSE_MS = 1200;
 export const INVULNERABILITY_MS = 1000;
 const EXPLOSION_DURATION_MS = 650;
 export const MAX_HEARTS = 3;
@@ -180,9 +181,10 @@ export function buildIslandSafeMask(width, height, solid, distSq, inset) {
 
 export class Combat {
   constructor({ width, height, tiles, name }, tickMs, { coastlineCollapse = false, powerUpShare = 0, random = Math.random,
-    fuseMs = FUSE_MS, defaultRange = START.range } = {}) {
-    // How long a fuse burns, and the blast range of a player with no blastRange of their own.
+    fuseMs = FUSE_MS, fastFuseMs = Math.min(FAST_FUSE_MS, fuseMs), defaultRange = START.range } = {}) {
+    // How long a fuse burns (normally and with Fast Fuse), and the blast range of a player with no blastRange of their own.
     this.fuseMs = fuseMs;
+    this.fastFuseMs = fastFuseMs;
     this.defaultRange = defaultRange;
     this.width = width;
     this.height = height;
@@ -229,13 +231,20 @@ export class Combat {
     return (this.activeBombs.get(player.playerId) ?? 0) < (player.maxBombs ?? START.bombs);
   }
 
+  // Fuse duration for a bomb placed by player (#320).
+  fuseFor(player) {
+    return player?.fastFuse ? this.fastFuseMs : this.fuseMs;
+  }
+
   placeBomb(player, tick) {
     const { x, y } = player;
     if (!this.hasBombLeft(player) || !this.isOpenFloor(x, y)) return false;
     const tile = y * this.width + x;
+    const fuseMs = this.fuseFor(player);
     this.bombs.set(tile, {
       bombId: this.nextBombId++, x, y, ownerPlayerId: player.playerId, ownerSquadId: player.squadId,
-      range: player.blastRange ?? this.defaultRange, pierce: Boolean(player.pierce), detonateAtMs: tick * this.tickMs + this.fuseMs
+      range: player.blastRange ?? this.defaultRange, pierce: Boolean(player.pierce),
+      fuseMs, detonateAtMs: tick * this.tickMs + fuseMs
     });
     this.activeBombs.set(player.playerId, (this.activeBombs.get(player.playerId) ?? 0) + 1);
     return true;
@@ -301,10 +310,10 @@ export class Combat {
   }
 
   // Gives a player the power-up under them. Returns the tile change, or null.
-  collect(player, maxHearts, isBot = false) {
+  collect(player, maxHearts, isBot = false, { allowFastFuse = true } = {}) {
     const tile = player.y * this.width + player.x;
     const powerUp = this.tiles[tile];
-    if (!isPowerUp(powerUp) || !applyPowerUp(player, powerUp, maxHearts, isBot)) return null;
+    if (!isPowerUp(powerUp) || (powerUp === 'f' && !allowFastFuse) || !applyPowerUp(player, powerUp, maxHearts, isBot)) return null;
     this.tiles[tile] = '.';
     return { x: player.x, y: player.y, tile: '.' };
   }
@@ -470,7 +479,7 @@ export class Combat {
     const elapsedMs = tick * this.tickMs;
     const bombs = Array.from(this.bombs.values(), bomb => ({
       bombId: bomb.bombId, x: bomb.x, y: bomb.y, fuseRemainingMs: bomb.detonateAtMs - elapsedMs,
-      fuseDurationMs: this.fuseMs, blastCells: this.blastTiles(bomb).map(tile => this.coordinates(tile))
+      fuseDurationMs: bomb.fuseMs, blastCells: this.blastTiles(bomb).map(tile => this.coordinates(tile))
     }));
     const explosions = this.explosions.map(({ endsAtMs, ...explosion }) => ({
       ...explosion, remainingMs: endsAtMs - elapsedMs, durationMs: EXPLOSION_DURATION_MS

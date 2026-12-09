@@ -50,7 +50,8 @@ test('each power-up above the start drops as one tile, and heal never drops', ()
   assert.deepEqual(droppedPowerUps({ ...START, maxBombs: START.bombs, blastRange: START.range }), []);
   assert.deepEqual(droppedPowerUps({ maxBombs: 3, blastRange: 1, speed: 0 }), ['b', 'b']);
   assert.deepEqual(droppedPowerUps({ maxBombs: MAX.bombs, blastRange: MAX.range, speed: MAX.speed,
-    kick: true, shield: true, remote: true, pierce: true }), ['b', 'b', 'b', 'r', 'r', 'r', 's', 's', 'k', 'p', 'd', 'x']);
+    kick: true, shield: true, remote: true, pierce: true, fastFuse: true }),
+    ['b', 'b', 'b', 'r', 'r', 'r', 's', 's', 'k', 'p', 'd', 'x', 'f']);
   assert.deepEqual(droppedPowerUps({ maxBombs: 1, blastRange: 3, speed: 0 }, { ...START, range: 2 }), ['r'],
     'counted from the match start range');
 });
@@ -148,19 +149,26 @@ test('a ghost has no power-ups after the drop, and its bombs use the start value
   const { game, room, clients: [host] } = match();
   const player = host.player;
   Object.assign(player, { x: 50, y: 50, maxBombs: MAX.bombs, blastRange: MAX.range, speed: MAX.speed,
-    kick: true, remote: true, pierce: true });
-  // A bomb placed while alive keeps the range and pierce it was placed with.
+    kick: true, remote: true, pierce: true, fastFuse: true });
+  // A bomb placed while alive keeps the range, pierce and fuse duration it was placed with.
   assert.ok(room.combat.placeBomb(player, room.tick));
   Object.assign(player, { x: 52, y: 52, hp: 0, knockout: { cause: 'collapse', tick: room.tick } });
   game.tick();
-  const { maxBombs, blastRange, speed, kick, shield, remote, pierce } = player;
-  assert.deepEqual({ maxBombs, blastRange, speed, kick, shield, remote, pierce },
-    { maxBombs: START.bombs, blastRange: START.range, speed: START.speed, kick: false, shield: false, remote: false, pierce: false });
+  const { maxBombs, blastRange, speed, kick, shield, remote, pierce, fastFuse } = player;
+  assert.deepEqual({ maxBombs, blastRange, speed, kick, shield, remote, pierce, fastFuse },
+    { maxBombs: START.bombs, blastRange: START.range, speed: START.speed, kick: false, shield: false, remote: false,
+      pierce: false, fastFuse: false });
   const [bomb] = room.combat.bombs.values();
-  assert.deepEqual([bomb.range, bomb.pierce], [MAX.range, true]);
+  assert.deepEqual([bomb.range, bomb.pierce, bomb.fuseMs], [MAX.range, true, room.combat.fastFuseMs]);
   const snapshot = host.messages.findLast(message => message.type === 'snapshot');
   assert.equal(snapshot.players.find(entry => entry.playerId === player.playerId).powerUps, undefined,
     'snapshots show the start values');
+  // Once the pre-knockout fast-fuse bomb detonates, a new bomb placed afterward uses the normal fuse.
+  for (let i = 0; i < room.combat.fastFuseMs / TICK_MS; i++) game.tick();
+  assert.equal(room.combat.bombs.size, 0);
+  assert.ok(room.combat.placeBomb({ ...player, x: 55, y: 55 }, room.tick));
+  const ghostBomb = room.combat.bombs.get(55 * SIZE + 55);
+  assert.equal(ghostBomb.fuseMs, FUSE_MS, 'bombs placed after knockout use the normal fuse');
 });
 
 test('players knocked out on the same tick drop in playerId order, the lower one first', () => {

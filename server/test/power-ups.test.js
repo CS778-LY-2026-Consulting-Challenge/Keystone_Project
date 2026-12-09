@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import { on, once } from 'node:events';
 import test from 'node:test';
 import { WebSocket } from 'ws';
-import { Combat, FUSE_MS, MAX_HEARTS } from '../src/combat.js';
+import { Combat, FAST_FUSE_MS, FUSE_MS, MAX_HEARTS } from '../src/combat.js';
+import { BotController, forecastDanger } from '../src/bots.js';
 import { Game } from '../src/game.js';
 import { MAX, pickPowerUp, POWER_UP_TILES, START } from '../src/power-ups.js';
 import { decode, directions } from '../src/protocol.js';
@@ -438,7 +439,7 @@ test('only clients that ask for power-ups see them; others see floor', () => {
   assert.equal(room.combat.tiles[0], '.');
   const latest = decode(seen[0]);
   const me = latest.players.find(player => player.playerId === withPowerUps.player.playerId);
-  assert.deepEqual(me.powerUps, { bombs: 2, range: 2, speed: 0, kick: false, shield: false, remote: false, pierce: false });
+  assert.deepEqual(me.powerUps, { bombs: 2, range: 2, speed: 0, kick: false, shield: false, remote: false, pierce: false, fastFuse: false });
   assert.equal(decode(seen[1]).players.find(player => player.playerId === withPowerUps.player.playerId).powerUps, undefined);
   const jsonMe = seen[2].findLast(([type]) => type === 'snapshot')[1].players.find(player => player.playerId === withPowerUps.player.playerId);
   assert.deepEqual(jsonMe.powerUps, { bombs: 2, range: 2, speed: 0, kick: false, shield: false, remote: false, pierce: false });
@@ -574,5 +575,396 @@ test('real WebSocket negotiates power-ups with powerUps=1', { timeout: 5000 }, a
   assert.equal((await next(v2, 'snapshot'))[0], 2);
   const jsonSnapshot = await next(json, 'snapshot');
   assert.ok(Array.isArray(jsonSnapshot.players), 'powerUps=1 on its own gets JSON snapshots');
+  await Promise.all(clients.map(client => client.stream.return()));
+});
+
+test('fast fuse (f) sets player.fastFuse once, shortens bomb fuse to 1200 ms, and coexists with 2000 ms bombs', () => {
+  const fastFuseTicks = FAST_FUSE_MS / TICK_MS;
+  assert.equal(FAST_FUSE_MS, 1200);
+  assert.equal(fastFuseTicks, 24);
+
+  const combat = new Combat(makeMap(['..........']), TICK_MS);
+  const fastPlayer = makePlayer(1, 0, 0, { maxBombs: 2 });
+  const normalPlayer = makePlayer(2, 8, 0);
+
+  // A bomb placed before picking up Fast Fuse keeps the normal 2000 ms fuse.
+  assert.ok(combat.placeBomb(fastPlayer, 0));
+  fastPlayer.x = 2;
+  combat.tiles[2] = 'f';
+  assert.deepEqual(combat.collect(fastPlayer, MAX_HEARTS), { x: 2, y: 0, tile: '.' });
+  assert.equal(fastPlayer.fastFuse, true);
+  // Picking up a second Fast Fuse consumes it with no extra effect.
+  combat.tiles[2] = 'f';
+  assert.deepEqual(combat.collect(fastPlayer, MAX_HEARTS), { x: 2, y: 0, tile: '.' });
+  assert.equal(fastPlayer.fastFuse, true);
+
+  // Place a Fast Fuse bomb and a normal bomb on the same tick (tick 1).
+  assert.ok(combat.placeBomb(fastPlayer, 1));
+  assert.ok(combat.placeBomb(normalPlayer, 1));
+  const byX = tick => Object.fromEntries(combat.snapshot(tick).bombs.map(bomb => [bomb.x, bomb]));
+  assert.equal(byX(1)[0].fuseDurationMs, FUSE_MS, 'pre-pickup bomb keeps 2000 ms duration');
+  assert.equal(byX(1)[0].fuseRemainingMs, FUSE_MS - TICK_MS);
+  assert.equal(byX(1)[2].fuseDurationMs, FAST_FUSE_MS, 'fast-fuse bomb reports 1200 ms duration');
+  assert.equal(byX(1)[2].fuseRemainingMs, FAST_FUSE_MS);
+  assert.equal(byX(1)[8].fuseDurationMs, FUSE_MS, 'normal bomb coexists with 2000 ms duration');
+  assert.equal(byX(1)[8].fuseRemainingMs, FUSE_MS);
+
+  // Kicking a Fast Fuse bomb preserves its 1200 ms fuse duration and remaining time.
+  assert.ok(combat.kickBomb(2, 0, directions.right, 1, makePlayer(9, 1, 0)));
+  combat.slideBombs(3, []);
+  const slid = combat.bombs.get(3);
+  assert.equal(slid.fuseMs, FAST_FUSE_MS);
+  assert.equal(combat.snapshot(3).bombs.find(b => b.bombId === slid.bombId).fuseRemainingMs, FAST_FUSE_MS - 2 * TICK_MS);
+
+  // One tick before Fast Fuse detonation (tick 24): 50 ms left, still active.
+  combat.advance(1 + fastFuseTicks - 1, []);
+  assert.equal(combat.snapshot(1 + fastFuseTicks - 1).bombs.find(b => b.bombId === slid.bombId).fuseRemainingMs, TICK_MS);
+  assert.equal(combat.snapshot(1 + fastFuseTicks - 1).explosions.length, 0);
+
+  // On tick 25 (1 + 24): Fast Fuse bomb detonates while both 2000 ms bombs stay active.
+  combat.advance(1 + fastFuseTicks, []);
+  const afterFast = combat.snapshot(1 + fastFuseTicks);
+  assert.equal(afterFast.explosions.length, 1);
+  assert.equal(afterFast.explosions[0].explosionId, slid.bombId);
+  assert.equal(afterFast.bombs.length, 2);
+  assert.equal(afterFast.bombs.find(b => b.x === 0).fuseDurationMs, FUSE_MS);
+  assert.equal(afterFast.bombs.find(b => b.x === 8).fuseRemainingMs, FUSE_MS - FAST_FUSE_MS);
+
+  // Normal bombs detonate on their own 40-tick schedules.
+  combat.advance(FUSE_TICKS, []);
+  assert.deepEqual(combat.snapshot(FUSE_TICKS).bombs.map(b => b.x), [8]);
+  combat.advance(1 + FUSE_TICKS, []);
+  assert.equal(combat.snapshot(1 + FUSE_TICKS).bombs.length, 0);
+});
+
+test('fast fuse bombs honor earliest detonation across chain reactions, remote detonation, and volcanic vents', () => {
+  const fastFuseTicks = FAST_FUSE_MS / TICK_MS;
+
+  // Chain 1: a later Fast Fuse bomb triggers an earlier normal bomb on the Fast Fuse tick (tick 34 < tick 40).
+  const chainFastFirst = new Combat(makeMap(['.....']), TICK_MS);
+  chainFastFirst.placeBomb(makePlayer(1, 1, 0), 0);
+  chainFastFirst.placeBomb(makePlayer(2, 2, 0, { fastFuse: true }), 10);
+  chainFastFirst.advance(10 + fastFuseTicks - 1, []);
+  assert.equal(chainFastFirst.bombs.size, 2);
+  chainFastFirst.advance(10 + fastFuseTicks, []);
+  assert.equal(chainFastFirst.bombs.size, 0);
+  assert.equal(chainFastFirst.explosions.length, 2, 'fast-fuse bomb chains the earlier normal bomb at tick 34');
+
+  // Chain 2: an earlier normal bomb triggers a later Fast Fuse bomb on the normal tick (tick 40 < tick 44).
+  const chainNormalFirst = new Combat(makeMap(['.....']), TICK_MS);
+  chainNormalFirst.placeBomb(makePlayer(1, 1, 0), 0);
+  chainNormalFirst.placeBomb(makePlayer(2, 2, 0, { fastFuse: true }), 20);
+  chainNormalFirst.advance(FUSE_TICKS - 1, []);
+  assert.equal(chainNormalFirst.bombs.size, 2);
+  chainNormalFirst.advance(FUSE_TICKS, []);
+  assert.equal(chainNormalFirst.bombs.size, 0);
+  assert.equal(chainNormalFirst.explosions.length, 2, 'normal bomb chains the later fast-fuse bomb at tick 40');
+
+  // Remote detonation still triggers a Fast Fuse bomb immediately before 1200 ms.
+  const remoteCombat = new Combat(makeMap(['...']), TICK_MS);
+  const remoteOwner = makePlayer(1, 1, 0, { fastFuse: true, remote: true });
+  remoteCombat.placeBomb(remoteOwner, 0);
+  assert.equal(remoteCombat.detonateOwn(remoteOwner, 5), 1);
+  remoteCombat.advance(5, []);
+  assert.equal(remoteCombat.bombs.size, 0);
+  assert.equal(remoteCombat.explosions.length, 1);
+
+  // Volcanic vent instant detonation triggers a Fast Fuse bomb immediately during eruption,
+  // while a calm vent lets Fast Fuse detonate on its own 1200 ms timer.
+  const size = 16;
+  const ventAt = 5 * size + 5;
+  const terrain = '.'.repeat(ventAt) + 'v' + '.'.repeat(size * size - ventAt - 1);
+  const game = new Game({ map: { ...makeMap(Array(size).fill('.'.repeat(size))), terrain }, now: () => 0, powerUpShare: 0 });
+  const host = game.connect(() => {}, { powerUpSnapshots: true, fastFuseSnapshots: true });
+  game.handle(host, { type: 'create_room', requestId: 1, displayName: 'Vent' });
+  assert.ok(game.controlMatch(host.room, 'start'));
+  const room = host.room;
+  room.botControllers.clear();
+  for (const player of room.players) Object.assign(player, { x: 14, y: 14 });
+  Object.assign(host.player, { x: 5, y: 5, fastFuse: true });
+
+  // Calm vent at tick 1 (50 ms): Fast Fuse bomb detonates at tick 25 (1250 ms), well before eruption at 10000 ms.
+  assert.ok(room.combat.placeBomb(host.player, room.tick));
+  host.player.x = 10;
+  for (let i = 0; i < fastFuseTicks - 1; i++) game.tick();
+  assert.equal(room.combat.bombs.size, 1);
+  game.tick();
+  assert.equal(room.combat.bombs.size, 0, 'fast-fuse bomb detonates at 1200 ms on a calm vent');
+
+  // Erupting vent at tick 200 (10000 ms): Fast Fuse bomb placed on tick 200 detonates immediately on that tick.
+  room.tick = 199;
+  Object.assign(host.player, { x: 5, y: 5 });
+  game.handle(host, { type: 'input', seq: 1, move: 'none', placeBomb: true });
+  game.tick();
+  assert.equal(room.tick, 200);
+  assert.equal(room.combat.bombs.size, 0, 'erupting vent detonates a fast-fuse bomb immediately');
+  assert.equal(room.combat.explosions.length, 1);
+});
+
+test('bots forecast fast-fuse detonation and chains, seek f over roaming, and check shorter self-escape fuse', () => {
+  const fastFuseTicks = FAST_FUSE_MS / TICK_MS;
+  const width = 16;
+  const tile = (x, y) => y * width + x;
+
+  // 1. forecastDanger() propagates fast-fuse tick (24) through a chained normal bomb (40),
+  //    so a regular bot dodges 5 ticks before tick 24 (on tick 19) rather than waiting for tick 35.
+  const combat = new Combat(makeMap(Array(width).fill('.'.repeat(width))), TICK_MS);
+  combat.placeBomb(makePlayer(1, 2, 4, { fastFuse: true }), 0);
+  combat.placeBomb(makePlayer(2, 3, 4), 0);
+  const dangerAt = forecastDanger(combat, null);
+  assert.equal(dangerAt(2, 4), fastFuseTicks);
+  assert.equal(dangerAt(4, 4), fastFuseTicks, 'chained normal bomb inherits the faster detonation tick');
+
+  const regular = new BotController(() => 0.5, 'regular');
+  regular.nextTurnTick = 1000;
+  const regularBot = makePlayer(3, 4, 4);
+  assert.equal(regular.chooseMove(regularBot, { combat, tick: fastFuseTicks - 6 }, dangerAt, 4), 'none',
+    'regular bot stays idle 6 ticks before fast-fuse detonation');
+  assert.notEqual(regular.chooseMove(regularBot, { combat, tick: fastFuseTicks - 5 }, dangerAt, 4), 'none',
+    'regular bot dodges 5 ticks before fast-fuse detonation');
+
+  // 2. Advanced bot seeks 'f' when needed and falls back to roaming ('down') without 'f' or when already holding it.
+  //    With walls blocking up and left, open choices are ['down', 'right']; random 0.2 chooses 'down' when roaming.
+  const seekMap = Array.from({ length: width }, () => '.'.repeat(width));
+  const makeSeekRoom = () => {
+    const c = new Combat(makeMap(seekMap), TICK_MS);
+    c.tiles[tile(4, 3)] = '#';
+    c.tiles[tile(3, 4)] = '#';
+    return c;
+  };
+  const noPickup = makeSeekRoom();
+  const roamBot = new BotController(() => 0.2, 'advanced');
+  assert.equal(roamBot.chooseMove(makePlayer(4, 4, 4), { combat: noPickup, tick: 1 }, () => undefined, 4), 'down',
+    'ordinary roaming chooses down when no fast-fuse pickup is present');
+
+  const withPickup = makeSeekRoom();
+  withPickup.tiles[tile(5, 4)] = 'f';
+  const seekBot = new BotController(() => 0.2, 'advanced');
+  assert.equal(seekBot.chooseMove(makePlayer(4, 4, 4), { combat: withPickup, tick: 1 }, () => undefined, 4), 'right',
+    'advanced bot turns right toward f instead of roaming down');
+
+  const alreadyHolding = new BotController(() => 0.2, 'advanced');
+  assert.equal(
+    alreadyHolding.chooseMove(makePlayer(4, 4, 4, { fastFuse: true }), { combat: withPickup, tick: 1 }, () => undefined, 4),
+    'down',
+    'advanced bot stops seeking f once it already holds Fast Fuse'
+  );
+
+  // 3. Advanced bot wantsBomb() uses its own shorter 1200 ms fuse when checking escape routes.
+  //    In a 1-tile corridor with moveInterval = 6 (quicksand) and blastRange = 4, reaching safety at x = 7 takes
+  //    4 steps after firstMoveTick (2 + 4 * 6 = 26): safe for a 40-tick bomb (tick 41), fatal for a 24-tick bomb (tick 25).
+  const corridor = new Combat(makeMap(Array(width).fill('.'.repeat(width))), TICK_MS);
+  for (let x = 0; x <= 7; x++) {
+    corridor.tiles[tile(x, 1)] = '#';
+    corridor.tiles[tile(x, 3)] = '#';
+  }
+  corridor.tiles[tile(0, 2)] = '#';
+  corridor.tiles[tile(1, 2)] = '+';
+  const normalPlanner = new BotController(() => 0.5, 'advanced');
+  normalPlanner.nextBombTick = 1;
+  normalPlanner.nextMoveTick = 1;
+  assert.equal(
+    normalPlanner.wantsBomb(makePlayer(5, 2, 2, { blastRange: 4, fastFuse: false }),
+      { combat: corridor, players: [], tick: 1 }, () => undefined, 6),
+    true,
+    'without Fast Fuse, a 26-tick escape succeeds against a 40-tick fuse'
+  );
+  const fastPlanner = new BotController(() => 0.5, 'advanced');
+  fastPlanner.nextBombTick = 1;
+  fastPlanner.nextMoveTick = 1;
+  assert.equal(
+    fastPlanner.wantsBomb(makePlayer(5, 2, 2, { blastRange: 4, fastFuse: true }),
+      { combat: corridor, players: [], tick: 1 }, () => undefined, 6),
+    false,
+    'with Fast Fuse, wantsBomb refuses a bomb whose escape exceeds the 24-tick fuse'
+  );
+});
+
+test('fastFuse=1 negotiates f tiles, flag bit 6, pickup eligibility, and per-bomb fuseDurationMs over WebSocket', { timeout: 5000 }, async t => {
+  const server = createGameServer({ map: makeMap(['+' + '.'.repeat(99), ...Array(99).fill('.'.repeat(100))]), powerUpShare: 0 });
+  t.after(() => server.close());
+  const { port } = await server.listen(0);
+  const decodeFrame = (frame, start) => snapshotReader.decodeBinarySnapshot(
+    frame.buffer.slice(frame.byteOffset, frame.byteOffset + frame.byteLength), start
+  );
+  async function connect(query) {
+    const ws = new WebSocket(`ws://127.0.0.1:${port}/ws?${query}`);
+    t.after(() => ws.terminate());
+    const stream = on(ws, 'message', { signal: AbortSignal.timeout(4000) });
+    await once(ws, 'open');
+    return { ws, stream, send: (type, fields = {}) => ws.send(JSON.stringify({ v: 0, type, ...fields })) };
+  }
+  async function next(client, type) {
+    for (;;) {
+      const { value: [bytes, binary] } = await client.stream.next();
+      if (binary && type === 'snapshot') return bytes;
+      if (!binary) {
+        const message = JSON.parse(bytes);
+        if (message.type === type) return message;
+      }
+    }
+  }
+  async function nextTick(client, minTick, binary) {
+    for (;;) {
+      const snap = await next(client, 'snapshot');
+      const tick = binary ? snap.readUInt32LE(1) : snap.tick;
+      if (tick >= minTick) return snap;
+    }
+  }
+
+  const modernBin = await connect('snapshot=binary-v2&squadRank=1&standings=1&powerUps=1&heal=1&fastFuse=1');
+  modernBin.send('create_room', { requestId: 1, displayName: 'ModernBin' });
+  const joined = await next(modernBin, 'joined');
+  const legacyBin = await connect('snapshot=binary-v2&squadRank=1&standings=1&powerUps=1&heal=1');
+  const modernJson = await connect('powerUps=1&fastFuse=1');
+  const legacyJson = await connect('powerUps=1');
+  for (const [client, name] of [[legacyBin, 'LegacyBin'], [modernJson, 'ModernJson'], [legacyJson, 'LegacyJson']]) {
+    client.send('join_room', { requestId: 1, displayName: name, inviteCode: joined.inviteCode });
+    await next(client, 'joined');
+  }
+  const clients = [modernBin, legacyBin, modernJson, legacyJson];
+  for (const client of clients) client.send('client_ready', { ready: true });
+  for (;;) {
+    const state = await next(modernBin, 'lobby_state');
+    const members = state.squads.flatMap(squad => squad.members);
+    if (members.length === 4 && members.every(member => member.ready)) break;
+  }
+  modernBin.send('start_match');
+  const modernBinStart = await next(modernBin, 'match_start');
+  const legacyBinStart = await next(legacyBin, 'match_start');
+  await next(modernJson, 'match_start');
+  await next(legacyJson, 'match_start');
+  await next(modernBin, 'snapshot');
+  await next(legacyBin, 'snapshot');
+  await next(modernJson, 'snapshot');
+  await next(legacyJson, 'snapshot');
+
+  const room = server.game.rooms.get(joined.inviteCode);
+  room.botControllers.clear();
+  for (const player of room.players) Object.assign(player, { x: 50, y: 50 });
+  const [mBinSeat, lBinSeat, mJsonSeat, lJsonSeat] = [...room.members];
+  // Acknowledge tick 0 so subsequent binary updates arrive as deltas.
+  modernBin.send('snapshot_ack', { tick: 0 });
+  legacyBin.send('snapshot_ack', { tick: 0 });
+
+  // Place a Fast Fuse tile 'f' at (2, 2) via wall destruction and check visibility across all 4 clients.
+  const fIndex = 2 * 100 + 2;
+  room.combat.tiles[fIndex] = '+';
+  room.combat.hiddenPowerUps.set(fIndex, 'f');
+  room.combat.placeBomb(makePlayer(999, 3, 2), room.tick);
+  room.combat.bombs.get(2 * 100 + 3).detonateAtMs = (room.tick + 1) * TICK_MS;
+  const uncoverTick = room.tick + 1;
+  const [mBinUncover, lBinUncover, mJsonUncover, lJsonUncover] = await Promise.all([
+    nextTick(modernBin, uncoverTick, true),
+    nextTick(legacyBin, uncoverTick, true),
+    nextTick(modernJson, uncoverTick, false),
+    nextTick(legacyJson, uncoverTick, false),
+  ]);
+  assert.equal(decodeFrame(mBinUncover, modernBinStart).tileChanges.get(fIndex), 'f', 'modern binary delta sees f');
+  assert.equal(decodeFrame(lBinUncover, legacyBinStart).tileChanges.get(fIndex), '.', 'legacy binary delta sees floor');
+  assert.deepEqual(mJsonUncover.tileChanges.find(c => c.x === 2 && c.y === 2), { x: 2, y: 2, tile: 'f' });
+  assert.deepEqual(lJsonUncover.tileChanges.find(c => c.x === 2 && c.y === 2), { x: 2, y: 2, tile: '.' });
+
+  // Verify full-map sync also hides 'f' from legacy binary while preserving 'f' for modern binary.
+  modernBin.send('snapshot_sync', { tick: -1 });
+  legacyBin.send('snapshot_sync', { tick: -1 });
+  const [mBinFull, lBinFull] = await Promise.all([
+    (async () => {
+      for (;;) {
+        const s = decodeFrame(await next(modernBin, 'snapshot'), modernBinStart);
+        if (s.fullTiles !== undefined) return s;
+      }
+    })(),
+    (async () => {
+      for (;;) {
+        const s = decodeFrame(await next(legacyBin, 'snapshot'), legacyBinStart);
+        if (s.fullTiles !== undefined) return s;
+      }
+    })(),
+  ]);
+  assert.equal(mBinFull.fullTiles[fIndex], 'f', 'modern binary full map contains f');
+  assert.equal(lBinFull.fullTiles[fIndex], '.', 'legacy binary full map hides f as floor');
+
+  // Legacy human stepping onto 'f' leaves it on the floor and keeps normal 2000 ms bombs.
+  Object.assign(lBinSeat.player, { x: 2, y: 2 });
+  const afterLegacyStepTick = room.tick + 2;
+  await nextTick(modernBin, afterLegacyStepTick, true);
+  assert.equal(room.combat.tiles[fIndex], 'f', 'legacy human does not collect invisible f');
+  assert.equal(lBinSeat.player.fastFuse, false);
+  Object.assign(lBinSeat.player, { x: 10, y: 10 });
+
+  // Modern human steps onto 'f', collects it, and places a 1200 ms bomb alongside legacy human's 2000 ms bomb.
+  Object.assign(mBinSeat.player, { x: 2, y: 2 });
+  const afterPickupTick = room.tick + 2;
+  const [mBinPicked, lBinPicked, mJsonPicked, lJsonPicked] = await Promise.all([
+    nextTick(modernBin, afterPickupTick, true),
+    nextTick(legacyBin, afterPickupTick, true),
+    nextTick(modernJson, afterPickupTick, false),
+    nextTick(legacyJson, afterPickupTick, false),
+  ]);
+  assert.equal(mBinSeat.player.fastFuse, true);
+  const mId = mBinSeat.player.playerId;
+  const mBinDecoded = decodeFrame(mBinPicked, modernBinStart);
+  assert.equal(mBinDecoded.players.find(p => p.playerId === mId).powerUps.fastFuse, true);
+  // Check raw wire flags byte for bit 6 (0x40 = 64) in modern binary v6 frame (last 2 bytes are u16 healCount = 0).
+  const mHealCount = mBinPicked.readUInt16LE(mBinPicked.length - 2);
+  const mPowerUpStart = mBinPicked.length - 2 - mHealCount * 6 - 1 - 5;
+  assert.equal(mBinPicked[mPowerUpStart + 4], 0x40, 'binary flags byte encodes fastFuse in bit 6 (0x40)');
+
+  // Legacy clients omit powerUps for a fastFuse-only player (never sending bit 6 or fastFuse).
+  assert.equal(decodeFrame(lBinPicked, legacyBinStart).players.find(p => p.playerId === mId).powerUps, undefined);
+  assert.equal(mJsonPicked.players.find(p => p.playerId === mId).powerUps.fastFuse, true);
+  assert.equal(lJsonPicked.players.find(p => p.playerId === mId).powerUps, undefined);
+
+  // When the modern player also holds kick, legacy clients get kick without bit 6 / without fastFuse key.
+  mBinSeat.player.kick = true;
+  Object.assign(mBinSeat.player, { x: 20, y: 20 });
+  Object.assign(lBinSeat.player, { x: 30, y: 30 });
+  room.combat.placeBomb(mBinSeat.player, room.tick);
+  room.combat.placeBomb(lBinSeat.player, room.tick);
+  const bombsTick = room.tick + 1;
+  const [mBinBombs, lBinBombs, mJsonBombs, lJsonBombs] = await Promise.all([
+    nextTick(modernBin, bombsTick, true),
+    nextTick(legacyBin, bombsTick, true),
+    nextTick(modernJson, bombsTick, false),
+    nextTick(legacyJson, bombsTick, false),
+  ]);
+  const lBinDecodedBombs = decodeFrame(lBinBombs, legacyBinStart);
+  const lHealCount = lBinBombs.readUInt16LE(lBinBombs.length - 2);
+  const lPowerUpCount = lBinBombs[lBinBombs.length - 2 - lHealCount * 6 - 1];
+  assert.equal(lPowerUpCount, 1);
+  const lPowerUpStart = lBinBombs.length - 2 - lHealCount * 6 - 1 - 5;
+  assert.equal(lBinBombs[lPowerUpStart + 4], 1, 'legacy binary frame carries kick (bit 0) without bit 6');
+  assert.deepEqual(lJsonBombs.players.find(p => p.playerId === mId).powerUps, {
+    bombs: 1, range: 1, speed: 0, kick: true, shield: false, remote: false, pierce: false,
+  });
+  assert.equal(mJsonBombs.players.find(p => p.playerId === mId).powerUps.fastFuse, true);
+  assert.equal(decodeFrame(mBinBombs, modernBinStart).players.find(p => p.playerId === mId).powerUps.fastFuse, true);
+
+  // All clients see each bomb's own fuseDurationMs (1200 vs 2000) simultaneously.
+  for (const snap of [decodeFrame(mBinBombs, modernBinStart), lBinDecodedBombs, mJsonBombs, lJsonBombs]) {
+    const fastBomb = snap.bombs.find(b => b.x === 20 && b.y === 20);
+    const normalBomb = snap.bombs.find(b => b.x === 30 && b.y === 30);
+    assert.equal(fastBomb.fuseDurationMs, FAST_FUSE_MS);
+    assert.equal(normalBomb.fuseDurationMs, FUSE_MS);
+    assert.ok(fastBomb.fuseRemainingMs <= FAST_FUSE_MS && normalBomb.fuseRemainingMs > FAST_FUSE_MS);
+  }
+
+  // Reader rejects unknown flag bits (16, 32, 128) while accepting bit 6 (64) and combined 0x4f (79).
+  for (const badFlag of [16, 32, 128]) {
+    const broken = Buffer.from(mBinPicked);
+    broken[mPowerUpStart + 4] = badFlag;
+    assert.equal(decodeFrame(broken, modernBinStart), null, `rejects unknown flag bit ${badFlag}`);
+  }
+  const allKnown = Buffer.from(mBinPicked);
+  allKnown[mPowerUpStart + 4] = 0x4f;
+  const decodedAll = decodeFrame(allKnown, modernBinStart);
+  assert.ok(decodedAll);
+  assert.deepEqual(decodedAll.players.find(p => p.playerId === mId).powerUps, {
+    bombs: 1, range: 1, speed: 0, kick: true, shield: true, remote: true, pierce: true, fastFuse: true,
+  });
+
+  // Unused seats kept alive in the room.
+  assert.ok(mJsonSeat.player && lJsonSeat.player);
   await Promise.all(clients.map(client => client.stream.return()));
 });

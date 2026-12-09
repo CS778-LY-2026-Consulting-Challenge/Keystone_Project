@@ -110,6 +110,7 @@ export function createGameServer({ movementSpeed = 5, countdownMs, playAgainCoun
     const rankedSnapshots = collapseSnapshots && query.get('squadRank') === '1';
     const standingsSnapshots = rankedSnapshots && query.get('standings') === '1';
     const powerUpSnapshots = query.get('powerUps') === '1' && (standingsSnapshots || snapshotFormat === null);
+    const fastFuseSnapshots = powerUpSnapshots && query.get('fastFuse') === '1';
     // Binary version 6 adds healing tile cooldowns (#144) after the power-ups of version 5.
     const healSnapshots = powerUpSnapshots && standingsSnapshots && query.get('heal') === '1';
     const coastlineCollapse = query.get('collapseShape') === '1';
@@ -136,7 +137,7 @@ export function createGameServer({ movementSpeed = 5, countdownMs, playAgainCoun
       if (socket.bufferedAmount > maxBuffered) { close(1008); return; }
       const payload = Buffer.isBuffer(fields) ? fields : JSON.stringify({ v: 0, type, ...fields });
       socket.send(payload);
-    }, { binarySnapshots, collapseSnapshots, rankedSnapshots, standingsSnapshots, powerUpSnapshots, healSnapshots,
+    }, { binarySnapshots, collapseSnapshots, rankedSnapshots, standingsSnapshots, powerUpSnapshots, fastFuseSnapshots, healSnapshots,
       coastlineCollapse, ghostControls, shortGhostCooldown, ghostDeadline, hitFeedback, combatStats, spectatorStats, close });
     let tokens = burst, last = performance.now(), alive = true;
     const admission = setTimeout(() => { if (!client.room) close(1008); }, admissionMs);

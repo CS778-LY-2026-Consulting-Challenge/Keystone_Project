@@ -122,7 +122,7 @@ function decodeBinarySnapshot(bytes, match) {
   if (mode === 1) {
     const tiles = new TextDecoder().decode(new Uint8Array(bytes, dataOffset, tileCount));
     if (tileCount !== cells || mapBaseTick !== tick || tiles.length !== tileCount ||
-        (hasPowerUps ? /[^.#+~brskphdx]/ : collapse ? /[^.#+~]/ : /[^.#+]/).test(tiles)) return null;
+        (hasPowerUps ? /[^.#+~brskphdxf]/ : collapse ? /[^.#+~]/ : /[^.#+]/).test(tiles)) return null;
     snapshot.fullTiles = tiles;
   } else {
     const changes = new Map();
@@ -130,7 +130,7 @@ function decodeBinarySnapshot(bytes, match) {
       const offset = dataOffset + i * 5;
       const index = view.getUint32(offset, true);
       const tile = String.fromCharCode(view.getUint8(offset + 4));
-      if (index >= cells || changes.has(index) || !(hasPowerUps ? '.#+~brskphdx' : collapse ? '.#+~' : '.#+').includes(tile)) return null;
+      if (index >= cells || changes.has(index) || !(hasPowerUps ? '.#+~brskphdxf' : collapse ? '.#+~' : '.#+').includes(tile)) return null;
       changes.set(index, tile);
     }
     snapshot.tileChanges = changes;
@@ -176,10 +176,12 @@ function decodeBinarySnapshot(bytes, match) {
       const player = playersBySlot.get(view.getUint8(offset));
       const flags = view.getUint8(offset + 4);
       // Bombs and range start at 1, so 0 is malformed, as in the client's snapshot_codec.gd.
-      if (!player || seen.has(player) || flags > 15 || view.getUint8(offset + 1) === 0 || view.getUint8(offset + 2) === 0) return null;
+      // Bits 0-3 are kick, shield, remote and pierce; bit 6 (0x40) is fastFuse (#320).
+      if (!player || seen.has(player) || (flags & ~0x4f) !== 0 || view.getUint8(offset + 1) === 0 || view.getUint8(offset + 2) === 0) return null;
       seen.add(player);
       player.powerUps = { bombs: view.getUint8(offset + 1), range: view.getUint8(offset + 2), speed: view.getUint8(offset + 3),
-        kick: (flags & 1) === 1, shield: (flags & 2) === 2, remote: (flags & 4) === 4, pierce: (flags & 8) === 8 };
+        kick: (flags & 1) === 1, shield: (flags & 2) === 2, remote: (flags & 4) === 4, pierce: (flags & 8) === 8,
+        fastFuse: (flags & 64) === 64 };
     }
   }
   if (version >= 6) {

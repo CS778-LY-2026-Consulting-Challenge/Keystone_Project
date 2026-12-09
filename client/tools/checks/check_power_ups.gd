@@ -37,7 +37,7 @@ func _check_codec() -> void:
 		return
 	_check(decoded.tileChanges == {5: "k"}, "v5: reads the power-up tile change")
 	var me: Dictionary = decoded.players[0]
-	_check(me.get("powerUps") == {"bombs": 2, "range": 3, "speed": 1, "kick": true, "shield": true, "remote": false, "pierce": false},
+	_check(me.get("powerUps") == {"bombs": 2, "range": 3, "speed": 1, "kick": true, "shield": true, "remote": false, "pierce": false, "fastFuse": false},
 		"v5: reads the player's power-ups")
 
 	var plain := SnapshotCodec.decode(_frame(5, ".", []), roster, MAP_SIZE)
@@ -46,10 +46,25 @@ func _check_codec() -> void:
 	_check(SnapshotCodec.decode(_frame(5, "z", []), roster, MAP_SIZE).is_empty(), "v5: rejects an unknown tile")
 	_check(SnapshotCodec.decode(_frame(5, ".", [[1, 1, 1, 0, 0]]), roster, MAP_SIZE).is_empty(),
 		"v5: rejects power-ups for a player not in the frame")
-	_check(SnapshotCodec.decode(_frame(5, ".", [[0, 1, 1, 0, 16]]), roster, MAP_SIZE).is_empty(), "v5: rejects unknown flags")
+	for bad_flag: int in [16, 32, 128]:
+		_check(SnapshotCodec.decode(_frame(5, ".", [[0, 1, 1, 0, bad_flag]]), roster, MAP_SIZE).is_empty(),
+			"v5: rejects unknown flag bit %d" % bad_flag)
 	var rare := SnapshotCodec.decode(_frame(5, "x", [[0, 1, 2, 0, 12]]), roster, MAP_SIZE)
-	_check(not rare.is_empty() and rare.tileChanges == {5: "x"} and rare.players[0].powerUps.remote and rare.players[0].powerUps.pierce,
+	_check(not rare.is_empty() and rare.tileChanges == {5: "x"} and rare.players[0].powerUps.remote and rare.players[0].powerUps.pierce
+		and not rare.players[0].powerUps.fastFuse,
 		"v5: reads the rare pierce tile and the remote and pierce flags")
+	var fast_fuse := SnapshotCodec.decode(_frame(5, "f", [[0, 1, 1, 0, 64]]), roster, MAP_SIZE)
+	_check(not fast_fuse.is_empty() and fast_fuse.tileChanges == {5: "f"} and fast_fuse.players[0].powerUps.fastFuse
+		and not fast_fuse.players[0].powerUps.kick,
+		"v5: reads the fast fuse tile f and flag bit 6 (0x40)")
+	var all_flags := SnapshotCodec.decode(_frame(5, "f", [[0, 2, 2, 1, 0x4f]], [
+		{"id": 1, "x": 2, "y": 2, "remaining": 1150, "duration": 1200},
+		{"id": 2, "x": 4, "y": 2, "remaining": 1950, "duration": 2000},
+	]), roster, MAP_SIZE)
+	_check(not all_flags.is_empty() and all_flags.players[0].powerUps.fastFuse and all_flags.players[0].powerUps.pierce
+		and all_flags.bombs.size() == 2 and all_flags.bombs[0].fuseDurationMs == 1200
+		and all_flags.bombs[1].fuseDurationMs == 2000,
+		"v5: decodes combined flags with bit 6 and coexisting 1200 ms and 2000 ms bombs")
 	_check(SnapshotCodec.decode(_frame(5, ".", [[0, 1, 1, 0, 0], [0, 2, 1, 0, 0]]), roster, MAP_SIZE).is_empty(),
 		"v5: rejects a player listed twice")
 
@@ -65,10 +80,19 @@ func _check_json() -> void:
 	var all_power_ups := {"bombs": 2, "range": 4, "speed": 2, "kick": true, "shield": false, "remote": false, "pierce": true}
 	for tile: String in SnapshotCodec.POWER_UP_TILES:
 		_check(ProtocolV0.decode_fields(snapshot.call(tile, null), MAP_SIZE), "JSON: accepts the %s power-up tile" % tile)
-	_check(ProtocolV0.decode_fields(snapshot.call(".", all_power_ups), MAP_SIZE), "JSON: accepts player.powerUps")
+	_check(ProtocolV0.decode_fields(snapshot.call(".", all_power_ups), MAP_SIZE), "JSON: accepts player.powerUps without fastFuse")
+	var with_fast_fuse := all_power_ups.duplicate()
+	with_fast_fuse["fastFuse"] = true
+	_check(ProtocolV0.decode_fields(snapshot.call("f", with_fast_fuse), MAP_SIZE), "JSON: accepts f tile and fastFuse flag")
+	var with_bombs: Dictionary = snapshot.call(".", with_fast_fuse)
+	with_bombs["bombs"] = [
+		{"bombId": 1, "x": 1, "y": 1, "fuseRemainingMs": 1200, "fuseDurationMs": 1200, "blastCells": [{"x": 1, "y": 1}]},
+		{"bombId": 2, "x": 3, "y": 1, "fuseRemainingMs": 2000, "fuseDurationMs": 2000, "blastCells": [{"x": 3, "y": 1}]},
+	]
+	_check(ProtocolV0.decode_fields(with_bombs, MAP_SIZE), "JSON: accepts coexisting 1200 ms and 2000 ms bombs")
 	_check(not ProtocolV0.decode_fields(snapshot.call("z", null), MAP_SIZE), "JSON: rejects an unknown tile")
 	_check(not ProtocolV0.decode_fields(snapshot.call("bb", null), MAP_SIZE), "JSON: rejects a two-letter tile")
-	for broken: Dictionary in [{"bombs": 0}, {"range": 5}, {"speed": 3}, {"kick": 1}, {"pierce": null}]:
+	for broken: Dictionary in [{"bombs": 0}, {"range": 5}, {"speed": 3}, {"kick": 1}, {"pierce": null}, {"fastFuse": 1}, {"fastFuse": null}]:
 		var power_ups := all_power_ups.duplicate()
 		power_ups.merge(broken, true)
 		_check(not ProtocolV0.decode_fields(snapshot.call(".", power_ups), MAP_SIZE), "JSON: rejects powerUps %s" % broken)
@@ -255,13 +279,32 @@ func _check_match_view() -> void:
 	var shake: Tween = view.get("_shake_tween")
 	_check(shake != null and shake.is_running(), "feedback: the camera shakes when you are hit")
 
-	me["powerUps"] = {"bombs": 1, "range": 1, "speed": 0, "kick": true, "shield": false, "remote": true, "pierce": true}
-	_check(view.apply_snapshot(_snapshot(5, [me], [])), "snapshot with kick, remote and pierce applied")
+	me["powerUps"] = {"bombs": 1, "range": 1, "speed": 0, "kick": true, "shield": false, "remote": true, "pierce": true, "fastFuse": true}
+	var fast_tile_changes: Array = [{"x": 4, "y": 0, "tile": "f"}]
+	var snap5 := _snapshot(5, [me], fast_tile_changes)
+	snap5["bombs"] = [
+		{"bombId": 10, "x": 1, "y": 1, "fuseRemainingMs": 1000, "fuseDurationMs": 1200, "blastCells": [{"x": 1, "y": 1}]},
+		{"bombId": 11, "x": 5, "y": 1, "fuseRemainingMs": 1800, "fuseDurationMs": 2000, "blastCells": [{"x": 5, "y": 1}]},
+	]
+	_check(view.apply_snapshot(snap5), "snapshot with kick, remote, pierce, fastFuse and mixed-fuse bombs applied")
+	_check(map.power_ups() == {Vector2i(4, 0): "f"} and map.power_up_icon(Vector2i(4, 0)) != null
+		and not map.power_up_icon(Vector2i(4, 0)).has_meta("pulse"),
+		"map: shows non-pulsing Fast Fuse icon on f tile")
 	var words := _words(view)
 	_check(words.has("Kick: walk into a bomb") and words.has("Pierce: blasts go through crates")
-		and words.has("Remote: press E"), "feedback: the action power-ups say how they work")
+		and words.has("Remote: press E") and words.has("Fast Fuse: 1.2s bombs"),
+		"feedback: the action power-ups and Fast Fuse say how they work")
 	_check(Array(hud.controls_hint_text()).slice(3) == ["Walk into a bomb: kick it", "E Set off your bombs",
-		"Blasts go through crates"], "HUD: the controls hint gets kick, remote and pierce rows in order")
+		"Blasts go through crates", "Bombs detonate in 1.2s"],
+		"HUD: the controls hint gets kick, remote, pierce and fastFuse rows in order")
+	var fast_fuse_icon: Control = row.get_child(row.get_child_count() - 1).get_child(0)
+	_check(fast_fuse_icon.tooltip_text.begins_with("Fast Fuse:"), "HUD: hovering the fast fuse icon says what it does")
+	var bomb_views: Dictionary = view.get("_bomb_views")
+	_check(bomb_views.has(10) and bomb_views.has(11)
+		and is_equal_approx(bomb_views[10].get_fuse_duration_ms(), 1200.0)
+		and is_equal_approx(bomb_views[11].get_fuse_duration_ms(), 2000.0)
+		and bomb_views[10]._is_urgent() and not bomb_views[11]._is_urgent(),
+		"bombs: 1200 ms fast-fuse bomb and 2000 ms normal bomb coexist with distinct durations and urgency")
 	await process_frame
 	var hint: Control = hud.get_node("ControlsHint")
 	_check(hint.get_global_rect().end.y <= 1080.0 - 31.0 and hint.size.y >= hint.get_combined_minimum_size().y,
@@ -286,11 +329,12 @@ func _snapshot(tick: int, players: Array, tile_changes: Array) -> Dictionary:
 	}
 
 
-## A binary frame with slot 0 at (1, 1), one tile change at index 5 and the given power-up entries
-## [slot, bombs, range, speed, flags]. Versions 4 and 5 only.
-func _frame(version: int, tile: String, power_ups: Array) -> PackedByteArray:
+## A binary frame with slot 0 at (1, 1), one tile change at index 5, optional bombs
+## [{id, x, y, remaining, duration}] and the given power-up entries [slot, bombs, range, speed, flags]. Versions 4 and 5 only.
+func _frame(version: int, tile: String, power_ups: Array, bombs: Array = []) -> PackedByteArray:
+	var bomb_bytes := bombs.size() * 17
 	var bytes := PackedByteArray()
-	bytes.resize(14 + 6 + 9 + 5 + 6 + 11 + 2)
+	bytes.resize(14 + 6 + 9 + 5 + 6 + bomb_bytes + 11 + 2)
 	bytes[0] = version
 	bytes.encode_u32(1, 10)
 	bytes[13] = 1
@@ -303,8 +347,21 @@ func _frame(version: int, tile: String, power_ups: Array) -> PackedByteArray:
 	bytes.encode_u32(25, 1)
 	bytes.encode_u32(29, 5)
 	bytes[33] = tile.unicode_at(0)
-	# Combat counts (34 to 39) and match state (40 to 50) are 0, but for no winner. Squad rank 0, no standings.
-	bytes[50] = 255
+	# Bombs section starts at 34, followed by 0 explosions (2 bytes) and 0 player combat states (2 bytes).
+	bytes.encode_u16(34, bombs.size())
+	var offset := 36
+	for bomb: Dictionary in bombs:
+		bytes.encode_u32(offset, int(bomb.id))
+		bytes.encode_u16(offset + 4, int(bomb.x))
+		bytes.encode_u16(offset + 6, int(bomb.y))
+		bytes.encode_u16(offset + 8, int(bomb.remaining))
+		bytes.encode_u16(offset + 10, int(bomb.duration))
+		bytes[offset + 12] = 1
+		bytes.encode_u16(offset + 13, int(bomb.x))
+		bytes.encode_u16(offset + 15, int(bomb.y))
+		offset += 17
+	# Explosions count (0) and player states count (0) are already zeroed; match state starts at offset + 4.
+	bytes[offset + 4 + 10] = 255
 	if version >= 5:
 		for entry: Array in power_ups:
 			for value: int in entry:

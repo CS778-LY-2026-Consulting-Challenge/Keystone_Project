@@ -732,6 +732,7 @@ const POWER_UP_WORDS := {
 	"shield": "Shield",
 	"remote": "Remote: press E",
 	"pierce": "Pierce: blasts go through crates",
+	"fastFuse": "Fast Fuse: 1.2s bombs",
 }
 
 
@@ -821,7 +822,7 @@ func _react_to_local_changes(hp: int, power_ups: Dictionary) -> void:
 		words.append("+1 Range")
 	if int(power_ups.get("speed", 0)) > int(before.get("speed", 0)):
 		words.append("Speed up")
-	for key: String in ["kick", "shield", "remote", "pierce"]:
+	for key: String in ["kick", "shield", "remote", "pierce", "fastFuse"]:
 		if power_ups.get(key, false) and not before.get(key, false):
 			words.append(POWER_UP_WORDS[key])
 	if not words.is_empty():

@@ -87,7 +87,8 @@ export function encodePowerUps(players, rosterSlots) {
     bytes[offset + 1] = powerUps.bombs;
     bytes[offset + 2] = powerUps.range;
     bytes[offset + 3] = powerUps.speed;
-    bytes[offset + 4] = (powerUps.kick ? 1 : 0) | (powerUps.shield ? 2 : 0) | (powerUps.remote ? 4 : 0) | (powerUps.pierce ? 8 : 0);
+    bytes[offset + 4] = (powerUps.kick ? 1 : 0) | (powerUps.shield ? 2 : 0) | (powerUps.remote ? 4 : 0) |
+      (powerUps.pierce ? 8 : 0) | (powerUps.fastFuse ? 64 : 0);
   }
   bytes[bytes.length - 1] = changed.length;
   return bytes;

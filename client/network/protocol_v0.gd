@@ -6,11 +6,13 @@ const MAX_MAP_DIMENSION := 0x7fffffff # Vector2i stores signed 32-bit coordinate
 const MAX_HEARTS := 3
 const MIN_GHOST_BOMB_COOLDOWN_MS := 5000
 const FACINGS := ["up", "down", "left", "right"]
-## Power-up tiles a JSON snapshot can show after a wall breaks (#145), the same as SnapshotCodec.POWER_UP_TILES.
-const POWER_UP_TILES := "brskphdx"
+## Power-up tiles a JSON snapshot can show after a wall breaks (#145, #320), the same as SnapshotCodec.POWER_UP_TILES.
+const POWER_UP_TILES := "brskphdxf"
 ## Each player power-up count and its allowed range, from shared/protocol-v0.md.
 const POWER_UP_RANGES := {"bombs": [1, 4], "range": [1, 4], "speed": [0, 2]}
 const POWER_UP_FLAGS := ["kick", "shield", "remote", "pierce"]
+## Newer optional boolean flags (#320): accepted when omitted by older servers, validated as bool when present.
+const OPTIONAL_POWER_UP_FLAGS := ["fastFuse"]
 
 
 static func is_safe_int(value: Variant, minimum := 0) -> bool:
@@ -363,6 +365,9 @@ static func _read_power_ups(power_ups: Variant) -> bool:
 		power_ups[key] = int(value)
 	for key: String in POWER_UP_FLAGS:
 		if not power_ups.get(key) is bool:
+			return false
+	for key: String in OPTIONAL_POWER_UP_FLAGS:
+		if power_ups.has(key) and not power_ups.get(key) is bool:
 			return false
 	return true
 

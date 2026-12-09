@@ -2,7 +2,7 @@
 
 Stay on the island until your squad is the last one standing. Use **WASD** or the **arrow keys** to move and **Space** to place a bomb. **Esc** opens the match menu. A gold arrow follows your character. You start with three hearts, one bomb slot and a blast that reaches one tile in each direction.
 
-Bombs explode **2 seconds** after you plant them. A chain reaction or Remote can set them off sooner.
+Bombs explode **2 seconds** after you plant them (or **1.2 seconds** with **Fast Fuse**). A chain reaction or Remote can set them off sooner.
 
 - [Winning and ranking](#winning-and-ranking)
 - [Island terrain](#island-terrain)
@@ -55,7 +55,7 @@ An exposed item sits on ordinary floor. Players and sliding bombs can pass over 
 
 Choose **Items** in the in-game **How to Play** guide to see an animated example for each pickup.
 
-A coloured outline on the item identifies Remote and Pierce. Together those two account for about one hidden item in fourteen. The 80% chance applies to finding any item in a wall.
+A coloured outline on the item identifies Remote and Pierce. Together those two account for about one hidden item in fifteen. The 80% chance applies to finding any item in a wall.
 
 | Item | What happens | Limit or example |
 |---|---|---|
@@ -67,6 +67,7 @@ A coloured outline on the item identifies Remote and Pierce. Together those two 
 | **Heal** | Restores one heart on pickup. | At two hearts, it brings you to three. At three hearts, it stays on the ground for someone else. |
 | **Remote** | Press **E** to trigger all the active bombs you placed. Normal fuses and chain reactions still apply. | One pickup unlocks Remote. A bomb can still explode before you press **E**. |
 | **Pierce** | Your later bombs blast through breakable walls and break every one they can reach. Solid walls and collapsed ground stop the blast. | One pickup unlocks Pierce. A bomb you placed earlier retains its original reach and pierce setting. |
+| **Fast Fuse** | Your later bombs detonate in **1.2 seconds** instead of 2 seconds. | One pickup unlocks Fast Fuse. Bombs you placed earlier keep their original fuse duration. |
 
 ## Ghosts and spectating
 

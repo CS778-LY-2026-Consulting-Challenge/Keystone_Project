@@ -406,6 +406,8 @@ func _open_socket() -> void:
 	var url := server_url
 	if not url.contains("snapshot="):
 		url += ("&" if url.contains("?") else "?") + "snapshot=binary-v2&squadRank=1&standings=1&collapseShape=1&powerUps=1&heal=1"
+	if not url.contains("fastFuse="):
+		url += ("&" if url.contains("?") else "?") + "fastFuse=1"
 	if not url.contains("ghosts="):
 		url += ("&" if url.contains("?") else "?") + "ghosts=1"
 	if not url.contains("ghostCooldown5s="):
