@@ -393,6 +393,7 @@ export class Game {
       movementSpeed, countdownMs, matchDurationMs, collapseStartMs, collapseIntervalMs, finalStageAtMs: this.finalStageMs,
       ghostPlayEndsAtMs: Math.max(0, matchDurationMs - GHOST_FREE_FINAL_MS),
       ...ghostDefaults, botFillEnabled: true, maxBots: MAX_BOTS, botMix: null,
+      powerUpShare,
       enabledPowerUps: DEFAULT_ENABLED_POWER_UPS
     });
     this.spawnTiles = Array.from(map.tiles).flatMap((tile, index) => {
@@ -515,12 +516,13 @@ export class Game {
     return true;
   }
   connect(send, { binarySnapshots = false, collapseSnapshots = false, rankedSnapshots = false, standingsSnapshots = false,
-    powerUpSnapshots = false, bombPassSnapshots = false, healSnapshots = false, coastlineCollapse = false,
+    powerUpSnapshots = false, bombPassSnapshots = false, fastFuseSnapshots = false, healSnapshots = false, coastlineCollapse = false,
     ghostControls = false, shortGhostCooldown = false, ghostDeadline = false, hitFeedback = false,
     combatStats = false, spectatorStats = false, close } = {}) {
     const canSeeBombPass = powerUpSnapshots && bombPassSnapshots;
+    const canSeeFastFuse = powerUpSnapshots && fastFuseSnapshots;
     return { send, close, binarySnapshots, collapseSnapshots, rankedSnapshots, standingsSnapshots, powerUpSnapshots,
-      bombPassSnapshots: canSeeBombPass, healSnapshots, coastlineCollapse,
+      bombPassSnapshots: canSeeBombPass, fastFuseSnapshots: canSeeFastFuse, healSnapshots, coastlineCollapse,
       ghostControls, shortGhostCooldown, ghostDeadline, hitFeedback, lastGhostRevision: -1, combatStats, lastCombatDamage: -1,
       spectatorStats, lastSpectatorStatsRevision: -1,
       room: null, player: null, ready: false, startPending: false, highestSeq: 0, ackSeq: 0,
@@ -853,7 +855,7 @@ export class Game {
       Object.assign(player, { x: tile % this.map.width, y: Math.floor(tile / this.map.width), facing: 'down',
         hp: MAX_HEARTS, invulnerableUntilMs: 0, character: player.chosenCharacter ?? randomCharacter(), maxBombs: START.bombs,
         blastRange: this.startRange, speed: START.speed, kick: START.kick, shield: START.shield, remote: START.remote,
-        pierce: START.pierce, bombPass: START.bombPass, throwGlove: START.throwGlove, droppedPowerUps: false });
+        pierce: START.pierce, bombPass: START.bombPass, throwGlove: START.throwGlove, fastFuse: START.fastFuse, droppedPowerUps: false });
     });
     // Keep participant IDs and wire order independent of human or bot status.
     room.players = shuffle(players);
@@ -998,22 +1000,52 @@ export class Game {
         ...(!hasDefaultPowerUps(player, startPowerUps) && { powerUps: powerUpState(player) }) };
     });
     // Clients without powerUps=1 see all power-up tiles as floor and get no powerUps field.
-    // Clients with powerUps=1 but without bombPass=1 see 'w' as floor and get no bombPass flag (#318).
+    // Clients with powerUps=1 filter 'w'/bombPass (#318) and 'f'/fastFuse (#320) independently by capability.
     const plainPlayers = players.map(({ powerUps, ...player }) => player);
-    let legacyPowerUpPlayers;
-    const getLegacyPowerUpPlayers = () => (legacyPowerUpPlayers ??= players.map(({ powerUps, ...player }) => {
-      if (!powerUps) return player;
-      const { bombPass, ...rest } = powerUps;
-      if (rest.bombs === startPowerUps.bombs && rest.range === startPowerUps.range && rest.speed === startPowerUps.speed &&
-          !rest.kick && !rest.shield && !rest.remote && !rest.pierce && !rest.throwGlove) return player;
-      return { ...player, powerUps: rest };
-    }));
+    const filteredPlayers = new Map();
+    const playersFor = client => {
+      if (!client.powerUpSnapshots) return plainPlayers;
+      if (client.bombPassSnapshots && client.fastFuseSnapshots) return players;
+      const key = (Number(client.bombPassSnapshots) << 1) | Number(client.fastFuseSnapshots);
+      let cached = filteredPlayers.get(key);
+      if (!cached) {
+        cached = players.map(({ powerUps, ...player }) => {
+          if (!powerUps) return player;
+          const visible = { ...powerUps };
+          if (!client.bombPassSnapshots) delete visible.bombPass;
+          if (!client.fastFuseSnapshots) delete visible.fastFuse;
+          if (visible.bombs === startPowerUps.bombs && visible.range === startPowerUps.range && visible.speed === startPowerUps.speed &&
+              !visible.kick && !visible.shield && !visible.remote && !visible.pierce && !visible.bombPass && !visible.throwGlove &&
+              !visible.fastFuse) return player;
+          return { ...player, powerUps: visible };
+        });
+        filteredPlayers.set(key, cached);
+      }
+      return cached;
+    };
     const plainTile = tile => (POWER_UP_PATTERN.test(tile) ? '.' : tile);
+    const filterTile = (tile, client) => {
+      if (!client.powerUpSnapshots) return plainTile(tile);
+      if (!client.bombPassSnapshots && tile === 'w') return '.';
+      if (!client.fastFuseSnapshots && tile === 'f') return '.';
+      return tile;
+    };
     const plainChanges = tileChanges.map(change => ({ ...change, tile: plainTile(change.tile) }));
-    let legacyPowerUpChanges;
-    const getLegacyPowerUpChanges = () => (legacyPowerUpChanges ??= tileChanges.map(
-      change => (change.tile === 'w' ? { ...change, tile: '.' } : change)
-    ));
+    const filteredChanges = new Map();
+    const changesFor = client => {
+      if (!client.powerUpSnapshots) return plainChanges;
+      if (client.bombPassSnapshots && client.fastFuseSnapshots) return tileChanges;
+      const key = (Number(client.bombPassSnapshots) << 1) | Number(client.fastFuseSnapshots);
+      let cached = filteredChanges.get(key);
+      if (!cached) {
+        cached = tileChanges.map(change => {
+          const tile = filterTile(change.tile, client);
+          return tile === change.tile ? change : { ...change, tile };
+        });
+        filteredChanges.set(key, cached);
+      }
+      return cached;
+    };
     const ghostRevision = room.ghostRevision;
     const clients = [...recipients];
     const needsGhostState = client => client.connected && hasMatchGhostControls(client) &&
@@ -1083,8 +1115,7 @@ export class Game {
           hits: [...hits].map(([playerId, hp]) => ({ playerId, hp })) });
         if (!client.connected) continue;
       }
-      const shown = !client.powerUpSnapshots ? plainPlayers
-        : client.bombPassSnapshots ? players : getLegacyPowerUpPlayers();
+      const shown = playersFor(client);
       const snapshot = {
         matchId: room.matchId,
         tick: room.tick,
@@ -1102,9 +1133,7 @@ export class Game {
         healCooldowns,
       };
       if (!client.binarySnapshots) {
-        const changes = !client.powerUpSnapshots ? plainChanges
-          : client.bombPassSnapshots ? tileChanges : getLegacyPowerUpChanges();
-        client.send('snapshot', { ...snapshot, ...combat, tileChanges: changes });
+        client.send('snapshot', { ...snapshot, ...combat, tileChanges: changesFor(client) });
         continue;
       }
       const baseTick = Math.max(client.lastAckTick, client.fullMapTick);
@@ -1112,8 +1141,13 @@ export class Game {
       let map;
       if (full) {
         room.fullTiles ??= room.combat.tiles.join('');
-        let tiles = !client.powerUpSnapshots ? room.fullTiles.replace(POWER_UP_PATTERN_ALL, '.')
-          : client.bombPassSnapshots ? room.fullTiles : room.fullTiles.replaceAll('w', '.');
+        let tiles = room.fullTiles;
+        if (!client.powerUpSnapshots) {
+          tiles = tiles.replace(POWER_UP_PATTERN_ALL, '.');
+        } else {
+          if (!client.bombPassSnapshots) tiles = tiles.replaceAll('w', '.');
+          if (!client.fastFuseSnapshots) tiles = tiles.replaceAll('f', '.');
+        }
         if (!client.collapseSnapshots) tiles = tiles.replaceAll('~', '#');
         map = { tiles };
         client.fullMapTick = room.tick;
@@ -1122,9 +1156,7 @@ export class Game {
         if (room.lastMapChangeTick > baseTick) {
           for (const [index, changedAt] of room.mapChanges) {
             if (changedAt > baseTick) {
-              let tile = room.combat.tiles[index];
-              if (!client.powerUpSnapshots) tile = plainTile(tile);
-              else if (!client.bombPassSnapshots && tile === 'w') tile = '.';
+              const tile = filterTile(room.combat.tiles[index], client);
               changes.push([index, tile === '~' && !client.collapseSnapshots ? '#' : tile]);
             }
           }
@@ -1363,15 +1395,19 @@ export class Game {
       }
       room.combat.slideBombs(room.tick, room.players);
       const bombPassHumans = new Set();
+      const fastFuseHumans = new Set();
       for (const client of room.members) {
         if (client.bombPassSnapshots) bombPassHumans.add(client.player);
+        if (client.fastFuseSnapshots) fastFuseHumans.add(client.player);
       }
       for (const player of room.players) {
         if (player.hp === 0) continue;
         const isBot = room.botControllers.has(player);
-        // Human players only collect Bomb Pass when their client negotiated bombPass=1 (#318).
-        const change = room.combat.collect(player, MAX_HEARTS, isBot,
-          { allowBombPass: isBot || bombPassHumans.has(player) });
+        // Human players only collect Bomb Pass (#318) or Fast Fuse (#320) when their client negotiated that capability.
+        const change = room.combat.collect(player, MAX_HEARTS, isBot, {
+          allowBombPass: isBot || bombPassHumans.has(player),
+          allowFastFuse: isBot || fastFuseHumans.has(player),
+        });
         if (change) tileChanges.set(change.y * this.map.width + change.x, change);
       }
       for (const [bot, controller] of activeBots) {
@@ -1473,14 +1509,15 @@ export class Game {
     }
   }
   // Takes a knocked-out player's power-ups once per match (#270), where they fell, and puts the player, and so
-  // their ghost, back to the start. Bombs already placed keep the range and pierce they had. A disconnect knockout
-  // calls this at once, even between ticks, so a ghost resumed before the next tick never uses them.
+  // their ghost, back to the start. Bombs already placed keep the range, pierce and fuse duration they had.
+  // A disconnect knockout calls this at once, even between ticks, so a ghost resumed before the next tick never uses them.
   takePowerUps(room, player) {
     if (player.droppedPowerUps) return;
     player.droppedPowerUps = true;
     const tiles = droppedPowerUps(player, { ...START, range: this.startRange });
     Object.assign(player, { maxBombs: START.bombs, blastRange: this.startRange, speed: START.speed, kick: START.kick,
-      shield: START.shield, remote: START.remote, pierce: START.pierce, bombPass: START.bombPass, throwGlove: START.throwGlove });
+      shield: START.shield, remote: START.remote, pierce: START.pierce, bombPass: START.bombPass, throwGlove: START.throwGlove,
+      fastFuse: START.fastFuse });
     if (tiles.length) room.pendingDrops.push({ playerId: player.playerId, x: player.x, y: player.y, tiles });
   }
   // At the end of each tick: knocked-out players drop the power-ups they picked up, in playerId order (#270). This

@@ -206,15 +206,19 @@
 							<h2 data-i18n="powerUpsNext">Power-ups in next match</h2>
 							<span id="powerups-count" class="badge"></span>
 						</div>
-						<p class="muted" data-i18n="powerUpsHelp">Toggle which power-ups can appear inside breakable walls in matches that start after you save. Enabled power-ups keep their relative weights and share the 80% wall drop chance. These toggles reset to all on after a server restart.</p>
+						<p id="powerups-help" class="muted"></p>
 						<div class="buttons compact">
 							<button id="powerups-enable-all" type="button" data-i18n="powerUpsEnableAll">Enable all</button>
 							<button id="powerups-disable-all" type="button" data-i18n="powerUpsDisableAll">Disable all</button>
 						</div>
+						<div class="powerup-list-head muted">
+							<span data-i18n="powerUpCol">Power-up</span>
+							<span data-i18n="powerUpDropShareCol">Share of drops</span>
+						</div>
 						<div id="powerups-list" class="powerup-list"></div>
 						<p id="powerups-note" class="form-note muted"></p>
 						<div class="buttons">
-							<button type="submit" class="primary" data-i18n="save">Save</button>
+							<button id="powerups-save" type="submit" class="primary" data-i18n="save">Save</button>
 							<button id="powerups-revert" type="button" data-i18n="undo">Undo</button>
 						</div>
 					</form>

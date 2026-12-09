@@ -33,6 +33,7 @@ const POWER_UP_SPECS = [
 	{ key: 'pierce', tile: 'x', weight: 4, rare: true },
 	{ key: 'throwGlove', tile: 't', weight: 4, rare: true },
 	{ key: 'bombPass', tile: 'w', weight: 4, rare: true },
+	{ key: 'fastFuse', tile: 'f', weight: 8, rare: false },
 ];
 const COLLAPSE_WARNING_MS = 5000;
 const COLLAPSE_WAVE_COUNT = 9;
@@ -214,17 +215,22 @@ const STRINGS = {
 		'setting.botFillEnabled': 'Bot fill',
 		'setting.maxBots': 'Max bots',
 		'setting.botMix': 'Bot mix',
+		'setting.powerUpShare': 'Wall drop chance',
 		'setting.enabledPowerUps': 'Power-ups',
 		'tab.mix': 'Bot mix',
 		'tab.powerups': 'Power-ups',
 		powerUpsNext: 'Power-ups in next match',
-		powerUpsHelp: 'Toggle which power-ups can appear inside breakable walls in matches that start after you save. Enabled power-ups keep their relative weights and share the 80% wall drop chance. These toggles reset to all on after a server restart.',
+		powerUpsHelp: (chance) => `Toggle which power-ups can appear inside breakable walls in matches that start after you save. Breakable walls currently have a ${chance} drop chance (POWER_UP_SHARE); percentages show each enabled item's share among actual drops. These toggles reset to all on after a server restart.`,
+		powerUpsHelpZero: 'Toggle which power-ups are enabled for matches that start after you save. This server has POWER_UP_SHARE set to 0%, so breakable walls will not hide any power-ups even when items are enabled. Percentages show each enabled item\'s share among actual drops. These toggles reset to all on after a server restart.',
 		powerUpsEnableAll: 'Enable all',
 		powerUpsDisableAll: 'Disable all',
 		powerUpsCompare: 'Current vs next match',
 		powerUpCol: 'Power-up',
+		powerUpDropShareCol: 'Share of drops',
+		powerUpShareTitle: (pct) => `${pct} of actual power-up drops`,
 		powerUpRare: 'Rare',
 		powerUpsEnabledCount: (enabled, total) => `${enabled} / ${total} on`,
+		powerUpsZeroDropNote: 'POWER_UP_SHARE is 0% on this server — breakable walls will not hide any power-ups regardless of these toggles.',
 		powerUpsAllOffNote: 'All power-ups are off — breakable walls will not hide any power-ups in the next match.',
 		'done.powerUps': 'Saved. The next match uses these power-up toggles.',
 		powerUpsAllOn: (total) => `All on (${total}/${total})`,
@@ -241,6 +247,7 @@ const STRINGS = {
 		'powerUp.pierce': 'Pierce',
 		'powerUp.throwGlove': 'Throw Glove',
 		'powerUp.bombPass': 'Bomb Pass',
+		'powerUp.fastFuse': 'Fast Fuse',
 		'powerUpDesc.bomb': '+1 active bomb (up to 4)',
 		'powerUpDesc.range': '+1 blast reach (up to 4 tiles)',
 		'powerUpDesc.speed': 'Faster movement (up to 2; 1 for bots)',
@@ -251,6 +258,7 @@ const STRINGS = {
 		'powerUpDesc.pierce': 'Blasts pass through breakable walls',
 		'powerUpDesc.throwGlove': 'Press F to lob a bomb over walls',
 		'powerUpDesc.bombPass': 'Walk through active bombs',
+		'powerUpDesc.fastFuse': 'Bombs detonate faster (1.2 s instead of 2 s)',
 		mixNow: 'This match',
 		mixNowHelp: 'Set how many bots have each difficulty. The total must match the bots in this match; the server picks which bots get which difficulty at random.',
 		mixNowOver: 'This match has finished, so its bots can no longer change.',
@@ -442,17 +450,22 @@ const STRINGS = {
 		'setting.botFillEnabled': '机器人填充',
 		'setting.maxBots': '机器人上限',
 		'setting.botMix': '机器人难度分配',
+		'setting.powerUpShare': '墙内道具掉落率',
 		'setting.enabledPowerUps': '道具',
 		'tab.mix': '难度分配',
 		'tab.powerups': '道具',
 		powerUpsNext: '下一局道具',
-		powerUpsHelp: '控制保存后新开对局中可从可破坏墙掉落的道具。已开启的道具按原权重共同分配 80% 的总掉落率；重启服务器后会恢复默认全开。',
+		powerUpsHelp: (chance) => `控制保存后新开对局中可从可破坏墙掉落的道具。当前服务器墙内掉落率（POWER_UP_SHARE）为 ${chance}，右侧百分比表示各已开启道具在实际掉落中的占比；重启服务器后会恢复默认全开。`,
+		powerUpsHelpZero: '控制保存后新开对局中启用的道具。当前服务器墙内掉落率（POWER_UP_SHARE）为 0%，即使开启道具，可破坏墙也不会生成隐藏道具。右侧百分比表示各已开启道具在实际掉落中的占比；重启服务器后会恢复默认全开。',
 		powerUpsEnableAll: '全部开启',
 		powerUpsDisableAll: '全部关闭',
 		powerUpsCompare: '当前对局与下一局对比',
 		powerUpCol: '道具',
+		powerUpDropShareCol: '占掉落比例',
+		powerUpShareTitle: (pct) => `占实际掉落道具的 ${pct}`,
 		powerUpRare: '稀有',
 		powerUpsEnabledCount: (enabled, total) => `已开 ${enabled} / ${total}`,
+		powerUpsZeroDropNote: '当前服务器 POWER_UP_SHARE 为 0%，无论此处开关如何，可破坏墙都不会生成任何道具。',
 		powerUpsAllOffNote: '所有道具均已关闭，下一局的可破坏墙将不会生成任何道具。',
 		'done.powerUps': '已保存，下一局会使用这些道具开关。',
 		powerUpsAllOn: (total) => `全部开启（${total}/${total}）`,
@@ -469,6 +482,7 @@ const STRINGS = {
 		'powerUp.pierce': '穿透爆炸',
 		'powerUp.throwGlove': '投掷手套',
 		'powerUp.bombPass': '穿弹靴',
+		'powerUp.fastFuse': '速爆引信',
 		'powerUpDesc.bomb': '同时可放置的炸弹 +1（最多 4 个）',
 		'powerUpDesc.range': '爆炸范围 +1 格（最多 4 格）',
 		'powerUpDesc.speed': '移动更快（玩家上限 2，机器人上限 1）',
@@ -479,6 +493,7 @@ const STRINGS = {
 		'powerUpDesc.pierce': '爆炸穿透可破坏墙',
 		'powerUpDesc.throwGlove': '按 F 将炸弹向前抛出越过障碍',
 		'powerUpDesc.bombPass': '可直接穿过已放置的炸弹',
+		'powerUpDesc.fastFuse': '炸弹引爆更快（1.2 秒而非 2 秒）',
 		mixNow: '当前对局',
 		mixNowHelp: '设置每种难度的机器人数量。合计必须等于这局的机器人总数，具体哪个机器人是哪种难度由服务器随机决定。',
 		mixNowOver: '这局已经结束，机器人不能再修改。',
@@ -533,6 +548,7 @@ let lastPowerUpValues = null; // Form values after the last programmatic sync or
 const editedPowerUps = new Set(); // Power-up kinds edited locally since their last settle.
 const inFlightPowerUps = Object.create(null); // Kind -> active POST /admin/api/config count.
 const powerUpEditSeq = Object.create(null); // Kind -> monotonic local edit counter.
+let powerUpSavesInFlight = 0; // Active Power-ups POST requests; disables Save until settled.
 let powerUpsRoomId = null; // The room whose power-ups fill the "Current match" column.
 let eventFilter = 'noHits';
 let botsRoomId = null; // The match shown on the bots tab.
@@ -1156,6 +1172,16 @@ function recordPowerUpEdits(values) {
 	lastPowerUpValues = values;
 }
 
+function formatPowerUpPercent(share) {
+	const pct = Math.round(share * 1000) / 10;
+	return `${Number.isInteger(pct) ? pct : pct.toFixed(1)}%`;
+}
+
+function powerUpDropShare() {
+	const share = lastState?.nextMatchSettings?.powerUpShare;
+	return typeof share === 'number' && Number.isFinite(share) ? share : null;
+}
+
 function formatPowerUpShare(weight, totalWeight) {
 	if (totalWeight <= 0) return '–';
 	const pct = weight * 100 / totalWeight;
@@ -1164,6 +1190,13 @@ function formatPowerUpShare(weight, totalWeight) {
 
 function renderPowerUpsState(values) {
 	if (!shownPowerUps) return;
+	const dropShare = powerUpDropShare();
+	const help = $('powerups-help');
+	if (help) {
+		help.textContent = dropShare === 0
+			? t('powerUpsHelpZero')
+			: t('powerUpsHelp', formatPowerUpPercent(dropShare ?? 0.8));
+	}
 	const enabledCount = POWER_UP_SPECS.filter((spec) => values[spec.key]).length;
 	const totalWeight = POWER_UP_SPECS.reduce((sum, spec) => sum + (values[spec.key] ? spec.weight : 0), 0);
 	$('powerups-count').textContent = t('powerUpsEnabledCount', enabledCount, POWER_UP_SPECS.length);
@@ -1172,12 +1205,21 @@ function renderPowerUpsState(values) {
 		$(`powerup-${spec.key}`)?.classList.toggle('changed', enabled !== shownPowerUps[spec.key]);
 		$(`powerup-row-${spec.key}`)?.classList.toggle('off', !enabled);
 		const share = $(`powerup-share-${spec.key}`);
-		if (share) share.textContent = enabled ? formatPowerUpShare(spec.weight, totalWeight) : '–';
+		if (share) {
+			const pct = enabled ? formatPowerUpShare(spec.weight, totalWeight) : '–';
+			share.textContent = pct;
+			share.title = enabled ? t('powerUpShareTitle', pct) : '';
+		}
 	}
 	$('powerups-enable-all').disabled = enabledCount === POWER_UP_SPECS.length;
 	$('powerups-disable-all').disabled = enabledCount === 0;
+	const saveButton = $('powerups-save');
+	if (saveButton) saveButton.disabled = powerUpSavesInFlight > 0;
 	const note = $('powerups-note');
-	if (enabledCount === 0) {
+	if (dropShare === 0) {
+		note.textContent = t('powerUpsZeroDropNote');
+		note.className = 'form-note warn';
+	} else if (enabledCount === 0) {
 		note.textContent = t('powerUpsAllOffNote');
 		note.className = 'form-note warn';
 	} else {
@@ -1234,7 +1276,7 @@ function setAllPowerUps(enabled) {
 
 function savePowerUps(event) {
 	event.preventDefault();
-	if (!shownPowerUps) return;
+	if (!shownPowerUps || powerUpSavesInFlight > 0) return;
 	const values = powerUpFormValues();
 	recordPowerUpEdits(values);
 	const changed = {};
@@ -1247,6 +1289,8 @@ function savePowerUps(event) {
 		submittedSeq[kind] = powerUpEditSeq[kind] ?? 0;
 		inFlightPowerUps[kind] = (inFlightPowerUps[kind] ?? 0) + 1;
 	}
+	powerUpSavesInFlight++;
+	renderPowerUpsState(values);
 	const mine = session;
 	act(t('done.powerUps'), async () => {
 		let saved;
@@ -1259,6 +1303,7 @@ function savePowerUps(event) {
 			throw error;
 		} finally {
 			if (mine === session) {
+				powerUpSavesInFlight = Math.max(0, powerUpSavesInFlight - 1);
 				for (const kind of Object.keys(changed)) {
 					if ((inFlightPowerUps[kind] ?? 0) <= 1) delete inFlightPowerUps[kind];
 					else inFlightPowerUps[kind]--;
@@ -1753,6 +1798,7 @@ function formatSetting(name, value) {
 	if (typeof value === 'boolean') return value ? t('on') : t('off');
 	if (name === 'ghostBombCooldownMs') return `${value / 1000} ${t('seconds')}`;
 	if (name === 'botMix') return value ? BOT_TIERS.map((tier) => `${t(`tier.${tier}`)} ${value[tier]}%`).join(' · ') : t('usualSplit');
+	if (name === 'powerUpShare') return formatPowerUpPercent(value);
 	if (name === 'enabledPowerUps') {
 		const enabled = POWER_UP_SPECS.filter((spec) => value?.[spec.key] !== false);
 		const disabled = POWER_UP_SPECS.filter((spec) => value?.[spec.key] === false);
@@ -1971,6 +2017,7 @@ function clearSession() {
 	editedPowerUps.clear();
 	for (const key of Object.keys(inFlightPowerUps)) delete inFlightPowerUps[key];
 	for (const key of Object.keys(powerUpEditSeq)) delete powerUpEditSeq[key];
+	powerUpSavesInFlight = 0;
 	powerUpsRoomId = null;
 	inviteCodes.clear();
 	eventTypes.clear();
@@ -1994,10 +2041,11 @@ function clearSession() {
 	}
 	for (const value of document.querySelectorAll('.stat .value')) value.textContent = '–';
 	showMetricCharts();
-	for (const id of ['total-phases', 'memory-heap', 'powerups-count']) $(id).textContent = '';
+	for (const id of ['total-phases', 'memory-heap', 'powerups-count', 'powerups-help']) $(id).textContent = '';
 	for (const stat of document.querySelectorAll('.stat')) stat.classList.remove('ok', 'warn', 'bad');
 	$('rooms-count').textContent = '0';
 	$('powerups-form').reset();
+	$('powerups-save').disabled = false;
 	$('powerups-note').textContent = '';
 	$('powerups-note').className = 'form-note muted';
 	$('settings-form').reset();
@@ -2053,7 +2101,15 @@ $('powerups-form').addEventListener('submit', savePowerUps);
 $('powerups-form').addEventListener('input', markPowerUpsChanged);
 $('powerups-enable-all').addEventListener('click', () => setAllPowerUps(true));
 $('powerups-disable-all').addEventListener('click', () => setAllPowerUps(false));
-$('powerups-revert').addEventListener('click', () => { if (shownPowerUps) fillPowerUpsForm(shownPowerUps); });
+$('powerups-revert').addEventListener('click', () => {
+	if (!shownPowerUps) return;
+	if (powerUpSavesInFlight > 0) {
+		for (const [kind, value] of Object.entries(shownPowerUps)) setPowerUpControl(kind, value);
+		markPowerUpsChanged();
+	} else {
+		fillPowerUpsForm(shownPowerUps);
+	}
+});
 $('powerups-room').addEventListener('change', (event) => { powerUpsRoomId = event.target.value; render(); });
 $('settings-form').addEventListener('submit', saveSettings);
 $('settings-form').addEventListener('input', markChanged);

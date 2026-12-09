@@ -1032,8 +1032,18 @@ tr.down td {
 	margin-top: 0.75rem;
 }
 
-.powerup-list {
+.powerup-list-head {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 1rem;
 	margin-top: 0.75rem;
+	padding: 0 3.35rem 0.35rem 0;
+	font-size: 0.78rem;
+	font-weight: 500;
+}
+
+.powerup-list {
 	border-top: 1px solid var(--line);
 }
 
