@@ -5,12 +5,28 @@ import { EventLog } from './event-log.js';
 import { readGhostConfig, writeGhostConfig } from './ghost-config-store.js';
 import { createHttpApp } from './http-app.js';
 import { decode, MATCH_LEFT_CLOSE_CODE } from './protocol.js';
+import { createTickScheduler } from './tick-scheduler.js';
 
 export function createGameServer({ movementSpeed = 5, countdownMs, playAgainCountdownMs, startCountdownMs, inviteBaseUrl, roomCapacity,
   collapseStartMs, collapseIntervalMs, matchDurationMs, map, powerUpShare, adminToken, adminGithub, adminGithubFetch, eventLogPath, ghostConfigPath,
-  admissionMs = 30000, pingMs = 30000,
+  admissionMs = 30000, pingMs = 30000, maxCatchUpTicks, autoTick = true,
   burst = 240, rate = 60, maxPayload = 4096, maxBuffered = 262144, onError = (error) => console.error('Server error:', error) } = {}) {
-  const game = new Game({ movementSpeed, countdownMs, playAgainCountdownMs, startCountdownMs, inviteBaseUrl, roomCapacity, collapseStartMs, collapseIntervalMs, matchDurationMs, map,
+  const tickDurations = [];
+  let game;
+  let metrics;
+  const runTick = () => {
+    const start = performance.now();
+    game.tick();
+    metrics.tickDurationMs = performance.now() - start;
+    tickDurations.push(metrics.tickDurationMs);
+  };
+  // Validate scheduler options before opening files or starting background intervals.
+  const tickLoop = createTickScheduler({
+    intervalMs: 1000 / TICK_RATE,
+    maxCatchUpTicks,
+    onTick: runTick,
+  });
+  game = new Game({ movementSpeed, countdownMs, playAgainCountdownMs, startCountdownMs, inviteBaseUrl, roomCapacity, collapseStartMs, collapseIntervalMs, matchDurationMs, map,
     powerUpShare });
   let saveGhostConfig;
   if (ghostConfigPath) {
@@ -32,8 +48,7 @@ export function createGameServer({ movementSpeed = 5, countdownMs, playAgainCoun
   const metricSampleMs = 1000;
   const metricWindowMs = 5 * 60 * 1000;
   const metricSamples = [];
-  const tickDurations = [];
-  const metrics = {
+  metrics = {
     tickDurationMs: 0,
     cpuPercent: 0,
     outgoingBytesPerSecond: 0,
@@ -107,13 +122,18 @@ export function createGameServer({ movementSpeed = 5, countdownMs, playAgainCoun
     const query = new URL(request.url, 'http://localhost').searchParams;
     const snapshotFormat = query.get('snapshot');
     const collapseSnapshots = snapshotFormat === 'binary-v2';
+    const binarySnapshots = collapseSnapshots || snapshotFormat === 'binary';
     const rankedSnapshots = collapseSnapshots && query.get('squadRank') === '1';
     const standingsSnapshots = rankedSnapshots && query.get('standings') === '1';
-    const powerUpSnapshots = query.get('powerUps') === '1' && (standingsSnapshots || snapshotFormat === null);
-    // Bomb Pass (#318) adds tile 'w' and power-up flag bit 4, which older powerUps=1 decoders reject.
+    const powerUpSnapshots = query.get('powerUps') === '1' && (standingsSnapshots || !binarySnapshots);
+    // Bomb Pass (#318) adds tile 'w' and flag bit 4; Fast Fuse (#320) adds tile 'f' and flag bit 6.
+    // Older powerUps=1 decoders reject unknown tiles and flags, so each capability is negotiated separately.
     const bombPassSnapshots = powerUpSnapshots && query.get('bombPass') === '1';
+    const fastFuseSnapshots = powerUpSnapshots && query.get('fastFuse') === '1';
     // Binary version 6 adds healing tile cooldowns (#144) after the power-ups of version 5.
     const healSnapshots = powerUpSnapshots && standingsSnapshots && query.get('heal') === '1';
+    // Binary version 7 adds Mischief Skull tiles ('c') and active player curses (#322) after version 6.
+    const curseSnapshots = query.get('curses') === '1' && (healSnapshots || !binarySnapshots);
     const coastlineCollapse = query.get('collapseShape') === '1';
     const ghostControls = query.get('ghosts') === '1' && snapshotFormat !== 'binary';
     const shortGhostCooldown = query.get('ghostCooldown5s') === '1';
@@ -124,7 +144,6 @@ export function createGameServer({ movementSpeed = 5, countdownMs, playAgainCoun
     const spectatorStats = query.get('spectatorStats') === '1';
     // The client shows a 3, 2, 1 countdown while the match holds tick 0.
     const startCountdown = query.get('startCountdown') === '1';
-    const binarySnapshots = collapseSnapshots || snapshotFormat === 'binary';
     let stopping = false;
     const close = (code) => {
       if (stopping) return;
@@ -141,8 +160,8 @@ export function createGameServer({ movementSpeed = 5, countdownMs, playAgainCoun
       const payload = Buffer.isBuffer(fields) ? fields : JSON.stringify({ v: 0, type, ...fields });
       socket.send(payload);
     }, { binarySnapshots, collapseSnapshots, rankedSnapshots, standingsSnapshots, powerUpSnapshots, bombPassSnapshots,
-      healSnapshots, coastlineCollapse, ghostControls, shortGhostCooldown, ghostDeadline, hitFeedback, combatStats,
-      spectatorStats, startCountdown, close });
+      fastFuseSnapshots, healSnapshots, curseSnapshots, coastlineCollapse, ghostControls, shortGhostCooldown,
+      ghostDeadline, hitFeedback, combatStats, spectatorStats, startCountdown, close });
     let tokens = burst, last = performance.now(), alive = true;
     const admission = setTimeout(() => { if (!client.room) close(1008); }, admissionMs);
     const heartbeat = setInterval(() => {
@@ -173,18 +192,13 @@ export function createGameServer({ movementSpeed = 5, countdownMs, playAgainCoun
       game.disconnect(client, { voluntary: code === MATCH_LEFT_CLOSE_CODE });
     });
   });
-  const tick = setInterval(() => {
-    const start = performance.now();
-    game.tick();
-    metrics.tickDurationMs = performance.now() - start;
-    tickDurations.push(metrics.tickDurationMs);
-  }, 1000 / TICK_RATE);
-  return { http, game, metrics,
+  if (autoTick) tickLoop.start();
+  return { http, game, metrics, tick: runTick,
     listen(port = 3000, host = '127.0.0.1') { return new Promise((resolve, reject) => {
       http.once('error', reject); http.listen(port, host, () => { http.off('error', reject); resolve(http.address()); });
     }); },
     async close() {
-      clearInterval(tick);
+      tickLoop.stop();
       clearInterval(sampleMetrics);
       for (const timer of timers) clearTimeout(timer);
       for (const socket of wss.clients) socket.terminate();

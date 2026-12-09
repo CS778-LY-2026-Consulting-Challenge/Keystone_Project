@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import { WebSocket } from 'ws';
 import snapshotReader from '../../shared/snapshot-reader.js';
 import { getMap } from '../src/maps.js';
+import { DEFAULT_ENABLED_POWER_UPS, POWER_UP_KINDS } from '../src/power-ups.js';
 import { createGameServer } from '../src/server.js';
 
 const TOKEN = 'test-admin-token';
@@ -354,7 +355,9 @@ test('admin state reports settings, metrics, lobbies and matches', async t => {
     map: { name: null, width: 100, height: 100 }, movementSpeed: 5, countdownMs: 150, matchDurationMs: 210_000,
     collapseStartMs: 60_000, collapseIntervalMs: 15_000, finalStageAtMs: server.game.finalStageMs,
     ghostsEnabled: false, ghostBombCooldownMs: 5_000, ghostPlayEndsAtMs: 150_000,
-    botFillEnabled: true, maxBots: 98, botMix: null
+    botFillEnabled: true, maxBots: 98, botMix: null,
+    powerUpShare: 0.8,
+    enabledPowerUps: DEFAULT_ENABLED_POWER_UPS
   });
 
   // One room stays in the lobby, the other starts a match.
@@ -395,7 +398,7 @@ test('admin state reports per-interval tick p95 and expires history by sample ti
   let now = 0;
   t.mock.method(performance, 'now', () => now);
   t.mock.timers.enable({ apis: ['setInterval'] });
-  const { server, state } = await fixture(t);
+  const { server, state } = await fixture(t, { autoTick: false });
   t.mock.method(server.game, 'tick', () => {
     now += now === 1_500 ? 50 : now > 1_000 ? 12 : 2;
   });
@@ -403,6 +406,7 @@ test('admin state reports per-interval tick p95 and expires history by sample ti
   assert.deepEqual((await state()).metricHistory, { endMs: 0, windowMs: 300_000, samples: [] });
   for (let at = 50; at <= 2_000; at += 50) {
     now = at;
+    server.tick();
     t.mock.timers.tick(50);
   }
 
@@ -1072,4 +1076,66 @@ test('admin bot fill switch and limit apply to new matches without restarting', 
   server.game.tick();
   assert.equal(pvpRoom.phase, 'finished');
   assert.deepEqual(pvpRoom.result, { winnerSquadId: lobby2.squadId, reason: 'last_squad' });
+});
+
+test('admin enabledPowerUps config validates, merges partial updates and controls next-match spawns', async t => {
+  const { server, admin, connect, state } = await fixture(t, { powerUpShare: 1 });
+  const send = (path, body) => admin(path, post(body));
+
+  // Invalid enabledPowerUps payloads are rejected without altering current settings.
+  for (const bad of [{}, null, ['bomb'], { bomb: 1 }, { bomb: 'true' }, { unknownItem: false }]) {
+    await assertNoStore(await send('/admin/api/config', { enabledPowerUps: bad }), 400);
+  }
+  assert.deepEqual((await state()).nextMatchSettings.enabledPowerUps, DEFAULT_ENABLED_POWER_UPS);
+
+  const host = await connect();
+  host.send({ type: 'create_room', displayName: 'Host', requestId: 1 });
+  const { roomId, inviteCode } = await host.wait(m => m.type === 'joined');
+
+  // Start a match with all power-ups enabled.
+  const first = await assertNoStore(await send('/admin/api/match/start', { roomId }), 200);
+  assert.deepEqual(first.settings.enabledPowerUps, DEFAULT_ENABLED_POWER_UPS);
+  const firstRoom = server.game.rooms.get(inviteCode);
+  assert.ok(firstRoom.combat.hiddenPowerUps.size > 0);
+
+  // Disable every power-up except throwGlove, bombPass and fastFuse via a partial update.
+  const kept = new Set(['throwGlove', 'bombPass', 'fastFuse']);
+  const disableOthers = Object.fromEntries(
+    POWER_UP_KINDS.filter(kind => !kept.has(kind)).map(kind => [kind, false])
+  );
+  const updated = await assertNoStore(await send('/admin/api/config', { enabledPowerUps: disableOthers }), 200);
+  assert.equal(updated.nextMatchSettings.powerUpShare, 1);
+  assert.equal(updated.nextMatchSettings.enabledPowerUps.throwGlove, true);
+  assert.equal(updated.nextMatchSettings.enabledPowerUps.bombPass, true);
+  assert.equal(updated.nextMatchSettings.enabledPowerUps.fastFuse, true);
+  assert.equal(updated.nextMatchSettings.enabledPowerUps.bomb, false);
+
+  // Running match retains its original enabledPowerUps snapshot.
+  assert.deepEqual((await state()).rooms[0].settings.enabledPowerUps, DEFAULT_ENABLED_POWER_UPS);
+
+  // Reset applies the new toggles: walls still all hide power-ups (powerUpShare=1), only 't', 'w' and 'f'.
+  const filtered = await assertNoStore(await send('/admin/api/match/reset', { roomId }), 200);
+  assert.deepEqual(filtered.settings.enabledPowerUps, updated.nextMatchSettings.enabledPowerUps);
+  const filteredTiles = new Set(server.game.rooms.get(inviteCode).combat.hiddenPowerUps.values());
+  assert.ok(filteredTiles.size > 0);
+  for (const tile of filteredTiles) assert.ok(tile === 't' || tile === 'w' || tile === 'f', `unexpected tile ${tile}`);
+
+  // Partial update disabling the remaining power-ups leaves every wall empty on reset.
+  const allOffReply = await assertNoStore(await send('/admin/api/config', {
+    enabledPowerUps: { throwGlove: false, bombPass: false, fastFuse: false },
+  }), 200);
+  assert.ok(POWER_UP_KINDS.every(kind => allOffReply.nextMatchSettings.enabledPowerUps[kind] === false));
+  await assertNoStore(await send('/admin/api/match/reset', { roomId }), 200);
+  assert.equal(server.game.rooms.get(inviteCode).combat.hiddenPowerUps.size, 0);
+});
+
+test('admin state exposes effective powerUpShare when configured to 0', async t => {
+  const { server, admin, connect, state } = await fixture(t, { powerUpShare: 0 });
+  assert.equal((await state()).nextMatchSettings.powerUpShare, 0);
+  const host = await connect();
+  host.send({ type: 'create_room', displayName: 'Host', requestId: 1 });
+  const { roomId, inviteCode } = await host.wait(m => m.type === 'joined');
+  const started = await assertNoStore(await admin('/admin/api/match/start', post({ roomId })), 200);
+  assert.equal(started.settings.powerUpShare, 0);
+  assert.equal(server.game.rooms.get(inviteCode).combat.hiddenPowerUps.size, 0);
 });

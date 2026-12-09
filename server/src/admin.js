@@ -3,6 +3,7 @@ import { createAdminAuth } from './admin-auth.js';
 import { EVENT_LIMIT } from './event-log.js';
 import { BOT_DIFFICULTIES } from './bots.js';
 import { COLLAPSE_WARNING_MS, MAX_BOTS, MIN_GHOST_BOMB_COOLDOWN_MS, playerCounts, TICK_RATE } from './game.js';
+import { POWER_UP_KINDS } from './power-ups.js';
 
 // The admin API, mounted at /admin/api. server/ADMIN.md describes it.
 export function adminRouter({ game, metrics, eventLog, saveGhostConfig, token, authorize }) {
@@ -19,8 +20,9 @@ export function adminRouter({ game, metrics, eventLog, saveGhostConfig, token, a
           error: `send any of ghostsEnabled (boolean), ghostBombCooldownMs (integer >= ${MIN_GHOST_BOMB_COOLDOWN_MS}), `
             + `botFillEnabled (boolean), maxBots (integer from 0 to ${MAX_BOTS}), `
             + `collapseStartMs (integer >= ${COLLAPSE_WARNING_MS}), collapseIntervalMs (integer >= ${COLLAPSE_WARNING_MS}, `
-            + `last wave <= ${game.settings.matchDurationMs} ms) and `
-            + 'botMix (null, or whole percentages for beginner, regular and advanced that add up to 100)'
+            + `last wave <= ${game.settings.matchDurationMs} ms), `
+            + 'botMix (null, or whole percentages for beginner, regular and advanced that add up to 100) and '
+            + `enabledPowerUps (non-empty object of booleans for ${POWER_UP_KINDS.join(', ')})`
         });
       }
       res.json({ nextMatchSettings: game.settings });

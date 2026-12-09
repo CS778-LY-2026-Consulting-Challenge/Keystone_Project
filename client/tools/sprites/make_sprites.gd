@@ -58,8 +58,9 @@ const EXPLOSION_FRAMES: Array[int] = [2, 3, 4, 5]
 const BLAST_EDGE := Color("e46d3a")
 ## How many pixels the edge of a blast tile moves in, for each pixel along it.
 const BLAST_WAVE: Array[int] = [1, 0, 0, 0, 0, 1, 1, 0, 0, 0, 0, 1, 1, 0, 0, 1]
-## Power-up icons (#145, #318, #319), in the order of their map tiles b, r, s, k, p, h, d, x, t, w: extra bomb,
-## longer blast, speed, kick, shield, heal, and the rare remote, pierce, throw glove and bomb pass boots, which get a rainbow edge. They are drawn here at 16 px after icons in the Ninja Adventure pack
+## Power-up icons (#145, #318, #319, #320, #322), in the order of their map tiles b, r, s, k, p, h, d, x, t, w, f, c: extra bomb,
+## longer blast, speed, kick, shield, heal, the rare remote, pierce, throw glove and bomb pass boots (with a rainbow edge),
+## fast fuse, and the cursed Mischief Skull (with a purple aura and glowing crimson eyes). They are drawn here at 16 px after icons in the Ninja Adventure pack
 ## (Items/Projectile/Bomb.png, Ui/Skill Icon/Items & Weapon/Boot.png, Ui/Skill Icon/Job & Action/Punch.png,
 ## Ui/Skill Icon/Spell/DefenseUpgrade.png and Ui/Receptacle/IconHeart.png), because most of those are 24 px.
 ## In each picture "." is clear and "o" is the outline; the other letters are colours from the palette.
@@ -228,12 +229,45 @@ const POWER_UP_BOMB_PASS: Array[String] = [
 	"........oooooo..",
 	"................",
 ]
+## Fast fuse (#320): a golden lightning bolt stamped on the urgent red bomb's fuse.
+const POWER_UP_BOLT: Array[String] = [
+	"...oooo.",
+	"..ohggo.",
+	".ohggo..",
+	"ohggoooo",
+	"oggggggo",
+	"ooooggo.",
+	"...oggo.",
+	"..ogfo..",
+	"..ofo...",
+	"..oo....",
+]
+## The Mischief Skull (#322): bone skull with glowing crimson eyes and a purple aura.
+const POWER_UP_SKULL: Array[String] = [
+	"................",
+	"....vvvvvvvv....",
+	"..vvoooooooovv..",
+	".vvoawwwwwwaovv.",
+	".vowwwwwwwwwwov.",
+	".vowooowwooowov.",
+	".vowoRowwoRowov.",
+	".vowooowwooowov.",
+	".voawwwoowwwaov.",
+	"..voawwoowwaov..",
+	"..vowwwwwwwwov..",
+	"...vowowwowov...",
+	"...voaoaaoaov...",
+	"...voooooooov...",
+	"....vvvvvvvv....",
+	"................",
+]
 ## The outer edge of a rare icon cycles through these palette colours.
 const RAINBOW: Array[String] = ["e0394c", "ff9554", "ffe18d", "74a334", "71ddee", "a5608b"]
 const POWER_UP_COLOURS := {
 	"o": "1b1826", "w": "ffffff", "b": "2d697b", "l": "79b8ce", "y": "f1c471", "s": "79b8ce",
 	"r": "e66a3a", "p": "ff8b62", "f": "e46d3a", "g": "ffd94a", "h": "fff4c2",
 	"m": "4a5270", "R": "e0394c", "P": "ef9597", "C": "9c6546", "d": "ef914f",
+	"a": "abc2bc", "v": "a5608b",
 }
 
 var _here := ""
@@ -367,9 +401,13 @@ func _power_ups() -> Image:
 	_draw(heal, POWER_UP_PLUS, Vector2i(TILE - POWER_UP_PLUS[0].length(), 0))
 	var pierce := _picture(POWER_UP_CRATE)
 	_draw(pierce, POWER_UP_ARROW, Vector2i.ZERO)
+	var fast_fuse := Image.create(TILE, TILE, false, Image.FORMAT_RGBA8)
+	var red_bomb := _swap(source, BOMB_URGENT)
+	fast_fuse.blit_rect(red_bomb, Rect2i(Vector2i.ZERO, red_bomb.get_size()), Vector2i(0, TILE - red_bomb.get_height()))
+	_draw(fast_fuse, POWER_UP_BOLT, Vector2i(TILE - POWER_UP_BOLT[0].length(), 0))
 	return _strip([bomb, _blast_icon(), _picture(POWER_UP_SPEED), _picture(POWER_UP_KICK), _picture(POWER_UP_SHIELD), heal,
 		_rainbow_edge(_picture(POWER_UP_REMOTE)), _rainbow_edge(pierce), _rainbow_edge(_picture(POWER_UP_THROW)),
-		_rainbow_edge(_picture(POWER_UP_BOMB_PASS))])
+		_rainbow_edge(_picture(POWER_UP_BOMB_PASS)), fast_fuse, _picture(POWER_UP_SKULL)])
 
 
 ## Colours the outer edge of a rare icon: every pixel next to a clear one or the tile's border, in RAINBOW order.

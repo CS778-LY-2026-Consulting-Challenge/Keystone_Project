@@ -268,14 +268,23 @@ See [Ghost rules](ghost-rules.md) for the gameplay transitions.
 
 ### Power-ups (#145)
 
-A client opts into [power-ups](power-ups.md) with `powerUps=1` in the `/ws` query: on its own for JSON snapshots, or with the version 4 binary options for [binary version 5](binary-snapshots.md). Bomb Pass (#318) is negotiated separately with `bombPass=1` alongside `powerUps=1`. A client that did not opt into `powerUps=1` sees power-up tiles as `.` and gets no `powerUps` field. A client without `bombPass=1` sees `w` tiles as `.`, gets no `bombPass` flag, omits `powerUps` for players whose only pickup is Bomb Pass, and its human player leaves `w` on the floor without picking up Bomb Pass so client prediction and Kick behavior stay aligned (bots and `bombPass=1` players can still collect `w`).
+A client opts into [power-ups](power-ups.md) with `powerUps=1` in the `/ws` query: on its own for JSON snapshots, or with the version 4 binary options for [binary version 5](binary-snapshots.md). Bomb Pass (#318) and Fast Fuse (#320) are negotiated independently with `bombPass=1` and `fastFuse=1` alongside `powerUps=1`. A client that did not opt into `powerUps=1` sees all power-up tiles as `.` and gets no `powerUps` field. Any client without `bombPass=1` sees `w` tiles as `.` and gets no `bombPass` flag, and any client without `fastFuse=1` sees `f` tiles as `.` and gets no `fastFuse` flag, omitting `powerUps` whenever all visible fields match the starting values. Any human client without `bombPass=1` leaves `w` on the floor so client prediction and Kick behavior stay aligned, and any human client without `fastFuse=1` leaves `f` on the floor (bots and opted-in clients can still collect them).
 
 | Location | Added fields | Meaning |
 |---|---|---|
-| `Player` | Optional `powerUps: {bombs: integer 1–4, range: integer 1–4, speed: integer 0–2, kick: boolean, shield: boolean, remote: boolean, pierce: boolean, bombPass?: boolean, throwGlove?: boolean}` | Present only while the player's power-ups differ from the start: 1 bomb, range 1, speed 0, no kick, shield, remote, pierce, bomb pass or throw glove. `bombPass` is sent only when `bombPass=1` is negotiated (#318), and `throwGlove` is optional for backward compatibility with older servers (#319). |
-| `snapshot` | `tileChanges[].tile` may also be `b`, `r`, `s`, `k`, `p`, `h`, `d`, `x`, `t`, or `w` (with `bombPass=1`) | A wall broke and left that power-up. |
+| `Player` | Optional `powerUps: {bombs: integer 1–4, range: integer 1–4, speed: integer 0–2, kick: boolean, shield: boolean, remote: boolean, pierce: boolean, bombPass?: boolean, throwGlove?: boolean, fastFuse?: boolean}` | Present only while the player's visible power-ups differ from the start: 1 bomb, range 1, speed 0, no kick, shield, remote, pierce, bomb pass, throw glove or fast fuse. `bombPass` is sent only when `bombPass=1` is negotiated (#318), `throwGlove` is optional for backward compatibility with older servers (#319), and `fastFuse` is sent only when `fastFuse=1` is negotiated (#320). |
+| `snapshot` | `tileChanges[].tile` may also be `b`, `r`, `s`, `k`, `p`, `h`, `d`, `x`, `t`, `w` (with `bombPass=1`), or `f` (with `fastFuse=1`) | A wall broke and left that power-up. |
 
 `map.tiles` in `match_start` never shows a power-up, because they are all hidden when a match starts.
+
+### Mischief Skull curses (#322)
+
+A client opts into [Mischief Skull](power-ups.md#mischief-skull-curses-322) tiles (`c`) and active player curses with `curses=1` in the `/ws` query: on its own or with JSON snapshot options (including `?snapshot=json&curses=1` or `powerUps=1&curses=1`), or with the version 6 binary options for [binary version 7](binary-snapshots.md). A client without `curses=1` sees `c` tiles as `.`, receives no `curse` field, and its human player leaves `c` on the floor without picking it up and cannot receive curses through contact transfer (and clears any active curse if resuming on a client without `curses=1`) so older clients are never silently cursed; bots and `curses=1` players still participate in curses.
+
+| Location | Added fields | Meaning |
+|---|---|---|
+| `Player` | Optional `curse: {type: "reverse" \| "slow" \| "no_bomb" \| "auto_bomb", remainingMs: integer >= 1}` | Present only while the living player has an active Mischief Skull curse. Omitted once expired or knocked out. |
+| `snapshot` | `tileChanges[].tile` may also be `c` | A breakable wall uncovered a Mischief Skull (or a skull became floor `.` when picked up or burned). |
 
 ### Player characters (#236)
 
@@ -324,7 +333,7 @@ Collapse warnings last 5 seconds and leave tiles passable. By default, the arena
 | Setting | Value |
 |---|---|
 | Arena | 100 × 100 tiles with solid and breakable walls. Each spawn has at least two adjacent floor tiles. Read dimensions and the initial grid from `match_start.map`. |
-| Bomb fuse | 2000 ms (40 ticks) |
+| Bomb fuse | 2000 ms (40 ticks), or 1200 ms (24 ticks) with [Fast Fuse](power-ups.md#kinds) (#320) |
 | Blast reach | Up to 1 tile in each cardinal direction at the start, plus the origin, and up to 4 with [power-ups](power-ups.md). An unobstructed range-1 blast covers 5 tiles. |
 | Active bombs per player | 1, up to 4 with power-ups |
 | Health | 3 hearts at spawn, 1 heart lost per damaging tick |
@@ -333,7 +342,7 @@ Collapse warnings last 5 seconds and leave tiles passable. By default, the arena
 
 - Each tick resolves movement and bomb placement before detonations. Process placement attempts in ascending `playerId` order for both humans and bots. A floor tile can hold one active bomb, so the eligible player with the lowest `playerId` gets the tile. Assign increasing `bombId` values within the match as placements succeed. A bomb releases its owner's slot when it detonates.
 - Players already on a tile when a bomb is placed can move off it. An active bomb blocks all movement into its tile, including a return by a player who left it. A blocked step updates `facing` and uses the usual movement cooldown, as with a wall. Players can enter the tile starting on the tick after detonation, subject to normal movement rules.
-- A bomb placed on tick `T` starts with `fuseRemainingMs: 2000` and counts down by 50 ms per tick. A chain reaction or Remote can trigger it sooner. Otherwise the last bomb snapshot is on `T + 39` with 50 ms left, and it detonates on `T + 40`. A bomb that detonates on its placement tick appears only as an explosion. An explosion starts with `remainingMs: 650` on detonation tick `D`, has 50 ms left on `D + 12` and is absent from `D + 13` onward.
+- A bomb placed on tick `T` starts with `fuseDurationMs` and `fuseRemainingMs` set to `2000` (40 ticks), or `1200` (24 ticks) when its placer holds Fast Fuse (#320), and counts down by 50 ms per tick. A chain reaction, Remote or an erupting volcanic vent can trigger it sooner. Otherwise the last bomb snapshot is on `T + 39` (or `T + 23` for Fast Fuse) with 50 ms left, and it detonates on `T + 40` (or `T + 24`). A bomb that detonates on its placement tick appears only as an explosion. An explosion starts with `remainingMs: 650` on detonation tick `D`, has 50 ms left on `D + 12` and is absent from `D + 13` onward.
 - A solid wall stops a blast before its tile. A breakable wall is included in the blast and stops it there. Any bomb reached detonates immediately in the same tick. All blasts in that tick use the same pre-detonation walls. Destroyed walls become floor before the next tick.
 - Damage happens on the detonation tick. Each bomb keeps the player who placed it as its owner, including when kicked or triggered by another bomb. Each blast can damage its own bomb's owner and opponents. Other members of that owner's squad are immune. A living player can take damage again when `elapsedMs >= invulnerableUntilMs`. A dropped connection leaves the player vulnerable for up to 10 seconds, as described in the [ghost rules](ghost-rules.md#disconnects-and-intentional-exits). Bombs they already placed still detonate.
 - Everyone who reaches 0 hearts on the same tick is knocked out together. If several bombs can damage a player that tick, the lowest `bombId` among them supplies the cause. Record the resolved bomb ID as `knockout.bombId` and the credited attacker's player and squad IDs as `knockout.ownerPlayerId` and `knockout.ownerSquadId`. If a player moved that bomb by kicking it, the last successful kicker is the attacker. Otherwise the placer is the attacker. For example, if A's Bomb 1 triggers B's Bomb 2 and only Bomb 2 hits C, check C's immunity against B's squad. If that blast knocks C out, record Bomb 2 and B's player and squad IDs. If D had kicked Bomb 2 and moved it before the blast, record D's IDs instead.

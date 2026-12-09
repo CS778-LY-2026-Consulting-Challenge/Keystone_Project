@@ -1,5 +1,5 @@
 import { MAX_HEARTS } from './combat.js';
-import { BOT_SPEED_LIMIT, MAX } from './power-ups.js';
+import { activeCurse, BOT_SPEED_LIMIT, isSkull, MAX, reverseMove } from './power-ups.js';
 import { directions } from './protocol.js';
 
 const moves = ['up', 'down', 'left', 'right'];
@@ -59,7 +59,7 @@ export function forecastDanger(combat, warnedWave, ventDanger = null) {
   };
 }
 
-function findEscape(combat, player, dangerAt, firstMoveTick, moveInterval, maxSteps) {
+function findEscape(combat, player, dangerAt, firstMoveTick, moveInterval, maxSteps, avoidSkulls = true) {
   const start = player.y * combat.width + player.x;
   const bombPass = Boolean(player.bombPass);
   const queue = [{ x: player.x, y: player.y, steps: 0, firstMove: 'none' }];
@@ -74,6 +74,7 @@ function findEscape(combat, player, dangerAt, firstMoveTick, moveInterval, maxSt
       if (!combat.canEnter(nextX, nextY, bombPass)) continue;
       const nextTile = nextY * combat.width + nextX;
       if (visited.has(nextTile)) continue;
+      if (avoidSkulls && isSkull(combat.tiles[nextTile])) continue;
       const escapeMove = steps === 0 ? move : firstMove;
       const dangerTick = dangerAt(nextX, nextY);
       if (dangerTick === undefined) return escapeMove;
@@ -82,9 +83,10 @@ function findEscape(combat, player, dangerAt, firstMoveTick, moveInterval, maxSt
       queue.push({ x: nextX, y: nextY, steps: steps + 1, firstMove: escapeMove });
     }
   }
-  return 'none';
+  return avoidSkulls ? findEscape(combat, player, dangerAt, firstMoveTick, moveInterval, maxSteps, false) : 'none';
 }
 
+// Mischief Skulls ('c') are never sought.
 function wantsPowerUp(player, tile) {
   switch (tile) {
     case 'b': return player.maxBombs < MAX.bombs;
@@ -95,6 +97,7 @@ function wantsPowerUp(player, tile) {
     case 'h': return player.hp < MAX_HEARTS;
     case 'x': return !player.pierce;
     case 'w': return !player.bombPass;
+    case 'f': return !player.fastFuse;
     default: return false;
   }
 }
@@ -109,7 +112,8 @@ function findPowerUpMove(combat, player, dangerAt) {
       const [dx, dy] = directions[move];
       const nextX = x + dx, nextY = y + dy;
       const tile = nextY * combat.width + nextX;
-      if (visited.has(tile) || !combat.canEnter(nextX, nextY, bombPass) || dangerAt(nextX, nextY) !== undefined) continue;
+      if (visited.has(tile) || !combat.canEnter(nextX, nextY, bombPass) || isSkull(combat.tiles[tile]) ||
+          dangerAt(nextX, nextY) !== undefined) continue;
       visited.add(tile);
       const routeMove = steps === 0 ? move : firstMove;
       if (wantsPowerUp(player, combat.tiles[tile])) return routeMove;
@@ -130,6 +134,9 @@ export class BotController {
   }
 
   chooseMove(player, { combat, tick }, dangerAt, moveInterval) {
+    // Keep this.move as the desired physical direction; invert the returned command while reversed so movePlayer lands there (#322).
+    const reversed = activeCurse(player, tick * combat.tickMs)?.type === 'reverse';
+    const commandFor = move => (reversed ? reverseMove(move) : move);
     const advanced = this.difficulty === 'advanced';
     const regular = this.difficulty === 'regular';
     const reactsToDanger = (x, y) => advanced ? dangerAt(x, y) !== undefined
@@ -140,7 +147,7 @@ export class BotController {
       if (advanced || escapeMove !== 'none') {
         this.move = escapeMove;
         this.nextTurnTick = tick + 8;
-        return this.move;
+        return commandFor(this.move);
       }
     }
 
@@ -148,7 +155,7 @@ export class BotController {
       const powerUpMove = findPowerUpMove(combat, player, dangerAt);
       if (powerUpMove !== 'none') {
         this.move = powerUpMove;
-        return this.move;
+        return commandFor(this.move);
       }
     }
 
@@ -158,9 +165,15 @@ export class BotController {
       const x = player.x + dx, y = player.y + dy;
       return combat.canEnter(x, y, bombPass) && !reactsToDanger(x, y);
     };
-    if (tick < this.nextTurnTick && (this.move === 'none' || safe(this.move))) return this.move;
+    const safeWithoutSkull = move => {
+      if (!safe(move)) return false;
+      const [dx, dy] = directions[move];
+      return !isSkull(combat.tiles[(player.y + dy) * combat.width + (player.x + dx)]);
+    };
+    if (tick < this.nextTurnTick && (this.move === 'none' || safeWithoutSkull(this.move))) return commandFor(this.move);
 
-    const choices = moves.filter(safe);
+    const preferred = moves.filter(safeWithoutSkull);
+    const choices = preferred.length > 0 ? preferred : moves.filter(safe);
     if (choices.length === 0 || this.random() < 0.15) {
       this.move = 'none';
       this.nextTurnTick = tick + 4 + Math.floor(this.random() * 9);
@@ -168,7 +181,7 @@ export class BotController {
       this.move = choices[Math.floor(this.random() * choices.length)];
       this.nextTurnTick = tick + 8 + Math.floor(this.random() * 29);
     }
-    return this.move;
+    return commandFor(this.move);
   }
 
   wantsBomb(player, { combat, players, tick }, dangerAt, moveInterval, canSeeOpponent = () => true) {
@@ -187,7 +200,7 @@ export class BotController {
     if (this.difficulty === 'regular') return true;
 
     const additionalBlastTicks = new Map();
-    markBlast(combat, player, tick + combat.fuseMs / combat.tickMs, additionalBlastTicks, new Set());
+    markBlast(combat, player, tick + combat.fuseFor(player) / combat.tickMs, additionalBlastTicks, new Set());
     const dangerWithBombAt = (x, y) => {
       const existing = dangerAt(x, y);
       const additional = additionalBlastTicks.get(y * combat.width + x);

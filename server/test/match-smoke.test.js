@@ -4,20 +4,20 @@ import { getMap } from '../src/maps.js';
 import { fixture, joinPair, startPair } from '../test-support/websocket.js';
 
 test('scripted players join by invite and receive the result of a bot match', { timeout: 15_000 }, async t => {
-  t.mock.timers.enable({ apis: ['setInterval'] });
   let clock;
   t.after(() => clearTimeout(clock));
 
-  const { connect } = await fixture(t, {
+  const { server, connect } = await fixture(t, {
     map: getMap('island'),
     collapseStartMs: 5_000,
     collapseIntervalMs: 5_000,
-    matchDurationMs: 45_000
+    matchDurationMs: 45_000,
+    autoTick: false
   });
 
   // Advance five game ticks at a time, yielding so both WebSockets can drain.
   function advanceClock() {
-    t.mock.timers.tick(250);
+    for (let i = 0; i < 5; i++) server.tick();
     clock = setTimeout(advanceClock, 1);
   }
   clock = setTimeout(advanceClock, 1);

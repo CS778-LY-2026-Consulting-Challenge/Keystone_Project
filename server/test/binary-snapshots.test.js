@@ -435,7 +435,7 @@ test('binary v6 carries healing tile cooldowns after the power-ups', () => {
   const { first } = setup();
   const room = first.client.room;
   const start = { ...first.last('match_start'), map };
-  const powerUps = { bombs: 2, range: 3, speed: 1, kick: true, shield: false, remote: false, pierce: true, bombPass: true, throwGlove: true };
+  const powerUps = { bombs: 2, range: 3, speed: 1, kick: true, shield: false, remote: false, pierce: true, bombPass: true, throwGlove: true, fastFuse: true };
   const players = room.players.map((player, index) => (index === 0 ? { ...player, powerUps } : player));
   const snapshot = { tick: 7, ackSeq: 0, players, remainingMs: 1000, finalStage: false,
     collapseWarning: null, result: null, healCooldowns: [{ x: 15, y: 15, remainingMs: 20_000 }, { x: 99, y: 2, remainingMs: 1 }] };
