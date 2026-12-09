@@ -110,6 +110,9 @@ export function createGameServer({ movementSpeed = 5, countdownMs, playAgainCoun
     const rankedSnapshots = collapseSnapshots && query.get('squadRank') === '1';
     const standingsSnapshots = rankedSnapshots && query.get('standings') === '1';
     const powerUpSnapshots = query.get('powerUps') === '1' && (standingsSnapshots || snapshotFormat === null);
+    // Bomb Pass (#318) adds tile 'w' and flag bit 4; Fast Fuse (#320) adds tile 'f' and flag bit 6.
+    // Older powerUps=1 decoders reject unknown tiles and flags, so each capability is negotiated separately.
+    const bombPassSnapshots = powerUpSnapshots && query.get('bombPass') === '1';
     const fastFuseSnapshots = powerUpSnapshots && query.get('fastFuse') === '1';
     // Binary version 6 adds healing tile cooldowns (#144) after the power-ups of version 5.
     const healSnapshots = powerUpSnapshots && standingsSnapshots && query.get('heal') === '1';
@@ -137,8 +140,9 @@ export function createGameServer({ movementSpeed = 5, countdownMs, playAgainCoun
       if (socket.bufferedAmount > maxBuffered) { close(1008); return; }
       const payload = Buffer.isBuffer(fields) ? fields : JSON.stringify({ v: 0, type, ...fields });
       socket.send(payload);
-    }, { binarySnapshots, collapseSnapshots, rankedSnapshots, standingsSnapshots, powerUpSnapshots, fastFuseSnapshots, healSnapshots,
-      coastlineCollapse, ghostControls, shortGhostCooldown, ghostDeadline, hitFeedback, combatStats, spectatorStats, close });
+    }, { binarySnapshots, collapseSnapshots, rankedSnapshots, standingsSnapshots, powerUpSnapshots, bombPassSnapshots,
+      fastFuseSnapshots, healSnapshots, coastlineCollapse, ghostControls, shortGhostCooldown, ghostDeadline, hitFeedback,
+      combatStats, spectatorStats, close });
     let tokens = burst, last = performance.now(), alive = true;
     const admission = setTimeout(() => { if (!client.room) close(1008); }, admissionMs);
     const heartbeat = setInterval(() => {

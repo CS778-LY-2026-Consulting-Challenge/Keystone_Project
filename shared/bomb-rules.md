@@ -11,7 +11,7 @@ See [Protocol v0](protocol-v0.md#combat-fields-101) for the message fields and c
 
 ## Bomb collision
 
-- When a bomb is placed, any player already on its tile can leave. An active bomb blocks entry to its tile, including re-entry.
+- When a bomb is placed, any player already on its tile can leave. An active bomb blocks entry to its tile, including re-entry, except for living players holding [Bomb Pass](power-ups.md#kinds) (`w`, #318), who can walk onto tiles containing active bombs (ghosts cannot). When a living player holds both Kick (`k`) and Bomb Pass (`w`), Bomb Pass takes precedence over [kicking](power-ups.md#kicking) so walking into a bomb enters its tile instead of kicking it.
 - A step blocked by a bomb updates the player's facing and uses the normal movement cooldown, as with a wall.
 - Players can enter the tile starting on the tick after detonation, subject to normal movement rules.
 

@@ -488,11 +488,13 @@ export class Game {
     return true;
   }
   connect(send, { binarySnapshots = false, collapseSnapshots = false, rankedSnapshots = false, standingsSnapshots = false,
-    powerUpSnapshots = false, fastFuseSnapshots = false, healSnapshots = false, coastlineCollapse = false, ghostControls = false,
-    shortGhostCooldown = false, ghostDeadline = false, hitFeedback = false, combatStats = false, spectatorStats = false, close } = {}) {
+    powerUpSnapshots = false, bombPassSnapshots = false, fastFuseSnapshots = false, healSnapshots = false, coastlineCollapse = false,
+    ghostControls = false, shortGhostCooldown = false, ghostDeadline = false, hitFeedback = false,
+    combatStats = false, spectatorStats = false, close } = {}) {
+    const canSeeBombPass = powerUpSnapshots && bombPassSnapshots;
     const canSeeFastFuse = powerUpSnapshots && fastFuseSnapshots;
     return { send, close, binarySnapshots, collapseSnapshots, rankedSnapshots, standingsSnapshots, powerUpSnapshots,
-      fastFuseSnapshots: canSeeFastFuse, healSnapshots, coastlineCollapse,
+      bombPassSnapshots: canSeeBombPass, fastFuseSnapshots: canSeeFastFuse, healSnapshots, coastlineCollapse,
       ghostControls, shortGhostCooldown, ghostDeadline, hitFeedback, lastGhostRevision: -1, combatStats, lastCombatDamage: -1,
       spectatorStats, lastSpectatorStatsRevision: -1,
       room: null, player: null, ready: false, startPending: false, highestSeq: 0, ackSeq: 0,
@@ -693,7 +695,7 @@ export class Game {
     const state = { roomId: room.roomId, phase: 'lobby', seatCount: room.members.size, maxSeats: this.roomCapacity,
       countdownMs, hostPlayerId: lobbyHost(room).player.playerId };
     for (const client of room.members) {
-      // A join or readiness change can cancel a start before the same tick broadcasts.
+      // A join, departure or readiness change can cancel a start before the same tick broadcasts.
       if (client.startPending && countdownMs !== 0) {
         client.startPending = false;
         this.error(client, 'INVALID_ACTION');
@@ -824,7 +826,7 @@ export class Game {
       Object.assign(player, { x: tile % this.map.width, y: Math.floor(tile / this.map.width), facing: 'down',
         hp: MAX_HEARTS, invulnerableUntilMs: 0, character: player.chosenCharacter ?? randomCharacter(), maxBombs: START.bombs,
         blastRange: this.startRange, speed: START.speed, kick: START.kick, shield: START.shield, remote: START.remote,
-        pierce: START.pierce, throwGlove: START.throwGlove, fastFuse: START.fastFuse, droppedPowerUps: false });
+        pierce: START.pierce, bombPass: START.bombPass, throwGlove: START.throwGlove, fastFuse: START.fastFuse, droppedPowerUps: false });
     });
     // Keep participant IDs and wire order independent of human or bot status.
     room.players = shuffle(players);
@@ -969,22 +971,52 @@ export class Game {
         ...(!hasDefaultPowerUps(player, startPowerUps) && { powerUps: powerUpState(player) }) };
     });
     // Clients without powerUps=1 see all power-up tiles as floor and get no powerUps field.
-    // Clients with powerUps=1 but without fastFuse=1 see 'f' as floor and get no fastFuse flag (#320).
+    // Clients with powerUps=1 filter 'w'/bombPass (#318) and 'f'/fastFuse (#320) independently by capability.
     const plainPlayers = players.map(({ powerUps, ...player }) => player);
-    let legacyPowerUpPlayers;
-    const getLegacyPowerUpPlayers = () => (legacyPowerUpPlayers ??= players.map(({ powerUps, ...player }) => {
-      if (!powerUps) return player;
-      const { fastFuse, ...rest } = powerUps;
-      if (rest.bombs === startPowerUps.bombs && rest.range === startPowerUps.range && rest.speed === startPowerUps.speed &&
-          !rest.kick && !rest.shield && !rest.remote && !rest.pierce && !rest.throwGlove) return player;
-      return { ...player, powerUps: rest };
-    }));
+    const filteredPlayers = new Map();
+    const playersFor = client => {
+      if (!client.powerUpSnapshots) return plainPlayers;
+      if (client.bombPassSnapshots && client.fastFuseSnapshots) return players;
+      const key = (Number(client.bombPassSnapshots) << 1) | Number(client.fastFuseSnapshots);
+      let cached = filteredPlayers.get(key);
+      if (!cached) {
+        cached = players.map(({ powerUps, ...player }) => {
+          if (!powerUps) return player;
+          const visible = { ...powerUps };
+          if (!client.bombPassSnapshots) delete visible.bombPass;
+          if (!client.fastFuseSnapshots) delete visible.fastFuse;
+          if (visible.bombs === startPowerUps.bombs && visible.range === startPowerUps.range && visible.speed === startPowerUps.speed &&
+              !visible.kick && !visible.shield && !visible.remote && !visible.pierce && !visible.bombPass && !visible.throwGlove &&
+              !visible.fastFuse) return player;
+          return { ...player, powerUps: visible };
+        });
+        filteredPlayers.set(key, cached);
+      }
+      return cached;
+    };
     const plainTile = tile => (POWER_UP_PATTERN.test(tile) ? '.' : tile);
+    const filterTile = (tile, client) => {
+      if (!client.powerUpSnapshots) return plainTile(tile);
+      if (!client.bombPassSnapshots && tile === 'w') return '.';
+      if (!client.fastFuseSnapshots && tile === 'f') return '.';
+      return tile;
+    };
     const plainChanges = tileChanges.map(change => ({ ...change, tile: plainTile(change.tile) }));
-    let legacyPowerUpChanges;
-    const getLegacyPowerUpChanges = () => (legacyPowerUpChanges ??= tileChanges.map(
-      change => (change.tile === 'f' ? { ...change, tile: '.' } : change)
-    ));
+    const filteredChanges = new Map();
+    const changesFor = client => {
+      if (!client.powerUpSnapshots) return plainChanges;
+      if (client.bombPassSnapshots && client.fastFuseSnapshots) return tileChanges;
+      const key = (Number(client.bombPassSnapshots) << 1) | Number(client.fastFuseSnapshots);
+      let cached = filteredChanges.get(key);
+      if (!cached) {
+        cached = tileChanges.map(change => {
+          const tile = filterTile(change.tile, client);
+          return tile === change.tile ? change : { ...change, tile };
+        });
+        filteredChanges.set(key, cached);
+      }
+      return cached;
+    };
     const ghostRevision = room.ghostRevision;
     const clients = [...recipients];
     const needsGhostState = client => client.connected && hasMatchGhostControls(client) &&
@@ -1054,8 +1086,7 @@ export class Game {
           hits: [...hits].map(([playerId, hp]) => ({ playerId, hp })) });
         if (!client.connected) continue;
       }
-      const shown = !client.powerUpSnapshots ? plainPlayers
-        : client.fastFuseSnapshots ? players : getLegacyPowerUpPlayers();
+      const shown = playersFor(client);
       const snapshot = {
         matchId: room.matchId,
         tick: room.tick,
@@ -1073,9 +1104,7 @@ export class Game {
         healCooldowns,
       };
       if (!client.binarySnapshots) {
-        const changes = !client.powerUpSnapshots ? plainChanges
-          : client.fastFuseSnapshots ? tileChanges : getLegacyPowerUpChanges();
-        client.send('snapshot', { ...snapshot, ...combat, tileChanges: changes });
+        client.send('snapshot', { ...snapshot, ...combat, tileChanges: changesFor(client) });
         continue;
       }
       const baseTick = Math.max(client.lastAckTick, client.fullMapTick);
@@ -1083,8 +1112,13 @@ export class Game {
       let map;
       if (full) {
         room.fullTiles ??= room.combat.tiles.join('');
-        let tiles = !client.powerUpSnapshots ? room.fullTiles.replace(POWER_UP_PATTERN_ALL, '.')
-          : client.fastFuseSnapshots ? room.fullTiles : room.fullTiles.replaceAll('f', '.');
+        let tiles = room.fullTiles;
+        if (!client.powerUpSnapshots) {
+          tiles = tiles.replace(POWER_UP_PATTERN_ALL, '.');
+        } else {
+          if (!client.bombPassSnapshots) tiles = tiles.replaceAll('w', '.');
+          if (!client.fastFuseSnapshots) tiles = tiles.replaceAll('f', '.');
+        }
         if (!client.collapseSnapshots) tiles = tiles.replaceAll('~', '#');
         map = { tiles };
         client.fullMapTick = room.tick;
@@ -1093,9 +1127,7 @@ export class Game {
         if (room.lastMapChangeTick > baseTick) {
           for (const [index, changedAt] of room.mapChanges) {
             if (changedAt > baseTick) {
-              let tile = room.combat.tiles[index];
-              if (!client.powerUpSnapshots) tile = plainTile(tile);
-              else if (!client.fastFuseSnapshots && tile === 'f') tile = '.';
+              const tile = filterTile(room.combat.tiles[index], client);
               changes.push([index, tile === '~' && !client.collapseSnapshots ? '#' : tile]);
             }
           }
@@ -1225,8 +1257,9 @@ export class Game {
     }
     const [dx, dy] = directions[move];
     const x = player.x + dx, y = player.y + dy;
-    // Check the destination so players already on a bomb tile can leave it.
-    if (room.combat.isOpenFloor(x, y)) {
+    const canPassBombs = player.hp > 0 && Boolean(player.bombPass);
+    // Check the destination so players already on a bomb tile can leave it, and Bomb Pass lets living players cross bombs (#318).
+    if (room.combat.canEnter(x, y, canPassBombs)) {
       if (player.hp > 0) {
         // The tile a living player is leaving also blocks sliding bombs until the step ends.
         player.stepFromTile = player.y * room.combat.width + player.x;
@@ -1332,15 +1365,20 @@ export class Game {
         activeBots.push([bot, controller]);
       }
       room.combat.slideBombs(room.tick, room.players);
-      const fastFuseByPlayer = new Map();
+      const bombPassHumans = new Set();
+      const fastFuseHumans = new Set();
       for (const client of room.members) {
-        if (client.player) fastFuseByPlayer.set(client.player, client.fastFuseSnapshots);
+        if (client.bombPassSnapshots) bombPassHumans.add(client.player);
+        if (client.fastFuseSnapshots) fastFuseHumans.add(client.player);
       }
       for (const player of room.players) {
         if (player.hp === 0) continue;
         const isBot = room.botControllers.has(player);
-        const allowFastFuse = isBot || Boolean(fastFuseByPlayer.get(player));
-        const change = room.combat.collect(player, MAX_HEARTS, isBot, { allowFastFuse });
+        // Human players only collect Bomb Pass (#318) or Fast Fuse (#320) when their client negotiated that capability.
+        const change = room.combat.collect(player, MAX_HEARTS, isBot, {
+          allowBombPass: isBot || bombPassHumans.has(player),
+          allowFastFuse: isBot || fastFuseHumans.has(player),
+        });
         if (change) tileChanges.set(change.y * this.map.width + change.x, change);
       }
       for (const [bot, controller] of activeBots) {
@@ -1449,7 +1487,8 @@ export class Game {
     player.droppedPowerUps = true;
     const tiles = droppedPowerUps(player, { ...START, range: this.startRange });
     Object.assign(player, { maxBombs: START.bombs, blastRange: this.startRange, speed: START.speed, kick: START.kick,
-      shield: START.shield, remote: START.remote, pierce: START.pierce, throwGlove: START.throwGlove, fastFuse: START.fastFuse });
+      shield: START.shield, remote: START.remote, pierce: START.pierce, bombPass: START.bombPass, throwGlove: START.throwGlove,
+      fastFuse: START.fastFuse });
     if (tiles.length) room.pendingDrops.push({ playerId: player.playerId, x: player.x, y: player.y, tiles });
   }
   // At the end of each tick: knocked-out players drop the power-ups they picked up, in playerId order (#270). This
@@ -1501,6 +1540,7 @@ export class Game {
       client.room = null;
       room.playerIds.delete(client.player.playerId);
       room.squads.get(client.player.squadId).delete(client);
+      room.startRequested = false;
       room.countdownEndsAt = null;
       room.lobbyDirty = true;
       // Readiness and broadcasts are reconsidered on the next tick. Removal

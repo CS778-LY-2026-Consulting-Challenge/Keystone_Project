@@ -226,6 +226,13 @@ export class Combat {
     return this.isFloor(tile) && !this.bombs.has(tile);
   }
 
+  // Whether a player may step onto (x, y). Bomb Pass lets living players cross tiles that hold a bomb (#318).
+  canEnter(x, y, bombPass = false) {
+    if (!this.inBounds(x, y)) return false;
+    const tile = y * this.width + x;
+    return this.isFloor(tile) && (bombPass || !this.bombs.has(tile));
+  }
+
   // Whether a player may place another bomb: each has `maxBombs` at a time, one to start with.
   hasBombLeft(player) {
     return (this.activeBombs.get(player.playerId) ?? 0) < (player.maxBombs ?? START.bombs);
@@ -380,10 +387,10 @@ export class Combat {
   }
 
   // Gives a player the power-up under them. Returns the tile change, or null.
-  collect(player, maxHearts, isBot = false, { allowFastFuse = true } = {}) {
+  collect(player, maxHearts, isBot = false, options) {
     const tile = player.y * this.width + player.x;
     const powerUp = this.tiles[tile];
-    if (!isPowerUp(powerUp) || (powerUp === 'f' && !allowFastFuse) || !applyPowerUp(player, powerUp, maxHearts, isBot)) return null;
+    if (!isPowerUp(powerUp) || !applyPowerUp(player, powerUp, maxHearts, isBot, options)) return null;
     this.tiles[tile] = '.';
     return { x: player.x, y: player.y, tile: '.' };
   }
