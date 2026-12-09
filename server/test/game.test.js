@@ -83,7 +83,7 @@ test('burst folds to one pending input; stale seq does not overwrite or refresh 
   const s = setup(); s.start(); const a = s.clients[0].client;
   const spawnX = a.player.x;
   for (let seq = 1; seq <= 120; seq++) s.game.handle(a, { type: 'input', seq, move: seq === 120 ? 'none' : 'right', placeBomb: seq === 50 });
-  assert.deepEqual(a.pending, { move: 'none', placeBomb: true, detonate: false, lastSeq: 120 });
+  assert.deepEqual(a.pending, { move: 'none', placeBomb: true, detonate: false, throwBomb: false, lastSeq: 120 });
   s.game.tick(); assert.equal(a.pending, null); assert.equal(a.ackSeq, 120); assert.equal(a.player.x, spawnX);
   s.game.handle(a, { type: 'input', seq: 121, move: 'right', placeBomb: false }); s.game.tick();
   const x = a.player.x;

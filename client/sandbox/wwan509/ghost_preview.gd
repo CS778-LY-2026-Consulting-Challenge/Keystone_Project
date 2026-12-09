@@ -130,7 +130,7 @@ func _restart() -> void:
 	_update_overlay()
 
 
-func _on_input_sent(move: String, place_bomb: bool, _detonate: bool) -> void:
+func _on_input_sent(move: String, place_bomb: bool, _detonate: bool, _throw_bomb: bool) -> void:
 	_held_move = move
 	if place_bomb:
 		_pending_bomb = true

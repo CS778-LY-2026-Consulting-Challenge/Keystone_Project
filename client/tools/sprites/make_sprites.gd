@@ -58,8 +58,8 @@ const EXPLOSION_FRAMES: Array[int] = [2, 3, 4, 5]
 const BLAST_EDGE := Color("e46d3a")
 ## How many pixels the edge of a blast tile moves in, for each pixel along it.
 const BLAST_WAVE: Array[int] = [1, 0, 0, 0, 0, 1, 1, 0, 0, 0, 0, 1, 1, 0, 0, 1]
-## Power-up icons (#145, #320), in the order of their map tiles b, r, s, k, p, h, d, x, f: extra bomb, longer blast,
-## speed, kick, shield, heal, the rare remote and pierce (which get a rainbow edge), and fast fuse. They are drawn here at 16 px after icons in the Ninja Adventure pack
+## Power-up icons (#145, #319, #320), in the order of their map tiles b, r, s, k, p, h, d, x, t, f: extra bomb, longer blast,
+## speed, kick, shield, heal, the rare remote, pierce and throw glove (which get a rainbow edge), and fast fuse. They are drawn here at 16 px after icons in the Ninja Adventure pack
 ## (Items/Projectile/Bomb.png, Ui/Skill Icon/Items & Weapon/Boot.png, Ui/Skill Icon/Job & Action/Punch.png,
 ## Ui/Skill Icon/Spell/DefenseUpgrade.png and Ui/Receptacle/IconHeart.png), because most of those are 24 px.
 ## In each picture "." is clear and "o" is the outline; the other letters are colours from the palette.
@@ -189,6 +189,25 @@ const POWER_UP_ARROW: Array[String] = [
 	"ooooooooooooooRo",
 	".............oo.",
 	".............o..",
+]
+## The rare throw glove (#319): a red and gold throwing glove with an upward lob arrow.
+const POWER_UP_THROW: Array[String] = [
+	"........oo......",
+	".......owwo.....",
+	"......owggwo....",
+	".....owggggwo...",
+	"......oowwoo....",
+	"..oooo.owwo.....",
+	".oPPRo.oooo.....",
+	".oPRRoooooooo...",
+	".oPRRoPRRRRRPo..",
+	".oPRRRRRRRRRPo..",
+	".oRRRRRRRRRRRo..",
+	"..oRRRRRRRRRo...",
+	"..ooooooooooo...",
+	"..ogggggggggo...",
+	"..oyyyyyyyyyo...",
+	"...ooooooooo....",
 ]
 ## Fast fuse (#320): a golden lightning bolt stamped on the urgent red bomb's fuse.
 const POWER_UP_BOLT: Array[String] = [
@@ -347,7 +366,7 @@ func _power_ups() -> Image:
 	fast_fuse.blit_rect(red_bomb, Rect2i(Vector2i.ZERO, red_bomb.get_size()), Vector2i(0, TILE - red_bomb.get_height()))
 	_draw(fast_fuse, POWER_UP_BOLT, Vector2i(TILE - POWER_UP_BOLT[0].length(), 0))
 	return _strip([bomb, _blast_icon(), _picture(POWER_UP_SPEED), _picture(POWER_UP_KICK), _picture(POWER_UP_SHIELD), heal,
-		_rainbow_edge(_picture(POWER_UP_REMOTE)), _rainbow_edge(pierce), fast_fuse])
+		_rainbow_edge(_picture(POWER_UP_REMOTE)), _rainbow_edge(pierce), _rainbow_edge(_picture(POWER_UP_THROW)), fast_fuse])
 
 
 ## Colours the outer edge of a rare icon: every pixel next to a clear one or the tile's border, in RAINBOW order.

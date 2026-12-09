@@ -36,8 +36,8 @@ const BANNER_TIME := 1.6
 const BANNER_FADE_TIME := 0.35
 const STREAK_WINDOW_MSEC := 4000
 const STREAK_TITLES: Array[String] = ["KNOCKOUT!", "DOUBLE KNOCKOUT!", "TRIPLE KNOCKOUT!", "QUAD KNOCKOUT!"]
-## Power-up icons (#145, #320), one 96 px tile each in the order of map.gd's POWER_UP_TILES: bomb, blast, speed, kick, shield, heal,
-## remote, pierce, fast fuse.
+## Power-up icons (#145, #319, #320), one 96 px tile each in the order of map.gd's POWER_UP_TILES: bomb, blast, speed, kick,
+## shield, heal, remote, pierce, throw glove, fast fuse.
 const POWER_UPS_TEX := preload("res://assets/power_ups/power_ups.png")
 const POWER_UP_ICON_SIZE := 44
 ## The width of the keys in a row of the controls hint, as in hud.tscn, and the size of a power-up icon there.
@@ -47,8 +47,9 @@ const HINT_ICON_SIZE := 36
 const KICK_ICON := 3
 const REMOTE_ICON := 6
 const PIERCE_ICON := 7
-const FAST_FUSE_ICON := 8
-## What each power-up icon in the HUD does, shown when you hover it (#246, #320).
+const THROW_GLOVE_ICON := 8
+const FAST_FUSE_ICON := 9
+## What each power-up icon in the HUD does, shown when you hover it (#246, #319, #320).
 const POWER_UP_TOOLTIPS := {
 	"bombs": "Bombs: how many you can have out at once",
 	"range": "Range: how far your blasts reach",
@@ -57,13 +58,15 @@ const POWER_UP_TOOLTIPS := {
 	"shield": "Shield: the next hit costs no heart",
 	"remote": "Remote: press E to set off all your bombs",
 	"pierce": "Pierce: your blasts go through crates",
+	"throwGlove": "Throw Glove: press F to lob a bomb over walls",
 	"fastFuse": "Fast Fuse: your bombs detonate in 1.2s",
 }
-## Extra rows in the controls hint while you hold these power-ups (#246, #320), in this order.
+## Extra rows in the controls hint while you hold these power-ups (#246, #319, #320), in this order.
 const POWER_UP_HINT_ROWS := [
 	{"key": "kick", "icon": KICK_ICON, "action": "Walk into a bomb: kick it"},
 	{"key": "remote", "cap": "E", "action": "Set off your bombs"},
 	{"key": "pierce", "icon": PIERCE_ICON, "action": "Blasts go through crates"},
+	{"key": "throwGlove", "cap": "F", "action": "Throw a bomb"},
 	{"key": "fastFuse", "icon": FAST_FUSE_ICON, "action": "Bombs detonate in 1.2s"},
 ]
 
@@ -198,6 +201,8 @@ func set_power_ups(power_ups: Dictionary) -> void:
 		_add_power_up(REMOTE_ICON, "E", "remote")
 	if power_ups.get("pierce", false):
 		_add_power_up(PIERCE_ICON, "", "pierce")
+	if power_ups.get("throwGlove", false):
+		_add_power_up(THROW_GLOVE_ICON, "F", "throwGlove")
 	if power_ups.get("fastFuse", false):
 		_add_power_up(FAST_FUSE_ICON, "", "fastFuse")
 

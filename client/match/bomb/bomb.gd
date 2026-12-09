@@ -22,6 +22,16 @@ const SPARK_FRAMES := 2
 const HEARTBEAT_SECONDS := 1.0
 const HEARTBEAT_MIN_SCALE := 0.92
 const HEARTBEAT_MAX_SCALE := 1.14
+## Smooth glide for kicked bombs (1 tile) and lob arc for thrown bombs (2+ tiles, #319).
+const SLIDE_ANIM_SECONDS := 0.10
+const THROW_ANIM_BASE_SECONDS := 0.16
+const THROW_ANIM_PER_TILE_SECONDS := 0.03
+const THROW_ANIM_MAX_SECONDS := 0.34
+const THROW_ARC_BASE_TILES := 0.55
+const THROW_ARC_PER_TILE := 0.15
+const THROW_ARC_MAX_TILES := 1.35
+const THROW_AIR_SCALE_BOOST := 0.18
+const COLOR_SHADOW := Color(0.06, 0.05, 0.10, 0.38)
 const BADGE_WIDTH := 13.6
 const BADGE_HEIGHT := 4.8
 const BADGE_TOP := -8.2
@@ -58,6 +68,13 @@ var _configured := false
 var _pulse_time := 0.0
 var _last_label_text := ""
 var _last_urgency_tier := -1
+var _move_start_offset := Vector2.ZERO
+var _move_elapsed := 0.0
+var _move_duration := 0.0
+var _move_arc_height := 0.0
+var _visual_offset := Vector2.ZERO
+var _air_lift := 0.0
+var _air_scale := 1.0
 
 @onready var _blast_preview: Node2D = $BlastPreview
 @onready var _body: Node2D = $Body
@@ -108,6 +125,7 @@ func configure(
 	_fuse_duration_ms = maxf(sanitized_duration, maxf(_fuse_remaining_ms, 1.0))
 	_blast_cells = _dedupe_cells(blast_cells)
 	_configured = true
+	_reset_move_animation()
 	set_process(true)
 
 	if is_node_ready():
@@ -165,12 +183,75 @@ func get_blast_cells() -> Array[Vector2i]:
 	return _blast_cells.duplicate()
 
 
+## Animates the bomb body and fuse overlay moving cleanly from a previous position offset to the current cell (#319).
+## Multi-tile moves (throws) follow a parabolic arc; single-tile moves (kicks or short edge throws) glide smoothly.
+func animate_move(from_offset: Vector2, tile_steps: int) -> void:
+	if not _configured or from_offset.length_squared() < 0.01 or tile_steps <= 0:
+		_reset_move_animation()
+		return
+	_move_start_offset = from_offset
+	_move_elapsed = 0.0
+	if tile_steps >= 2:
+		_move_duration = clampf(
+			THROW_ANIM_BASE_SECONDS + float(tile_steps) * THROW_ANIM_PER_TILE_SECONDS,
+			0.20,
+			THROW_ANIM_MAX_SECONDS
+		)
+		_move_arc_height = _tile_size * minf(
+			THROW_ARC_BASE_TILES + float(tile_steps) * THROW_ARC_PER_TILE,
+			THROW_ARC_MAX_TILES
+		)
+	else:
+		_move_duration = SLIDE_ANIM_SECONDS
+		_move_arc_height = 0.0
+	_apply_move_offset(0.0)
+
+
+func is_moving() -> bool:
+	return _move_duration > 0.0
+
+
+func get_visual_offset() -> Vector2:
+	return _visual_offset
+
+
+func _reset_move_animation() -> void:
+	_move_start_offset = Vector2.ZERO
+	_move_elapsed = 0.0
+	_move_duration = 0.0
+	_move_arc_height = 0.0
+	_visual_offset = Vector2.ZERO
+	_air_lift = 0.0
+	_air_scale = 1.0
+	if is_node_ready():
+		_body.position = Vector2.ZERO
+		_countdown_overlay.position = Vector2.ZERO
+
+
+func _apply_move_offset(progress: float) -> void:
+	var t := clampf(progress, 0.0, 1.0)
+	var ground := _move_start_offset.lerp(Vector2.ZERO, t)
+	var arc := sin(PI * t) if _move_arc_height > 0.0 else 0.0
+	_air_lift = _move_arc_height * arc
+	_air_scale = 1.0 + THROW_AIR_SCALE_BOOST * arc
+	_visual_offset = ground + Vector2(0.0, -_air_lift)
+	if is_node_ready():
+		_body.position = _visual_offset
+		_countdown_overlay.position = _visual_offset
+
+
 func _process(delta: float) -> void:
 	if not _configured:
 		set_process(false)
 		return
 
 	_pulse_time += delta
+	if _move_duration > 0.0:
+		_move_elapsed += delta
+		if _move_elapsed >= _move_duration:
+			_reset_move_animation()
+		else:
+			_apply_move_offset(_move_elapsed / _move_duration)
 	if _fuse_remaining_ms > 0.0:
 		_fuse_remaining_ms = maxf(_fuse_remaining_ms - delta * 1000.0, 0.0)
 		_update_label_text(false)
@@ -227,12 +308,17 @@ func _draw_bomb_body() -> void:
 	if not _configured:
 		return
 
+	if _air_lift > 0.5:
+		# Soft ground shadow directly below the airborne bomb to convey lob height (#319).
+		var shadow_radius := _tile_size * lerpf(0.28, 0.18, clampf(_air_lift / maxf(_tile_size, 1.0), 0.0, 1.0))
+		_body.draw_circle(Vector2(0.0, _air_lift + _tile_size * 0.24), shadow_radius, COLOR_SHADOW)
+
 	var is_urgent := _is_urgent()
 	var frame := SPARK_FRAMES if is_urgent else 0
 	if _pulse_value(is_urgent) > 0.5:
 		frame += 1
 	var frame_size := Vector2(BOMB_TEXTURE.get_width() / float(BODY_FRAMES), BOMB_TEXTURE.get_height())
-	var size := _tile_size * _heartbeat_scale()
+	var size := _tile_size * _heartbeat_scale() * _air_scale
 	_body.draw_texture_rect_region(
 		BOMB_TEXTURE,
 		Rect2(Vector2.ONE * (-size * 0.5), Vector2.ONE * size),
