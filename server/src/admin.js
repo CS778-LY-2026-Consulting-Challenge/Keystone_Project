@@ -2,7 +2,7 @@ import { createHash, timingSafeEqual } from 'node:crypto';
 import express from 'express';
 import { EVENT_LIMIT } from './event-log.js';
 import { BOT_DIFFICULTIES } from './bots.js';
-import { MAX_BOTS, MIN_GHOST_BOMB_COOLDOWN_MS, playerCounts, TICK_RATE } from './game.js';
+import { COLLAPSE_WARNING_MS, MAX_BOTS, MIN_GHOST_BOMB_COOLDOWN_MS, playerCounts, TICK_RATE } from './game.js';
 
 // The admin API, mounted at /admin/api. server/ADMIN.md describes it.
 const digest = (value) => createHash('sha256').update(value).digest();
@@ -33,7 +33,9 @@ export function adminRouter({ game, metrics, eventLog, saveGhostConfig, token })
       if (!game.configure(req.body, saveGhostConfig)) {
         return res.status(400).json({
           error: `send any of ghostsEnabled (boolean), ghostBombCooldownMs (integer >= ${MIN_GHOST_BOMB_COOLDOWN_MS}), `
-            + `botFillEnabled (boolean), maxBots (integer from 0 to ${MAX_BOTS}) and `
+            + `botFillEnabled (boolean), maxBots (integer from 0 to ${MAX_BOTS}), `
+            + `collapseStartMs (integer >= ${COLLAPSE_WARNING_MS}), collapseIntervalMs (integer >= ${COLLAPSE_WARNING_MS}, `
+            + `last wave <= ${game.settings.matchDurationMs} ms) and `
             + 'botMix (null, or whole percentages for beginner, regular and advanced that add up to 100)'
         });
       }

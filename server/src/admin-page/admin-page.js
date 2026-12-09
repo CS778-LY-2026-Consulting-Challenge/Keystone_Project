@@ -23,6 +23,8 @@ const TOKEN_KEY = 'keystone-admin-token';
 const LANGUAGE_KEY = 'keystone-admin-language';
 const VIEWS = ['overview', 'rooms', 'bots', 'mix', 'settings', 'events'];
 const BOT_TIERS = ['beginner', 'regular', 'advanced'];
+const COLLAPSE_WARNING_MS = 5000;
+const COLLAPSE_WAVE_COUNT = 9;
 // Tick time and CPU above these show amber, then red. A tick has 50 ms at 20 Hz.
 const TICK_WARN_MS = 10;
 const TICK_BAD_MS = 25;
@@ -120,8 +122,11 @@ const STRINGS = {
 		noRooms: 'No rooms yet. A room appears here when someone creates one in the game.',
 		nextMatch: 'Next match',
 		currentMatch: 'Current match',
-		settingsHelp: 'These apply to matches that start after you save, including rooms already in the lobby. Ghost settings survive a restart; bot fill settings reset to defaults.',
+		settingsHelp: 'These apply to matches that start after you save, including rooms already in the lobby. Ghost settings survive a restart; bot fill and collapse timing reset to defaults.',
 		ghostCooldownSeconds: 'Ghost bomb cooldown',
+		collapseSummary: (waves, finalAt, lastAt, duration) => `${waves} waves · final stage at ${finalAt} · last collapse at ${lastAt} (match ${duration})`,
+		collapseExceedsMatch: (lastAt, duration) => `Last collapse at ${lastAt} exceeds the ${duration} match length.`,
+		collapseMinSeconds: (minSeconds) => `Collapse start and interval must each be at least ${minSeconds} s.`,
 		seconds: 's',
 		save: 'Save',
 		undo: 'Undo',
@@ -292,8 +297,11 @@ const STRINGS = {
 		noRooms: '还没有房间。有人在游戏里创建房间后会显示在这里。',
 		nextMatch: '下一局',
 		currentMatch: '当前对局',
-		settingsHelp: '保存后开始的对局会使用这些设置，已经在大厅的房间也一样。幽灵设置在重启后保留，机器人填充设置在重启后恢复默认值。',
+		settingsHelp: '保存后开始的对局会使用这些设置，已经在大厅的房间也一样。幽灵设置在重启后保留，机器人填充和塌陷节奏在重启后恢复默认值。',
 		ghostCooldownSeconds: '幽灵炸弹冷却',
+		collapseSummary: (waves, finalAt, lastAt, duration) => `共 ${waves} 波 · 决赛阶段开始于 ${finalAt} · 最后一波于 ${lastAt}（对局 ${duration}）`,
+		collapseExceedsMatch: (lastAt, duration) => `最后一波在 ${lastAt}，超过了 ${duration} 的对局时长。`,
+		collapseMinSeconds: (minSeconds) => `第一次塌陷和塌陷间隔都必须至少为 ${minSeconds} 秒。`,
 		seconds: '秒',
 		save: '保存',
 		undo: '撤销',
@@ -904,8 +912,8 @@ function saveMixNext(event) {
 	act(t('done.mixNext'), () => api('POST', '/admin/api/config', { botMix: mix }));
 }
 
-// The form edits ghost and bot-fill settings; the bot mix for the next match is on the Bot mix tab. Each
-// poll updates only fields the user has not edited locally, so an unrelated update never discards a draft.
+// The form edits ghost, bot-fill and collapse settings; the bot mix for the next match is on the Bot mix tab.
+// Each poll updates only fields the user has not edited locally, so an unrelated update never discards a draft.
 // The table beside it compares one match's settings with the next.
 function showSettings(state) {
 	const next = state.nextMatchSettings;
@@ -914,6 +922,8 @@ function showSettings(state) {
 		ghostBombCooldownMs: next.ghostBombCooldownMs,
 		botFillEnabled: next.botFillEnabled,
 		maxBots: next.maxBots,
+		collapseStartMs: next.collapseStartMs,
+		collapseIntervalMs: next.collapseIntervalMs,
 	};
 	syncSettingsForm(editable);
 
@@ -943,6 +953,8 @@ function setSettingControl(name, value) {
 	else if (name === 'ghostBombCooldownMs') $('ghost-cooldown').value = value / 1000;
 	else if (name === 'botFillEnabled') $('bot-fill-enabled').checked = value;
 	else if (name === 'maxBots') $('max-bots').value = value;
+	else if (name === 'collapseStartMs') $('collapse-start').value = value / 1000;
+	else if (name === 'collapseIntervalMs') $('collapse-interval').value = value / 1000;
 }
 
 function fillSettingsForm(next) {
@@ -963,12 +975,51 @@ function syncSettingsForm(next) {
 
 function settingsFormValues() {
 	const maxBotsRaw = String($('max-bots').value).trim();
+	const collapseStartRaw = String($('collapse-start').value).trim();
+	const collapseIntervalRaw = String($('collapse-interval').value).trim();
 	return {
 		ghostsEnabled: $('ghosts-enabled').checked,
 		ghostBombCooldownMs: Math.round(Number($('ghost-cooldown').value) * 1000),
 		botFillEnabled: $('bot-fill-enabled').checked,
 		maxBots: maxBotsRaw === '' ? NaN : Number(maxBotsRaw),
+		collapseStartMs: collapseStartRaw === '' ? NaN : Math.round(Number(collapseStartRaw) * 1000),
+		collapseIntervalMs: collapseIntervalRaw === '' ? NaN : Math.round(Number(collapseIntervalRaw) * 1000),
 	};
+}
+
+function collapseLastWaveAtMs({ collapseStartMs, collapseIntervalMs }) {
+	return collapseStartMs + (COLLAPSE_WAVE_COUNT - 1) * collapseIntervalMs;
+}
+
+function settingsMatchDurationMs() {
+	return lastState?.nextMatchSettings?.matchDurationMs ?? shownSettings?.matchDurationMs;
+}
+
+function updateCollapseSummary(values = settingsFormValues()) {
+	const summary = $('collapse-summary');
+	const duration = settingsMatchDurationMs();
+	if (!shownSettings || !Number.isSafeInteger(duration)) {
+		summary.textContent = '';
+		summary.className = 'form-note muted';
+		return;
+	}
+	const { collapseStartMs, collapseIntervalMs } = values;
+	if (!Number.isSafeInteger(collapseStartMs) || collapseStartMs < COLLAPSE_WARNING_MS
+		|| !Number.isSafeInteger(collapseIntervalMs) || collapseIntervalMs < COLLAPSE_WARNING_MS) {
+		summary.textContent = t('collapseMinSeconds', COLLAPSE_WARNING_MS / 1000);
+		summary.className = 'form-note bad';
+		return;
+	}
+	const lastWaveAtMs = collapseLastWaveAtMs(values);
+	if (lastWaveAtMs > duration) {
+		summary.textContent = t('collapseExceedsMatch', formatDuration(lastWaveAtMs), formatDuration(duration));
+		summary.className = 'form-note bad';
+		return;
+	}
+	const finalAtMs = lastWaveAtMs - COLLAPSE_WARNING_MS;
+	summary.textContent = t('collapseSummary', COLLAPSE_WAVE_COUNT,
+		formatDuration(finalAtMs), formatDuration(lastWaveAtMs), formatDuration(duration));
+	summary.className = 'form-note muted';
 }
 
 function markChanged() {
@@ -978,15 +1029,31 @@ function markChanged() {
 	$('ghost-cooldown').classList.toggle('changed', values.ghostBombCooldownMs !== shownSettings.ghostBombCooldownMs);
 	$('bot-fill-enabled').classList.toggle('changed', values.botFillEnabled !== shownSettings.botFillEnabled);
 	$('max-bots').classList.toggle('changed', values.maxBots !== shownSettings.maxBots);
+	$('collapse-start').classList.toggle('changed', values.collapseStartMs !== shownSettings.collapseStartMs);
+	$('collapse-interval').classList.toggle('changed', values.collapseIntervalMs !== shownSettings.collapseIntervalMs);
+	updateCollapseSummary(values);
 }
 
 function saveSettings(event) {
 	event.preventDefault();
+	if (!shownSettings) return;
+	const values = settingsFormValues();
 	const changed = {};
-	for (const [name, value] of Object.entries(settingsFormValues())) {
+	for (const [name, value] of Object.entries(values)) {
 		if (value !== shownSettings[name]) changed[name] = value;
 	}
 	if (Object.keys(changed).length === 0) return;
+	if (Object.hasOwn(changed, 'collapseStartMs') || Object.hasOwn(changed, 'collapseIntervalMs')) {
+		if (!Number.isSafeInteger(values.collapseStartMs) || values.collapseStartMs < COLLAPSE_WARNING_MS
+			|| !Number.isSafeInteger(values.collapseIntervalMs) || values.collapseIntervalMs < COLLAPSE_WARNING_MS) {
+			return toast(t('collapseMinSeconds', COLLAPSE_WARNING_MS / 1000), true);
+		}
+		const duration = settingsMatchDurationMs();
+		const lastWaveAtMs = collapseLastWaveAtMs(values);
+		if (Number.isSafeInteger(duration) && lastWaveAtMs > duration) {
+			return toast(t('collapseExceedsMatch', formatDuration(lastWaveAtMs), formatDuration(duration)), true);
+		}
+	}
 	act(t('done.save'), async () => {
 		await api('POST', '/admin/api/config', changed);
 		shownSettings = null; // Refill the form from the server's answer.
@@ -1303,6 +1370,8 @@ function clearSession() {
 	for (const stat of document.querySelectorAll('.stat')) stat.classList.remove('ok', 'warn', 'bad');
 	$('rooms-count').textContent = '0';
 	$('settings-form').reset();
+	$('collapse-summary').textContent = '';
+	$('collapse-summary').className = 'form-note muted';
 }
 
 // --- Start --------------------------------------------------------------------

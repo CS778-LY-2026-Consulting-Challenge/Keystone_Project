@@ -2,14 +2,23 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
-import { MAX_BOTS, MIN_GHOST_BOMB_COOLDOWN_MS } from '../src/game.js';
+import { COLLAPSE_WARNING_MS, COLLAPSE_WAVE_COUNT, MAX_BOTS, MIN_GHOST_BOMB_COOLDOWN_MS } from '../src/game.js';
 
-test('the admin settings form exposes ghost and bot fill controls with server bounds', () => {
-  const html = readFileSync(new URL('../src/admin-page/index.html', import.meta.url), 'utf8');
-  const field = html.match(/<input id="ghost-cooldown"[^>]*>/)?.[0];
-  assert.ok(field);
-  const seconds = Number(field.match(/\bmin="([^"]+)"/)?.[1]);
-  assert.equal(seconds * 1000, MIN_GHOST_BOMB_COOLDOWN_MS);
+const html = readFileSync(new URL('../src/admin-page/index.html', import.meta.url), 'utf8');
+const source = readFileSync(new URL('../src/admin-page/admin-page.js', import.meta.url), 'utf8');
+const between = (start, end) => source.slice(source.indexOf(start), source.indexOf(end));
+
+test('the admin settings form exposes ghost, bot fill and collapse controls with server bounds', () => {
+  for (const [id, minMs] of [
+    ['ghost-cooldown', MIN_GHOST_BOMB_COOLDOWN_MS],
+    ['collapse-start', COLLAPSE_WARNING_MS],
+    ['collapse-interval', COLLAPSE_WARNING_MS],
+  ]) {
+    const field = html.match(new RegExp(`<input id="${id}"[^>]*>`))?.[0];
+    assert.ok(field, `expected #${id} input`);
+    const seconds = Number(field.match(/\bmin="([^"]+)"/)?.[1]);
+    assert.equal(seconds * 1000, minMs);
+  }
 
   const botFill = html.match(/<input id="bot-fill-enabled"[^>]*>/)?.[0];
   assert.ok(botFill && botFill.includes('type="checkbox"'));
@@ -19,15 +28,18 @@ test('the admin settings form exposes ghost and bot fill controls with server bo
   assert.equal(Number(maxBots.match(/\bmax="([^"]+)"/)?.[1]), MAX_BOTS);
 });
 
-const source = readFileSync(new URL('../src/admin-page/admin-page.js', import.meta.url), 'utf8');
-const between = (start, end) => source.slice(source.indexOf(start), source.indexOf(end));
+const settingsScript = between('function setSettingControl(', 'function showEvents(')
+  + between('function formatDuration(', 'function formatCountdown(');
 
-test('the admin settings form sends only changed bot fill fields and marks edits', async () => {
+function settingsHarness(initial, matchDurationMs = 300_000) {
   const writes = [];
+  const toasts = [];
   let pending;
   const makeControl = () => ({
     checked: false,
     value: '',
+    textContent: '',
+    className: '',
     classes: new Set(),
     classList: {
       toggle(name, on) {
@@ -37,22 +49,38 @@ test('the admin settings form sends only changed bot fill fields and marks edits
     },
   });
   const elements = new Map();
-  for (const id of ['ghosts-enabled', 'ghost-cooldown', 'bot-fill-enabled', 'max-bots']) {
+  for (const id of ['ghosts-enabled', 'ghost-cooldown', 'bot-fill-enabled', 'max-bots',
+    'collapse-start', 'collapse-interval', 'collapse-summary']) {
     const control = makeControl();
     control.classList.target = control;
     elements.set(id, control);
   }
-  const settingsCode = between('function setSettingControl(', 'function showEvents(');
   const context = vm.createContext({
+    COLLAPSE_WARNING_MS,
+    COLLAPSE_WAVE_COUNT,
+    lastState: { nextMatchSettings: { matchDurationMs } },
     shownSettings: null,
     $(id) { return elements.get(id); },
-    t: key => key,
-    act: (done, request) => { pending = request(); },
+    t: (key, ...args) => args.length ? `${key}:${args.join(',')}` : key,
+    toast(text, isError) { toasts.push({ text, isError }); },
+    act: (done, request) => { pending = request(); return pending; },
     api: async (method, path, body) => { writes.push({ method, path, body: { ...body } }); },
   });
-  vm.runInContext(settingsCode, context);
+  vm.runInContext(settingsScript, context);
+  context.fillSettingsForm(initial);
+  return { context, elements, writes, toasts, getPending: () => pending };
+}
 
-  context.fillSettingsForm({ ghostsEnabled: false, ghostBombCooldownMs: 5000, botFillEnabled: true, maxBots: 0 });
+test('the admin settings form sends only changed bot fill fields and preserves local drafts on poll', async () => {
+  const defaults = {
+    ghostsEnabled: false,
+    ghostBombCooldownMs: 5000,
+    botFillEnabled: true,
+    maxBots: 0,
+    collapseStartMs: 60_000,
+    collapseIntervalMs: 15_000,
+  };
+  const { context, elements, writes, getPending } = settingsHarness(defaults);
   assert.equal(elements.get('bot-fill-enabled').checked, true);
   assert.equal(elements.get('max-bots').value, 0);
   assert.equal(elements.get('max-bots').classes.has('changed'), false);
@@ -60,7 +88,7 @@ test('the admin settings form sends only changed bot fill fields and marks edits
   // An unrelated server update on poll refreshes that field without discarding an unsaved local edit.
   elements.get('max-bots').value = '7';
   context.markChanged();
-  context.syncSettingsForm({ ghostsEnabled: true, ghostBombCooldownMs: 5000, botFillEnabled: true, maxBots: 0 });
+  context.syncSettingsForm({ ...defaults, ghostsEnabled: true });
   assert.equal(elements.get('ghosts-enabled').checked, true);
   assert.equal(elements.get('ghosts-enabled').classes.has('changed'), false);
   assert.equal(elements.get('max-bots').value, '7');
@@ -74,8 +102,54 @@ test('the admin settings form sends only changed bot fill fields and marks edits
   assert.equal(elements.get('ghosts-enabled').classes.has('changed'), false);
 
   context.saveSettings({ preventDefault() {} });
-  await pending;
+  await getPending();
   assert.deepEqual(writes, [{ method: 'POST', path: '/admin/api/config', body: { botFillEnabled: false, maxBots: 15 } }]);
+});
+
+test('the settings form previews, validates and saves collapse schedule changes', async () => {
+  const defaults = {
+    ghostsEnabled: false,
+    ghostBombCooldownMs: 5_000,
+    botFillEnabled: true,
+    maxBots: 98,
+    collapseStartMs: 60_000,
+    collapseIntervalMs: 15_000,
+  };
+  const { context, elements, writes, toasts, getPending } = settingsHarness(defaults);
+  assert.equal(elements.get('collapse-start').value, 60);
+  assert.equal(elements.get('collapse-interval').value, 15);
+  assert.equal(elements.get('collapse-summary').textContent, 'collapseSummary:9,2:55,3:00,5:00');
+  assert.equal(elements.get('collapse-summary').className, 'form-note muted');
+
+  // Schedule extending beyond matchDurationMs shows an error note and blocks submit.
+  elements.get('collapse-start').value = '180';
+  elements.get('collapse-interval').value = '20';
+  context.markChanged();
+  assert.equal(elements.get('collapse-summary').textContent, 'collapseExceedsMatch:5:40,5:00');
+  assert.equal(elements.get('collapse-summary').className, 'form-note bad');
+  context.saveSettings({ preventDefault() {} });
+  assert.equal(writes.length, 0);
+  assert.deepEqual(toasts, [{ text: 'collapseExceedsMatch:5:40,5:00', isError: true }]);
+
+  // An unrelated server poll update preserves the user's collapse draft.
+  elements.get('collapse-start').value = '45';
+  elements.get('collapse-interval').value = '12.5';
+  context.markChanged();
+  context.syncSettingsForm({ ...defaults, botFillEnabled: false });
+  assert.equal(elements.get('bot-fill-enabled').checked, false);
+  assert.equal(elements.get('collapse-start').value, '45');
+  assert.equal(elements.get('collapse-start').classes.has('changed'), true);
+  assert.equal(elements.get('collapse-interval').classes.has('changed'), true);
+  assert.equal(elements.get('ghost-cooldown').classes.has('changed'), false);
+  assert.equal(elements.get('collapse-summary').textContent, 'collapseSummary:9,2:20,2:25,5:00');
+
+  context.saveSettings({ preventDefault() {} });
+  await getPending();
+  assert.deepEqual(writes, [{
+    method: 'POST',
+    path: '/admin/api/config',
+    body: { collapseStartMs: 45_000, collapseIntervalMs: 12_500 },
+  }]);
 });
 
 test('the zero-bot mix preview wording fits both disabled fill and a zero cap', () => {
