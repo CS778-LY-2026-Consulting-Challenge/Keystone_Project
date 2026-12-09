@@ -34,6 +34,7 @@ const POWER_UP_SPECS = [
 	{ key: 'throwGlove', tile: 't', weight: 4, rare: true },
 	{ key: 'bombPass', tile: 'w', weight: 4, rare: true },
 	{ key: 'fastFuse', tile: 'f', weight: 8, rare: false },
+	{ key: 'skull', tile: 'c', weight: 6, rare: false },
 ];
 const COLLAPSE_WARNING_MS = 5000;
 const COLLAPSE_WAVE_COUNT = 9;
@@ -248,6 +249,7 @@ const STRINGS = {
 		'powerUp.throwGlove': 'Throw Glove',
 		'powerUp.bombPass': 'Bomb Pass',
 		'powerUp.fastFuse': 'Fast Fuse',
+		'powerUp.skull': 'Mischief Skull',
 		'powerUpDesc.bomb': '+1 active bomb (up to 4)',
 		'powerUpDesc.range': '+1 blast reach (up to 4 tiles)',
 		'powerUpDesc.speed': 'Faster movement (up to 2; 1 for bots)',
@@ -259,6 +261,7 @@ const STRINGS = {
 		'powerUpDesc.throwGlove': 'Press F to lob a bomb over walls',
 		'powerUpDesc.bombPass': 'Walk through active bombs',
 		'powerUpDesc.fastFuse': 'Bombs detonate faster (1.2 s instead of 2 s)',
+		'powerUpDesc.skull': 'Applies a random 8 s curse that transfers on contact',
 		mixNow: 'This match',
 		mixNowHelp: 'Set how many bots have each difficulty. The total must match the bots in this match; the server picks which bots get which difficulty at random.',
 		mixNowOver: 'This match has finished, so its bots can no longer change.',
@@ -483,6 +486,7 @@ const STRINGS = {
 		'powerUp.throwGlove': '投掷手套',
 		'powerUp.bombPass': '穿弹靴',
 		'powerUp.fastFuse': '速爆引信',
+		'powerUp.skull': '恶作剧骷髅',
 		'powerUpDesc.bomb': '同时可放置的炸弹 +1（最多 4 个）',
 		'powerUpDesc.range': '爆炸范围 +1 格（最多 4 格）',
 		'powerUpDesc.speed': '移动更快（玩家上限 2，机器人上限 1）',
@@ -494,6 +498,7 @@ const STRINGS = {
 		'powerUpDesc.throwGlove': '按 F 将炸弹向前抛出越过障碍',
 		'powerUpDesc.bombPass': '可直接穿过已放置的炸弹',
 		'powerUpDesc.fastFuse': '炸弹引爆更快（1.2 秒而非 2 秒）',
+		'powerUpDesc.skull': '施加 8 秒随机诅咒，接触其他玩家可传染',
 		mixNow: '当前对局',
 		mixNowHelp: '设置每种难度的机器人数量。合计必须等于这局的机器人总数，具体哪个机器人是哪种难度由服务器随机决定。',
 		mixNowOver: '这局已经结束，机器人不能再修改。',

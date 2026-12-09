@@ -1,3 +1,5 @@
+import { CURSE_TYPES } from './power-ups.js';
+
 const FACINGS = ['up', 'down', 'left', 'right'];
 const PLAYER_BYTES = 6;
 
@@ -76,6 +78,7 @@ export function encodeCombat(players, rosterSlots, { bombs, explosions }) {
 }
 
 const POWER_UP_BYTES = 5;
+const CURSE_BYTES = 4;
 
 // Version 5: every player whose power-ups differ from the start, then the count of them as the last byte.
 export function encodePowerUps(players, rosterSlots) {
@@ -91,6 +94,25 @@ export function encodePowerUps(players, rosterSlots) {
       (powerUps.pierce ? 8 : 0) | (powerUps.bombPass ? 16 : 0) | (powerUps.throwGlove ? 32 : 0) | (powerUps.fastFuse ? 64 : 0);
   }
   bytes[bytes.length - 1] = changed.length;
+  return bytes;
+}
+
+// Version 7 (#322): every player with an active Mischief Skull curse, then the count as the last byte.
+export function encodeCurses(players, rosterSlots) {
+  const cursed = players.filter(player => player.curse);
+  const bytes = Buffer.alloc(cursed.length * CURSE_BYTES + 1);
+  for (const [index, { playerId, curse }] of cursed.entries()) {
+    const offset = index * CURSE_BYTES;
+    const slot = rosterSlots.get(playerId);
+    const curseId = CURSE_TYPES.indexOf(curse.type) + 1;
+    if (slot === undefined || curseId <= 0 || !Number.isSafeInteger(curse.remainingMs) || curse.remainingMs < 1 || curse.remainingMs > 65535) {
+      throw new Error('Invalid snapshot curse');
+    }
+    bytes[offset] = slot;
+    bytes[offset + 1] = curseId;
+    bytes.writeUInt16LE(curse.remainingMs, offset + 2);
+  }
+  bytes[bytes.length - 1] = cursed.length;
   return bytes;
 }
 
@@ -162,6 +184,7 @@ export function encodeSnapshot(snapshot, rosterSlots, map,
       heal.writeUInt16LE(cooldowns.length, heal.length - 2);
       sections.push(heal);
     }
+    if (version >= 7) sections.push(encodeCurses(players, rosterSlots));
   }
   return Buffer.concat(sections);
 }

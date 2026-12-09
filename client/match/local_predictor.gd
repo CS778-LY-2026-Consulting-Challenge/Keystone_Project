@@ -159,11 +159,19 @@ func on_snapshot(
 		speed: int,
 		is_ghost: bool,
 		knocked_out: bool,
-		now_ms: float
+		now_ms: float,
+		curse_type: String = "",
+		curse_remaining_ms: int = 0
 ) -> bool:
+	var effective_curse := "" if knocked_out or is_ghost or curse_remaining_ms <= 0 else curse_type
+	var curse_until_tick := tick + ceili(float(curse_remaining_ms) * float(_tick_rate_hz) / 1000.0) \
+		if not effective_curse.is_empty() else -1
 	if _auth_tick < 0:
 		_auth_tick = tick
-		_auth = {"tile": tile, "facing": facing, "next_move_tick": float(tick + 1), "speed": speed, "is_ghost": is_ghost}
+		_auth = {
+			"tile": tile, "facing": facing, "next_move_tick": float(tick + 1), "speed": speed, "is_ghost": is_ghost,
+			"curse_type": effective_curse, "curse_until_tick": curse_until_tick,
+		}
 		_knocked_out = knocked_out
 		_last_ack = ack_seq
 		_tile = tile
@@ -181,6 +189,8 @@ func on_snapshot(
 		_auth.tile = tile
 		_auth.facing = facing
 		_auth.is_ghost = is_ghost
+		_auth.curse_type = effective_curse
+		_auth.curse_until_tick = curse_until_tick
 		_knocked_out = knocked_out
 		if mode_changed:
 			# The server used the inputs it had when the mode changed, as in a new tick.
@@ -204,6 +214,8 @@ func on_snapshot(
 		place = true
 	elif not (knocked_out and not is_ghost):
 		# Run the server's tick with the direction it held, knowing where it ended up, to follow its cooldown.
+		var was_slow := MovementSim.is_curse_active(_auth, tick, "slow")
+		var was_reversed := MovementSim.is_curse_active(_auth, tick, "reverse")
 		var landed := func(target: Vector2i) -> bool:
 			return target == tile
 		MovementSim.simulate_tick(_auth, _acked_move, tick, _move_interval, landed, _terrain_at)
@@ -213,27 +225,29 @@ func on_snapshot(
 			_auth.tile = tile
 			var step_origin := previous if absi(offset.x) + absi(offset.y) == 1 else tile
 			_auth.next_move_tick = float(tick) + MovementSim.step_interval_ticks(
-				_move_interval, int(_auth.speed), is_ghost, _terrain_of(step_origin)
+				_move_interval, int(_auth.speed), is_ghost, _terrain_of(step_origin), was_slow
 			)
 			place = absi(offset.x) + absi(offset.y) > 1
 		if tile != previous and absi(offset.x) + absi(offset.y) == 1:
 			_auth_step = {"tick": tick, "from": previous, "to": tile,
 				"duration": MovementSim.step_interval_ticks(
-					_move_interval, int(_auth.speed), is_ghost, _terrain_of(previous)
+					_move_interval, int(_auth.speed), is_ghost, _terrain_of(previous), was_slow
 				)}
-			# The server only steps the way it holds. If that is not the direction this side thinks it holds, an
-			# input went missing here: follow the server. Only from the snapshot right after the last one, as a step
-			# in a missed tick says nothing about the direction held now.
+			# The server only steps the way it holds (inverted when cursed with "reverse"). If that is not the
+			# direction this side thinks it holds, an input went missing here: follow the server. Only from the
+			# snapshot right after the last one, as a step in a missed tick says nothing about the direction held now.
 			if tick == _auth_tick + 1:
 				for direction in ["up", "down", "left", "right"]:
 					if MovementSim.direction_vector(direction) == offset:
-						_acked_move = direction
+						_acked_move = MovementSim.reverse_move(direction) if was_reversed else direction
 	else:
 		place = tile != previous
 		_auth.tile = tile
 	_auth.facing = facing
 	_auth.speed = speed
 	_auth.is_ghost = is_ghost
+	_auth.curse_type = effective_curse
+	_auth.curse_until_tick = curse_until_tick
 	_auth_tick = tick
 	_knocked_out = knocked_out
 	if place:
@@ -279,15 +293,17 @@ func update(now_ms: float, can_enter: Callable) -> Dictionary:
 				move = str(_pending[next_input].move)
 				next_input += 1
 			var from: Vector2i = state.tile
+			var cursed_slow := MovementSim.is_curse_active(state, tick, "slow")
 			if MovementSim.simulate_tick(state, move, tick, _move_interval, can_enter, _terrain_at):
 				_steps.append({"tick": tick, "from": from, "to": state.tile,
 					"duration": MovementSim.step_interval_ticks(
-						_move_interval, int(state.speed), bool(state.is_ghost), _terrain_of(from)
+						_move_interval, int(state.speed), bool(state.is_ghost), _terrain_of(from), cursed_slow
 					)})
 	_tile = state.tile
 	_facing = state.facing
+	var current_slow := MovementSim.is_curse_active(_auth, maxi(_auth_tick + 1, _until), "slow")
 	var step_ticks := MovementSim.step_interval_ticks(
-		_move_interval, int(_auth.speed), bool(_auth.is_ghost), _terrain_of(_tile)
+		_move_interval, int(_auth.speed), bool(_auth.is_ghost), _terrain_of(_tile), current_slow
 	)
 	if not _steps.is_empty():
 		step_ticks = minf(step_ticks, float(_steps.back().duration))

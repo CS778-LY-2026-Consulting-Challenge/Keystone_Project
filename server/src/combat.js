@@ -393,7 +393,7 @@ export class Combat {
   }
 
   // Gives a player the power-up under them. Returns the tile change, or null.
-  collect(player, maxHearts, isBot = false, options) {
+  collect(player, maxHearts, isBot = false, options = {}) {
     const tile = player.y * this.width + player.x;
     const powerUp = this.tiles[tile];
     if (!isPowerUp(powerUp) || !applyPowerUp(player, powerUp, maxHearts, isBot, options)) return null;
@@ -480,6 +480,7 @@ export class Combat {
     for (const player of players) {
       if (player.hp === 0 || this.tiles[player.y * this.width + player.x] !== '~') continue;
       player.hp = 0;
+      player.curse = null;
       player.knockout = { cause: 'collapse', tick };
       onKnockout?.(player);
     }
@@ -549,6 +550,7 @@ export class Combat {
       }
       player.hp--;
       if (player.hp === 0) {
+        player.curse = null;
         player.knockout = { ...attribution, tick };
       } else {
         player.invulnerableUntilMs = elapsedMs + INVULNERABILITY_MS;

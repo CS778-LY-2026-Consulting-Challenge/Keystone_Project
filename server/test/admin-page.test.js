@@ -426,15 +426,16 @@ test('the admin power-ups form calculates live shares, sends only changed toggle
   const defaults = { ...DEFAULT_ENABLED_POWER_UPS };
   const { context, elements, writes, getPending } = powerUpsHarness(defaults);
 
-  assert.equal(elements.get('powerups-count').textContent, '11 / 11 on');
+  assert.equal(elements.get('powerups-count').textContent, '12 / 12 on');
   assert.equal(elements.get('powerups-enable-all').disabled, true);
   assert.equal(elements.get('powerups-disable-all').disabled, false);
   assert.equal(elements.get('powerups-save').disabled, false);
   assert.match(elements.get('powerups-help').textContent, /80% drop chance/);
-  assert.equal(elements.get('powerup-share-bomb').textContent, '19.4%');
-  assert.equal(elements.get('powerup-share-bomb').title, '19.4% of actual power-up drops');
-  assert.equal(elements.get('powerup-share-fastFuse').textContent, '6.5%');
-  assert.equal(elements.get('powerup-share-remote').textContent, '3.2%');
+  assert.equal(elements.get('powerup-share-bomb').textContent, '18.5%');
+  assert.equal(elements.get('powerup-share-bomb').title, '18.5% of actual power-up drops');
+  assert.equal(elements.get('powerup-share-fastFuse').textContent, '6.2%');
+  assert.equal(elements.get('powerup-share-skull').textContent, '4.6%');
+  assert.equal(elements.get('powerup-share-remote').textContent, '3.1%');
   assert.equal(elements.get('powerups-note').textContent, '');
 
   // Unrelated server poll updates do not clobber a local draft toggle.
@@ -457,7 +458,7 @@ test('the admin power-ups form calculates live shares, sends only changed toggle
 
   // Disable all updates shares to '–', enables the "Enable all" button and shows the all-off warning note.
   context.setAllPowerUps(false);
-  assert.equal(elements.get('powerups-count').textContent, '0 / 11 on');
+  assert.equal(elements.get('powerups-count').textContent, '0 / 12 on');
   assert.equal(elements.get('powerups-enable-all').disabled, false);
   assert.equal(elements.get('powerups-disable-all').disabled, true);
   assert.equal(elements.get('powerup-share-bomb').textContent, '–');
@@ -539,23 +540,23 @@ test('formatSetting summarizes powerUpShare and enabledPowerUps cleanly in Engli
   assert.equal(en.formatSetting('powerUpShare', 0.8), '80%');
   assert.equal(en.formatSetting('powerUpShare', 0), '0%');
   assert.equal(en.formatSetting('powerUpShare', 0.125), '12.5%');
-  assert.equal(en.formatSetting('enabledPowerUps', DEFAULT_ENABLED_POWER_UPS), 'All on (11/11)');
+  assert.equal(en.formatSetting('enabledPowerUps', DEFAULT_ENABLED_POWER_UPS), 'All on (12/12)');
   const allOff = Object.fromEntries(Object.values(POWER_UPS).map(kind => [kind, false]));
-  assert.equal(en.formatSetting('enabledPowerUps', allOff), 'All off (0/11)');
+  assert.equal(en.formatSetting('enabledPowerUps', allOff), 'All off (0/12)');
   assert.equal(
     en.formatSetting('enabledPowerUps', { ...DEFAULT_ENABLED_POWER_UPS, remote: false, fastFuse: false }),
-    '9/11 · off: Remote, Fast Fuse',
+    '10/12 · off: Remote, Fast Fuse',
   );
   assert.equal(
     en.formatSetting('enabledPowerUps', { ...allOff, bomb: true, throwGlove: true }),
-    '2/11 · on: Bomb, Throw Glove',
+    '2/12 · on: Bomb, Throw Glove',
   );
 
   const zh = powerUpsHarness({ ...DEFAULT_ENABLED_POWER_UPS }, { language: 'zh' }).context;
-  assert.equal(zh.formatSetting('enabledPowerUps', DEFAULT_ENABLED_POWER_UPS), '全部开启（11/11）');
-  assert.equal(zh.formatSetting('enabledPowerUps', allOff), '全部关闭（0/11）');
+  assert.equal(zh.formatSetting('enabledPowerUps', DEFAULT_ENABLED_POWER_UPS), '全部开启（12/12）');
+  assert.equal(zh.formatSetting('enabledPowerUps', allOff), '全部关闭（0/12）');
   assert.equal(
     zh.formatSetting('enabledPowerUps', { ...DEFAULT_ENABLED_POWER_UPS, remote: false, fastFuse: false }),
-    '9/11 · 已关：遥控引爆、速爆引信',
+    '10/12 · 已关：遥控引爆、速爆引信',
   );
 });

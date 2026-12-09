@@ -70,6 +70,7 @@ A coloured outline on the item identifies Remote, Pierce, Throw Glove and Bomb P
 | **Throw Glove** | Press **F** while standing on a bomb or facing an adjacent resting bomb to lob it 3 tiles forward over walls, bombs and players. If the landing tile is blocked, the bomb bounces forward one tile at a time until it finds open floor, stopping safely before collapsed ground or the map edge. | One pickup unlocks Throw Glove (living players only). A thrown bomb keeps its fuse, owner, reach and pierce setting. |
 | **Bomb Pass** | Lets you walk right through active bombs instead of being blocked by them. | One pickup unlocks Bomb Pass (living players only). If you also hold Kick, walking into a bomb steps onto it rather than kicking it. You still cannot place a second bomb on top of an existing one. |
 | **Fast Fuse** | Your later bombs detonate in **1.2 seconds** instead of 2 seconds. | One pickup unlocks Fast Fuse. Bombs you placed earlier keep their original fuse duration. |
+| **Mischief Skull** | Applies a random 8-second curse: reversed movement, slowed steps, no bomb placement, or automatic bomb drops. Touch another living uncursed player to pass the remaining curse. | Not held or dropped on knockout. Clears on expiry or knockout, and blasts burn skulls on the floor. |
 
 ## Ghosts and spectating
 

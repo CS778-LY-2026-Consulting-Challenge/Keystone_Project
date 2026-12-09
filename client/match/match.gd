@@ -66,6 +66,9 @@ var _match_id := ""
 var _local_player_id := 0
 ## Your power-ups in the latest snapshot (#145), so the HUD is only rebuilt when they change.
 var _local_power_ups: Dictionary = {}
+## Your active Mischief Skull curse in the latest snapshot (#322): {type, remainingMs}, or {}.
+var _local_curse: Dictionary = {}
+var _local_curse_elapsed_ms := -1
 ## Your hearts in the latest snapshot, to notice a hit or a heal. -1 before the first snapshot.
 var _local_hp := -1
 var _shake_tween: Tween
@@ -118,6 +121,7 @@ var _spectator_stats: Variant
 var _hud_subject_id := -1
 var _shown_hp := -1
 var _shown_power_ups: Dictionary = {}
+var _shown_curse_key := ""
 var _shown_stats: Dictionary = {}
 var _ghost_states: Dictionary = {}
 var _local_ghost_mode := ""
@@ -532,6 +536,8 @@ func start_match(match_start: Dictionary, local_player_id: int) -> void:
 	_overlap_badges.configure(float(_map.tile_size().y), _camera_zoom())
 	_overlap_badges.set_badges([])
 	_local_power_ups = {}
+	_local_curse = {}
+	_local_curse_elapsed_ms = -1
 	_local_hp = -1
 	_bomb_cells.clear()
 	var tick_rate_hz := Connection.get_tick_rate_hz()
@@ -547,6 +553,7 @@ func start_match(match_start: Dictionary, local_player_id: int) -> void:
 	_hud_subject_id = -1
 	_shown_hp = -1
 	_shown_power_ups = {}
+	_shown_curse_key = ""
 	_shown_stats = {}
 	_final_stage_at_ms = _optional_ms(match_start, "finalStageAtMs", 0)
 	_hud.start(_optional_ms(match_start, "matchDurationMs", 1), _final_stage_at_ms)
@@ -670,6 +677,8 @@ func _ghost_states_after_cutoff(states: Dictionary) -> Dictionary:
 ## Returns true when the HUD just showed the final-stage notice.
 func _update_hud(snapshot: Dictionary) -> bool:
 	var alive_ids: Dictionary[int, bool] = {}
+	var tick_ms := ceili(1000.0 / float(maxi(1, Connection.get_tick_rate_hz())))
+	var elapsed_ms := int(snapshot.elapsedMs) if snapshot.has("elapsedMs") else -1
 	for state: Dictionary in snapshot.players:
 		if int(state.get("hp", HudView.ProtocolV0.MAX_HEARTS)) > 0 and not state.has("knockout"):
 			alive_ids[int(state.playerId)] = true
@@ -678,9 +687,14 @@ func _update_hud(snapshot: Dictionary) -> bool:
 			var power_ups: Variant = state.get("powerUps", {})
 			if not power_ups is Dictionary:
 				power_ups = {}
-			_react_to_local_changes(hp, power_ups)
+			var curse: Variant = state.get("curse", {})
+			if not curse is Dictionary:
+				curse = {}
+			_react_to_local_changes(hp, power_ups, curse, elapsed_ms, tick_ms)
 			_local_hp = hp
 			_local_power_ups = power_ups
+			_local_curse = curse
+			_local_curse_elapsed_ms = elapsed_ms
 	_refresh_player_hud()
 	_hud.set_player_count(alive_ids.size(), _display_names.size())
 	_hud.set_controls_visible(_can_control_player())
@@ -696,11 +710,13 @@ func _refresh_player_hud() -> void:
 	var subject := _local_player_id
 	var hp := _local_hp
 	var power_ups := _local_power_ups
+	var curse := _local_curse
 	var totals := _combat_stats
 	if watching:
 		subject = 0
 		hp = -1
 		power_ups = {}
+		curse = {}
 		totals = {}
 		if _spectator_candidates.has(_spectator_target_id):
 			for player: Dictionary in _hud_players:
@@ -724,9 +740,16 @@ func _refresh_player_hud() -> void:
 	if changed_subject or hp != _shown_hp:
 		_hud.set_hearts(hp, not changed_subject)
 		_shown_hp = hp
-	if changed_subject or power_ups != _shown_power_ups:
-		_hud.set_power_ups(power_ups)
+	var curse_key := ""
+	if not curse.is_empty():
+		var ctype := str(curse.get("type", ""))
+		var csec := ceili(float(int(curse.get("remainingMs", 0))) / 1000.0)
+		if not ctype.is_empty() and csec > 0:
+			curse_key = "%s:%d" % [ctype, csec]
+	if changed_subject or power_ups != _shown_power_ups or curse_key != _shown_curse_key:
+		_hud.set_power_ups(power_ups, curse)
 		_shown_power_ups = power_ups
+		_shown_curse_key = curse_key
 	if changed_subject or totals != _shown_stats:
 		_hud.set_combat_stats(totals, not watching and not changed_subject)
 		_shown_stats = totals
@@ -746,6 +769,15 @@ const POWER_UP_WORDS := {
 	"bombPass": "Bomb Pass: walk through bombs",
 	"fastFuse": "Fast Fuse: 1.2s bombs",
 }
+## What pops up over your head when a Mischief Skull curse hits you (#322).
+const CURSE_WORDS := {
+	"reverse": "Cursed: Reversed controls!",
+	"slow": "Cursed: Slowed!",
+	"no_bomb": "Cursed: No bombs!",
+	"auto_bomb": "Cursed: Auto-bomb!",
+}
+const POP_WORD_DEFAULT_COLOR := Color("ffe18d")
+const POP_WORD_CURSE_COLOR := Color("ef9597")
 
 
 ## Your bomb knocked out player_id (#238): a burst and "KO!" where they fell, a banner in the HUD, and a punch of
@@ -821,37 +853,60 @@ func apply_bomb_hits(message: Dictionary) -> void:
 			_hud.show_feedback("You hit %s" % _display_names.get(player_id, "a player"))
 
 
-## Feedback for what just happened to you (#145): a word over your head and a sound for each power-up picked up, and
-## a hit sound and a shake of the camera when you are hit or your shield breaks.
-func _react_to_local_changes(hp: int, power_ups: Dictionary) -> void:
+## Feedback for what just happened to you (#145, #322): a word over your head and a sound for each power-up or curse,
+## and a hit sound and a shake of the camera when you are hit, cursed, or your shield breaks.
+func _react_to_local_changes(
+		hp: int, power_ups: Dictionary, curse: Dictionary = {}, elapsed_ms: int = -1, tick_ms: int = 50
+) -> void:
 	if _local_hp < 0:
 		return
 	var before := _local_power_ups
-	var words: Array[String] = []
+	var words: Array[Dictionary] = []
 	if int(power_ups.get("bombs", 1)) > int(before.get("bombs", 1)):
-		words.append("+1 Bomb")
+		words.append({"text": "+1 Bomb", "color": POP_WORD_DEFAULT_COLOR})
 	if int(power_ups.get("range", 1)) > int(before.get("range", 1)):
-		words.append("+1 Range")
+		words.append({"text": "+1 Range", "color": POP_WORD_DEFAULT_COLOR})
 	if int(power_ups.get("speed", 0)) > int(before.get("speed", 0)):
-		words.append("Speed up")
+		words.append({"text": "Speed up", "color": POP_WORD_DEFAULT_COLOR})
 	for key: String in ["kick", "shield", "remote", "pierce", "throwGlove", "bombPass", "fastFuse"]:
 		if power_ups.get(key, false) and not before.get(key, false):
-			words.append(POWER_UP_WORDS[key])
+			words.append({"text": POWER_UP_WORDS[key], "color": POP_WORD_DEFAULT_COLOR})
 	if not words.is_empty():
 		_play_sfx(&"play_power_up")
 	if hp > _local_hp:
-		words.append("+1 Heart")
+		words.append({"text": "+1 Heart", "color": POP_WORD_DEFAULT_COLOR})
 		_play_heal_effect()
 		_play_sfx(&"play_heal")
 	# A knockout drops an intact shield on the floor (#270): only a living player can have one broken.
 	var shield_broke: bool = hp > 0 and before.get("shield", false) and not power_ups.get("shield", false)
 	if shield_broke:
-		words.append("Shield broke")
+		words.append({"text": "Shield broke", "color": POP_WORD_DEFAULT_COLOR})
+	var prev_curse_type := str(_local_curse.get("type", ""))
+	var prev_curse_ms := int(_local_curse.get("remainingMs", 0))
+	var next_curse_type := str(curse.get("type", "")) if hp > 0 else ""
+	var next_curse_ms := int(curse.get("remainingMs", 0)) if hp > 0 else 0
+	var cursed_now := not next_curse_type.is_empty() and next_curse_ms > 0 and (
+		next_curse_type != prev_curse_type or next_curse_ms > prev_curse_ms
+	)
+	if cursed_now:
+		words.append({"text": CURSE_WORDS.get(next_curse_type, "Cursed!"), "color": POP_WORD_CURSE_COLOR})
+	elif hp > 0 and not prev_curse_type.is_empty() and next_curse_type.is_empty():
+		var clear_word := "Curse cleared"
+		if elapsed_ms >= 0 and _local_curse_elapsed_ms >= 0:
+			var delta_ms := elapsed_ms - _local_curse_elapsed_ms
+			if delta_ms >= 0 and delta_ms < prev_curse_ms:
+				clear_word = "Curse passed!"
+			elif prev_curse_ms <= tick_ms and delta_ms >= prev_curse_ms:
+				clear_word = "Curse lifted"
+		words.append({"text": clear_word, "color": POP_WORD_DEFAULT_COLOR})
 	if hp < _local_hp or shield_broke:
 		_play_sfx(&"play_hit")
 		_shake_camera(18.0 if hp < _local_hp else 9.0)
+	elif cursed_now:
+		_play_sfx(&"play_hit")
+		_shake_camera(7.0)
 	for i in words.size():
-		_pop_word(words[i], i)
+		_pop_word(words[i].text, i, words[i].color)
 
 
 ## A green burst on your player when you get a heart back, from a healing tile (#144) or a heal power-up (#145):
@@ -866,7 +921,7 @@ func _play_heal_effect() -> void:
 
 
 ## A word that rises from your player and fades out.
-func _pop_word(text: String, index: int) -> void:
+func _pop_word(text: String, index: int, color: Color = POP_WORD_DEFAULT_COLOR) -> void:
 	var me: PlayerView = _player_views.get(_local_player_id)
 	if me == null:
 		return
@@ -874,7 +929,7 @@ func _pop_word(text: String, index: int) -> void:
 	label.text = text
 	label.z_index = 7
 	label.add_theme_font_size_override("font_size", 40)
-	label.add_theme_color_override("font_color", Color("ffe18d"))
+	label.add_theme_color_override("font_color", color)
 	label.add_theme_color_override("font_outline_color", Color("1b1826"))
 	label.add_theme_constant_override("outline_size", int(POP_WORD_OUTLINE))
 	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -992,11 +1047,15 @@ func _apply_entities(snapshot: Dictionary, ghost_play_ended: bool) -> void:
 		if knocked_out and player_id == _local_player_id:
 			local_state = state
 
+		var curse: Variant = state.get("curse", {})
+		var curse_type := str(curse.get("type", "")) if curse is Dictionary else ""
+		var curse_remaining_ms := int(curse.get("remainingMs", 0)) if curse is Dictionary else 0
 		if player_id == _local_player_id:
 			var power_ups: Variant = state.get("powerUps", {})
 			var speed := int(power_ups.get("speed", 0)) if power_ups is Dictionary else 0
 			var ack_seq := int(snapshot.get("ackSeq", 0))
-			if _local_predictor.on_snapshot(tick, ack_seq, tile, facing, speed, is_ghost, knocked_out, now) or is_new:
+			if _local_predictor.on_snapshot(tick, ack_seq, tile, facing, speed, is_ghost, knocked_out, now,
+					curse_type, curse_remaining_ms) or is_new:
 				_place(player_id, player, tile, facing)
 		elif is_new or placed.has(player_id):
 			_place(player_id, player, tile, facing)
@@ -1014,6 +1073,7 @@ func _apply_entities(snapshot: Dictionary, ghost_play_ended: bool) -> void:
 				_celebrate_knockout(player_id, player)
 			# The knocked-out go first among the players, so living players on the same z_index draw over them.
 			_players.move_child(player, 0 if knocked_out else -1)
+		player.set_curse(curse_type, curse_remaining_ms)
 		var invulnerable_ms := 0.0
 		if snapshot.has("elapsedMs"):
 			invulnerable_ms = float(state.get("invulnerableUntilMs", 0)) - float(snapshot.elapsedMs)

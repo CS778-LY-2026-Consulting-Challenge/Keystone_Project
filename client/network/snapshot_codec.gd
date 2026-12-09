@@ -10,6 +10,10 @@ const POWER_UP_BYTES := 5
 ## Version 6 (#144) adds the healing tile cooldowns after the power-ups.
 const HEAL_VERSION := 6
 const HEAL_ENTRY_BYTES := 6
+## Version 7 (#322) adds Mischief Skull tiles ('c') and active player curses after healing cooldowns.
+const CURSES_VERSION := 7
+const CURSE_ENTRY_BYTES := 4
+const CURSE_TYPES := ["", "reverse", "slow", "no_bomb", "auto_bomb"]
 const MATCH_STATE_BYTES := 11
 const HEADER_BYTES := 14
 const PLAYER_BYTES := 6
@@ -17,8 +21,10 @@ const MAP_HEADER_BYTES := 9
 const ENTITY_COUNT_BYTES := 6
 const FACINGS := ["up", "down", "left", "right"]
 const TILE_TYPES := {46: ".", 35: "#", 43: "+", 126: "~"}
-## Power-up tiles (#145, #318, #319, #320): extra bomb, longer blast, speed, kick, shield, heal, the rare remote, pierce, throw glove and bomb pass, and fast fuse.
-const POWER_UP_TILES := "brskphdxtwf"
+## Power-up tiles (#145, #318, #319, #320, #322): extra bomb, longer blast, speed, kick, shield, heal,
+## the rare remote, pierce, throw glove and bomb pass, fast fuse, plus Mischief Skull in v7.
+const LEGACY_POWER_UP_TILES := "brskphdxtwf"
+const POWER_UP_TILES := "brskphdxtwfc"
 ## Valid power-up flag bits: kick (0), shield (1), remote (2), pierce (3), bombPass (4), throwGlove (5), fastFuse (6).
 const ALLOWED_POWER_UP_FLAGS := 0x7f
 const RESULT_REASONS := ["", "last_squad", "all_eliminated", "time_limit"]
@@ -30,15 +36,21 @@ static func decode(packet: PackedByteArray, roster: Array[Dictionary], map_size:
 	if packet.size() < HEADER_BYTES + MAP_HEADER_BYTES + ENTITY_COUNT_BYTES:
 		return {}
 	var version := packet[0]
-	if version not in [VERSION, COLLAPSE_VERSION, RANKED_VERSION, STANDINGS_VERSION, POWER_UPS_VERSION, HEAL_VERSION]:
+	if version not in [VERSION, COLLAPSE_VERSION, RANKED_VERSION, STANDINGS_VERSION, POWER_UPS_VERSION, HEAL_VERSION, CURSES_VERSION]:
 		return {}
 	var collapse := version >= COLLAPSE_VERSION
 	var ranked := version >= RANKED_VERSION
 	var has_standings := version >= STANDINGS_VERSION
-	# Version 6 ends with the healing tile cooldowns: entries, then a trailing u16 count.
+	# Version 7 ends with active curses: 4-byte entries, then a trailing u8 count.
+	var has_curses := version >= CURSES_VERSION
+	var curse_count := packet[packet.size() - 1] if has_curses else 0
+	var curses_start := packet.size() - (1 + curse_count * CURSE_ENTRY_BYTES if has_curses else 0)
+	if curses_start < HEADER_BYTES + MAP_HEADER_BYTES + ENTITY_COUNT_BYTES:
+		return {}
+	# Before them, version 6 and later end with the healing tile cooldowns: entries, then a trailing u16 count.
 	var has_heal := version >= HEAL_VERSION
-	var heal_count := packet.decode_u16(packet.size() - 2) if has_heal else 0
-	var heal_start := packet.size() - (2 + heal_count * HEAL_ENTRY_BYTES if has_heal else 0)
+	var heal_count := packet.decode_u16(curses_start - 2) if has_heal else 0
+	var heal_start := curses_start - (2 + heal_count * HEAL_ENTRY_BYTES if has_heal else 0)
 	if heal_start < HEADER_BYTES + MAP_HEADER_BYTES + ENTITY_COUNT_BYTES:
 		return {}
 	# Before them, version 5 and later end with the power-ups: entries, then a trailing u8 count.
@@ -100,13 +112,14 @@ static func decode(packet: PackedByteArray, roster: Array[Dictionary], map_size:
 		"type": "snapshot", "tick": tick, "ackSeq": ack_seq, "players": players,
 		"bombs": bombs.entries, "explosions": explosions.entries, "mapBaseTick": base_tick,
 	}
+	var allowed_power_ups := POWER_UP_TILES if has_curses else LEGACY_POWER_UP_TILES
 	if mode == 1:
 		if tile_count != cells or base_tick != tick:
 			return {}
 		var tiles := packet.slice(data_offset, entity_offset).get_string_from_ascii()
 		var known := tiles.count(".") + tiles.count("#") + tiles.count("+") + (tiles.count("~") if collapse else 0)
 		if has_power_ups:
-			for ch in POWER_UP_TILES:
+			for ch in allowed_power_ups:
 				known += tiles.count(ch)
 		if known != cells:
 			return {}
@@ -128,7 +141,7 @@ static func decode(packet: PackedByteArray, roster: Array[Dictionary], map_size:
 				ch = "#"
 			elif tile == 43:
 				ch = "+"
-			elif has_power_ups and POWER_UP_TILES.contains(char(tile)):
+			elif has_power_ups and allowed_power_ups.contains(char(tile)):
 				ch = char(tile)
 			else:
 				return {}
@@ -154,7 +167,27 @@ static func decode(packet: PackedByteArray, roster: Array[Dictionary], map_size:
 				return {}
 			cooldowns.append({"x": x, "y": y, "remainingMs": remaining})
 		snapshot["healCooldowns"] = cooldowns
+	if has_curses and not _read_curses(packet, curses_start, curse_count, players_by_slot):
+		return {}
 	return snapshot
+
+
+## Sets "curse" on each listed player: {type, remainingMs}. Players not listed have no active curse.
+static func _read_curses(packet: PackedByteArray, offset: int, count: int, players_by_slot: Dictionary) -> bool:
+	var seen := {}
+	for i in range(count):
+		var at := offset + i * CURSE_ENTRY_BYTES
+		var slot := packet[at]
+		var curse_id := packet[at + 1]
+		var remaining_ms := packet.decode_u16(at + 2)
+		if not players_by_slot.has(slot) or seen.has(slot) or curse_id == 0 or curse_id >= CURSE_TYPES.size() or remaining_ms == 0:
+			return false
+		seen[slot] = true
+		players_by_slot[slot]["curse"] = {
+			"type": CURSE_TYPES[curse_id],
+			"remainingMs": remaining_ms,
+		}
+	return true
 
 
 ## Sets "powerUps" on each listed player: {bombs, range, speed, kick, shield, remote, pierce, bombPass, throwGlove, fastFuse}. Players not listed have the starting ones.
