@@ -81,6 +81,19 @@ func _check_panels() -> void:
 	_check(_on_edge(place.at, edge) and _clear_of(place.at, [right_corner]),
 		"panels: a marker in a corner panel slides out along either side")
 
+	# Two squadmates below the minimap's corner would both slide to the same spot above it.
+	var first_target := Vector2(2100, 1000)
+	var second_target := Vector2(2500, 1230)
+	var first := SquadMarkers.edge_point(first_target, SCREEN, [minimap])
+	var second := SquadMarkers.edge_point(second_target, SCREEN, [minimap], [first.at])
+	_check(_on_edge(second.at, edge) and _clear_of(first.at, [minimap]) and _clear_of(second.at, [minimap])
+		and _apart(first.at, second.at) and _points_at(first, first_target) and _points_at(second, second_target),
+		"panels: two squadmates past the minimap get two markers, apart and each pointing at its squadmate")
+	first = SquadMarkers.edge_point(Vector2(3000, 540), SCREEN, [])
+	second = SquadMarkers.edge_point(Vector2(3200, 540), SCREEN, [], [first.at])
+	_check(_on_edge(second.at, edge) and _apart(first.at, second.at) and _points_at(second, Vector2(3200, 540)),
+		"panels: two squadmates straight to the right get two markers")
+
 
 func _check_marker_looks() -> void:
 	var marker := MARKER_SCENE.instantiate() as SquadMarker
@@ -140,6 +153,19 @@ func _check_showing_and_hiding() -> void:
 	markers.update_markers([{"id": 2, "state": alive, "at": Vector2(-500, 540)}], SCREEN, [])
 	_check(markers.marker_for(2).visible and not markers.marker_for(2).is_fading()
 		and markers.marker_for(2).modulate.a == 1.0, "edge: a squadmate back in stops the fade")
+	var minimap := Rect2(1660, 820, 228, 228)
+	var mates: Array[Dictionary] = [
+		{"id": 3, "state": alive, "at": Vector2(2500, 1230)}, {"id": 2, "state": alive, "at": Vector2(2100, 1000)},
+	]
+	markers.update_markers(mates, SCREEN, [minimap])
+	var pair := [markers.marker_for(2).position, markers.marker_for(3).position]
+	_check(markers.marker_for(3).visible and _apart(pair[0], pair[1])
+		and _clear_of(pair[0], [minimap]) and _clear_of(pair[1], [minimap]),
+		"edge: two squadmates past the minimap show as two markers clear of it")
+	mates.reverse()
+	markers.update_markers(mates, SCREEN, [minimap])
+	_check(markers.marker_for(2).position == pair[0] and markers.marker_for(3).position == pair[1],
+		"edge: the markers keep their places whatever order the squadmates come in")
 	markers.clear()
 	_check(markers.marker_for(2) == null, "edge: clear() removes the markers")
 	markers.queue_free()
@@ -295,6 +321,11 @@ func _clear_of(at: Vector2, panels: Array) -> bool:
 		if panel.grow(SquadMarkers.PANEL_CLEARANCE - 0.5).has_point(at):
 			return false
 	return true
+
+
+## Two markers' points are MARKER_SPACING apart across or along the edge.
+func _apart(a: Vector2, b: Vector2) -> bool:
+	return maxf(absf(a.x - b.x), absf(a.y - b.y)) >= SquadMarkers.MARKER_SPACING - 0.01
 
 
 func _points_at(place: Dictionary, target: Vector2) -> bool:
