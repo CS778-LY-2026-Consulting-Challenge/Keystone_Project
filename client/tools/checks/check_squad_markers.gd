@@ -118,13 +118,23 @@ func _check_marker_looks() -> void:
 	_check(arrow.scale.x > base_scale.x * 1.05, "looks: the arrow pulses")
 
 	marker.point(Vector2(300, 200), direction, SquadMarker.State.GHOST)
-	_check(ghost.visible and not arrow.visible and ghost.modulate == Color.WHITE
-		and (ghost.position + pointer.position).length() < 4.0
+	_check(ghost.visible and not arrow.visible and ghost.modulate == Color.WHITE and ghost.position == Vector2.ZERO
+		and pointer.position.is_equal_approx(direction * SquadMarker.POINTER_DISTANCE)
 		and Vector2.DOWN.rotated(pointer.rotation).is_equal_approx(direction),
-		"looks: a ghost gets the ghost inside the edge, with its pointer on the marker's point")
+		"looks: a ghost gets the ghost on the marker's point, with its pointer beside it towards the squadmate")
 	marker.point(Vector2(300, 200), direction, SquadMarker.State.FALLEN)
 	_check(ghost.visible and not arrow.visible and ghost.modulate == SquadMarker.FALLEN_MODULATE,
 		"looks: a squadmate who fell gets the dim ghost")
+
+	# Spacing works from REACH, so it must hold for what the scene really draws, in every look and direction.
+	var farthest := 0.0
+	for look: int in [SquadMarker.State.ALIVE, SquadMarker.State.GHOST, SquadMarker.State.FALLEN]:
+		for step in 16:
+			marker.point(Vector2(300, 200), Vector2.from_angle(TAU * step / 16.0), look)
+			var pulse := 1.0 + SquadMarker.PULSE_GROWTH if look == SquadMarker.State.ALIVE else 1.0
+			farthest = maxf(farthest, _reach(marker) * pulse)
+	_check(farthest <= SquadMarker.REACH and farthest > SquadMarker.REACH - 8.0,
+		"looks: nothing the marker draws reaches past REACH (%.1f of %.1f px)" % [farthest, SquadMarker.REACH])
 	marker.queue_free()
 	await process_frame
 
@@ -166,6 +176,17 @@ func _check_showing_and_hiding() -> void:
 	markers.update_markers(mates, SCREEN, [minimap])
 	_check(markers.marker_for(2).position == pair[0] and markers.marker_for(3).position == pair[1],
 		"edge: the markers keep their places whatever order the squadmates come in")
+
+	# Two ghosts by the timer: what is drawn must not overlap, not only the markers' points.
+	var timer := Rect2(868, 20, 184, 67)
+	var ghost := SquadMarker.State.GHOST
+	markers.update_markers([{"id": 2, "state": ghost, "at": Vector2(954, -60)}, {"id": 3, "state": ghost,
+		"at": Vector2(600, -171)}], SCREEN, [timer])
+	var a := markers.marker_for(2)
+	var b := markers.marker_for(3)
+	_check(a.visible and b.visible and a.position.distance_to(b.position) >= _reach(a) + _reach(b)
+		and _clear_of(a.position, [timer]) and _clear_of(b.position, [timer]),
+		"edge: two ghosts by the timer are drawn apart and clear of it")
 	markers.clear()
 	_check(markers.marker_for(2) == null, "edge: clear() removes the markers")
 	markers.queue_free()
@@ -324,6 +345,31 @@ func _clear_of(at: Vector2, panels: Array) -> bool:
 
 
 ## Two markers' points are MARKER_SPACING apart across or along the edge.
+## How far the farthest thing a marker draws (polygons, outlines, the ghost picture) is from its point.
+func _reach(marker: Node2D) -> float:
+	var farthest := 0.0
+	var to_marker := marker.get_global_transform().affine_inverse()
+	var nodes: Array[Node] = marker.find_children("*", "CanvasItem", true, false)
+	for node: Node in nodes:
+		var item := node as CanvasItem
+		if not item.is_visible_in_tree():
+			continue
+		var transform: Transform2D = to_marker * item.get_global_transform()
+		var points := PackedVector2Array()
+		var pad := 0.0
+		if item is Polygon2D:
+			points = (item as Polygon2D).polygon
+		elif item is Line2D:
+			points = (item as Line2D).points
+			pad = (item as Line2D).width / 2.0 * transform.get_scale().x
+		elif item is Sprite2D:
+			var rect := (item as Sprite2D).get_rect()
+			points = [rect.position, Vector2(rect.end.x, rect.position.y), rect.end, Vector2(rect.position.x, rect.end.y)]
+		for point in points:
+			farthest = maxf(farthest, (transform * point).length() + pad)
+	return farthest
+
+
 func _apart(a: Vector2, b: Vector2) -> bool:
 	return maxf(absf(a.x - b.x), absf(a.y - b.y)) >= SquadMarkers.MARKER_SPACING - 0.01
 

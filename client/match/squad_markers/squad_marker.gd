@@ -2,16 +2,19 @@
 extends Node2D
 ## Points at one squadmate who is off screen. SquadMarkers puts it on the edge of the screen: a pulsing blue arrow
 ## while the squadmate is alive, a ghost while they play as a ghost, and a dim ghost where they fell while they are
-## knocked out. Pick State and Direction in the Inspector to see each look in the editor.
+## knocked out. Each look is centred on the marker's point, and the ghost's pointer goes round it, so SquadMarkers can
+## keep markers apart by their points alone. Pick State and Direction in the Inspector to see each look in the editor.
 
 enum State { ALIVE, GHOST, FALLEN }
 
 ## One pulse of the arrow takes this long, in seconds, and grows it by this share at its largest.
 const PULSE_PERIOD := 1.0
 const PULSE_GROWTH := 0.18
-## The ghost sits this far inside the marker's point, so its pointer, POINTER_DISTANCE from the ghost, is on the point.
-const GHOST_INSET := 46.0
+## The ghost's pointer is this far from the marker's point, just outside its ring.
 const POINTER_DISTANCE := 48.0
+## No part of the marker reaches further than this from its point, in any look or direction, the arrow at its largest
+## pulse included. SquadMarkers spaces markers by it, and check_squad_markers.gd measures the scene against it.
+const REACH := 62.0
 ## A squadmate who fell without becoming a ghost.
 const FALLEN_MODULATE := Color(0.8, 0.8, 0.8, 0.7)
 ## How long the marker takes to fade out when its squadmate leaves for good.
@@ -102,6 +105,5 @@ func _show_direction() -> void:
 	# The arrows are drawn pointing down.
 	var angle := direction.angle() - PI / 2.0
 	_arrow.rotation = angle
-	_ghost.position = -direction * GHOST_INSET
 	_pointer.position = direction * POINTER_DISTANCE
 	_pointer.rotation = angle

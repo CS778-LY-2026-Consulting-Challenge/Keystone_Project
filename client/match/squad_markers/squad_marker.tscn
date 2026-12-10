@@ -26,7 +26,6 @@ antialiased = true
 
 [node name="Ghost" type="Node2D" parent="."]
 visible = false
-position = Vector2(0, -46)
 
 [node name="Backdrop" type="Polygon2D" parent="Ghost"]
 color = Color(0.105882, 0.094118, 0.14902, 0.55)

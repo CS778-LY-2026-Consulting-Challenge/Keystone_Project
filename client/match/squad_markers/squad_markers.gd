@@ -7,12 +7,12 @@ extends CanvasLayer
 const SquadMarker = preload("res://match/squad_markers/squad_marker.gd")
 const MARKER_SCENE := preload("res://match/squad_markers/squad_marker.tscn")
 
-## A marker's point is this far inside the edge of the screen.
-const EDGE_MARGIN := 56.0
-## ...and at least this far from the HUD's panels.
-const PANEL_CLEARANCE := 56.0
-## Two markers' points are at least this far apart, across and along the edge, so their arrows and ghosts don't overlap.
-const MARKER_SPACING := 96.0
+## A marker's point is this far inside the edge of the screen, and at least this far from the HUD's panels, so
+## nothing of it (SquadMarker.REACH) touches either.
+const EDGE_MARGIN := SquadMarker.REACH + 10.0
+const PANEL_CLEARANCE := SquadMarker.REACH + 10.0
+## Two markers' points are at least this far apart, across and along the edge, so no part of one touches the other.
+const MARKER_SPACING := SquadMarker.REACH * 2.0 + 4.0
 ## A marker appears once its squadmate is this far past the edge of the screen, and goes once they are this far
 ## inside it, so it does not flicker while they walk along the edge.
 const SHOW_OUTSIDE := 24.0
