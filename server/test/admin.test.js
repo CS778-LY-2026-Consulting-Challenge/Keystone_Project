@@ -1092,18 +1092,19 @@ test('admin enabledPowerUps config validates, merges partial updates and control
   host.send({ type: 'create_room', displayName: 'Host', requestId: 1 });
   const { roomId, inviteCode } = await host.wait(m => m.type === 'joined');
 
-  // Start a match with all power-ups enabled.
+  // Start a match with the default power-up settings.
   const first = await assertNoStore(await send('/admin/api/match/start', { roomId }), 200);
   assert.deepEqual(first.settings.enabledPowerUps, DEFAULT_ENABLED_POWER_UPS);
   const firstRoom = server.game.rooms.get(inviteCode);
   assert.ok(firstRoom.combat.hiddenPowerUps.size > 0);
+  assert.ok(![...firstRoom.combat.hiddenPowerUps.values()].includes('t'));
 
-  // Disable every power-up except throwGlove, bombPass and fastFuse via a partial update.
+  // Enable Throw Glove and disable every other power-up except Bomb Pass and Fast Fuse.
   const kept = new Set(['throwGlove', 'bombPass', 'fastFuse']);
   const disableOthers = Object.fromEntries(
     POWER_UP_KINDS.filter(kind => !kept.has(kind)).map(kind => [kind, false])
   );
-  const updated = await assertNoStore(await send('/admin/api/config', { enabledPowerUps: disableOthers }), 200);
+  const updated = await assertNoStore(await send('/admin/api/config', { enabledPowerUps: { ...disableOthers, throwGlove: true } }), 200);
   assert.equal(updated.nextMatchSettings.powerUpShare, 1);
   assert.equal(updated.nextMatchSettings.enabledPowerUps.throwGlove, true);
   assert.equal(updated.nextMatchSettings.enabledPowerUps.bombPass, true);

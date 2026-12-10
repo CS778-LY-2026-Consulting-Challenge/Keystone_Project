@@ -14,6 +14,7 @@ import snapshotReader from '../../shared/snapshot-reader.js';
 
 const TICK_MS = 50;
 const FUSE_TICKS = FUSE_MS / TICK_MS;
+const ALL_POWER_UPS_ENABLED = { ...DEFAULT_ENABLED_POWER_UPS, throwGlove: true };
 
 function makeMap(rows) {
   return { width: rows[0].length, height: rows.length, tiles: rows.join('') };
@@ -26,11 +27,11 @@ function makePlayer(playerId, x, y, extra = {}) {
 
 // A combat whose every breakable wall hides `tile`.
 function combatWith(rows, tile = 'b') {
-  const roll = Array.from({ length: 1000 }, (_, i) => i / 1000).find(value => pickPowerUp(value) === tile);
+  const roll = Array.from({ length: 1000 }, (_, i) => i / 1000).find(value => pickPowerUp(value, ALL_POWER_UPS_ENABLED) === tile);
   let calls = 0;
   // The first roll of each wall decides whether it hides one (0 < share), the second which kind.
   const random = () => (calls++ % 2 === 0 ? 0 : roll);
-  return new Combat(makeMap(rows), TICK_MS, { powerUpShare: 1, random });
+  return new Combat(makeMap(rows), TICK_MS, { powerUpShare: 1, enabledPowerUps: ALL_POWER_UPS_ENABLED, random });
 }
 
 function detonate(combat, players, tick = FUSE_TICKS) {
@@ -38,7 +39,9 @@ function detonate(combat, players, tick = FUSE_TICKS) {
 }
 
 test('each power-up kind can be picked and the share decides how many walls hide one', () => {
-  assert.deepEqual(new Set(Array.from({ length: 100 }, (_, i) => pickPowerUp(i / 100))), new Set(POWER_UP_TILES));
+  assert.deepEqual(new Set(Array.from({ length: 100 }, (_, i) => pickPowerUp(i / 100, ALL_POWER_UPS_ENABLED))), new Set(POWER_UP_TILES));
+  assert.deepEqual(new Set(Array.from({ length: 100 }, (_, i) => pickPowerUp(i / 100))),
+    new Set(POWER_UP_TILES.replace('t', '')));
   const none = new Combat(makeMap(['+++', '+.+', '+++']), TICK_MS, { powerUpShare: 0 });
   assert.equal(none.hiddenPowerUps.size, 0);
   const all = combatWith(['+++', '+.+', '+++']);

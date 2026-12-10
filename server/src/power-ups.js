@@ -21,7 +21,7 @@ export const LEGACY_POWER_UP_TILES = 'brskphdxtwf';
 export const POWER_UP_TILES = Object.keys(POWER_UPS).join('');
 export const POWER_UP_KINDS = Object.freeze(Object.values(POWER_UPS));
 export const DEFAULT_ENABLED_POWER_UPS = Object.freeze(
-  Object.fromEntries(POWER_UP_KINDS.map(kind => [kind, true]))
+  Object.fromEntries(POWER_UP_KINDS.map(kind => [kind, kind !== 'throwGlove']))
 );
 // Share of breakable walls that hide a power-up when a match starts.
 export const POWER_UP_SHARE = 0.8;

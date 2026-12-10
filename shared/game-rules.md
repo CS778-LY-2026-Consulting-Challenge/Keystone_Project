@@ -57,7 +57,7 @@ An exposed item sits on ordinary floor. Players and sliding bombs can pass over 
 
 Choose **Items** in the in-game **How to Play** guide to see an animated example for each pickup.
 
-A coloured outline on the item identifies Remote, Pierce, Throw Glove and Bomb Pass. Together those four account for about one hidden item in eight. The 80% chance applies to finding any item in a wall.
+A coloured outline on the item identifies Remote, Pierce, Throw Glove and Bomb Pass. Throw Glove is disabled by default. When all power-ups are enabled, the four rare kinds account for about one hidden item in eight. The 80% chance applies to finding any item in a wall.
 
 | Item | What happens | Limit or example |
 |---|---|---|

@@ -202,7 +202,7 @@ The server runs many rooms at once: each invite link has its own room of up to 2
     "powerUpShare": 0.8,
     "enabledPowerUps": {
       "bomb": true, "range": true, "speed": true, "kick": true, "shield": true,
-      "heal": true, "remote": true, "pierce": true, "throwGlove": true, "bombPass": true, "fastFuse": true, "skull": true
+      "heal": true, "remote": true, "pierce": true, "throwGlove": false, "bombPass": true, "fastFuse": true, "skull": true
     }
   },
   "totals": { "rooms": 2, "lobby": 1, "playing": 1, "finished": 0, "humans": 2, "bots": 98, "alive": 99, "ghosts": 0 },
@@ -248,7 +248,7 @@ Match settings:
 | `botFillEnabled`, `maxBots` | Whether bots fill vacant seats at match start (default `true`), and the maximum number of bots added (`0` to `98`, default `98`). When `botFillEnabled` is `false`, matches start with no bots while keeping `maxBots`. |
 | `botMix` | `null` for the usual split between bot tiers ([server README](README.md#bot-difficulty)), or `{ "beginner", "regular", "advanced" }` with the whole percentage of bots in each tier. |
 | `powerUpShare` | Chance for each breakable wall to hide a power-up at match start, from `0` to `1` (set at startup via `POWER_UP_SHARE`, default `0.8`). |
-| `enabledPowerUps` | Object mapping each power-up kind (`bomb`, `range`, `speed`, `kick`, `shield`, `heal`, `remote`, `pierce`, `throwGlove`, `bombPass`, `fastFuse`, `skull`) to a boolean controlling whether it can hide inside breakable walls when a match starts (all `true` by default). |
+| `enabledPowerUps` | Object mapping each power-up kind (`bomb`, `range`, `speed`, `kick`, `shield`, `heal`, `remote`, `pierce`, `throwGlove`, `bombPass`, `fastFuse`, `skull`) to a boolean controlling whether it can hide inside breakable walls when a match starts (all `true` by default except `throwGlove`). |
 
 Each room:
 
@@ -285,7 +285,7 @@ The server saves both ghost settings before returning success and reloads them o
 
 If the file is missing, the server uses the defaults in [ghost-config.json](src/ghost-config.json). If the runtime file is unreadable or invalid, the server logs the error, leaves the file in place, and starts with those defaults. The next successful admin update replaces the file. If a save fails, the API returns `500` and keeps the previous settings.
 
-`botFillEnabled`, `maxBots`, `collapseStartMs`, `collapseIntervalMs`, `botMix` and `enabledPowerUps` are kept in memory and return to their startup defaults (`true`, `98`, the server's collapse defaults, `null` and all power-ups enabled) after a restart.
+`botFillEnabled`, `maxBots`, `collapseStartMs`, `collapseIntervalMs`, `botMix` and `enabledPowerUps` are kept in memory and return to their startup defaults (`true`, `98`, the server's collapse defaults, `null` and all power-ups except Throw Glove enabled) after a restart.
 
 ## Bot controls (#285)
 
