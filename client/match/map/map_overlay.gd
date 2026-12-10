@@ -29,6 +29,7 @@ var _tween: Tween
 ## The minimap picture. A minimap of tiles is updated in place when tiles change.
 var _image: Image
 var _texture: ImageTexture
+var _frame := ColorRect.new()
 var _picture := TextureRect.new()
 var _marks := Control.new()
 var _label := Label.new()
@@ -36,20 +37,19 @@ var _label := Label.new()
 
 func _ready() -> void:
 	layer = 9 # Under the HUD (10).
-	var frame := ColorRect.new()
-	frame.color = ArtStyle.MARKER_OUTLINE_COLOR
-	frame.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	frame.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
-	frame.offset_left = -MARGIN - MINIMAP_SIZE - FRAME_WIDTH * 2.0
-	frame.offset_top = frame.offset_left
-	frame.offset_right = -MARGIN
-	frame.offset_bottom = -MARGIN
-	add_child(frame)
+	_frame.color = ArtStyle.MARKER_OUTLINE_COLOR
+	_frame.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_frame.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
+	_frame.offset_left = -MARGIN - MINIMAP_SIZE - FRAME_WIDTH * 2.0
+	_frame.offset_top = _frame.offset_left
+	_frame.offset_right = -MARGIN
+	_frame.offset_bottom = -MARGIN
+	add_child(_frame)
 	for part: Control in [_picture, _marks]:
 		part.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		part.position = Vector2.ONE * FRAME_WIDTH
 		part.size = Vector2.ONE * MINIMAP_SIZE
-		frame.add_child(part)
+		_frame.add_child(part)
 	_picture.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	_picture.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 	_picture.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
@@ -164,6 +164,11 @@ func set_spectator_tile(tile: Vector2i = NO_SPECTATOR_TILE) -> void:
 	if _spectator_tile != tile:
 		_spectator_tile = tile
 		_marks.queue_redraw()
+
+
+## The minimap, which the squad markers keep clear of (match.gd).
+func screen_panels() -> Array[Control]:
+	return [_frame]
 
 
 ## A more important notice can occupy the area-name slot without hiding the minimap.

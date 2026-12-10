@@ -240,7 +240,7 @@ func _check_match_view_visuals_and_hud() -> void:
 	_check(view.apply_snapshot(_snapshot(1, [me, rival], [])), "initial snapshot applied")
 	var me_view: Node2D = view.get("_player_views")[1]
 	var rival_view: Node2D = view.get("_player_views")[2]
-	var arrow_normal_y: float = me_view.get("_self_arrow").position.y
+	var arrow_normal_y: float = me_view.get("_head_arrow").position.y
 	_check(not me_view.has_curse_indicator_visible(), "player: no skull indicator before curse")
 
 	# Pick up skull -> cursed with reverse; skull burned/removed from tile (2, 0).
@@ -249,7 +249,7 @@ func _check_match_view_visuals_and_hud() -> void:
 	_check(map.power_ups().is_empty(), "map: skull removed when picked up or burned")
 	_check(me_view.is_cursed() and me_view.get_curse_type() == "reverse" and me_view.has_curse_indicator_visible(),
 		"player: shows skull indicator above cursed local player")
-	_check(me_view.get("_self_arrow").position.y < arrow_normal_y, "player: lifts self arrow above skull indicator")
+	_check(me_view.get("_head_arrow").position.y < arrow_normal_y, "player: lifts self arrow above skull indicator")
 	_check(_words(view).has("Cursed: Reversed controls!"), "feedback: pops curse word when cursed")
 
 	var hud: CanvasLayer = view.get("_hud")

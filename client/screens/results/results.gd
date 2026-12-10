@@ -254,6 +254,13 @@ func is_spectating() -> bool:
 	return visible and _spectate.button_pressed
 
 
+## The knockout, spectator and ghost panels on screen, which the squad markers keep clear of (match.gd).
+func screen_panels() -> Array[Control]:
+	if not visible:
+		return []
+	return [_knockout_dock.get_node("Card"), _dock_card, _ghost_dock.get_node("Stack"), _ghost_cutoff_notice]
+
+
 func set_spectator_target(display_name: String, index: int = 0, total: int = 0, player_id: int = 0) -> void:
 	if (
 		display_name != _watching

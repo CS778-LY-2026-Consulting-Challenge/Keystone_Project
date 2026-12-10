@@ -187,6 +187,11 @@ func set_controls_visible(active: bool) -> void:
 	_controls_hint.visible = active
 
 
+## The panels at the edges of the screen, which the squad markers keep clear of (match.gd).
+func screen_panels() -> Array[Control]:
+	return [_hearts, _power_ups, _timer, $MatchCounters, _feedback, _controls_hint]
+
+
 ## Resets the HUD for a new match. Pass -1 for a time match_start does not give: without matchDurationMs the timer
 ## counts up from 0:00, and without finalStageAtMs no notice shows.
 func start(match_duration_ms: int, final_stage_at_ms: int) -> void:

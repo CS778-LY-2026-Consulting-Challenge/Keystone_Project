@@ -34,8 +34,8 @@ const KNOCKED_OUT_OPACITY := 0.5
 ## bright phase every BLINK_PERIOD seconds, dimmed to BLINK_OPACITY.
 const BLINK_PERIOD := 0.2
 const BLINK_OPACITY := 0.25
-## Dark outline around rings and the arrow over your own head. The ring colours are close in brightness
-## to the floor tiles, so the outline is what keeps them readable.
+## Dark outline around rings and the arrows over your own and your squadmates' heads. The ring colours are close
+## in brightness to the floor tiles, so the outline is what keeps them readable.
 const MARKER_OUTLINE_COLOR := Color("1b1826")
 
 

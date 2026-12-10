@@ -16,6 +16,8 @@ const ArtStyle = preload("res://match/art_style.gd")
 const OverlapBadges = preload("res://match/overlap_badges.gd")
 const MapOverlay = preload("res://match/map/map_overlay.gd")
 const SpectatorFocus = preload("res://match/spectator_focus.gd")
+const SquadMarkers = preload("res://match/squad_markers/squad_markers.gd")
+const SquadMarker = preload("res://match/squad_markers/squad_marker.gd")
 const HudView = preload("res://match/hud/hud.gd")
 const HealEffect = preload("res://match/player/heal_effect.gd")
 const KnockoutEffect = preload("res://match/knockout/knockout_effect.gd")
@@ -103,6 +105,7 @@ var clock_override_ms := -1.0
 var _overlap_badges: OverlapBadges
 var _hud: HudView
 var _map_overlay: MapOverlay
+var _squad_markers: SquadMarkers
 var _camera_player_id := 0
 var _spectator_target_id := 0
 var _spectator_focus: SpectatorFocus
@@ -180,6 +183,9 @@ func _ready() -> void:
 	add_child(_hud)
 	_map_overlay = MapOverlay.new()
 	add_child(_map_overlay)
+	_squad_markers = SquadMarkers.new()
+	_squad_markers.name = "SquadMarkers"
+	add_child(_squad_markers)
 	_spectator_focus = SpectatorFocus.new()
 	_spectator_focus.name = "SpectatorFocus"
 	_spectator_focus.z_index = _overlap_badges.z_index + 1
@@ -303,15 +309,17 @@ func _process(delta: float) -> void:
 		_refresh_player_hud()
 		_update_overlaps()
 	var player: PlayerView = _player_views.get(target_id)
-	if player == null:
-		return
-	if watching:
-		_spectator_focus.global_position = player.global_position
-		_map_overlay.set_spectator_tile(_map.tile_at_position(_map.to_local(player.global_position)))
-	_camera.global_position = player.global_position
-	if _camera_player_id != target_id:
-		_camera.align()
-		_camera_player_id = target_id
+	if player != null:
+		if watching:
+			_spectator_focus.global_position = player.global_position
+			_map_overlay.set_spectator_tile(_map.tile_at_position(_map.to_local(player.global_position)))
+		_camera.global_position = player.global_position
+		if _camera_player_id != target_id:
+			_camera.align()
+			_camera_player_id = target_id
+		# The camera would scroll only after every _process(). Scroll now, so the squad markers use this frame's view.
+		_camera.force_update_scroll()
+	_update_squad_markers()
 
 
 ## Keeps the current view while its target is alive. Explain when the
@@ -592,6 +600,7 @@ func start_match(match_start: Dictionary, local_player_id: int) -> void:
 	_results.reset()
 	_match_menu.close()
 	_map_overlay.start(_map)
+	_squad_markers.clear()
 	_spectator_focus.clear()
 	_input_handler.start()
 	_play_sfx(&"play_music")
@@ -1027,6 +1036,43 @@ func _shake_camera(strength: float) -> void:
 	_shake_tween.tween_property(_camera, "offset", Vector2.ZERO, 0.05)
 
 
+## Points at your squadmates who are off screen: alive, playing as a ghost, or knocked out where their grey marker
+## still lies. While you watch someone else, they are still your own squad's. Nothing once the match is over.
+func _update_squad_markers() -> void:
+	var mates: Array[Dictionary] = []
+	if not _match_id.is_empty() and not _match_finished:
+		var canvas := get_viewport().get_canvas_transform()
+		for player_id: int in _player_views:
+			if _side_of(player_id) != ArtStyle.Side.SQUAD:
+				continue
+			var player := _player_views[player_id]
+			var state := SquadMarker.State.ALIVE
+			if player.is_ghost_gone():
+				continue
+			if player.is_ghost():
+				state = SquadMarker.State.GHOST
+			elif player.is_knocked_out():
+				# _update_overlaps() hides the grey marker on a collapsed tile, at the final warning and at the result.
+				if not player.visible:
+					continue
+				state = SquadMarker.State.FALLEN
+			mates.append({"id": player_id, "state": state, "at": canvas * player.global_position})
+	_squad_markers.update_markers(mates, get_viewport().get_visible_rect(), _screen_panel_rects())
+
+
+## Where the HUD, the minimap and the knockout and spectator panels are on screen, for the squad markers.
+func _screen_panel_rects() -> Array[Rect2]:
+	var panels: Array[Control] = []
+	panels.append_array(_hud.screen_panels())
+	panels.append_array(_map_overlay.screen_panels())
+	panels.append_array(_results.screen_panels())
+	var rects: Array[Rect2] = []
+	for panel: Control in panels:
+		if panel.is_visible_in_tree() and panel.size.x > 0.0 and panel.size.y > 0.0:
+			rects.append(panel.get_global_rect())
+	return rects
+
+
 ## Shows you and your squadmates who are still in (including active ghosts) on the minimap (#121, #112).
 func _update_map_overlay(snapshot: Dictionary) -> void:
 	var squadmates: Array[Vector2i] = []
@@ -1345,9 +1391,8 @@ func _show_match_result(snapshot: Dictionary, result: Dictionary, was_ghost: boo
 	# Mark the match finished before closing the menu so its close handler
 	# cannot restart movement or ghost controls.
 	_match_finished = true
-	var me: PlayerView = _player_views.get(_local_player_id)
-	if me != null:
-		me.set_self_arrow_enabled(false)
+	for player: PlayerView in _player_views.values():
+		player.set_head_arrow_enabled(false)
 	_clear_spectator_focus()
 	_can_return_as_ghost = false
 	_showing_ghost_end_notice = false
