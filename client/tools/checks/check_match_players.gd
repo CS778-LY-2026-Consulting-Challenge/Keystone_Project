@@ -44,8 +44,14 @@ func _check_knockouts_and_blink() -> void:
 	_check(views[3].visible != views[4].visible, "two living players on one tile: one hidden")
 	_check(_badges(view).size() == 1, "two living players on one tile: one badge")
 	_check(views[1].z_index == 2 and views[2].z_index == 1 and views[3].z_index == 0, "living players: you, squad, others")
-	var arrow: Node2D = views[1]._self_arrow
-	_check(arrow.is_visible_in_tree() and views[2]._self_arrow == null, "locator: only the local player has an arrow")
+	var arrow: Node2D = views[1]._head_arrow
+	var squad_arrow: Node2D = views[2]._head_arrow
+	_check(arrow.is_visible_in_tree() and squad_arrow != null and squad_arrow.is_visible_in_tree()
+		and views[3]._head_arrow == null and views[4]._head_arrow == null,
+		"locator: you and your squadmate have an arrow over the head, rivals don't")
+	_check((arrow.get_node("Fill") as Polygon2D).color.is_equal_approx(ArtStyle.SELF_COLOR)
+		and (squad_arrow.get_node("Fill") as Polygon2D).color.is_equal_approx(ArtStyle.SQUAD_COLOR),
+		"locator: your arrow is yellow and your squadmate's blue")
 	_check(arrow.z_index > view._overlap_badges.z_index and not arrow.z_as_relative,
 		"locator: draws above blasts, canopy and overlap badges")
 

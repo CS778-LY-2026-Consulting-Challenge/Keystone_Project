@@ -1,0 +1,61 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://match/squad_markers/squad_marker.gd" id="1_marker"]
+[ext_resource type="Texture2D" path="res://assets/sprites/bonihe/ghost.png" id="2_ghost"]
+
+[sub_resource type="AtlasTexture" id="GhostFrame"]
+atlas = ExtResource("2_ghost")
+region = Rect2(0, 0, 96, 96)
+
+[node name="SquadMarker" type="Node2D"]
+script = ExtResource("1_marker")
+
+[node name="Arrow" type="Node2D" parent="."]
+scale = Vector2(8, 8)
+
+[node name="Fill" type="Polygon2D" parent="Arrow"]
+color = Color(0.180392, 0.607843, 1, 1)
+polygon = PackedVector2Array(-2, -3, 2, -3, 2, -1, 4.5, -1, 0, 3, -4.5, -1, -2, -1)
+
+[node name="Outline" type="Line2D" parent="Arrow"]
+points = PackedVector2Array(-2, -3, 2, -3, 2, -1, 4.5, -1, 0, 3, -4.5, -1, -2, -1)
+closed = true
+width = 1.25
+default_color = Color(0.105882, 0.094118, 0.14902, 1)
+antialiased = true
+
+[node name="Ghost" type="Node2D" parent="."]
+visible = false
+position = Vector2(0, -46)
+
+[node name="Backdrop" type="Polygon2D" parent="Ghost"]
+color = Color(0.105882, 0.094118, 0.14902, 0.55)
+polygon = PackedVector2Array(40, 0, 39.23, 7.8, 36.96, 15.31, 33.26, 22.22, 28.28, 28.28, 22.22, 33.26, 15.31, 36.96, 7.8, 39.23, 0, 40, -7.8, 39.23, -15.31, 36.96, -22.22, 33.26, -28.28, 28.28, -33.26, 22.22, -36.96, 15.31, -39.23, 7.8, -40, 0, -39.23, -7.8, -36.96, -15.31, -33.26, -22.22, -28.28, -28.28, -22.22, -33.26, -15.31, -36.96, -7.8, -39.23, 0, -40, 7.8, -39.23, 15.31, -36.96, 22.22, -33.26, 28.28, -28.28, 33.26, -22.22, 36.96, -15.31, 39.23, -7.8)
+
+[node name="Ring" type="Line2D" parent="Ghost"]
+points = PackedVector2Array(40, 0, 39.23, 7.8, 36.96, 15.31, 33.26, 22.22, 28.28, 28.28, 22.22, 33.26, 15.31, 36.96, 7.8, 39.23, 0, 40, -7.8, 39.23, -15.31, 36.96, -22.22, 33.26, -28.28, 28.28, -33.26, 22.22, -36.96, 15.31, -39.23, 7.8, -40, 0, -39.23, -7.8, -36.96, -15.31, -33.26, -22.22, -28.28, -28.28, -22.22, -33.26, -15.31, -36.96, -7.8, -39.23, 0, -40, 7.8, -39.23, 15.31, -36.96, 22.22, -33.26, 28.28, -28.28, 33.26, -22.22, 36.96, -15.31, 39.23, -7.8)
+closed = true
+width = 4.0
+default_color = Color(0.66, 0.86, 1, 1)
+antialiased = true
+
+[node name="Icon" type="Sprite2D" parent="Ghost"]
+texture_filter = 1
+position = Vector2(0, -2)
+scale = Vector2(0.666667, 0.666667)
+texture = SubResource("GhostFrame")
+
+[node name="Pointer" type="Node2D" parent="Ghost"]
+position = Vector2(0, 48)
+scale = Vector2(3.5, 3.5)
+
+[node name="Fill" type="Polygon2D" parent="Ghost/Pointer"]
+color = Color(0.66, 0.86, 1, 1)
+polygon = PackedVector2Array(-2, -3, 2, -3, 2, -1, 4.5, -1, 0, 3, -4.5, -1, -2, -1)
+
+[node name="Outline" type="Line2D" parent="Ghost/Pointer"]
+points = PackedVector2Array(-2, -3, 2, -3, 2, -1, 4.5, -1, 0, 3, -4.5, -1, -2, -1)
+closed = true
+width = 1.25
+default_color = Color(0.105882, 0.094118, 0.14902, 1)
+antialiased = true
