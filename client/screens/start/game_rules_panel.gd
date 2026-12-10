@@ -1,7 +1,7 @@
 extends "res://screens/start/modal_window.gd"
 ## A short reference before joining a room: the controls and four tips, and an Items page where each item
-## plays a short demo. It is laid out in game_rules_panel.tscn, and each item button names its item in its
-## `item` metadata. The full player guide lives in shared/game-rules.md.
+## has a description and a short demo. Each button in game_rules_panel.tscn carries its item code and
+## description in its metadata. The full player guide lives in shared/game-rules.md.
 
 const ItemDemo = preload("res://screens/start/item_guide_demo.gd")
 const MapView = preload("res://match/map/map.gd")
@@ -13,6 +13,7 @@ const MapView = preload("res://match/map/map.gd")
 @onready var _quick_page: Control = %QuickPage
 @onready var _items_page: Control = %ItemsPage
 @onready var _item_title: Label = %ItemTitle
+@onready var _item_description: Label = %ItemDescription
 @onready var _demo: ItemDemo = %ItemDemo
 var _item_buttons: Dictionary[String, Button] = {}
 
@@ -24,9 +25,9 @@ func _ready() -> void:
 	for button: Button in %ItemButtons.get_children():
 		var code: String = button.get_meta(&"item")
 		_item_buttons[code] = button
-		button.pressed.connect(_select_item.bind(code, button.text))
+		button.pressed.connect(_select_item.bind(code))
 	_item_buttons["b"].set_pressed_no_signal(true)
-	_select_item("b", _item_buttons["b"].text)
+	_select_item("b")
 	_set_page(false)
 
 
@@ -62,6 +63,12 @@ func _show_items(show_items: bool) -> void:
 		page_button.grab_focus()
 
 
-func _select_item(code: String, heading: String) -> void:
-	_item_title.text = heading + " · Rare" if MapView.RARE_POWER_UPS.contains(code) else heading
+func _select_item(code: String) -> void:
+	var selected := _item_buttons[code]
+	_item_title.text = selected.text
+	if MapView.RARE_POWER_UPS.contains(code):
+		_item_title.text += " · Rare"
+	elif MapView.CURSED_POWER_UPS.contains(code):
+		_item_title.text += " · Cursed"
+	_item_description.text = selected.get_meta(&"description")
 	_demo.play(code)

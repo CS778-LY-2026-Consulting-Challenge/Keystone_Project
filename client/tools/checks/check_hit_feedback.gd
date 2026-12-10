@@ -162,7 +162,7 @@ func _check_match_view() -> void:
 func _check_layout(view: Node, hud: CanvasLayer) -> void:
 	var final_stage: Control = hud.get_node("FinalStage")
 	var results: CanvasLayer = view.get("_results")
-	var dock: Control = results.get_node("%Dock").get_child(0)
+	var dock: Control = results.get_node("KnockoutDock/Card")
 	var ghost_dock: Control = results.get_node("GhostDock/Stack")
 	var area: Label = view.get("_map_overlay").get("_label")
 	var status: Label = view.get("_match_status")
@@ -188,9 +188,12 @@ func _check_layout(view: Node, hud: CanvasLayer) -> void:
 		dock_states[dock_name].call()
 		await process_frame
 		await process_frame
+		var active_dock := ghost_dock if ghost_dock.is_visible_in_tree() else dock
+		_check(active_dock.is_visible_in_tree() and Rect2(0, 0, 1920, 1080).encloses(active_dock.get_global_rect()),
+			"layout: %s fits on screen with a long knockout reason" % dock_name)
 		var others := {"the timer": hud.get_node("Timer"), "the match counters": hud.get_node("MatchCounters"),
 			"the final stage notice": final_stage, "the area name": area, "the collapse warning": status,
-			"the controls hint": hud.get_node("ControlsHint"), dock_name: ghost_dock if ghost_dock.is_visible_in_tree() else dock}
+			"the controls hint": hud.get_node("ControlsHint"), dock_name: active_dock}
 		for node_name: String in ["Feedback", "KnockoutBanner"]:
 			var node: Control = hud.get_node(node_name)
 			var rect := Rect2(node.global_position, node.size)
