@@ -47,6 +47,7 @@ func _check_knockout_causes_and_spectate() -> void:
 	var minimap = view._map_overlay
 	var screen: Control = results._screen
 	var dock: Control = results.get_node("%Dock")
+	var knockout_dock: Control = results.get_node("KnockoutDock")
 	var result_title: Label = results._screen.get_node("%ResultTitle")
 	var rank: Label = results._screen.get_node("%Rank")
 	var your_squad: Label = results._screen.get_node("%YourSquad")
@@ -61,7 +62,6 @@ func _check_knockout_causes_and_spectate() -> void:
 	var view_mode: Label = player_card.get_node("%ViewMode")
 	var prev_target: Button = player_card.get_node("%Previous")
 	var next_target: Button = player_card.get_node("%Next")
-	var title: Label = results.get_node("%Title")
 	var cause: Label = results.get_node("%Cause")
 	var player_picker: Control = results._spectator_picker
 	var players_toggle: Button = player_picker.get_node("%PlayersToggle")
@@ -69,7 +69,7 @@ func _check_knockout_causes_and_spectate() -> void:
 	var search: LineEdit = player_picker.get_node("%Search")
 	var play_again: Button = results.get_node("%PlayAgain")
 	var spectate: Button = results.get_node("%Spectate")
-	var leave_match: Button = play_again.get_parent().get_node("LeaveMatch")
+	var leave_match: Button = knockout_dock.get_node("%LeaveMatch")
 
 	_apply(view, 1, [
 		_player(1, 1, 1, 1, 3),
@@ -90,10 +90,15 @@ func _check_knockout_causes_and_spectate() -> void:
 		_player(4, 2, 2, 2, 3),
 		_player(5, 3, 7, 7, 3),
 	])
-	_check(results.visible and dock.visible and not screen.visible, "knockout: bottom dock shown, results screen hidden")
-	_check(title.text == "Knocked out", "knockout: title")
-	_check(cause.visible and cause.text == "Rival1 knocked you out with a bomb.", "knockout: bomb attacker cause")
-	_check(play_again.visible and spectate.visible, "knockout: Play again and Spectate visible")
+	_check(results.visible and knockout_dock.visible and not dock.visible and not screen.visible,
+		"knockout: only the knockout dock is shown")
+	_check(knockout_dock.get_node("%Title").text == "Knocked out", "knockout: title")
+	var knockout_cause: Label = knockout_dock.get_node("%Cause")
+	_check(knockout_cause.is_visible_in_tree() and knockout_cause.text == "Rival1 knocked you out with a bomb.",
+		"knockout: bomb attacker cause")
+	var knockout_spectate: Button = knockout_dock.get_node("%Spectate")
+	_check(knockout_dock.get_node("%PlayAgain").is_visible_in_tree() and knockout_spectate.is_visible_in_tree(),
+		"knockout: Play again and Spectate visible")
 	_check(leave_match.is_visible_in_tree() and leave_match.text == "Leave match", "knockout: Leave match visible")
 	var leave_requests: Array[int] = []
 	results.leave_requested.connect(func() -> void: leave_requests.append(1))
@@ -102,8 +107,9 @@ func _check_knockout_causes_and_spectate() -> void:
 	view._match_menu.close()
 
 	# Start with the squad and allow cycling to rivals while squadmates still live.
-	spectate.button_pressed = true
+	knockout_spectate.pressed.emit()
 	view._process(0.016)
+	_check(dock.visible and not knockout_dock.visible, "spectate: replaces the knockout dock")
 	_check(view._camera_player_id == 2, "spectate: starts on first living squadmate")
 	_check(focus.visible and focus.global_position == view._player_views[2].global_position
 		and minimap._spectator_tile == Vector2i(2, 2), "spectator marker: brackets and minimap focus the default target")
@@ -688,7 +694,10 @@ func _check_ghost_actions() -> void:
 	var ghost_spectate: Button = ghost_dock.get_node("%Spectate")
 	var ghost_leave: Button = ghost_dock.get_node("%LeaveMatch")
 	var ghost_bomb_status: Label = ghost_dock.get_node("%BombStatus")
-	var become_ghost: Button = results.find_child("BecomeGhost", true, false)
+	var knockout_dock: Control = results.get_node("KnockoutDock")
+	var become_ghost: Button = knockout_dock.get_node("%BecomeGhost")
+	var knockout_spectate: Button = knockout_dock.get_node("%Spectate")
+	var knockout_leave: Button = knockout_dock.get_node("%LeaveMatch")
 	var leave_match: Button = spectate.get_parent().get_node("LeaveMatch")
 	var player_list: ItemList = results._spectator_picker.get_node("%SpectatorPlayers")
 	var players_toggle: Button = results._spectator_picker.get_node("%PlayersToggle")
@@ -706,10 +715,15 @@ func _check_ghost_actions() -> void:
 		"ghostStates": {1: {"mode": "choosing"}},
 	}
 	_check(view.apply_snapshot(snapshot), "ghost: choosing snapshot applies")
-	_check(become_ghost.is_visible_in_tree() and spectate.is_visible_in_tree() and leave_match.is_visible_in_tree(),
-		"ghost: all three choices are visible")
+	_check(become_ghost.is_visible_in_tree() and knockout_spectate.is_visible_in_tree()
+		and knockout_leave.is_visible_in_tree() and knockout_dock.get_node("%PlayAgain").is_visible_in_tree(),
+		"ghost: all four choices are visible")
 	_check(not view._knockout_choice_message("ghost").has("targetPlayerId"),
 		"ghost: the initial choice has no possession target")
+	knockout_spectate.pressed.emit()
+	_check(actions == ["spectate"] and not results.is_spectating(),
+		"choosing: Spectate waits for server confirmation")
+	actions.clear()
 	become_ghost.pressed.emit()
 	_check(actions == ["ghost"] and not view._input_handler._in_match, "ghost: request waits for server confirmation")
 
@@ -720,7 +734,7 @@ func _check_ghost_actions() -> void:
 	await process_frame
 	_check(view._input_handler._in_match and view._input_handler._held_keys.is_empty(), "ghost: input starts without stale keys")
 	_check(view._player_views[1].modulate.a < 1.0 and view._player_views[1].modulate.b == 1.0, "ghost: blue and translucent")
-	_check(not become_ghost.visible and ghost_spectate.is_visible_in_tree() and ghost_leave.is_visible_in_tree()
+	_check(not knockout_dock.visible and ghost_spectate.is_visible_in_tree() and ghost_leave.is_visible_in_tree()
 		and ghost_play_again.is_visible_in_tree() and not spectate.is_visible_in_tree(),
 		"ghost: spectate and leave remain available after becoming a ghost")
 	_check(ghost_bomb_status.text == "Bomb in 15 s", "ghost: uses the server's cooldown")

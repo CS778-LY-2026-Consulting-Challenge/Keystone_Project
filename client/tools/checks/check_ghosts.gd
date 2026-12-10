@@ -111,11 +111,11 @@ func _check_cooldown_from_match_start_and_space_bomb() -> void:
 	], {"ghostControls": true, "ghostsEnabled": true, "ghostBombCooldownMs": 5000, "finalStageAtMs": 60000})
 	var results: ResultsView = view._results
 	var dock: Control = results.get_node("GhostDock")
-	var content: Node = results.get_node("%Cause").get_parent()
+	var knockout_dock: Control = results.get_node("KnockoutDock")
 	var status: Label = dock.get_node("%BombStatus")
-	var hint: Label = content.get_node("GhostHint")
+	var hint: Control = knockout_dock.get_node("%GhostHint")
 	var bar: ProgressBar = dock.get_node("%Cooldown")
-	var play_again: Button = results.get_node("%PlayAgain")
+	var play_again: Button = knockout_dock.get_node("%PlayAgain")
 
 	# Choosing state shows ghost explanation, hides cooldown bar and keeps Play again available.
 	_check(view.apply_snapshot({
@@ -123,8 +123,8 @@ func _check_cooldown_from_match_start_and_space_bomb() -> void:
 		"players": [_player(1, 1, 2, 2, 0, {"cause": "collapse", "tick": 1}), _player(2, 2, 8, 8, 3)],
 		"ghostStates": {1: {"mode": "choosing"}},
 	}), "cooldown: choosing snapshot applies")
-	_check(hint.is_visible_in_tree() and hint.text == ResultsView.GHOST_HINT_CHOOSING, "choosing: explains ghost abilities")
-	_check(not dock.visible and play_again.visible, "choosing: hides cooldown bar and keeps Play again available")
+	_check(hint.is_visible_in_tree() and hint.get_node("Controls/Key").text == "Space", "choosing: explains ghost abilities")
+	_check(not dock.visible and play_again.is_visible_in_tree(), "choosing: hides cooldown bar and keeps Play again available")
 
 	# Becoming a ghost starts ready immediately (no prior bomb).
 	_check(view.apply_snapshot({
@@ -223,8 +223,7 @@ func _check_final_stage_removes_ghost_and_spectates() -> void:
 	], {"ghostControls": true, "ghostsEnabled": true, "ghostBombCooldownMs": 12000, "finalStageAtMs": 5000})
 	var results: ResultsView = view._results
 	var cause: Label = results.get_node("%Cause")
-	var content: Node = cause.get_parent()
-	var hint: Label = content.get_node("GhostHint")
+	var hint: Control = results.get_node("KnockoutDock").get_node("%GhostHint")
 	var dock: Control = results.get_node("GhostDock")
 	var play_again: Button = results.get_node("%PlayAgain")
 	var return_button: Button = results._spectator_picker.get_node("%ReturnGhost")

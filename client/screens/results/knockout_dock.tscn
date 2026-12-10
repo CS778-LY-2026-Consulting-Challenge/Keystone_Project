@@ -1,0 +1,144 @@
+[gd_scene format=3]
+
+[ext_resource type="Theme" path="res://screens/ui/ui_theme.tres" id="1_theme"]
+[ext_resource type="Texture2D" path="res://assets/sprites/bonihe/ghost.png" id="2_ghost"]
+[ext_resource type="Script" path="res://screens/ui/pixel_box.gd" id="3_box"]
+
+[sub_resource type="AtlasTexture" id="GhostIcon"]
+atlas = ExtResource("2_ghost")
+region = Rect2(0, 0, 96, 96)
+
+[sub_resource type="StyleBox" id="GhostHintPanel"]
+content_margin_left = 10.0
+content_margin_top = 3.0
+content_margin_right = 10.0
+content_margin_bottom = 3.0
+script = ExtResource("3_box")
+fill = "inset"
+tint = "panel_light"
+tint_amount = 0.16
+outline_width = 2
+notch = 4
+
+[sub_resource type="StyleBoxFlat" id="ButtonFocus"]
+draw_center = false
+border_width_left = 2
+border_width_top = 2
+border_width_right = 2
+border_width_bottom = 2
+border_color = Color(0.68, 0.88, 1, 1)
+
+[node name="KnockoutDock" type="CenterContainer"]
+anchors_preset = 12
+anchor_right = 1.0
+anchor_top = 1.0
+anchor_bottom = 1.0
+offset_top = -36.0
+offset_bottom = -36.0
+grow_horizontal = 2
+grow_vertical = 0
+mouse_filter = 2
+texture_filter = 1
+theme = ExtResource("1_theme")
+
+[node name="Card" type="PanelContainer" parent="."]
+custom_minimum_size = Vector2(600, 0)
+layout_mode = 2
+theme_type_variation = &"HudPanel"
+
+[node name="Content" type="VBoxContainer" parent="Card"]
+layout_mode = 2
+theme_override_constants/separation = 8
+
+[node name="Header" type="VBoxContainer" parent="Card/Content"]
+layout_mode = 2
+theme_override_constants/separation = 2
+
+[node name="Title" type="Label" parent="Card/Content/Header"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_type_variation = &"HudDamage"
+theme_override_font_sizes/font_size = 32
+text = "Knocked out"
+
+[node name="Cause" type="Label" parent="Card/Content/Header"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_font_sizes/font_size = 23
+autowrap_mode = 3
+text = "You knocked yourself out with a bomb."
+
+[node name="GhostHint" type="PanelContainer" parent="Card/Content"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_styles/panel = SubResource("GhostHintPanel")
+
+[node name="Controls" type="HBoxContainer" parent="Card/Content/GhostHint"]
+layout_mode = 2
+theme_override_constants/separation = 8
+
+[node name="Icon" type="TextureRect" parent="Card/Content/GhostHint/Controls"]
+custom_minimum_size = Vector2(32, 32)
+layout_mode = 2
+mouse_filter = 2
+texture = SubResource("GhostIcon")
+expand_mode = 1
+stretch_mode = 5
+
+[node name="Intro" type="Label" parent="Card/Content/GhostHint/Controls"]
+layout_mode = 2
+theme_override_colors/font_color = Color(0.75, 0.89, 1, 1)
+theme_override_font_sizes/font_size = 20
+text = "Move at 80% speed. Press"
+
+[node name="Key" type="Label" parent="Card/Content/GhostHint/Controls"]
+layout_mode = 2
+size_flags_vertical = 4
+theme_type_variation = &"HudKeyCap"
+text = "Space"
+
+[node name="Action" type="Label" parent="Card/Content/GhostHint/Controls"]
+layout_mode = 2
+theme_override_colors/font_color = Color(0.75, 0.89, 1, 1)
+theme_override_font_sizes/font_size = 20
+text = "to place bombs."
+
+[node name="BecomeGhost" type="Button" parent="Card/Content"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_type_variation = &"PrimaryButton"
+theme_override_font_sizes/font_size = 24
+theme_override_styles/focus = SubResource("ButtonFocus")
+text = "Become a ghost"
+
+[node name="Actions" type="HBoxContainer" parent="Card/Content"]
+layout_mode = 2
+theme_override_constants/separation = 8
+
+[node name="PlayAgain" type="Button" parent="Card/Content/Actions"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 44)
+layout_mode = 2
+size_flags_horizontal = 3
+theme_type_variation = &"SmallButton"
+theme_override_font_sizes/font_size = 22
+theme_override_styles/focus = SubResource("ButtonFocus")
+text = "Play again"
+
+[node name="Spectate" type="Button" parent="Card/Content/Actions"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 44)
+layout_mode = 2
+size_flags_horizontal = 3
+theme_type_variation = &"SmallButton"
+theme_override_styles/focus = SubResource("ButtonFocus")
+text = "Spectate"
+
+[node name="LeaveMatch" type="Button" parent="Card/Content/Actions"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 44)
+layout_mode = 2
+size_flags_horizontal = 3
+theme_type_variation = &"SmallButton"
+theme_override_styles/focus = SubResource("ButtonFocus")
+text = "Leave match"
