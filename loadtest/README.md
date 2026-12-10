@@ -57,3 +57,8 @@ Each fake squad creates its own room, even though a room now takes up to 27 peop
 By default the script negotiates the same query flags as the Godot client (binary v7 snapshots with `squadRank`, `standings`, `collapseShape`, `powerUps`, `heal`, `bombPass`, `fastFuse` and `curses`, plus `ghosts`, `ghostCooldown5s`, `ghostDeadline`, `hits`, `spectatorStats`, `combatStats` and `startCountdown`), waits out the [start countdown](../shared/protocol-v0.md#start-countdown) before it sends input or counts snapshots, requests a sync if snapshots go quiet, and closes with code `4001` when leaving or restarting after a match so rooms clean up immediately on the server. Only snapshots contribute to the snapshot rate. Use a URL ending in `?snapshot=json` (or pass explicit query parameters) to override the defaults and test legacy clients.
 
 Fake players can be knocked out by their own bombs or bombs placed by opposing bots. A knocked-out fake player stays connected and still counts as playing, but it no longer moves or places bombs. The `bombs` numbers count key presses, not bombs placed.
+
+## Reports
+
+- [2026-12-10 Day 9 rerun (`10 → 30 → 60 → 99`, #154)](reports/2026-12-10-rerun-154.md)
+
