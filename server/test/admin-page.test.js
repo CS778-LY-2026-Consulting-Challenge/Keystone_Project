@@ -423,7 +423,7 @@ function powerUpsHarness(initial, { api, language = 'en', powerUpShare = 0.8 } =
 }
 
 test('the admin power-ups form calculates live shares, sends only changed toggles and preserves drafts', async () => {
-  const defaults = { ...DEFAULT_ENABLED_POWER_UPS };
+  const defaults = { ...DEFAULT_ENABLED_POWER_UPS, throwGlove: true };
   const { context, elements, writes, getPending } = powerUpsHarness(defaults);
 
   assert.equal(elements.get('powerups-count').textContent, '12 / 12 on');
@@ -475,7 +475,7 @@ test('the admin power-ups form calculates live shares, sends only changed toggle
 });
 
 test('the admin power-ups panel reflects server POWER_UP_SHARE including 0%', () => {
-  const defaults = { ...DEFAULT_ENABLED_POWER_UPS };
+  const defaults = { ...DEFAULT_ENABLED_POWER_UPS, throwGlove: true };
   const zero = powerUpsHarness(defaults, { powerUpShare: 0 });
   assert.match(zero.elements.get('powerups-help').textContent, /0%/);
   assert.equal(zero.elements.get('powerups-note').className, 'form-note warn');
@@ -487,7 +487,7 @@ test('the admin power-ups panel reflects server POWER_UP_SHARE including 0%', ()
 });
 
 test('power-ups Save stays disabled while pending, preserves edits and submits the follow-up save cleanly', async () => {
-  const defaults = { ...DEFAULT_ENABLED_POWER_UPS };
+  const defaults = { ...DEFAULT_ENABLED_POWER_UPS, throwGlove: true };
   const allOff = Object.fromEntries(Object.values(POWER_UPS).map(kind => [kind, false]));
   const writes = [];
   const releases = [];
@@ -540,12 +540,13 @@ test('formatSetting summarizes powerUpShare and enabledPowerUps cleanly in Engli
   assert.equal(en.formatSetting('powerUpShare', 0.8), '80%');
   assert.equal(en.formatSetting('powerUpShare', 0), '0%');
   assert.equal(en.formatSetting('powerUpShare', 0.125), '12.5%');
-  assert.equal(en.formatSetting('enabledPowerUps', DEFAULT_ENABLED_POWER_UPS), 'All on (12/12)');
+  assert.equal(en.formatSetting('enabledPowerUps', DEFAULT_ENABLED_POWER_UPS), '11/12 · off: Throw Glove');
+  assert.equal(en.formatSetting('enabledPowerUps', { ...DEFAULT_ENABLED_POWER_UPS, throwGlove: true }), 'All on (12/12)');
   const allOff = Object.fromEntries(Object.values(POWER_UPS).map(kind => [kind, false]));
   assert.equal(en.formatSetting('enabledPowerUps', allOff), 'All off (0/12)');
   assert.equal(
     en.formatSetting('enabledPowerUps', { ...DEFAULT_ENABLED_POWER_UPS, remote: false, fastFuse: false }),
-    '10/12 · off: Remote, Fast Fuse',
+    '9/12 · off: Remote, Throw Glove, Fast Fuse',
   );
   assert.equal(
     en.formatSetting('enabledPowerUps', { ...allOff, bomb: true, throwGlove: true }),
@@ -553,10 +554,11 @@ test('formatSetting summarizes powerUpShare and enabledPowerUps cleanly in Engli
   );
 
   const zh = powerUpsHarness({ ...DEFAULT_ENABLED_POWER_UPS }, { language: 'zh' }).context;
-  assert.equal(zh.formatSetting('enabledPowerUps', DEFAULT_ENABLED_POWER_UPS), '全部开启（12/12）');
+  assert.equal(zh.formatSetting('enabledPowerUps', DEFAULT_ENABLED_POWER_UPS), '11/12 · 已关：投掷手套');
+  assert.equal(zh.formatSetting('enabledPowerUps', { ...DEFAULT_ENABLED_POWER_UPS, throwGlove: true }), '全部开启（12/12）');
   assert.equal(zh.formatSetting('enabledPowerUps', allOff), '全部关闭（0/12）');
   assert.equal(
     zh.formatSetting('enabledPowerUps', { ...DEFAULT_ENABLED_POWER_UPS, remote: false, fastFuse: false }),
-    '10/12 · 已关：遥控引爆、速爆引信',
+    '9/12 · 已关：遥控引爆、投掷手套、速爆引信',
   );
 });
