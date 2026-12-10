@@ -58,6 +58,22 @@ region = Rect2(576, 0, 96, 96)
 atlas = ExtResource("9_power_ups")
 region = Rect2(672, 0, 96, 96)
 
+[sub_resource type="AtlasTexture" id="ThrowGloveIcon"]
+atlas = ExtResource("9_power_ups")
+region = Rect2(768, 0, 96, 96)
+
+[sub_resource type="AtlasTexture" id="BombPassIcon"]
+atlas = ExtResource("9_power_ups")
+region = Rect2(864, 0, 96, 96)
+
+[sub_resource type="AtlasTexture" id="FastFuseIcon"]
+atlas = ExtResource("9_power_ups")
+region = Rect2(960, 0, 96, 96)
+
+[sub_resource type="AtlasTexture" id="MischiefSkullIcon"]
+atlas = ExtResource("9_power_ups")
+region = Rect2(1056, 0, 96, 96)
+
 [sub_resource type="ButtonGroup" id="ItemGroup"]
 
 [node name="GameRulesWindow" type="Control"]
@@ -414,6 +430,7 @@ alignment = 0
 expand_icon = true
 script = ExtResource("3_action_button")
 metadata/item = "b"
+metadata/description = "Place one more bomb at a time, up to 4 active bombs."
 
 [node name="Range" type="Button" parent="Center/Card/Column/ItemsPage/ItemButtons"]
 custom_minimum_size = Vector2(210, 72)
@@ -428,6 +445,7 @@ alignment = 0
 expand_icon = true
 script = ExtResource("3_action_button")
 metadata/item = "r"
+metadata/description = "Add one tile to the reach of newly placed bombs in each direction, up to 4 tiles."
 
 [node name="Speed" type="Button" parent="Center/Card/Column/ItemsPage/ItemButtons"]
 custom_minimum_size = Vector2(210, 72)
@@ -442,6 +460,7 @@ alignment = 0
 expand_icon = true
 script = ExtResource("3_action_button")
 metadata/item = "s"
+metadata/description = "Move faster. You can pick up two Speed upgrades."
 
 [node name="Kick" type="Button" parent="Center/Card/Column/ItemsPage/ItemButtons"]
 custom_minimum_size = Vector2(210, 72)
@@ -456,6 +475,7 @@ alignment = 0
 expand_icon = true
 script = ExtResource("3_action_button")
 metadata/item = "k"
+metadata/description = "Walk toward a resting bomb to send it sliding. Its fuse keeps ticking."
 
 [node name="Shield" type="Button" parent="Center/Card/Column/ItemsPage/ItemButtons"]
 custom_minimum_size = Vector2(210, 72)
@@ -470,6 +490,7 @@ alignment = 0
 expand_icon = true
 script = ExtResource("3_action_button")
 metadata/item = "p"
+metadata/description = "Absorb the next damaging blast and gain one second of blast protection."
 
 [node name="Heal" type="Button" parent="Center/Card/Column/ItemsPage/ItemButtons"]
 custom_minimum_size = Vector2(210, 72)
@@ -484,6 +505,7 @@ alignment = 0
 expand_icon = true
 script = ExtResource("3_action_button")
 metadata/item = "h"
+metadata/description = "Restore one heart on pickup. At full health, the item stays on the ground."
 
 [node name="Remote" type="Button" parent="Center/Card/Column/ItemsPage/ItemButtons"]
 custom_minimum_size = Vector2(210, 72)
@@ -498,6 +520,7 @@ alignment = 0
 expand_icon = true
 script = ExtResource("3_action_button")
 metadata/item = "d"
+metadata/description = "Press E to set off all your active bombs. Their normal fuses still run."
 
 [node name="Pierce" type="Button" parent="Center/Card/Column/ItemsPage/ItemButtons"]
 custom_minimum_size = Vector2(210, 72)
@@ -512,6 +535,67 @@ alignment = 0
 expand_icon = true
 script = ExtResource("3_action_button")
 metadata/item = "x"
+metadata/description = "Newly placed bombs blast through crates. Solid walls and gaps stop the blast."
+
+[node name="ThrowGlove" type="Button" parent="Center/Card/Column/ItemsPage/ItemButtons"]
+custom_minimum_size = Vector2(248, 72)
+layout_mode = 2
+mouse_default_cursor_shape = 2
+theme_type_variation = &"ItemButton"
+toggle_mode = true
+button_group = SubResource("ItemGroup")
+text = "Throw Glove"
+icon = SubResource("ThrowGloveIcon")
+alignment = 0
+expand_icon = true
+script = ExtResource("3_action_button")
+metadata/item = "t"
+metadata/description = "Press F while standing on a bomb or facing an adjacent resting bomb to throw it 3 tiles forward over obstacles. Disabled by default."
+
+[node name="BombPass" type="Button" parent="Center/Card/Column/ItemsPage/ItemButtons"]
+custom_minimum_size = Vector2(248, 72)
+layout_mode = 2
+mouse_default_cursor_shape = 2
+theme_type_variation = &"ItemButton"
+toggle_mode = true
+button_group = SubResource("ItemGroup")
+text = "Bomb Pass"
+icon = SubResource("BombPassIcon")
+alignment = 0
+expand_icon = true
+script = ExtResource("3_action_button")
+metadata/item = "w"
+metadata/description = "Walk through active bombs. If you also have Kick, you pass through the bomb instead of kicking it."
+
+[node name="FastFuse" type="Button" parent="Center/Card/Column/ItemsPage/ItemButtons"]
+custom_minimum_size = Vector2(248, 72)
+layout_mode = 2
+mouse_default_cursor_shape = 2
+theme_type_variation = &"ItemButton"
+toggle_mode = true
+button_group = SubResource("ItemGroup")
+text = "Fast Fuse"
+icon = SubResource("FastFuseIcon")
+alignment = 0
+expand_icon = true
+script = ExtResource("3_action_button")
+metadata/item = "f"
+metadata/description = "Bombs placed after pickup explode in 1.2 seconds instead of 2. Existing bombs keep their fuse."
+
+[node name="MischiefSkull" type="Button" parent="Center/Card/Column/ItemsPage/ItemButtons"]
+custom_minimum_size = Vector2(248, 72)
+layout_mode = 2
+mouse_default_cursor_shape = 2
+theme_type_variation = &"ItemButton"
+toggle_mode = true
+button_group = SubResource("ItemGroup")
+text = "Mischief Skull"
+icon = SubResource("MischiefSkullIcon")
+alignment = 0
+expand_icon = true
+script = ExtResource("3_action_button")
+metadata/item = "c"
+metadata/description = "Get a random 8-second curse: reversed movement, slower steps, no bomb placement, or automatic bombs. Get next to an uncursed living player to pass it on."
 
 [node name="Preview" type="PanelContainer" parent="Center/Card/Column/ItemsPage"]
 layout_mode = 2
@@ -536,3 +620,14 @@ layout_mode = 2
 mouse_filter = 2
 script = ExtResource("4_item_demo")
 item_code = "b"
+
+[node name="ItemDescription" type="Label" parent="Center/Card/Column/ItemsPage/Preview/Column"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 136)
+layout_mode = 2
+theme_type_variation = &"TipText"
+theme_override_font_sizes/font_size = 22
+text = "Place one more bomb at a time, up to 4 active bombs."
+horizontal_alignment = 1
+vertical_alignment = 1
+autowrap_mode = 3

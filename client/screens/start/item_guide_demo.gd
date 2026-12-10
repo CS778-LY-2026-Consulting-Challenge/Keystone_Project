@@ -60,6 +60,10 @@ func _draw() -> void:
 		"h": _heal_example(center)
 		"d": _remote_example(center)
 		"x": _pierce_example(center)
+		"t": _throw_glove_example(center)
+		"w": _bomb_pass_example(center)
+		"f": _fast_fuse_example(center)
+		"c": _mischief_skull_example(center)
 
 
 func _bomb_capacity(center: Vector2) -> void:
@@ -148,10 +152,7 @@ func _heal_example(center: Vector2) -> void:
 
 func _remote_example(center: Vector2) -> void:
 	_floor_row(center, 7)
-	var pressed := _elapsed >= 1.04 and _elapsed < 1.18
-	var key := Rect2(center + Vector2(-27, -103 + (4 if pressed else 0)), Vector2(54, 48))
-	draw_rect(key, ACCENT if pressed else Color("f4e9c8"))
-	_symbol("E", key.get_center(), Color("1b1826"))
+	_key("E", center + Vector2(0, -79), _elapsed >= 1.04 and _elapsed < 1.18)
 	for x in [-2, 2]:
 		var origin := center + Vector2(x * CELL, 0)
 		if _elapsed < 1.18:
@@ -171,6 +172,66 @@ func _pierce_example(center: Vector2) -> void:
 			_sprite(MapView.MAP_TILES_TEX, center + Vector2(at) * CELL, MapView.BREAKABLE_WALL)
 	elif _elapsed < 2.05:
 		_blast(center, [Vector2i(-2, 0), Vector2i.LEFT, Vector2i.ZERO, Vector2i.RIGHT, Vector2i(2, 0)], (_elapsed - 1.25) / 0.8)
+
+
+func _throw_glove_example(center: Vector2) -> void:
+	_floor_row(center, 7)
+	_sprite(MapView.MAP_TILES_TEX, center, MapView.SOLID_WALL)
+	_player(center + Vector2(-2.0 * CELL, 0))
+	_key("F", center + Vector2(-2.0 * CELL, -80), _elapsed >= 0.80 and _elapsed < 1.0)
+	if _elapsed < 2.0:
+		var flight := clampf((_elapsed - 0.80) / 0.65, 0.0, 1.0)
+		var bomb := center + Vector2(lerpf(-CELL, 2.0 * CELL, flight), -56.0 * sin(flight * PI))
+		_sprite(BOMB, bomb, Vector2i.ZERO)
+	elif _elapsed < 2.7:
+		_blast(center + Vector2(2.0 * CELL, 0), [Vector2i.LEFT, Vector2i.ZERO, Vector2i.RIGHT], (_elapsed - 2.0) / 0.7)
+
+
+func _bomb_pass_example(center: Vector2) -> void:
+	_floor_row(center, 7)
+	if _elapsed < 2.0:
+		_sprite(BOMB, center, Vector2i.ZERO)
+	elif _elapsed < 2.7:
+		_blast(center, [Vector2i.LEFT, Vector2i.ZERO, Vector2i.RIGHT], (_elapsed - 2.0) / 0.7)
+	var walk := clampf((_elapsed - 0.30) / 1.6, 0.0, 1.0)
+	_player(center + Vector2(lerpf(-3.0, 3.0, walk) * CELL, 0), walk > 0.0 and walk < 1.0)
+	_pickup("w", center + Vector2(0, 76), 48.0)
+
+
+func _fast_fuse_example(center: Vector2) -> void:
+	_fuse_lane(center + Vector2(0, -67), "2.0 s", 2.0)
+	_fuse_lane(center + Vector2(0, 67), "1.2 s", 1.2)
+	_pickup("f", center + Vector2(-2.5 * CELL, 67), 48.0)
+
+
+func _fuse_lane(origin: Vector2, label: String, fuse: float) -> void:
+	_floor_row(origin, 7)
+	_symbol(label, origin + Vector2(2.5 * CELL, -47), ACCENT)
+	if _elapsed < fuse:
+		_sprite(BOMB, origin, Vector2i.ZERO)
+		var track := Rect2(origin + Vector2(-32, -38), Vector2(64, 5))
+		draw_rect(track, TRACK)
+		track.size.x *= 1.0 - _elapsed / fuse
+		draw_rect(track, ACCENT)
+	elif _elapsed < fuse + 0.7:
+		_blast(origin, [Vector2i.LEFT, Vector2i.ZERO, Vector2i.RIGHT], (_elapsed - fuse) / 0.7)
+
+
+func _mischief_skull_example(center: Vector2) -> void:
+	_floor_row(center, 7)
+	var approach := clampf((_elapsed - 0.5) / 1.3, 0.0, 1.0)
+	var source := center + Vector2(lerpf(-2.0, 0.0, approach) * CELL, 0)
+	var receiver := center + Vector2(CELL, 0)
+	_player(source, approach > 0.0 and approach < 1.0)
+	_sprite(PLAYER, receiver, Vector2i(1, 0))
+	var cursed := source if approach < 1.0 else receiver
+	_pickup("c", cursed + Vector2(0, -52), 44.0)
+
+
+func _key(text: String, at: Vector2, pressed: bool) -> void:
+	var key := Rect2(at + Vector2(-27, -24 + (4 if pressed else 0)), Vector2(54, 48))
+	draw_rect(key, ACCENT if pressed else Color("f4e9c8"))
+	_symbol(text, key.get_center(), Color("1b1826"))
 
 
 func _blast(center: Vector2, cells: Array[Vector2i], progress: float) -> void:

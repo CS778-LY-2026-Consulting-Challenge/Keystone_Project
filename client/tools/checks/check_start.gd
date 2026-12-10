@@ -11,6 +11,7 @@ extends SceneTree
 const START_SCENE := preload("res://screens/start/start.tscn")
 const Profile = preload("res://screens/start/profile.gd")
 const UiArt = preload("res://screens/ui/ui_art.gd")
+const MapView = preload("res://match/map/map.gd")
 
 const TEST_PROFILE := "user://check_start_profile.cfg"
 
@@ -457,17 +458,29 @@ func _check_game_rules(screen: StartScreen, tag: String) -> void:
 	await process_frame
 	var list := guide.find_child("ItemButtons", true, false) as GridContainer
 	var demo := guide.find_child("ItemDemo", true, false)
-	_check(items.visible and not tips.is_visible_in_tree() and list.get_child_count() == 8,
-		"%s: all eight items open on their own page" % tag)
+	var item_codes := ""
+	for button: Button in list.get_children():
+		item_codes += String(button.get_meta(&"item"))
+	_check(items.visible and not tips.is_visible_in_tree() and item_codes == MapView.POWER_UP_TILES,
+		"%s: every power-up has an item guide entry" % tag)
 	_check(root.get_visible_rect().encloses(guide.card.get_global_rect()),
 		"%s: the item guide also fits on one screen" % tag)
 	_check(demo.item_code == "b" and demo.is_processing(), "%s: the Bomb preview plays first" % tag)
 	await create_timer(0.1).timeout
 	_check(demo._elapsed > 0.0, "%s: the visible item preview animates" % tag)
-	var remote := list.get_child(6) as Button
-	remote.grab_focus()
-	_press(KEY_ENTER)
-	_check(remote.button_pressed and demo.item_code == "d", "%s: selecting Remote switches its animation" % tag)
+	var initial_items_height: float = guide.card.size.y
+	var description: Label = guide.get_node("%ItemDescription")
+	for name: String in ["Remote", "ThrowGlove", "BombPass", "FastFuse", "MischiefSkull"]:
+		var button: Button = list.get_node(name)
+		button.grab_focus()
+		_press(KEY_ENTER)
+		_check(button.button_pressed and demo.item_code == button.get_meta(&"item")
+			and description.text == button.get_meta(&"description") and not description.text.is_empty(),
+			"%s: selecting %s shows its description and demo" % [tag, button.text])
+	await process_frame
+	_check(root.get_visible_rect().encloses(guide.card.get_global_rect())
+		and is_equal_approx(guide.card.size.y, initial_items_height),
+		"%s: the item guide keeps its size with the longest description" % tag)
 	_press(KEY_ESCAPE)
 	_check(not items.visible and not demo.is_processing() and guide.is_open() and guide.page_button.has_focus(),
 		"%s: Esc returns from Items and suspends the animation" % tag)
