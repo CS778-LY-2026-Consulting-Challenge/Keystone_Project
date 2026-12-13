@@ -10,7 +10,7 @@ Each kind is one lowercase tile character, next to `.`, `#`, `+` and `~`.
 |---|---|---|---|
 | `b` | Bomb | One more bomb out at a time. | 4 bombs |
 | `r` | Range | The blast reaches one more tile in each direction. | 4 tiles, so 3 pick-ups from the start of 1 |
-| `s` | Speed | Steps take fewer ticks: 4, then 3, then 2 at the default speed of 5 tiles a second. A step takes `max(1, round(moveInterval × 3 / (3 + speed)))` ticks. | Speed 2 for humans, speed 1 for bots |
+| `s` | Speed | Increases continuous movement speed: `unitsPerTick = clamp(floor(240 * num / (den * ticksPerStep)), 1, 144)` (`UNITS_PER_TILE = 240`), where `ticksPerStep` starts from `max(1, round(moveInterval × 3 / (3 + speed)))`. On ordinary floor at 5 tiles/s (`moveInterval = 4`), `ticksPerStep` is 4, 3, then 2, giving `60` (`5.0` t/s), `80` (`6.67` t/s), and `120` (`10.0` t/s) units/tick (capped at `144` units/tick = `12.0` t/s on ice). | Speed 2 for humans, speed 1 for bots |
 | `k` | Kick | Walking into a bomb sends it sliding. | Once |
 | `p` | Shield | The next hit costs no heart, and the player is invulnerable for one second as after a hit. The shield is then gone. | One at a time |
 | `h` | Heal | One heart back. A player with all three hearts leaves it on the floor. | 3 hearts |
@@ -43,20 +43,20 @@ A player knocked out by a bomb, a collapse, a vent or a disconnect drops every p
 
 ## Picking up
 
-After movement and sliding bombs each tick, every living player standing on a power-up can pick it up subject to the limits above. A successful pickup changes the tile to floor in that tick's tile changes. Human players on clients that did not negotiate `bombPass=1` (#318) leave `w` on the floor so their movement prediction and Kick behavior stay consistent with what their client displays, human players on clients that did not negotiate `fastFuse=1` (#320) leave `f` on the floor, and human players on clients that did not negotiate `curses=1` (#322) leave `c` on the floor and cannot receive curses by contact transfer so older clients are never cursed without visual feedback.
+After movement and sliding bombs each tick, every living player whose `centerTile(px, py)` is on a power-up tile picks it up subject to the limits above (using `centerTile` ensures there is never multi-pickup ambiguity when straddling two tiles). A successful pickup changes the tile to floor in that tick's tile changes. Human players on clients that did not negotiate `bombPass=1` (#318) leave `w` on the floor so their movement prediction and Kick behavior stay consistent with what their client displays, human players on clients that did not negotiate `fastFuse=1` (#320) leave `f` on the floor, and human players on clients that did not negotiate `curses=1` (#322) leave `c` on the floor and cannot receive curses by contact transfer so older clients are never cursed without visual feedback.
 
 ## Kicking
 
-- A ghost or living player with Kick who tries to step into a tile with a bomb sends that bomb sliding in the direction of the step, unless the living player also holds Bomb Pass (`w`), which takes precedence so they walk onto the bomb tile instead (#318). The player stays where they are. A bomb that is already sliding cannot be kicked again until it stops.
-- A sliding bomb moves one tile every 2 ticks (10 tiles a second). It stops before a blocked tile, another bomb or a living player. Both cells of a living player's step block the bomb until the step ends. A bomb under a living player stays in that tile. Sliding bombs pass through ghosts. A stopped bomb keeps its fuse, owner and range and can be kicked again once the path clears.
+- A ghost or living player with Kick who is lane-aligned and presses `move` into an adjacent resting bomb that they do not overlap (`!overlaps(p, T)`) sends that bomb sliding in that direction, unless the living player also holds Bomb Pass (`w`), which takes precedence so they walk onto the bomb tile instead (#318). The player stays put. **Kick takes priority over `move2` fallback**: pressing `move` into a kickable resting bomb kicks it rather than sliding past it via `move2`. Sideways corner nudging never triggers Kick. A bomb that is already sliding cannot be kicked again until it stops.
+- A sliding bomb moves one tile every 2 ticks (10 tiles a second). It stops before a blocked tile, another bomb or any tile in `occupiedTiles()`—the union of `colliderTiles` (1–2 tiles overlapped by each living player's `1 × 1` movement collider). A bomb already overlapped by a living player stays in that tile. Sliding bombs pass through ghosts. A stopped bomb keeps its fuse, owner and range and can be kicked again once the path clears.
 - Damage and knockouts against other players go to the last player whose kick moved the bomb at least one tile. A blocked kick or a bomb that goes off before its first slide step gives no credit to the new kicker. The original placer still controls remote detonation and determines which teammates are immune.
-- Sliding bombs move after players and before placement requests, in ascending bomb ID order.
+- Sliding bombs move after players and bots and before placement requests, in ascending bomb ID order.
 
 ## Throwing (#319)
 
-- A living player with the throw glove who presses the throw key (`input.throwBomb: true`, bound to **F**) while standing on a resting bomb—or, if not standing on one, facing an adjacent resting bomb—lobs that bomb in the player's facing direction. Ghosts cannot throw bombs, and a bomb that is already sliding cannot be thrown until it stops.
+- A living player with the throw glove who presses the throw key (`input.throwBomb: true`, bound to **F**) while their `centerTile` holds a resting bomb—or, if not, while facing an adjacent resting bomb at `centerTile + facing`—lobs that bomb in the player's facing direction. Ghosts cannot throw bombs, and a bomb that is already sliding cannot be thrown until it stops.
 - The server lobs the bomb 3 tiles ahead (`THROW_DISTANCE`), passing over breakable walls, solid walls, other bombs and players.
-- If the landing tile is blocked (wall, bomb or living player, including both cells of a living player's in-progress step), the bomb bounces forward 1 tile at a time until it finds open, unoccupied floor. A thrown bomb never crosses map bounds or collapsed `~` tiles; if bouncing forward reaches the boundary or a collapsed tile without finding open floor, it drops safely on the furthest open, unoccupied floor tile before the boundary (or stays put if none exists).
+- If the landing tile is blocked (wall, bomb or any tile in `occupiedTiles()`, the union of living players' `1 × 1` `colliderTiles`), the bomb bounces forward 1 tile at a time until it finds open, unoccupied floor. A thrown bomb never crosses map bounds or collapsed `~` tiles; if bouncing forward reaches the boundary or a collapsed tile without finding open floor, it drops safely on the furthest open, unoccupied floor tile before the boundary (or stays put if none exists).
 - The thrown bomb keeps its `bombId`, remaining fuse, owner, squad, blast range and pierce properties. Throws resolve after placement requests and before remote detonations, in ascending `playerId` order.
 
 ## Mischief Skull curses (#322)
@@ -65,23 +65,24 @@ Picking up a Mischief Skull (`c`) applies one random curse for `8000 ms` (160 ti
 
 | Curse | Effect |
 |---|---|
-| `reverse` | Movement directions are inverted (`up` ↔ `down`, `left` ↔ `right`), including facing and bomb kicks. |
-| `slow` | Every step takes `+2` extra ticks (on top of speed upgrades and terrain modifiers). |
+| `reverse` | Movement directions (`move` and `move2`) are inverted (`up` ↔ `down`, `left` ↔ `right`), including facing and bomb kicks. |
+| `slow` | Adds `+2` to `ticksPerStep()` (on top of speed upgrades and terrain modifiers) before computing continuous `unitsPerTick`. |
 | `no_bomb` | The player cannot place bombs while cursed. Already placed bombs still detonate normally. |
-| `auto_bomb` | The player automatically attempts to place a bomb every tick while on open floor with bomb capacity left. |
+| `auto_bomb` | The player automatically attempts to place a bomb on `centerTile` every tick while on open floor with bomb capacity left. |
 
-- **Contact transfer:** When a cursed living player whose transfer cooldown has elapsed shares a tile with or stands orthogonally adjacent to (Manhattan distance `<= 1`) another living uncursed eligible player (a bot or a human whose client negotiated `curses=1`), the remaining curse transfers to that player. Ties prefer same-tile (`distance 0`) over adjacent (`distance 1`) and then ascending `playerId`. The receiver gets a `1000 ms` transfer cooldown so the curse cannot ping-pong back on the same tick or immediately while separating.
+- **Contact transfer:** When a cursed living player whose transfer cooldown has elapsed is within `1.0` tile center-to-center of another living uncursed eligible player (continuous integer distance `dx² + dy² <= 240²`, where `dx = px1 - px2` and `dy = py1 - py2`; eligible means a bot or a human whose client negotiated `curses=1`), the remaining curse transfers to that player. Using continuous distance prevents ~2-tile cross-tile jumps across tile boundaries. Ties prefer smaller `dx² + dy²` and then ascending `playerId`. The receiver gets a `1000 ms` transfer cooldown so the curse cannot ping-pong back on the same tick or immediately while separating.
 - **Clearing:** Curses clear automatically when their timer expires or when the affected player is knocked out (by a bomb, collapse, vent, or disconnect). Ghosts cannot pick up or carry curses.
 - **Bots:** Bots never seek `c` tiles, avoid stepping onto them while roaming, seeking power-ups, or escaping danger whenever an alternative safe route exists, and account for `reverse` when issuing movement commands so their planned and actual directions match.
 
 ## Tick order
 
-These steps join the [bomb rules](bomb-rules.md#server-tick-and-snapshots) order between movement and placement:
+These steps join the [bomb rules](bomb-rules.md#server-tick-and-snapshots) order:
 
 1. Expire finished curses (`expiresAtMs <= elapsedMs`).
-2. Apply player movement (`reverse` inverts direction, `slow` adds `+2` ticks to the step interval). A kick starts here.
-3. Move sliding bombs.
-4. Transfer eligible active curses on contact (`distance <= 1` to an uncursed living player).
-5. Pick up power-ups (including `c`, which rolls a new `8000 ms` curse).
-6. Process placement requests (including automatic attempts from `auto_bomb` and blocking `no_bomb`), then throw-key presses from living players with the throw glove, then detonate-key presses from players with the remote, then timed detonations, wall changes and damage as before.
-7. After damage, clear curses on newly knocked-out players and drop the held power-ups of players knocked out this tick or between ticks.
+2. Apply player free movement (`stepPlayer` + Kick; `reverse` inverts direction, `slow` adds `+2` to `ticksPerStep()`).
+3. Apply bot movement.
+4. Move sliding bombs (blocked by `occupiedTiles()`).
+5. Transfer eligible active curses on contact (`dx² + dy² <= 240²` to an uncursed living player).
+6. Pick up power-ups on `centerTile` (including `c`, which rolls a new `8000 ms` curse).
+7. Process placement requests on `centerTile` (including automatic attempts from `auto_bomb` and blocking `no_bomb`), then throw-key presses from living players with the throw glove, then detonate-key presses from players with the remote.
+8. Apply collapse waves (`centerTile`), healing (`centerTile` changed onto a ready spring), erupting vent bomb triggers, timed detonations and chain reactions, wall changes, bomb and vent damage via `hurtbox` (`hurtRadius = 48`), then clear curses on newly knocked-out players and drop held power-ups.

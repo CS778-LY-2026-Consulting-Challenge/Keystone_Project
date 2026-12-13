@@ -6,7 +6,7 @@ Issue: #71 · owner: Boni
 
 This JSON contract covers room admission, invite squads, bot filling, movement and bomb combat on a server-owned grid. The Godot client, Node.js server and scripted client use the same field names. Bot behavior, ghosts and results add to the contract in their own issues. Binary framing belongs to #113 (8.1).
 
-Each WebSocket text message contains one UTF-8 JSON object with `v: 0` and a `type` string. The server is authoritative: clients send keys, never coordinates, HP or outcomes. `roomId` and `matchId` are opaque, non-empty strings. `playerId` and `squadId` are positive integers. All integer fields must be within JavaScript’s safe integer range (at most `9007199254740991`); field-specific bounds are listed below. Coordinates are integer tiles, `(0, 0)` at top left, with `x` right and `y` down. Durations end in `Ms`. The server ticks and sends full snapshots at 20 Hz. Both sides ignore unknown object fields. The server rejects unknown client message types with non-fatal `INVALID_MESSAGE`; the client ignores unknown server message types for forward compatibility. Well-formed but unsupported versions are fatal (see validation order below): the server sends `UNSUPPORTED_VERSION` and closes, while a client receiving an unsupported version stops processing and closes without automatic reconnection.
+Each WebSocket text message contains one UTF-8 JSON object with `v: 0` and a `type` string. The server is authoritative: clients send keys, never coordinates, HP or outcomes. `roomId` and `matchId` are opaque, non-empty strings. `playerId` and `squadId` are positive integers. All integer fields must be within JavaScript’s safe integer range (at most `9007199254740991`); field-specific bounds are listed below. Coordinates are integer tiles, `(0, 0)` at top left, with `x` right and `y` down. [Free movement](#free-movement-360) adds fixed-point positions. Durations end in `Ms`. The server ticks and sends full snapshots at 20 Hz. Both sides ignore unknown object fields. The server rejects unknown client message types with non-fatal `INVALID_MESSAGE`; the client ignores unknown server message types for forward compatibility. Well-formed but unsupported versions are fatal (see validation order below): the server sends `UNSUPPORTED_VERSION` and closes, while a client receiving an unsupported version stops processing and closes without automatic reconnection.
 
 The deployed WebSocket URL is `wss://cs778.gaoharry.com/ws` (#91). The client reads this URL from configuration; local development can use `ws://localhost:3000/ws`. `/dev` and `/play` from #92 are web-build locations, not protocol endpoints. Client networking code belongs in `client/network/` (#90).
 
@@ -45,17 +45,17 @@ Every message in both tables also requires the common fields `v: 0` and `type: s
 | `start_match` | None beyond the common fields | Ask to start immediately. Returns non-fatal `INVALID_ACTION` outside the lobby, for a non-host, or while a member is unready. |
 | `client_ready` | `ready: boolean` | Assets are ready, or the player has withdrawn readiness. |
 | `switch_squad` | `squadId: integer >= 1` | In the lobby, move to that squad of the room. Readiness is kept. The server ignores a switch to the player's own squad, answers a full squad with non-fatal `SQUAD_FULL` and an unknown squad or a switch outside the lobby with `INVALID_ACTION`. |
-| `input` | `seq: integer >= 1`, `move: "none" \| "up" \| "down" \| "left" \| "right"`, `placeBomb: boolean`, optional `detonate: boolean`, optional `throwBomb: boolean` | Current held movement direction, one bomb key press, one detonate key press with the remote [power-up](power-ups.md) (#145), and one throw key press with the throw glove (#319). Presses in a burst fold together like `placeBomb`. |
+| `input` | `seq: integer >= 1`, `move: "none" \| "up" \| "down" \| "left" \| "right"`, `placeBomb: boolean`, optional `detonate: boolean`, optional `throwBomb: boolean`, optional `tick: integer >= 0`, optional `move2: "none" \| "up" \| "down" \| "left" \| "right"` | Current held movement direction, one bomb key press, one detonate key press with the remote [power-up](power-ups.md) (#145), and one throw key press with the throw glove (#319). Presses in a burst fold together like `placeBomb`. With [free movement](#free-movement-360) (#360), `move2` is the held key on the other axis and `tick` is the server tick the input is meant for ([Input timing](#input-timing)). |
 | `knockout_choice` | `choice: "ghost" \| "spectate"`, optional `targetPlayerId: integer >= 1` | Choose after knockout or switch between ghost and spectator modes while eligible. A spectator returning to ghost mode may supply the player they are following. |
 | `play_again` | `requestId: integer >= 1` | Leave a finished match, or an active match after knockout (`hp == 0`), and enter an auto-starting play-again lobby on the same connection (#147). Returns non-fatal `INVALID_ACTION` (echoing `requestId`) outside a match or while still alive in a playing match. |
 
-`requestId` starts at 1; clients use a fresh value for each create/join/play-again attempt, including retries. The server validates only that it is a positive safe integer, not uniqueness or monotonicity; it is a correlation value, not an idempotency key. For a recognized `create_room`, `join_room` or `play_again` request with a valid `requestId`, echo it in `joined` or `error`, including errors in other fields. Omit `error.requestId` if it is missing/invalid or the message is not one of those requests. `seq` starts at 1 on each connection (and restarts at 1 after `play_again` enters a new lobby) and increases for every input; no wraparound. Track the highest accepted sequence and ignore repeated or older inputs. WebSocket delivers messages in order, so fold each newly accepted input immediately into one pending `{move, placeBomb, lastSeq}` per connection: replace `move`, OR `placeBomb` with its pending value (initially `false`), and set `lastSeq` to the accepted `seq`. This uses constant memory without a per-tick input queue. At each 50 ms tick, consume the pending state, apply movement once using its final direction, and set that client's `snapshot.ackSeq` to `lastSeq`. Clear the pending state after consumption; retain `ackSeq` until newer input is processed, and hold the movement direction until newer input or the movement timeout. If the pending state requests a bomb, the server attempts one placement after movement. The request is consumed even if placement fails. With no pending input, continue the held direction and retain `ackSeq`. A blocked move is still processed and acknowledged. At a tick, a non-`"none"` resulting movement direction sets `facing` even when a wall or map boundary blocks displacement; `move: "none"` retains the previous facing. Snapshots carry the authoritative facing. Missing sequences need no wait. `ackSeq: 0` means no input has been processed yet. This lets the scripted client time input confirmation using its own monotonic clock.
+`requestId` starts at 1; clients use a fresh value for each create/join/play-again attempt, including retries. The server validates only that it is a positive safe integer, not uniqueness or monotonicity; it is a correlation value, not an idempotency key. For a recognized `create_room`, `join_room` or `play_again` request with a valid `requestId`, echo it in `joined` or `error`, including errors in other fields. Omit `error.requestId` if it is missing/invalid or the message is not one of those requests. `seq` starts at 1 on each connection (and restarts at 1 after `play_again` enters a new lobby) and increases for every input; no wraparound. Track the highest accepted sequence and ignore repeated or older inputs. WebSocket delivers messages in order, so fold each newly accepted input immediately into one pending `{move, placeBomb, lastSeq}` per connection: replace `move`, OR `placeBomb` with its pending value (initially `false`), and set `lastSeq` to the accepted `seq`. This uses constant memory without a per-tick input queue. Inputs that carry `tick` are queued instead ([Input timing](#input-timing)). At each 50 ms tick, consume the pending state, apply movement once using its final direction, and set that client's `snapshot.ackSeq` to `lastSeq`. Clear the pending state after consumption; retain `ackSeq` until newer input is processed, and hold the movement direction until newer input or the movement timeout. If the pending state requests a bomb, the server attempts one placement after movement. The request is consumed even if placement fails. With no pending input, continue the held direction and retain `ackSeq`. A blocked move is still processed and acknowledged. At a tick, a non-`"none"` resulting movement direction sets `facing` even when a wall or map boundary blocks displacement; `move: "none"` retains the previous facing. Snapshots carry the authoritative facing. Missing sequences need no wait. `ackSeq: 0` means no input has been processed yet. This lets the scripted client time input confirmation using its own monotonic clock.
 
 Before `match_start`, the server ignores structurally valid `input` without folding it into pending state, updating its sequence tracking or refreshing the hold timeout. On receiving `match_start`, the client sends its current held direction with a fresh `seq` and `placeBomb: false` (use `move: "none"` if unfocused). After a `match_start` with `startCountdownMs`, it sends that input when the countdown ends instead (see [Start countdown](#start-countdown)).
 
 During a match, the server continues to consume and acknowledge valid newer inputs from a player who is already knocked out. `ackSeq` advances as usual. Only players in ghost mode can move or attempt to place bombs after knockout.
 
-Send movement changes and key releases (`move: "none"`). On browser focus loss or a hidden tab, clear the locally held keys and send `move: "none"`, `placeBomb: false` with a fresh `seq`. Do not resume stale held keys on focus return. While a direction is held, resend it at least once per second with a fresh increasing `seq` and `placeBomb: false`; the server clears it if no newly accepted input arrives for two seconds (duplicates and stale sequences do not refresh this timeout). Send `placeBomb: true` once per Space press, not once per held frame. Cardinal movement only; the client chooses one direction when several keys are held. The server holds the last direction until a newer input or the timeout. The server determines how fast a held direction moves a player. Movement speed requires agreement before implementation; 20 Hz is the snapshot frequency, not one tile per tick.
+Send movement changes and key releases (`move: "none"`). On browser focus loss or a hidden tab, clear the locally held keys and send `move: "none"`, `placeBomb: false` with a fresh `seq`. Do not resume stale held keys on focus return. While a direction is held, resend it at least once per second with a fresh increasing `seq` and `placeBomb: false`; the server clears it if no newly accepted input arrives for two seconds (duplicates and stale sequences do not refresh this timeout). Send `placeBomb: true` once per Space press, not once per held frame. Cardinal movement only; the client chooses one direction when several keys are held. In a [free movement](#free-movement-360) match it can also send the most recently pressed held key on the other axis as `move2`, and leaves `move2` out or sends `"none"` when no such key is held. The server holds the last direction until a newer input or the timeout. The server determines how fast a held direction moves a player: one tile per step interval on the grid ([Ice tiles](#ice-tiles-274)), or the [free movement](#free-movement-360) speeds. 20 Hz is the snapshot frequency, not one tile per tick.
 
 ## Server → client
 
@@ -63,7 +63,7 @@ Send movement changes and key releases (`move: "none"`). On browser focus loss o
 |---|---|---|
 | `joined` | `requestId: integer >= 1`, `roomId: string`, `inviteCode: string`, `inviteUrl: string`, `playerId: integer >= 1`, `squadId: integer >= 1`, `tickRateHz: integer >= 1` | Confirms identity and gives the shareable room/squad URL. |
 | `lobby_state` | `roomId: string`, `phase: "lobby"`, `seatCount: integer >= 0`, `maxSeats: integer >= 1`, `countdownMs: integer >= 0 or null`, `hostPlayerId: integer >= 1`, `squadId: integer >= 1`, `squadMembers: {playerId: integer >= 1, displayName: string, ready: boolean, character?: string}[]`, optional `squads: {squadId: integer >= 1, members: {playerId: integer >= 1, displayName: string, ready: boolean, character?: string}[]}[]` | Replaces the visible lobby state whenever it changes. A member's `character` is the one they picked (see [Player characters](#player-characters-236)). |
-| `match_start` | `matchId: string`, `tick: integer >= 0`, `map: {width: integer >= 1, height: integer >= 1, tiles: string, name?: string, terrain?: string}`, `roster: {playerId: integer >= 1, squadId: integer >= 1, displayName: string, character?: string}[]`, `movementSpeed?: number > 0`, `healCooldownMs?: integer >= 1`, `startCountdownMs?: integer >= 0` | Initial map, speed and names/squads. `startCountdownMs` is the [start countdown](#start-countdown) left. |
+| `match_start` | `matchId: string`, `tick: integer >= 0`, `map: {width: integer >= 1, height: integer >= 1, tiles: string, name?: string, terrain?: string}`, `roster: {playerId: integer >= 1, squadId: integer >= 1, displayName: string, character?: string}[]`, `movementSpeed?: number > 0`, `healCooldownMs?: integer >= 1`, `startCountdownMs?: integer >= 0`, `movement?: Movement` | Initial map, speed and names/squads. `startCountdownMs` is the [start countdown](#start-countdown) left. `movement` switches on [free movement](#free-movement-360). |
 | `snapshot` | `matchId: string`, `tick: integer >= 0`, `ackSeq: integer >= 0`, `elapsedMs: integer >= 0`, `players: Player[]` | Full current player state, sent to each client. Servers with #101 also send the combat fields below. |
 | `ghost_state` | `matchId: string`, `tick: integer >= 0`, `players: GhostState[]` | Full post-knockout state for human players, sent to clients that opt in. |
 | `bomb_hits` | `matchId: string`, `tick: integer >= 0`, `hits: {playerId: integer >= 1, hp: integer >= 0}[]` | The players the recipient's bombs took a heart from on that tick, sent to clients that opt in. See [Bomb hit feedback](#bomb-hit-feedback-238). |
@@ -73,7 +73,7 @@ Send movement changes and key releases (`move: "none"`). On browser focus loss o
 
 `tickRateHz` is `20` and `maxSeats` is `27` in v0; clients read these values from the messages instead of hardcoding them. `maxSeats` counts the people a room admits, and bots fill the match up to 99 players unless bot filling is switched off or capped through the [admin API](../server/ADMIN.md#post-adminapiconfig). `seatCount` is the room-wide occupied seat count during the lobby. The full roster first appears in `match_start`. `lobby_state.squadId` and `squadMembers` describe only the recipient’s squad. `squads` lists every squad of the room in a fixed order, the recipient's and empty ones included, each with its members in the order they joined that squad. Clients number squads by their place in this list. Older servers omit `squads`; a client then shows `squadMembers` only. Send every member of the room an update when anyone in the room joins, leaves, switches squad or changes readiness.
 
-`map.tiles` is a row-major ASCII string of exactly `width * height` characters: `.` means floor, `#` means solid wall and `+` means breakable wall. No other characters are valid. Tile `(x, y)` is the character at index `y * width + x`. Both wall kinds block movement while present. `Player` is `{playerId: integer >= 1, squadId: integer >= 1, x: integer >= 0, y: integer >= 0, facing: "up" | "down" | "left" | "right"}` with `x < map.width` and `y < map.height`. `roster` maps IDs to names and squads. Neither IDs, roster ordering nor `lobby_state` may identify bots to players.
+`map.tiles` is a row-major ASCII string of exactly `width * height` characters: `.` means floor, `#` means solid wall and `+` means breakable wall. No other characters are valid. Tile `(x, y)` is the character at index `y * width + x`. Both wall kinds block movement while present. `Player` is `{playerId: integer >= 1, squadId: integer >= 1, x: integer >= 0, y: integer >= 0, facing: "up" | "down" | "left" | "right"}` with `x < map.width` and `y < map.height`. With [free movement](#free-movement-360), `Player` also has `px`, `py`, `moving` and `pushing`. `roster` maps IDs to names and squads. Neither IDs, roster ordering nor `lobby_state` may identify bots to players.
 
 `map.name` and `map.terrain` are optional (#121). `name` tells the client which art to draw; a client that doesn't know it draws plain tiles. `terrain` has one character per tile in the order of `tiles`: `.` plain, `i` ice, `m` mud, `q` quicksand, `v` vent, `g` cover, `h` healing. It never changes during a match. Healing (`h`), ice (`i`), mud (`m`), quicksand (`q`), cover (`g`) and volcanic vents (`v`) have rules (below). Both are sent in `match_start` with binary snapshots too.
 
@@ -111,6 +111,100 @@ Intact volcanic vent tiles (`v` in `map.terrain`) follow a deterministic 12-seco
 - Collapsed vent tiles (`~`) stop erupting and no longer trigger bomb detonation or player damage. No extra snapshot fields are needed because `elapsedMs` and `match_start.map.terrain` determine the phase on both sides.
 
 Each snapshot's `players` array contains every player and replaces the previous array. On `match_start` for a new `matchId`, reset the last accepted snapshot tick to `-1`. Compare incoming ticks only against the previous accepted `snapshot.tick`, never against `match_start.tick`, so the initial tick-0 snapshot is accepted. Ignore snapshots for other match IDs and snapshots whose tick is not newer. Tick gaps are allowed for slow clients; each v0 snapshot replaces the full player state. `elapsedMs` is simulation time derived from `floor(tick * 1000 / tickRateHz)` (50 ms per tick in v0), not wall-clock time.
+
+### Free movement (#360)
+
+When `match_start` carries `movement` with `mode: "free"`, players move continuously along tile lanes instead of one tile per step. Without `movement`, the grid rules above apply. [How to play](game-rules.md#free-movement) describes the rules for players and [Bomb rules](bomb-rules.md) covers bomb placement, collision and hits. [`movement-vectors.json`](movement-vectors.json) holds test vectors: the server and the client prediction must both reproduce every expected value exactly.
+
+| `movement` field | Value | Meaning |
+|---|---|---|
+| `mode` | `"free"` | Free movement is on. |
+| `unitsPerTile` | `240` | Position units per tile. Always `240` in this version, because [binary version 8](binary-snapshots.md#version-8-free-movement-360) sends positions in these units. |
+| `maxUnitsPerTick` | integer `1`–`239`, default `144` | Speed cap per tick. `144` is 12 tiles per second at 20 Hz. Below one tile per tick, a player enters at most one new tile per tick, so movement needs no sub-steps. |
+| `nudgeReach` | integer `120`–`239`, default `120` | How far, in units, corner nudging may move a player sideways to reach the farther lane. |
+| `move2Fallback` | boolean, default `true` | Whether a blocked `move` falls back to `move2`. |
+| `hurtRadius` | integer `0`–`120`, default `48` | Half-width of the hurtbox for bomb blasts and erupting vents. `48` is 0.20 tile. |
+
+The server is the only source of these values. It can change them for a new match, for example from an environment variable or the admin API, to compare settings in a playtest without a new client build. The client predicts with the values from `match_start`, so its prediction stays exact. `movementSpeed` still sets the step interval that the speeds come from.
+
+#### Positions
+
+- A position is `(px, py)` in integer units. Tile `(x, y)` has its centre at `(x * 240, y * 240)`. `tileOf(p) = floor((p + 120) / 240)`, so a position exactly half way between two tiles belongs to the tile towards `+x` or `+y`: `1319` is in tile 5 and `1320` in tile 6. A player's centre tile is `(tileOf(px), tileOf(py))`, and snapshots report it as `x` and `y`.
+- After every tick at least one axis is on a lane: `px % 240 == 0 || py % 240 == 0`. Players move in four directions only, never diagonally.
+- Each player's collider is one tile square, and players do not block each other. `overlaps(p, T)` is true when `|px - T.x * 240| < 240` and `|py - T.y * 240| < 240`. The one or two tiles a living player overlaps are its `colliderTiles`; they stop sliding and thrown bombs, as the tile of a standing player does on the grid.
+- A position stays within `0 <= px <= (map.width - 1) * 240` and `0 <= py <= (map.height - 1) * 240`. Spawns, ghost landings and other placements put a player on a tile centre.
+
+#### Speed
+
+`unitsPerTick = clamp(floor(240 * num / (den * ticksPerStep)), 1, maxUnitsPerTick)`. `ticksPerStep` is the step interval from [Ice tiles](#ice-tiles-274) and [Mud and quicksand tiles](#mud-and-quicksand-tiles-288), including the Speed power-up and the 2 extra ticks of the slow curse, for the terrain under the centre tile at the start of the tick. `num / den` is `1 / 1` for living players and `4 / 5` for ghosts, which have no curses. At the default `movementSpeed` of 5:
+
+| Units per tick | Plain | Ice | Mud | Quicksand | Slow curse on plain |
+|---|---|---|---|---|---|
+| Speed 0 | 60 | 80 | 48 | 40 | 40 |
+| Speed 1 | 80 | 120 | 60 | 48 | 48 |
+| Speed 2 | 120 | 144 (240 capped) | 80 | 60 | 60 |
+
+A ghost moves 48 units per tick on plain floor.
+
+#### One tick of movement
+
+A tile is passable for player `p` when it is inside the map, is floor (`.` or a power-up) and holds no bomb, or holds a bomb that `p` overlaps, or holds a bomb and `p` is alive with Bomb Pass. `#`, `+`, `~` and tiles outside the map are never passable. Each tick the server runs `step` once for every player who can move, before bombs slide or are placed ([Bomb rules](bomb-rules.md#server-tick-and-snapshots) gives the order):
+
+```text
+step(p, move, move2):
+  if p has the reverse curse: reverse move and move2
+  moving = false, pushing = false
+  if move is "none": stop, keeping facing
+  budget = unitsPerTick
+  if tryMove(move, budget) changes the position: facing = move, moving = true, stop
+  if p is on a lane across move, the tile that blocked move holds a bomb and p has Kick or is a ghost:
+    facing = move, kick that bomb, stop
+  if move2Fallback, move2 is on the other axis and tryMove(move2, budget) changes the position:
+    facing = move2, moving = true, stop
+  facing = move
+  pushing = the tile that blocked move is "#", "+" or outside the map
+
+tryMove(dir, budget):   A = the axis of dir, s = +1 for right or down and -1 for left or up, Q = the other axis
+  if p is off its lane on Q (p is then on a lane on A):
+    L0 = tileOf(Q), the nearest lane; L1 = the next lane on the side p is off towards
+    take the first of L0 and L1, L1 only if |L1 * 240 - Q| <= nudgeReach, for which the tile in that lane
+      at p's position along A and the next tile along A in that lane are both passable
+    if there is none: blocked by the next tile along A in lane L0
+    move along Q towards that lane by up to budget, and subtract the distance from budget
+    if p is not on that lane yet: done
+  move along A by budget, but if the next tile along A in p's lane is not passable,
+    stop at the centre of tileOf(A) (a player already past that centre stays where they are)
+```
+
+- **Corner nudging.** Nudging moves at the normal speed and never kicks. A turn can take one tick: sideways onto the lane, then forward with the rest of the budget. With the default `nudgeReach` of 120 a player only nudges into the nearest lane, or into either lane from exactly half way.
+- **Holes and walls never trap.** The tile in the target lane at the player's position must be passable, so nudging never moves a player into a tile that has just collapsed, and moving back towards the centre of the current tile is always possible.
+- **Kick.** Kick needs the player on a lane and pressing straight into the bomb, so Kick wins over `move2`. The server then starts the bomb sliding as on the grid ([Power-ups](power-ups.md#kicking)).
+
+#### Bombs and hits
+
+- A bomb request places the bomb on the player's centre tile after movement. If that tile already holds a bomb, placement fails; it never moves to a neighbouring tile.
+- A bomb blocks a player unless the player overlaps its tile or is alive with Bomb Pass. Everyone who overlaps a new bomb can walk off it, can turn back while still overlapping it, and is blocked by it once `overlaps` is false. The server keeps no per-bomb list of players, so a client predicts this from the bomb list and its own position.
+- A living player is hit by a blast on tile `(cx, cy)` when `|px - cx * 240| < 120 + hurtRadius` and `|py - cy * 240| < 120 + hurtRadius`, which is `168` by default. Erupting vents use the same test. A player between two tiles can be hit from either. A player still loses at most one heart per tick, credited to the lowest eligible bomb ID.
+- Other rules that depend on where a player is, such as healing, pick-ups, cover, collapse and curse transfer, are in [How to play](game-rules.md#free-movement), [Bomb rules](bomb-rules.md) and [Power-ups](power-ups.md).
+
+#### Input timing
+
+An `input` with `tick` is meant for that server tick. A server with free movement keeps up to 32 such inputs per connection in `seq` order, and treats each input's `tick` as at least the `tick` of the input before it. At the start of tick `T` it folds every queued input with `tick <= T`, in `seq` order, as described for `input` above: the last one's `move` and `move2` become the held directions (a missing `move2` counts as `"none"`), `placeBomb`, `detonate` and `throwBomb` are ORed together, and `ackSeq` becomes the last folded `seq`.
+
+- An input whose `tick` has already passed when it arrives is folded at the next tick. The server never rolls back.
+- A `tick` more than 10 ticks after the next tick counts as the next tick plus 10.
+- When a 33rd input arrives, the oldest queued input is folded at the next tick.
+- An input without `tick` is folded at the next tick, as before, so older clients, the smoke test and the fake players keep working.
+- The two-second hold timeout and the start countdown rules apply when an input arrives, not when it is folded.
+- A `tick` that is not a non-negative safe integer, or a `move2` that is not one of the five directions, returns non-fatal `INVALID_MESSAGE`.
+
+The client files each input under the tick it predicts the server will use it in, so a server that uses it on that tick ends up where the client predicted.
+
+#### Snapshots
+
+- In JSON snapshots each `Player` also has `px: integer >= 0` and `py: integer >= 0`, the position in units, and `moving: boolean` and `pushing: boolean` for that tick. `x` and `y` stay the centre tile, so older JSON clients keep working.
+- `moving` is true when the player's position changed this tick. `pushing` is true when the player pressed into `#`, `+` or the map edge without moving; a bomb or a hole that blocks the player does not count.
+- Binary clients add `freeMove=1` to the version 7 options for [binary version 8](binary-snapshots.md#version-8-free-movement-360), which carries the same values in the same 6 bytes per player. A binary client without `freeMove=1` gets version 7 with each player's centre tile.
 
 ### Combat fields (#101)
 

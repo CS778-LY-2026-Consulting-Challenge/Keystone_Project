@@ -14,6 +14,10 @@ If you change a file here, check that the client and the server still match it.
 
 See [Protocol v0](protocol-v0.md) for the JSON v0 messages, field types, sequencing, full snapshots and validation. See [Binary snapshots](binary-snapshots.md) for the binary frame format, map acknowledgements and recovery.
 
+## Free movement (#360)
+
+See [Free movement](protocol-v0.md#free-movement-360) for the fixed-point lane model, speeds, corner nudging, the optional `input` fields `tick` and `move2`, and `match_start.movement`, and [binary version 8](binary-snapshots.md#version-8-free-movement-360) for positions in snapshots. [How to play](game-rules.md#free-movement) explains the rules for players. [`movement-vectors.json`](movement-vectors.json) holds test vectors: the server and the client movement code must both reproduce every expected value exactly, so add a vector when you change a movement rule.
+
 ## Bomb rules (#101)
 
 See [Bomb rules (#101)](bomb-rules.md) for bomb placement, collision, detonation, damage and server tick order.

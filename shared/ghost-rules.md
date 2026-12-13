@@ -46,16 +46,17 @@ confirms that ghost controls are active and shows the remaining bomb cooldown.
    waits for the next simulation tick to settle movement, collapse, explosions
    and the match result.
 2. If the target is alive in the same match, the server checks the tile above,
-   to the left, to the right and below them, in that order. The ghost lands on
-   the first in-bounds floor tile with no bomb. Exposed power-ups and other
+   to the left, to the right and below the target's `centerTile`, in that order.
+   The ghost lands at the exact integer tile center `(tx * 240, ty * 240)` of the
+   first in-bounds floor tile with no bomb. Exposed power-ups and other
    players on that tile do not block landing. The ghost appears immediately
-   at the server's tile.
+   at the server's tile center.
 3. If there is no target, it was knocked out, or all four tiles are blocked,
-   the ghost returns at its previous tile if it still has floor. This is also
-   how **Become a ghost** places a player after the initial knockout. If that
-   floor has collapsed, the server uses the nearest open floor by Manhattan
-   distance. Ties go to the topmost tile, then to the leftmost. If no floor is
-   available, the player spectates.
+   the ghost returns at the center of its previous `centerTile` if it still has
+   floor. This is also how **Become a ghost** places a player after the initial
+   knockout. If that floor has collapsed, the server uses the center of the
+   nearest open floor by Manhattan distance. Ties go to the topmost tile, then
+   to the leftmost. If no floor is available, the player spectates.
 4. If the ghost deadline is reached or the match ends on that tick, the server
    rejects the return. The spectator's tile and ghost history stay as they were.
 
@@ -67,10 +68,11 @@ its previous bomb cooldown.
 ## Disconnects and intentional exits
 
 When the server detects a dropped connection, it clears held and queued input
-and any pending possession return. A living player stays on the same tile for
-up to 10 seconds of real time and can still be hit by bombs or knocked out by
-the collapse. If they are still alive at the deadline, the server knocks them
-out for disconnecting. A knockout during the grace period keeps its combat cause.
+and any pending possession return. A living player stays at their current
+position for up to 10 seconds of real time and can still be hit by bombs or
+knocked out by the collapse. If they are still alive at the deadline, the server
+knocks them out for disconnecting. A knockout during the grace period keeps its
+combat cause.
 
 A binary resume token reattaches to the same player for up to 30 seconds after
 the drop. A player who resumes while still alive and before the 10-second deadline
@@ -81,9 +83,9 @@ seat before the server closes the old socket and starts a fresh input sequence.
 Before the ghost deadline, a disconnected player who is knocked out or still
 choosing automatically becomes a ghost if the match enables ghosts and the
 player has a binary resume seat. Ghost controls require a resumed connection
-that supports them. An existing ghost keeps its mode, bomb cooldown and remaining
-movement delay. Players who chose to spectate keep that choice and can return as
-a ghost while eligible. The ghost deadline and match results end ghost play.
+that supports them. An existing ghost keeps its mode, bomb cooldown and position. Players who chose
+to spectate keep that choice and can return as a ghost while eligible. The ghost
+deadline and match results end ghost play.
 
 During play, **Leave match** opens a confirmation. Confirming releases the
 seat immediately and knocks out a living player. If multiple squads lose their last living player
@@ -92,21 +94,35 @@ disconnects and combat.
 
 ## Movement, power-ups and bombs
 
-- A ghost appears translucent and moves at 80% of the starting movement
-  speed: speed upgrades dropped with the rest at the knockout. Walls, holes and active bombs
-  still block entry. Sliding bombs pass through active ghosts. If the current
-  floor collapses, the server uses the same nearest-floor search as for a fallback landing.
+- A ghost appears translucent and uses the same continuous lane movement model
+  as living players (`UNITS_PER_TILE = 240`, four cardinal directions, `1 × 1`
+  collider, corner nudging with `nudgeReach = 120`, and `move2Fallback` with
+  Kick priority) at `4/5` (`80%`) of base speed:
+  `unitsPerTick = clamp(floor(240 * 4 / (5 * ticksPerStep)), 1, 144)` (`48`
+  units/tick = `4.0` tiles/s on plain floor; speed upgrades dropped with the
+  rest at the knockout). Ice (`i`), mud (`m`) and quicksand (`q`) multipliers at
+  `centerTile` apply through `ticksPerStep()`.
+- Walls (`#`, `+`), holes (`~`) and un-overlapped active bombs still block entry
+  (ghosts cannot hold Bomb Pass). Ghosts follow the stateless bomb overlap rule
+  (`overlaps(p, T)`), so a ghost can walk off a bomb it just placed—or a sliding
+  bomb that stops on it—and cannot re-enter once separated. Sliding bombs pass
+  through active ghosts. If a ghost's `centerTile` collapses, the server moves
+  the ghost to the exact integer tile center `(tx * 240, ty * 240)` of the
+  nearest available open floor using the same fallback search.
 - Ghosts have zero hearts and take no damage from their own or other players’
   bombs. A knockout [drops every power-up on the floor](power-ups.md#dropping-on-knockout-270).
-  Ghosts have the starting bomb capacity and range, and can kick bombs by walking
-  into them without the Kick pickup. Only
-  living players can collect a power-up or use a healing tile. A ghost can
-  walk or land on a healing tile without putting it on cooldown.
-- Use **WASD** or the arrow keys to move and **Space** to place a bomb. The
-  same bomb capacity, fuse, damage, friendly fire, wall destruction and chain
-  reaction rules apply. A bomb placed before knockout still occupies a slot
-  until it is removed. The first ghost placement is eligible immediately if
-  the normal placement checks pass.
+  Ghosts have the starting bomb capacity and range, and retain innate Kick
+  without the Kick pickup: when lane-aligned and pressing `move` into a
+  non-overlapped resting bomb, Kick takes priority over `move2` fallback
+  (sideways corner nudging never triggers Kick). Only living players can
+  collect a power-up or use a healing tile. A ghost can walk or land on a
+  healing tile without putting it on cooldown.
+- Use **WASD** or the arrow keys to move and **Space** to place a bomb on
+  `centerTile(px, py)` (with no adjacent-tile fallback if occupied). The same
+  bomb capacity, fuse, `hurtRadius = 48` blast hit detection, friendly fire,
+  wall destruction and chain reaction rules apply. A bomb placed before knockout
+  still occupies a slot until it is removed. The first ghost placement is
+  eligible immediately if the normal placement checks pass.
 - The server records the simulation time of each successful ghost placement.
   The HUD rounds the remaining cooldown up to whole seconds. A placement
   blocked by capacity, an occupied tile, or the cooldown leaves the timer
