@@ -18,6 +18,8 @@ const server = createGameServer({
   collapseStartMs: optMs('COLLAPSE_START_MS'),
   collapseIntervalMs: optMs('COLLAPSE_INTERVAL_MS'),
   matchDurationMs: optMs('MATCH_DURATION_MS'),
+  matchmakingWaitMs: optMs('MATCHMAKING_WAIT_MS'),
+  matchmakingLobbyCountdownMs: optMs('MATCHMAKING_LOBBY_COUNTDOWN_MS'),
   map: getMap(process.env.MAP_NAME || 'island'),
   powerUpShare: process.env.POWER_UP_SHARE ? Number(process.env.POWER_UP_SHARE) : undefined,
   adminToken: process.env.ADMIN_TOKEN,
