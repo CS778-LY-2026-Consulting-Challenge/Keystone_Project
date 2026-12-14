@@ -8,7 +8,7 @@ import {
   activeCurse, droppedPowerUps, hasDefaultPowerUps, isSkull, powerUpState, reverseMove,
 } from './power-ups.js';
 import { directions } from './protocol.js';
-import { fillBots, randomCharacter, shuffle, unusedId } from './roster.js';
+import { fillBots, randomCharacter, shuffle, uniqueDisplayName, unusedId } from './roster.js';
 import { encodePlayers, encodeSnapshot, encodeCombat } from './snapshot-codec.js';
 import { activitySummary, countUse, positions, startActivity, trackActivity } from './playtest.js';
 
@@ -667,8 +667,11 @@ export class Game {
     const asked = type === 'join_room' ? room.squads.get(message.squadId) : undefined;
     const [squadId] = asked?.size < SQUAD_SIZE ? [message.squadId]
       : [...room.squads].find(([, members]) => members.size < SQUAD_SIZE);
+    const requestedDisplayName = message.displayName;
+    const displayName = uniqueDisplayName(requestedDisplayName,
+      [...room.members].map(member => member.player.displayName));
     client.room = room;
-    client.player = { playerId: unusedId(room.playerIds), squadId, displayName: message.displayName,
+    client.player = { playerId: unusedId(room.playerIds), squadId, displayName, requestedDisplayName,
       ...chosen(message.character) };
     room.members.add(client);
     room.squads.get(squadId).add(client);
@@ -737,9 +740,12 @@ export class Game {
     }
 
     // Reusing the connection resets input sequence tracking and match state for the new lobby.
+    const requestedDisplayName = oldPlayer.requestedDisplayName ?? oldPlayer.displayName;
+    const displayName = uniqueDisplayName(requestedDisplayName,
+      [...nextRoom.members].map(member => member.player.displayName));
     Object.assign(client, {
       room: nextRoom,
-      player: { playerId: nextPlayerId, squadId, displayName: oldPlayer.displayName,
+      player: { playerId: nextPlayerId, squadId, displayName, requestedDisplayName,
         ...chosen(oldPlayer.chosenCharacter) },
       ready: false,
       startPending: false,
@@ -897,8 +903,8 @@ export class Game {
     // Tile index -> elapsedMs when that healing tile works again.
     room.healReadyAtMs = new Map();
     const humans = members.map(client => {
-      const { playerId, squadId, displayName, chosenCharacter } = client.player;
-      client.player = { playerId, squadId, displayName, ...chosen(chosenCharacter) };
+      const { playerId, squadId, displayName, requestedDisplayName, chosenCharacter } = client.player;
+      client.player = { playerId, squadId, displayName, requestedDisplayName, ...chosen(chosenCharacter) };
       return client.player;
     });
     const botLimit = room.settings.botFillEnabled ? room.settings.maxBots : 0;

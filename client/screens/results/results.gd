@@ -30,6 +30,7 @@ const TRANSITION_NOTICE_SECONDS := 4.0
 
 var _cause := ""
 var _watching := ""
+var _watching_player_id := 0
 var _watching_index := 0
 var _watching_total := 0
 var _finished := false
@@ -151,6 +152,7 @@ func reset() -> void:
 	_ghost_dock.hide()
 	_cause = ""
 	_watching = ""
+	_watching_player_id = 0
 	_watching_index = 0
 	_watching_total = 0
 	_spectate.set_pressed_no_signal(false)
@@ -232,6 +234,7 @@ func show_result(
 	_cause = cause
 	_screen.set_result(heading, rank, cause, summary, local_members, standings, combat_stats, combat_report, character, outcome)
 	_watching = ""
+	_watching_player_id = 0
 	_watching_index = 0
 	_watching_total = 0
 	_spectate.set_pressed_no_signal(false)
@@ -263,10 +266,12 @@ func screen_panels() -> Array[Control]:
 
 func set_spectator_target(display_name: String, index: int = 0, total: int = 0, player_id: int = 0) -> void:
 	if (
-		display_name != _watching
+		player_id != _watching_player_id
+		or display_name != _watching
 		or index != _watching_index
 		or total != _watching_total
 	):
+		_watching_player_id = player_id
 		_watching = display_name
 		_watching_index = index
 		_watching_total = total
