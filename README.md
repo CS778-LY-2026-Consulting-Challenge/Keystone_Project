@@ -16,6 +16,7 @@ Open **How to Play** from the game's start screen, or read the [player guide](sh
 | [`server/`](server/) | Node.js game server |
 | [`shared/`](shared/) | What the client and the server must agree on, such as the message format |
 | [`loadtest/`](loadtest/) | Fake players and load-test scripts |
+| [`docs/`](docs/) | Playtest material, such as the [questionnaire](docs/playtest/questionnaire.md) |
 
 ## Contributing
 
