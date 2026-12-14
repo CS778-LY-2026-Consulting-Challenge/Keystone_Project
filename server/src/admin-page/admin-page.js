@@ -165,6 +165,9 @@ const STRINGS = {
 		collapseSummary: (waves, finalAt, lastAt, duration) => `${waves} waves · final stage at ${finalAt} · last collapse at ${lastAt} (match ${duration})`,
 		collapseExceedsMatch: (lastAt, duration) => `Last collapse at ${lastAt} exceeds the ${duration} match length.`,
 		collapseMinSeconds: (minSeconds) => `Collapse start and interval must each be at least ${minSeconds} s.`,
+		minutes: 'min',
+		timeSeconds: 'sec',
+		invalidCollapseTime: 'Enter whole minutes from zero and seconds from 0 to 59.999.',
 		seconds: 's',
 		save: 'Save',
 		undo: 'Undo',
@@ -409,6 +412,9 @@ const STRINGS = {
 		collapseSummary: (waves, finalAt, lastAt, duration) => `共 ${waves} 波 · 决赛阶段开始于 ${finalAt} · 最后一波于 ${lastAt}（对局 ${duration}）`,
 		collapseExceedsMatch: (lastAt, duration) => `最后一波在 ${lastAt}，超过了 ${duration} 的对局时长。`,
 		collapseMinSeconds: (minSeconds) => `第一次塌陷和塌陷间隔都必须至少为 ${minSeconds} 秒。`,
+		minutes: '分',
+		timeSeconds: '秒',
+		invalidCollapseTime: '分钟请填写非负整数，秒数范围为 0 至 59.999。',
 		seconds: '秒',
 		save: '保存',
 		undo: '撤销',
@@ -1387,8 +1393,10 @@ function setSettingControl(name, value) {
 	else if (name === 'ghostBombCooldownMs') $('ghost-cooldown').value = value / 1000;
 	else if (name === 'botFillEnabled') $('bot-fill-enabled').checked = value;
 	else if (name === 'maxBots') $('max-bots').value = value;
-	else if (name === 'collapseStartMs') $('collapse-start').value = value / 1000;
-	else if (name === 'collapseIntervalMs') $('collapse-interval').value = value / 1000;
+	else if (name === 'collapseStartMs') {
+		$('collapse-minutes').value = Math.floor(value / 60000);
+		$('collapse-seconds').value = (value % 60000) / 1000;
+	} else if (name === 'collapseIntervalMs') $('collapse-interval').value = value / 1000;
 }
 
 function recordSettingEdits(values) {
@@ -1414,7 +1422,9 @@ function renderSettingsState(values) {
 	$('ghost-cooldown').classList.toggle('changed', values.ghostBombCooldownMs !== shownSettings.ghostBombCooldownMs);
 	$('bot-fill-enabled').classList.toggle('changed', values.botFillEnabled !== shownSettings.botFillEnabled);
 	$('max-bots').classList.toggle('changed', values.maxBots !== shownSettings.maxBots);
-	$('collapse-start').classList.toggle('changed', values.collapseStartMs !== shownSettings.collapseStartMs);
+	for (const id of ['collapse-minutes', 'collapse-seconds']) {
+		$(id).classList.toggle('changed', values.collapseStartMs !== shownSettings.collapseStartMs);
+	}
 	$('collapse-interval').classList.toggle('changed', values.collapseIntervalMs !== shownSettings.collapseIntervalMs);
 	updateCollapseSummary(values);
 }
@@ -1452,16 +1462,24 @@ function syncSettingsForm(next, submitted = null, submittedSeq = null) {
 	renderSettingsState(lastSettingValues);
 }
 
+function readCollapseStartMs() {
+	const minutes = $('collapse-minutes').value;
+	const seconds = $('collapse-seconds').value;
+	if (minutes === '' || seconds === '') return NaN;
+	const min = Number(minutes), sec = Number(seconds);
+	if (!Number.isSafeInteger(min) || min < 0 || !Number.isFinite(sec) || sec < 0 || sec > 59.999) return NaN;
+	return min * 60000 + Math.round(sec * 1000);
+}
+
 function settingsFormValues() {
 	const maxBotsRaw = String($('max-bots').value).trim();
-	const collapseStartRaw = String($('collapse-start').value).trim();
 	const collapseIntervalRaw = String($('collapse-interval').value).trim();
 	return {
 		ghostsEnabled: $('ghosts-enabled').checked,
 		ghostBombCooldownMs: Math.round(Number($('ghost-cooldown').value) * 1000),
 		botFillEnabled: $('bot-fill-enabled').checked,
 		maxBots: maxBotsRaw === '' ? NaN : Number(maxBotsRaw),
-		collapseStartMs: collapseStartRaw === '' ? NaN : Math.round(Number(collapseStartRaw) * 1000),
+		collapseStartMs: readCollapseStartMs(),
 		collapseIntervalMs: collapseIntervalRaw === '' ? NaN : Math.round(Number(collapseIntervalRaw) * 1000),
 	};
 }
@@ -1483,7 +1501,12 @@ function updateCollapseSummary(values = settingsFormValues()) {
 		return;
 	}
 	const { collapseStartMs, collapseIntervalMs } = values;
-	if (!Number.isSafeInteger(collapseStartMs) || collapseStartMs < COLLAPSE_WARNING_MS
+	if (!Number.isSafeInteger(collapseStartMs)) {
+		summary.textContent = t('invalidCollapseTime');
+		summary.className = 'form-note bad';
+		return;
+	}
+	if (collapseStartMs < COLLAPSE_WARNING_MS
 		|| !Number.isSafeInteger(collapseIntervalMs) || collapseIntervalMs < COLLAPSE_WARNING_MS) {
 		summary.textContent = t('collapseMinSeconds', COLLAPSE_WARNING_MS / 1000);
 		summary.className = 'form-note bad';
@@ -1519,7 +1542,8 @@ function saveSettings(event) {
 	}
 	if (Object.keys(changed).length === 0) return;
 	if (Object.hasOwn(changed, 'collapseStartMs') || Object.hasOwn(changed, 'collapseIntervalMs')) {
-		if (!Number.isSafeInteger(values.collapseStartMs) || values.collapseStartMs < COLLAPSE_WARNING_MS
+		if (!Number.isSafeInteger(values.collapseStartMs)) return toast(t('invalidCollapseTime'), true);
+		if (values.collapseStartMs < COLLAPSE_WARNING_MS
 			|| !Number.isSafeInteger(values.collapseIntervalMs) || values.collapseIntervalMs < COLLAPSE_WARNING_MS) {
 			return toast(t('collapseMinSeconds', COLLAPSE_WARNING_MS / 1000), true);
 		}
@@ -1835,6 +1859,7 @@ function formatSetting(name, value) {
 		}
 		return t('powerUpsSummaryOn', enabled.length, POWER_UP_SPECS.length, enabled.map((spec) => t(`powerUp.${spec.key}`)).join(sep));
 	}
+	if (name === 'collapseStartMs') return formatPreciseDuration(value);
 	if (name.endsWith('Ms')) return formatDuration(value);
 	return String(value);
 }

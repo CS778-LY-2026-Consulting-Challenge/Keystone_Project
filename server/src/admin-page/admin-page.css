@@ -658,6 +658,24 @@ select {
 	text-align: right;
 }
 
+.collapse-time {
+	flex-wrap: wrap;
+	gap: 0.5rem;
+}
+
+.collapse-time .with-unit {
+	margin-left: auto;
+}
+
+.collapse-time input {
+	width: 4rem;
+	padding-inline: 0.3rem;
+}
+
+#collapse-seconds {
+	width: 5.5rem;
+}
+
 input.changed {
 	border-color: var(--accent);
 	box-shadow: 0 0 0 2px var(--accent-soft);

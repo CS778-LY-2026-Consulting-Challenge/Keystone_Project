@@ -12,7 +12,6 @@ const between = (start, end) => source.slice(source.indexOf(start), source.index
 test('the admin settings form exposes ghost, bot fill and collapse controls with server bounds', () => {
   for (const [id, minMs] of [
     ['ghost-cooldown', MIN_GHOST_BOMB_COOLDOWN_MS],
-    ['collapse-start', COLLAPSE_WARNING_MS],
     ['collapse-interval', COLLAPSE_WARNING_MS],
   ]) {
     const field = html.match(new RegExp(`<input id="${id}"[^>]*>`))?.[0];
@@ -21,6 +20,8 @@ test('the admin settings form exposes ghost, bot fill and collapse controls with
     assert.equal(seconds * 1000, minMs);
   }
 
+  assert.match(html, /<input id="collapse-minutes"[^>]*min="0" step="1" required>/);
+  assert.match(html, /<input id="collapse-seconds"[^>]*min="0" max="59.999" step="0.001" required>/);
   const botFill = html.match(/<input id="bot-fill-enabled"[^>]*>/)?.[0];
   assert.ok(botFill && botFill.includes('type="checkbox"'));
   const maxBots = html.match(/<input id="max-bots"[^>]*>/)?.[0];
@@ -51,7 +52,7 @@ function settingsHarness(initial, { matchDurationMs = 300_000, api } = {}) {
   });
   const elements = new Map();
   for (const id of ['ghosts-enabled', 'ghost-cooldown', 'bot-fill-enabled', 'max-bots',
-    'collapse-start', 'collapse-interval', 'collapse-summary']) {
+    'collapse-minutes', 'collapse-seconds', 'collapse-interval', 'collapse-summary']) {
     const control = makeControl();
     control.classList.target = control;
     elements.set(id, control);
@@ -122,13 +123,14 @@ test('the settings form previews, validates and saves collapse schedule changes'
     collapseIntervalMs: 15_000,
   };
   const { context, elements, writes, toasts, getPending } = settingsHarness(defaults);
-  assert.equal(elements.get('collapse-start').value, 60);
+  assert.equal(elements.get('collapse-minutes').value, 1);
+  assert.equal(elements.get('collapse-seconds').value, 0);
   assert.equal(elements.get('collapse-interval').value, 15);
   assert.equal(elements.get('collapse-summary').textContent, 'collapseSummary:9,2:55,3:00,5:00');
   assert.equal(elements.get('collapse-summary').className, 'form-note muted');
 
   // Schedule extending beyond matchDurationMs shows an error note and blocks submit.
-  elements.get('collapse-start').value = '180';
+  elements.get('collapse-minutes').value = '3';
   elements.get('collapse-interval').value = '20';
   context.markChanged();
   assert.equal(elements.get('collapse-summary').textContent, 'collapseExceedsMatch:5:40,5:00');
@@ -138,7 +140,7 @@ test('the settings form previews, validates and saves collapse schedule changes'
   assert.deepEqual(toasts, [{ text: 'collapseExceedsMatch:5:40,5:00', isError: true }]);
 
   // Fractional millisecond overflow preserves sub-second precision so both times remain distinct.
-  elements.get('collapse-start').value = '220.001';
+  elements.get('collapse-seconds').value = '40.001';
   elements.get('collapse-interval').value = '10';
   context.markChanged();
   assert.equal(elements.get('collapse-summary').textContent, 'collapseExceedsMatch:5:00.001,5:00');
@@ -148,13 +150,14 @@ test('the settings form previews, validates and saves collapse schedule changes'
   assert.deepEqual(toasts.at(-1), { text: 'collapseExceedsMatch:5:00.001,5:00', isError: true });
 
   // An unrelated server poll update preserves the user's collapse draft.
-  elements.get('collapse-start').value = '45';
+  elements.get('collapse-minutes').value = '0';
+  elements.get('collapse-seconds').value = '45';
   elements.get('collapse-interval').value = '12.5';
   context.markChanged();
   context.syncSettingsForm({ ...defaults, botFillEnabled: false });
   assert.equal(elements.get('bot-fill-enabled').checked, false);
-  assert.equal(elements.get('collapse-start').value, '45');
-  assert.equal(elements.get('collapse-start').classes.has('changed'), true);
+  assert.equal(elements.get('collapse-seconds').value, '45');
+  assert.equal(elements.get('collapse-seconds').classes.has('changed'), true);
   assert.equal(elements.get('collapse-interval').classes.has('changed'), true);
   assert.equal(elements.get('ghost-cooldown').classes.has('changed'), false);
   assert.equal(elements.get('collapse-summary').textContent, 'collapseSummary:9,2:20,2:25,5:00');
@@ -184,7 +187,8 @@ test('a delayed settings save reconciles the response without discarding newer e
   });
 
   // Save First collapse = 35 s, then edit Time between collapses = 12 s while the request is in flight.
-  elements.get('collapse-start').value = '35';
+  elements.get('collapse-minutes').value = '0';
+  elements.get('collapse-seconds').value = '35';
   context.markChanged();
   context.saveSettings({ preventDefault() {} });
   elements.get('collapse-interval').value = '12';
@@ -195,8 +199,8 @@ test('a delayed settings save reconciles the response without discarding newer e
   await getPending();
 
   // The saved field settles, the newer interval draft survives, and a subsequent poll keeps it intact.
-  assert.equal(elements.get('collapse-start').value, 35);
-  assert.equal(elements.get('collapse-start').classes.has('changed'), false);
+  assert.equal(elements.get('collapse-seconds').value, 35);
+  assert.equal(elements.get('collapse-seconds').classes.has('changed'), false);
   assert.equal(elements.get('collapse-interval').value, '12');
   assert.equal(elements.get('collapse-interval').classes.has('changed'), true);
 
@@ -211,28 +215,28 @@ test('a delayed settings save reconciles the response without discarding newer e
   const baseline = { ...defaults, collapseStartMs: 35_000 };
   const savedForty = { ...baseline, matchDurationMs: 300_000, collapseStartMs: 40_000 };
   const second = settingsHarness(baseline, { api: async () => secondReply });
-  second.elements.get('collapse-start').value = '40';
+  second.elements.get('collapse-seconds').value = '40';
   second.context.markChanged();
   second.context.saveSettings({ preventDefault() {} });
 
   // Revert back to 35 s while the POST (for 40 s) is still pending.
-  second.elements.get('collapse-start').value = '35';
+  second.elements.get('collapse-seconds').value = '35';
   second.context.markChanged();
 
   // A poll returns the server's saved 40 s before the POST response resolves.
   second.context.syncSettingsForm(second.context.editableSettings(savedForty));
-  assert.equal(second.elements.get('collapse-start').value, '35');
-  assert.equal(second.elements.get('collapse-start').classes.has('changed'), true);
+  assert.equal(second.elements.get('collapse-seconds').value, '35');
+  assert.equal(second.elements.get('collapse-seconds').classes.has('changed'), true);
 
   // Resolving the delayed POST response and a subsequent poll still keep the 35 s draft.
   releaseSecond({ json: async () => ({ nextMatchSettings: savedForty }) });
   await second.getPending();
-  assert.equal(second.elements.get('collapse-start').value, '35');
-  assert.equal(second.elements.get('collapse-start').classes.has('changed'), true);
+  assert.equal(second.elements.get('collapse-seconds').value, '35');
+  assert.equal(second.elements.get('collapse-seconds').classes.has('changed'), true);
 
   second.context.syncSettingsForm(second.context.editableSettings(savedForty));
-  assert.equal(second.elements.get('collapse-start').value, '35');
-  assert.equal(second.elements.get('collapse-start').classes.has('changed'), true);
+  assert.equal(second.elements.get('collapse-seconds').value, '35');
+  assert.equal(second.elements.get('collapse-seconds').classes.has('changed'), true);
 });
 
 test('the zero-bot mix preview wording fits both disabled fill and a zero cap', () => {
@@ -609,4 +613,29 @@ test('a room card marks the playtest room and its lobby waits for Start (#417)',
   context.language = 'zh';
   const zh = context.roomCard(lobby);
   assert.ok(texts(zh).includes('测试房') && texts(zh).includes('等待管理员开始'));
+});
+
+test('first collapse combines minutes and seconds and preserves precision across a poll', async () => {
+  const defaults = { ghostsEnabled: false, ghostBombCooldownMs: 5000, botFillEnabled: true,
+    maxBots: 98, collapseStartMs: 119999, collapseIntervalMs: 10000 };
+  const { context, elements, writes, getPending } = settingsHarness(defaults);
+  const minutes = elements.get('collapse-minutes'), seconds = elements.get('collapse-seconds');
+  assert.deepEqual([minutes.value, seconds.value], [1, 59.999]);
+  assert.equal(context.settingsFormValues().collapseStartMs, 119999);
+  for (const [m, s] of [['', '5'], ['1', ''], ['-1', '30'], ['1.5', '0'], ['1', '60'], ['1', '-1'], ['0', '4.999']]) {
+    minutes.value = m;
+    seconds.value = s;
+    context.markChanged();
+    context.saveSettings({ preventDefault() {} });
+    assert.equal(writes.length, 0);
+    assert.equal(elements.get('collapse-summary').className, 'form-note bad');
+  }
+  minutes.value = '2';
+  seconds.value = '15.125';
+  context.markChanged();
+  context.syncSettingsForm({ ...defaults, collapseStartMs: 60000 });
+  assert.deepEqual([minutes.value, seconds.value], ['2', '15.125']);
+  context.saveSettings({ preventDefault() {} });
+  await getPending();
+  assert.deepEqual(writes[0].body, { collapseStartMs: 135125 });
 });
