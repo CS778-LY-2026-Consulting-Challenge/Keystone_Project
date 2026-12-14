@@ -1,0 +1,965 @@
+{
+  "version": 1,
+  "description": "Test vectors for free movement (#360). The server and the client movement code must both reproduce every expected value exactly. Rules: protocol-v0.md#free-movement-360.",
+  "defaults": {"tickRateHz": 20, "movementSpeed": 5, "unitsPerTile": 240, "maxUnitsPerTick": 144, "nudgeReach": 120, "move2Fallback": true, "hurtRadius": 48},
+  "format": {
+    "map": "Rows of tiles, row 0 at the top: \".\" floor, \"#\" solid wall, \"+\" breakable wall, \"~\" hole. Outside the map is blocked.",
+    "terrain": "Optional rows like map: \"i\" ice, \"m\" mud, \"q\" quicksand, \".\" plain. Missing means plain everywhere.",
+    "bombs": "Optional bombs at the start, each {\"x\": x, \"y\": y}, with \"sliding\": true for a bomb that is sliding after a kick (default false). A sliding bomb blocks like any other bomb but cannot be kicked.",
+    "config": "Optional overrides of defaults for this vector.",
+    "player": "Starting state. px and py are in 1/240 tile units with tile (x, y) centred on (x*240, y*240).",
+    "ticks": "One entry per server tick, applied in order. Before the step: \"collapse\" turns each [x, y] into \"~\" and removes its bomb, \"placeBomb\" adds a resting bomb at [x, y], \"player\" overrides fields of the player state. Then one step runs with \"move\" and optional \"move2\" (\"none\" when missing).",
+    "expect": "State after the step. x and y are tileOf(px) and tileOf(py). kickedBomb is the [x, y] of the bomb the step kicks, and null when missing.",
+    "hurtboxVectors": "tileOf: [units, tile] pairs. hits: whether a blast on cell hits a player at (px, py). hurtCells: every cell a blast could hit that player on, sorted by y then x. A case with hurtRadius uses it instead of the default; hurtRadius 0 hits only the centre tile. The same test applies to erupting vents."
+  },
+  "movementVectors": [
+    {
+      "name": "straight-line-and-stop-between-tiles",
+      "covers": "Free movement along a lane, stopping mid-tile, releasing keeps facing.",
+      "map": [
+        "###########",
+        "#.........#",
+        "#.........#",
+        "#.........#",
+        "#.........#",
+        "#.........#",
+        "###########"
+      ],
+      "player": {"px": 1200, "py": 720, "facing": "down", "speedLevel": 0, "isGhost": false, "bombPass": false, "kick": false, "slowCurse": false, "reverseCurse": false},
+      "ticks": [
+        {"move": "right", "expect": {"px": 1260, "py": 720, "x": 5, "y": 3, "facing": "right", "moving": true, "pushing": false}},
+        {"move": "right", "expect": {"px": 1320, "py": 720, "x": 6, "y": 3, "facing": "right", "moving": true, "pushing": false}},
+        {"move": "right", "expect": {"px": 1380, "py": 720, "x": 6, "y": 3, "facing": "right", "moving": true, "pushing": false}},
+        {"move": "none", "expect": {"px": 1380, "py": 720, "x": 6, "y": 3, "facing": "right", "moving": false, "pushing": false}},
+        {"move": "left", "expect": {"px": 1320, "py": 720, "x": 6, "y": 3, "facing": "left", "moving": true, "pushing": false}},
+        {"move": "left", "expect": {"px": 1260, "py": 720, "x": 5, "y": 3, "facing": "left", "moving": true, "pushing": false}}
+      ]
+    },
+    {
+      "name": "half-tile-boundary-rounds-to-plus-x",
+      "covers": "tileOf: 1319 is tile 5, 1320 and 1379 are tile 6.",
+      "map": [
+        "###########",
+        "#.........#",
+        "#.........#",
+        "#.........#",
+        "#.........#",
+        "#.........#",
+        "###########"
+      ],
+      "player": {"px": 1259, "py": 720, "facing": "down", "speedLevel": 0, "isGhost": false, "bombPass": false, "kick": false, "slowCurse": false, "reverseCurse": false},
+      "ticks": [
+        {"move": "right", "expect": {"px": 1319, "py": 720, "x": 5, "y": 3, "facing": "right", "moving": true, "pushing": false}},
+        {"move": "right", "expect": {"px": 1379, "py": 720, "x": 6, "y": 3, "facing": "right", "moving": true, "pushing": false}},
+        {"move": "left", "expect": {"px": 1319, "py": 720, "x": 5, "y": 3, "facing": "left", "moving": true, "pushing": false}},
+        {"move": "left", "expect": {"px": 1259, "py": 720, "x": 5, "y": 3, "facing": "left", "moving": true, "pushing": false}}
+      ]
+    },
+    {
+      "name": "push-into-solid-wall",
+      "covers": "Reaching the tile centre is movement; pressing on into # is a push with zero displacement.",
+      "map": [
+        "###########",
+        "#.........#",
+        "#.........#",
+        "#.........#",
+        "#.........#",
+        "#.........#",
+        "###########"
+      ],
+      "player": {"px": 1200, "py": 270, "facing": "down", "speedLevel": 0, "isGhost": false, "bombPass": false, "kick": false, "slowCurse": false, "reverseCurse": false},
+      "ticks": [
+        {"move": "up", "expect": {"px": 1200, "py": 240, "x": 5, "y": 1, "facing": "up", "moving": true, "pushing": false}},
+        {"move": "up", "expect": {"px": 1200, "py": 240, "x": 5, "y": 1, "facing": "up", "moving": false, "pushing": true}},
+        {"move": "none", "expect": {"px": 1200, "py": 240, "x": 5, "y": 1, "facing": "up", "moving": false, "pushing": false}}
+      ]
+    },
+    {
+      "name": "push-into-breakable-wall",
+      "covers": "A breakable wall (+) blocks and counts as a push.",
+      "map": [
+        "###########",
+        "#.........#",
+        "#.........#",
+        "#.....+...#",
+        "#.........#",
+        "#.........#",
+        "###########"
+      ],
+      "player": {"px": 1200, "py": 720, "facing": "down", "speedLevel": 0, "isGhost": false, "bombPass": false, "kick": false, "slowCurse": false, "reverseCurse": false},
+      "ticks": [
+        {"move": "right", "expect": {"px": 1200, "py": 720, "x": 5, "y": 3, "facing": "right", "moving": false, "pushing": true}},
+        {"move": "left", "expect": {"px": 1140, "py": 720, "x": 5, "y": 3, "facing": "left", "moving": true, "pushing": false}},
+        {"move": "right", "expect": {"px": 1200, "py": 720, "x": 5, "y": 3, "facing": "right", "moving": true, "pushing": false}},
+        {"move": "right", "expect": {"px": 1200, "py": 720, "x": 5, "y": 3, "facing": "right", "moving": false, "pushing": true}}
+      ]
+    },
+    {
+      "name": "push-against-map-edge",
+      "covers": "Leaving the map is blocked and counts as a push; py 120 is tile 1, py 60 tile 0.",
+      "map": [
+        ".....",
+        ".....",
+        "....."
+      ],
+      "player": {"px": 0, "py": 240, "facing": "down", "speedLevel": 0, "isGhost": false, "bombPass": false, "kick": false, "slowCurse": false, "reverseCurse": false},
+      "ticks": [
+        {"move": "left", "expect": {"px": 0, "py": 240, "x": 0, "y": 1, "facing": "left", "moving": false, "pushing": true}},
+        {"move": "up", "expect": {"px": 0, "py": 180, "x": 0, "y": 1, "facing": "up", "moving": true, "pushing": false}},
+        {"move": "up", "expect": {"px": 0, "py": 120, "x": 0, "y": 1, "facing": "up", "moving": true, "pushing": false}},
+        {"move": "up", "expect": {"px": 0, "py": 60, "x": 0, "y": 0, "facing": "up", "moving": true, "pushing": false}},
+        {"move": "up", "expect": {"px": 0, "py": 0, "x": 0, "y": 0, "facing": "up", "moving": true, "pushing": false}},
+        {"move": "up", "expect": {"px": 0, "py": 0, "x": 0, "y": 0, "facing": "up", "moving": false, "pushing": true}}
+      ]
+    },
+    {
+      "name": "blocked-by-bomb-is-not-a-push",
+      "covers": "A bomb that blocks gives zero displacement but pushing stays false; no Kick without the pickup.",
+      "map": [
+        "###########",
+        "#.........#",
+        "#.........#",
+        "#.........#",
+        "#.........#",
+        "#.........#",
+        "###########"
+      ],
+      "bombs": [{"x": 6, "y": 3}],
+      "player": {"px": 1200, "py": 720, "facing": "down", "speedLevel": 0, "isGhost": false, "bombPass": false, "kick": false, "slowCurse": false, "reverseCurse": false},
+      "ticks": [
+        {"move": "right", "expect": {"px": 1200, "py": 720, "x": 5, "y": 3, "facing": "right", "moving": false, "pushing": false}},
+        {"move": "right", "expect": {"px": 1200, "py": 720, "x": 5, "y": 3, "facing": "right", "moving": false, "pushing": false}}
+      ]
+    },
+    {
+      "name": "terrain-sampled-at-centre-tile",
+      "covers": "Speed uses the terrain under the centre tile at the start of the tick (plain 60, ice 80 at speed 0).",
+      "map": [
+        "###########",
+        "#.........#",
+        "#.........#",
+        "#.........#",
+        "#.........#",
+        "#.........#",
+        "###########"
+      ],
+      "terrain": [
+        "...........",
+        "...........",
+        "...........",
+        "....iiii...",
+        "...........",
+        "...........",
+        "..........."
+      ],
+      "player": {"px": 720, "py": 720, "facing": "down", "speedLevel": 0, "isGhost": false, "bombPass": false, "kick": false, "slowCurse": false, "reverseCurse": false},
+      "ticks": [
+        {"move": "right", "expect": {"px": 780, "py": 720, "x": 3, "y": 3, "facing": "right", "moving": true, "pushing": false}},
+        {"move": "right", "expect": {"px": 840, "py": 720, "x": 4, "y": 3, "facing": "right", "moving": true, "pushing": false}},
+        {"move": "right", "expect": {"px": 920, "py": 720, "x": 4, "y": 3, "facing": "right", "moving": true, "pushing": false}},
+        {"move": "right", "expect": {"px": 1000, "py": 720, "x": 4, "y": 3, "facing": "right", "moving": true, "pushing": false}},
+        {"move": "right", "expect": {"px": 1080, "py": 720, "x": 5, "y": 3, "facing": "right", "moving": true, "pushing": false}},
+        {"move": "right", "expect": {"px": 1160, "py": 720, "x": 5, "y": 3, "facing": "right", "moving": true, "pushing": false}}
+      ]
+    },
+    {
+      "name": "speed-plain-floor",
+      "covers": "Speed levels 0, 1, 2 on plain floor: 60, 80, 120 units per tick.",
+      "map": [
+        "###########",
+        "#.........#",
+        "#.........#",
+        "#.........#",
+        "#.........#",
+        "#.........#",
+        "###########"
+      ],
+      "player": {"px": 480, "py": 720, "facing": "down", "speedLevel": 0, "isGhost": false, "bombPass": false, "kick": false, "slowCurse": false, "reverseCurse": false},
+      "ticks": [
+        {"move": "right", "expect": {"px": 540, "py": 720, "x": 2, "y": 3, "facing": "right", "moving": true, "pushing": false}},
+        {"move": "right", "player": {"px": 480, "speedLevel": 1}, "expect": {"px": 560, "py": 720, "x": 2, "y": 3, "facing": "right", "moving": true, "pushing": false}},
+        {"move": "right", "player": {"px": 480, "speedLevel": 2}, "expect": {"px": 600, "py": 720, "x": 3, "y": 3, "facing": "right", "moving": true, "pushing": false}}
+      ]
+    },
+    {
+      "name": "speed-ice-with-cap",
+      "covers": "Ice: 80, 120, then 240 capped to maxUnitsPerTick 144.",
+      "map": [
+        "###########",
+        "#.........#",
+        "#.........#",
+        "#.........#",
+        "#.........#",
+        "#.........#",
+        "###########"
+      ],
+      "terrain": [
+        "...........",
+        "...........",
+        "...........",
+        ".iiiiiiiii.",
+        "...........",
+        "...........",
+        "..........."
+      ],
+      "player": {"px": 480, "py": 720, "facing": "down", "speedLevel": 0, "isGhost": false, "bombPass": false, "kick": false, "slowCurse": false, "reverseCurse": false},
+      "ticks": [
+        {"move": "right", "expect": {"px": 560, "py": 720, "x": 2, "y": 3, "facing": "right", "moving": true, "pushing": false}},
+        {"move": "right", "player": {"px": 480, "speedLevel": 1}, "expect": {"px": 600, "py": 720, "x": 3, "y": 3, "facing": "right", "moving": true, "pushing": false}},
+        {"move": "right", "player": {"px": 480, "speedLevel": 2}, "expect": {"px": 624, "py": 720, "x": 3, "y": 3, "facing": "right", "moving": true, "pushing": false}}
+      ]
+    },
+    {
+      "name": "speed-mud",
+      "covers": "Mud: 48, 60, 80 units per tick.",
+      "map": [
+        "###########",
+        "#.........#",
+        "#.........#",
+        "#.........#",
+        "#.........#",
+        "#.........#",
+        "###########"
+      ],
+      "terrain": [
+        "...........",
+        "...........",
+        "...........",
+        ".mmmmmmmmm.",
+        "...........",
+        "...........",
+        "..........."
+      ],
+      "player": {"px": 480, "py": 720, "facing": "down", "speedLevel": 0, "isGhost": false, "bombPass": false, "kick": false, "slowCurse": false, "reverseCurse": false},
+      "ticks": [
+        {"move": "right", "expect": {"px": 528, "py": 720, "x": 2, "y": 3, "facing": "right", "moving": true, "pushing": false}},
+        {"move": "right", "player": {"px": 480, "speedLevel": 1}, "expect": {"px": 540, "py": 720, "x": 2, "y": 3, "facing": "right", "moving": true, "pushing": false}},
+        {"move": "right", "player": {"px": 480, "speedLevel": 2}, "expect": {"px": 560, "py": 720, "x": 2, "y": 3, "facing": "right", "moving": true, "pushing": false}}
+      ]
+    },
+    {
+      "name": "speed-quicksand",
+      "covers": "Quicksand: 40, 48, 60 units per tick.",
+      "map": [
+        "###########",
+        "#.........#",
+        "#.........#",
+        "#.........#",
+        "#.........#",
+        "#.........#",
+        "###########"
+      ],
+      "terrain": [
+        "...........",
+        "...........",
+        "...........",
+        ".qqqqqqqqq.",
+        "...........",
+        "...........",
+        "..........."
+      ],
+      "player": {"px": 480, "py": 720, "facing": "down", "speedLevel": 0, "isGhost": false, "bombPass": false, "kick": false, "slowCurse": false, "reverseCurse": false},
+      "ticks": [
+        {"move": "right", "expect": {"px": 520, "py": 720, "x": 2, "y": 3, "facing": "right", "moving": true, "pushing": false}},
+        {"move": "right", "player": {"px": 480, "speedLevel": 1}, "expect": {"px": 528, "py": 720, "x": 2, "y": 3, "facing": "right", "moving": true, "pushing": false}},
+        {"move": "right", "player": {"px": 480, "speedLevel": 2}, "expect": {"px": 540, "py": 720, "x": 2, "y": 3, "facing": "right", "moving": true, "pushing": false}}
+      ]
+    },
+    {
+      "name": "speed-slow-curse",
+      "covers": "Slow curse adds 2 ticks per tile: 40, 48, 60 on plain floor and 80 on ice at speed 2.",
+      "map": [
+        "###########",
+        "#.........#",
+        "#.........#",
+        "#.........#",
+        "#.........#",
+        "#.........#",
+        "###########"
+      ],
+      "terrain": [
+        "...........",
+        "...........",
+        "...........",
+        "...........",
+        ".iiiiiiiii.",
+        "...........",
+        "..........."
+      ],
+      "player": {"px": 480, "py": 720, "facing": "down", "speedLevel": 0, "isGhost": false, "bombPass": false, "kick": false, "slowCurse": true, "reverseCurse": false},
+      "ticks": [
+        {"move": "right", "expect": {"px": 520, "py": 720, "x": 2, "y": 3, "facing": "right", "moving": true, "pushing": false}},
+        {"move": "right", "player": {"px": 480, "speedLevel": 1}, "expect": {"px": 528, "py": 720, "x": 2, "y": 3, "facing": "right", "moving": true, "pushing": false}},
+        {"move": "right", "player": {"px": 480, "speedLevel": 2}, "expect": {"px": 540, "py": 720, "x": 2, "y": 3, "facing": "right", "moving": true, "pushing": false}},
+        {"move": "right", "player": {"px": 480, "py": 960, "speedLevel": 2}, "expect": {"px": 560, "py": 960, "x": 2, "y": 4, "facing": "right", "moving": true, "pushing": false}}
+      ]
+    },
+    {
+      "name": "speed-ghost",
+      "covers": "Ghosts move at 4/5 (48 on plain floor), ignore curses, and are capped at 144 too.",
+      "map": [
+        "###########",
+        "#.........#",
+        "#.........#",
+        "#.........#",
+        "#.........#",
+        "#.........#",
+        "###########"
+      ],
+      "terrain": [
+        "...........",
+        "...........",
+        "...........",
+        "...........",
+        ".iiiiiiiii.",
+        "...........",
+        "..........."
+      ],
+      "player": {"px": 480, "py": 720, "facing": "down", "speedLevel": 0, "isGhost": true, "bombPass": false, "kick": false, "slowCurse": false, "reverseCurse": false},
+      "ticks": [
+        {"move": "right", "expect": {"px": 528, "py": 720, "x": 2, "y": 3, "facing": "right", "moving": true, "pushing": false}},
+        {"move": "right", "player": {"px": 480, "slowCurse": true}, "expect": {"px": 528, "py": 720, "x": 2, "y": 3, "facing": "right", "moving": true, "pushing": false}},
+        {"move": "right", "player": {"px": 480, "py": 960, "speedLevel": 2}, "expect": {"px": 624, "py": 960, "x": 3, "y": 4, "facing": "right", "moving": true, "pushing": false}},
+        {"move": "right", "player": {"px": 480, "py": 960, "speedLevel": 0}, "expect": {"px": 544, "py": 960, "x": 2, "y": 4, "facing": "right", "moving": true, "pushing": false}},
+        {"move": "right", "player": {"px": 480, "py": 720, "reverseCurse": true}, "expect": {"px": 528, "py": 720, "x": 2, "y": 3, "facing": "right", "moving": true, "pushing": false}}
+      ]
+    },
+    {
+      "name": "speed-cap-never-tunnels",
+      "covers": "At 144 units per tick a player crosses into the next tile and stops at the centre before a wall.",
+      "map": [
+        "###########",
+        "#.........#",
+        "#.........#",
+        "#......#..#",
+        "#.........#",
+        "#.........#",
+        "###########"
+      ],
+      "terrain": [
+        "...........",
+        "...........",
+        "...........",
+        ".iiiiiiiii.",
+        "...........",
+        "...........",
+        "..........."
+      ],
+      "player": {"px": 1200, "py": 720, "facing": "down", "speedLevel": 2, "isGhost": false, "bombPass": false, "kick": false, "slowCurse": false, "reverseCurse": false},
+      "ticks": [
+        {"move": "right", "expect": {"px": 1344, "py": 720, "x": 6, "y": 3, "facing": "right", "moving": true, "pushing": false}},
+        {"move": "right", "expect": {"px": 1440, "py": 720, "x": 6, "y": 3, "facing": "right", "moving": true, "pushing": false}},
+        {"move": "right", "expect": {"px": 1440, "py": 720, "x": 6, "y": 3, "facing": "right", "moving": false, "pushing": true}}
+      ]
+    },
+    {
+      "name": "nudge-l-shaped-step",
+      "covers": "Off-centre by 30 next to an open lane: align 30, then 30 forward in the same tick.",
+      "map": [
+        "###########",
+        "#.........#",
+        "#.#.#.#.#.#",
+        "#.........#",
+        "###########"
+      ],
+      "player": {"px": 1230, "py": 720, "facing": "down", "speedLevel": 0, "isGhost": false, "bombPass": false, "kick": false, "slowCurse": false, "reverseCurse": false},
+      "ticks": [
+        {"move": "up", "expect": {"px": 1200, "py": 690, "x": 5, "y": 3, "facing": "up", "moving": true, "pushing": false}},
+        {"move": "up", "expect": {"px": 1200, "py": 630, "x": 5, "y": 3, "facing": "up", "moving": true, "pushing": false}},
+        {"move": "up", "expect": {"px": 1200, "py": 570, "x": 5, "y": 2, "facing": "up", "moving": true, "pushing": false}}
+      ]
+    },
+    {
+      "name": "nudge-one-unit-of-budget-left",
+      "covers": "119 off-centre: align 60, then 59 and 1 unit forward.",
+      "map": [
+        "###########",
+        "#.........#",
+        "#.#.#.#.#.#",
+        "#.........#",
+        "###########"
+      ],
+      "player": {"px": 1319, "py": 720, "facing": "down", "speedLevel": 0, "isGhost": false, "bombPass": false, "kick": false, "slowCurse": false, "reverseCurse": false},
+      "ticks": [
+        {"move": "up", "expect": {"px": 1259, "py": 720, "x": 5, "y": 3, "facing": "up", "moving": true, "pushing": false}},
+        {"move": "up", "expect": {"px": 1200, "py": 719, "x": 5, "y": 3, "facing": "up", "moving": true, "pushing": false}},
+        {"move": "up", "expect": {"px": 1200, "py": 659, "x": 5, "y": 3, "facing": "up", "moving": true, "pushing": false}}
+      ]
+    },
+    {
+      "name": "nudge-blocked-outside-reach",
+      "covers": "100 off a pillar lane, the open lane is 140 away: no nudge at nudgeReach 120; a push.",
+      "map": [
+        "###########",
+        "#.........#",
+        "#.#.#.#.#.#",
+        "#.........#",
+        "###########"
+      ],
+      "player": {"px": 1060, "py": 720, "facing": "down", "speedLevel": 0, "isGhost": false, "bombPass": false, "kick": false, "slowCurse": false, "reverseCurse": false},
+      "ticks": [
+        {"move": "up", "expect": {"px": 1060, "py": 720, "x": 4, "y": 3, "facing": "up", "moving": false, "pushing": true}},
+        {"move": "none", "expect": {"px": 1060, "py": 720, "x": 4, "y": 3, "facing": "up", "moving": false, "pushing": false}}
+      ]
+    },
+    {
+      "name": "nudge-half-tile-prefers-plus-lane",
+      "covers": "At exactly half a tile, tileOf picks the +x lane first when it is open.",
+      "map": [
+        "###########",
+        "#.........#",
+        "#.#.#.#.#.#",
+        "#.........#",
+        "###########"
+      ],
+      "player": {"px": 1080, "py": 720, "facing": "down", "speedLevel": 0, "isGhost": false, "bombPass": false, "kick": false, "slowCurse": false, "reverseCurse": false},
+      "ticks": [
+        {"move": "up", "expect": {"px": 1140, "py": 720, "x": 5, "y": 3, "facing": "up", "moving": true, "pushing": false}},
+        {"move": "up", "expect": {"px": 1200, "py": 720, "x": 5, "y": 3, "facing": "up", "moving": true, "pushing": false}},
+        {"move": "up", "expect": {"px": 1200, "py": 660, "x": 5, "y": 3, "facing": "up", "moving": true, "pushing": false}}
+      ]
+    },
+    {
+      "name": "nudge-half-tile-other-lane-at-exact-reach",
+      "covers": "At exactly half a tile with the +x lane blocked, the other lane is exactly 120 away and is used.",
+      "map": [
+        "###########",
+        "#.........#",
+        "#.#.#.#.#.#",
+        "#.........#",
+        "###########"
+      ],
+      "player": {"px": 1320, "py": 720, "facing": "down", "speedLevel": 0, "isGhost": false, "bombPass": false, "kick": false, "slowCurse": false, "reverseCurse": false},
+      "ticks": [
+        {"move": "up", "expect": {"px": 1260, "py": 720, "x": 5, "y": 3, "facing": "up", "moving": true, "pushing": false}},
+        {"move": "up", "expect": {"px": 1200, "py": 720, "x": 5, "y": 3, "facing": "up", "moving": true, "pushing": false}},
+        {"move": "up", "expect": {"px": 1200, "py": 660, "x": 5, "y": 3, "facing": "up", "moving": true, "pushing": false}}
+      ]
+    },
+    {
+      "name": "nudge-one-unit-past-reach",
+      "covers": "121 from the open lane is outside nudgeReach 120: a push.",
+      "map": [
+        "###########",
+        "#.........#",
+        "#.#.#.#.#.#",
+        "#.........#",
+        "###########"
+      ],
+      "player": {"px": 1321, "py": 720, "facing": "down", "speedLevel": 0, "isGhost": false, "bombPass": false, "kick": false, "slowCurse": false, "reverseCurse": false},
+      "ticks": [
+        {"move": "up", "expect": {"px": 1321, "py": 720, "x": 6, "y": 3, "facing": "up", "moving": false, "pushing": true}}
+      ]
+    },
+    {
+      "name": "nudge-reach-144-pulls-farther-lane",
+      "covers": "With nudgeReach 144 the lane 140 away is used, over several ticks.",
+      "map": [
+        "###########",
+        "#.........#",
+        "#.#.#.#.#.#",
+        "#.........#",
+        "###########"
+      ],
+      "config": {"nudgeReach": 144},
+      "player": {"px": 1060, "py": 720, "facing": "down", "speedLevel": 0, "isGhost": false, "bombPass": false, "kick": false, "slowCurse": false, "reverseCurse": false},
+      "ticks": [
+        {"move": "up", "expect": {"px": 1120, "py": 720, "x": 5, "y": 3, "facing": "up", "moving": true, "pushing": false}},
+        {"move": "up", "expect": {"px": 1180, "py": 720, "x": 5, "y": 3, "facing": "up", "moving": true, "pushing": false}},
+        {"move": "up", "expect": {"px": 1200, "py": 680, "x": 5, "y": 3, "facing": "up", "moving": true, "pushing": false}},
+        {"move": "up", "expect": {"px": 1200, "py": 620, "x": 5, "y": 3, "facing": "up", "moving": true, "pushing": false}}
+      ]
+    },
+    {
+      "name": "nudge-reach-144-boundary",
+      "covers": "With nudgeReach 144: 144 away nudges, 145 away is a push.",
+      "map": [
+        "###########",
+        "#.........#",
+        "#.#.#.#.#.#",
+        "#.........#",
+        "###########"
+      ],
+      "config": {"nudgeReach": 144},
+      "player": {"px": 1056, "py": 720, "facing": "down", "speedLevel": 0, "isGhost": false, "bombPass": false, "kick": false, "slowCurse": false, "reverseCurse": false},
+      "ticks": [
+        {"move": "up", "expect": {"px": 1116, "py": 720, "x": 5, "y": 3, "facing": "up", "moving": true, "pushing": false}},
+        {"move": "up", "player": {"px": 1055}, "expect": {"px": 1055, "py": 720, "x": 4, "y": 3, "facing": "up", "moving": false, "pushing": true}}
+      ]
+    },
+    {
+      "name": "nudge-over-open-transition-tile",
+      "covers": "Control: nudgeReach 144 slides into the farther lane when its tile beside the player is open.",
+      "map": [
+        "##########",
+        "#........#",
+        "#..#.....#",
+        "#........#",
+        "##########"
+      ],
+      "config": {"nudgeReach": 144},
+      "player": {"px": 820, "py": 720, "facing": "down", "speedLevel": 0, "isGhost": false, "bombPass": false, "kick": false, "slowCurse": false, "reverseCurse": false},
+      "ticks": [
+        {"move": "up", "expect": {"px": 880, "py": 720, "x": 4, "y": 3, "facing": "up", "moving": true, "pushing": false}}
+      ]
+    },
+    {
+      "name": "no-nudge-into-collapsed-transition-tile",
+      "covers": "The farther lane runs through a tile that just collapsed: no nudge into ~; pushing on toward the hole does nothing; retreating works.",
+      "map": [
+        "##########",
+        "#........#",
+        "#..#.....#",
+        "#........#",
+        "##########"
+      ],
+      "config": {"nudgeReach": 144},
+      "player": {"px": 820, "py": 720, "facing": "down", "speedLevel": 0, "isGhost": false, "bombPass": false, "kick": false, "slowCurse": false, "reverseCurse": false},
+      "ticks": [
+        {"move": "up", "collapse": [[4, 3]], "expect": {"px": 820, "py": 720, "x": 3, "y": 3, "facing": "up", "moving": false, "pushing": true}},
+        {"move": "right", "expect": {"px": 820, "py": 720, "x": 3, "y": 3, "facing": "right", "moving": false, "pushing": false}},
+        {"move": "left", "expect": {"px": 760, "py": 720, "x": 3, "y": 3, "facing": "left", "moving": true, "pushing": false}},
+        {"move": "left", "expect": {"px": 700, "py": 720, "x": 3, "y": 3, "facing": "left", "moving": true, "pushing": false}}
+      ]
+    },
+    {
+      "name": "default-reach-aligns-back-to-safe-lane",
+      "covers": "With nudgeReach 120 a player straddling a fresh hole aligns back to its own centre lane.",
+      "map": [
+        "##########",
+        "#........#",
+        "#..#.....#",
+        "#........#",
+        "##########"
+      ],
+      "player": {"px": 1060, "py": 720, "facing": "down", "speedLevel": 0, "isGhost": false, "bombPass": false, "kick": false, "slowCurse": false, "reverseCurse": false},
+      "ticks": [
+        {"move": "up", "collapse": [[5, 3]], "expect": {"px": 1000, "py": 720, "x": 4, "y": 3, "facing": "up", "moving": true, "pushing": false}},
+        {"move": "up", "expect": {"px": 960, "py": 700, "x": 4, "y": 3, "facing": "up", "moving": true, "pushing": false}},
+        {"move": "up", "expect": {"px": 960, "py": 640, "x": 4, "y": 3, "facing": "up", "moving": true, "pushing": false}}
+      ]
+    },
+    {
+      "name": "move2-fallback-slides-to-opening",
+      "covers": "Holding right then pressing up under a wall slides right until the opening, then turns up.",
+      "map": [
+        "##########",
+        "#######.##",
+        "#........#",
+        "##########"
+      ],
+      "player": {"px": 1200, "py": 480, "facing": "down", "speedLevel": 0, "isGhost": false, "bombPass": false, "kick": false, "slowCurse": false, "reverseCurse": false},
+      "ticks": [
+        {"move": "up", "move2": "right", "expect": {"px": 1260, "py": 480, "x": 5, "y": 2, "facing": "right", "moving": true, "pushing": false}},
+        {"move": "up", "move2": "right", "expect": {"px": 1320, "py": 480, "x": 6, "y": 2, "facing": "right", "moving": true, "pushing": false}},
+        {"move": "up", "move2": "right", "expect": {"px": 1380, "py": 480, "x": 6, "y": 2, "facing": "right", "moving": true, "pushing": false}},
+        {"move": "up", "move2": "right", "expect": {"px": 1440, "py": 480, "x": 6, "y": 2, "facing": "right", "moving": true, "pushing": false}},
+        {"move": "up", "move2": "right", "expect": {"px": 1500, "py": 480, "x": 6, "y": 2, "facing": "right", "moving": true, "pushing": false}},
+        {"move": "up", "move2": "right", "expect": {"px": 1560, "py": 480, "x": 7, "y": 2, "facing": "right", "moving": true, "pushing": false}},
+        {"move": "up", "move2": "right", "expect": {"px": 1620, "py": 480, "x": 7, "y": 2, "facing": "up", "moving": true, "pushing": false}},
+        {"move": "up", "move2": "right", "expect": {"px": 1680, "py": 480, "x": 7, "y": 2, "facing": "up", "moving": true, "pushing": false}},
+        {"move": "up", "move2": "right", "expect": {"px": 1680, "py": 420, "x": 7, "y": 2, "facing": "up", "moving": true, "pushing": false}},
+        {"move": "up", "move2": "right", "expect": {"px": 1680, "py": 360, "x": 7, "y": 2, "facing": "up", "moving": true, "pushing": false}},
+        {"move": "up", "move2": "right", "expect": {"px": 1680, "py": 300, "x": 7, "y": 1, "facing": "up", "moving": true, "pushing": false}},
+        {"move": "up", "move2": "right", "expect": {"px": 1680, "py": 240, "x": 7, "y": 1, "facing": "up", "moving": true, "pushing": false}},
+        {"move": "up", "move2": "right", "expect": {"px": 1680, "py": 240, "x": 7, "y": 1, "facing": "up", "moving": false, "pushing": true}}
+      ]
+    },
+    {
+      "name": "move2-fallback-off-stops",
+      "covers": "With move2Fallback false a blocked move stops in place as a push.",
+      "map": [
+        "##########",
+        "#######.##",
+        "#........#",
+        "##########"
+      ],
+      "config": {"move2Fallback": false},
+      "player": {"px": 1200, "py": 480, "facing": "down", "speedLevel": 0, "isGhost": false, "bombPass": false, "kick": false, "slowCurse": false, "reverseCurse": false},
+      "ticks": [
+        {"move": "up", "move2": "right", "expect": {"px": 1200, "py": 480, "x": 5, "y": 2, "facing": "up", "moving": false, "pushing": true}},
+        {"move": "up", "move2": "right", "expect": {"px": 1200, "py": 480, "x": 5, "y": 2, "facing": "up", "moving": false, "pushing": true}},
+        {"move": "right", "expect": {"px": 1260, "py": 480, "x": 5, "y": 2, "facing": "right", "moving": true, "pushing": false}}
+      ]
+    },
+    {
+      "name": "move2-same-axis-ignored",
+      "covers": "move2 on the same axis as move is not a fallback.",
+      "map": [
+        "##########",
+        "#######.##",
+        "#........#",
+        "##########"
+      ],
+      "player": {"px": 1200, "py": 480, "facing": "down", "speedLevel": 0, "isGhost": false, "bombPass": false, "kick": false, "slowCurse": false, "reverseCurse": false},
+      "ticks": [
+        {"move": "up", "move2": "down", "expect": {"px": 1200, "py": 480, "x": 5, "y": 2, "facing": "up", "moving": false, "pushing": true}}
+      ]
+    },
+    {
+      "name": "reverse-curse-flips-move-and-move2",
+      "covers": "Reverse curse flips both move and move2.",
+      "map": [
+        "##########",
+        "#######.##",
+        "#........#",
+        "##########"
+      ],
+      "player": {"px": 1200, "py": 480, "facing": "down", "speedLevel": 0, "isGhost": false, "bombPass": false, "kick": false, "slowCurse": false, "reverseCurse": true},
+      "ticks": [
+        {"move": "down", "move2": "left", "expect": {"px": 1260, "py": 480, "x": 5, "y": 2, "facing": "right", "moving": true, "pushing": false}},
+        {"move": "left", "expect": {"px": 1320, "py": 480, "x": 6, "y": 2, "facing": "right", "moving": true, "pushing": false}},
+        {"move": "right", "expect": {"px": 1260, "py": 480, "x": 5, "y": 2, "facing": "left", "moving": true, "pushing": false}}
+      ]
+    },
+    {
+      "name": "kick-beats-move2",
+      "covers": "Aligned, facing a resting bomb with Kick: the bomb is kicked instead of using move2.",
+      "map": [
+        "##########",
+        "#........#",
+        "#........#",
+        "##########"
+      ],
+      "bombs": [{"x": 5, "y": 1}],
+      "player": {"px": 1200, "py": 480, "facing": "down", "speedLevel": 0, "isGhost": false, "bombPass": false, "kick": true, "slowCurse": false, "reverseCurse": false},
+      "ticks": [
+        {"move": "up", "move2": "right", "expect": {"px": 1200, "py": 480, "x": 5, "y": 2, "facing": "up", "moving": false, "pushing": false, "kickedBomb": [5, 1]}}
+      ]
+    },
+    {
+      "name": "no-kick-move2-slides-past-bomb",
+      "covers": "Without Kick a bomb blocks (no push), and move2 then slides along it.",
+      "map": [
+        "##########",
+        "#........#",
+        "#........#",
+        "##########"
+      ],
+      "bombs": [{"x": 5, "y": 1}],
+      "player": {"px": 1200, "py": 480, "facing": "down", "speedLevel": 0, "isGhost": false, "bombPass": false, "kick": false, "slowCurse": false, "reverseCurse": false},
+      "ticks": [
+        {"move": "up", "expect": {"px": 1200, "py": 480, "x": 5, "y": 2, "facing": "up", "moving": false, "pushing": false}},
+        {"move": "up", "move2": "right", "expect": {"px": 1260, "py": 480, "x": 5, "y": 2, "facing": "right", "moving": true, "pushing": false}}
+      ]
+    },
+    {
+      "name": "ghost-kicks-without-pickup",
+      "covers": "Ghosts kick without the Kick pickup.",
+      "map": [
+        "##########",
+        "#........#",
+        "#........#",
+        "##########"
+      ],
+      "bombs": [{"x": 5, "y": 1}],
+      "player": {"px": 1200, "py": 480, "facing": "down", "speedLevel": 0, "isGhost": true, "bombPass": false, "kick": false, "slowCurse": false, "reverseCurse": false},
+      "ticks": [
+        {"move": "up", "expect": {"px": 1200, "py": 480, "x": 5, "y": 2, "facing": "up", "moving": false, "pushing": false, "kickedBomb": [5, 1]}}
+      ]
+    },
+    {
+      "name": "bomb-pass-beats-kick",
+      "covers": "A living player with Kick and Bomb Pass walks onto the bomb instead of kicking it.",
+      "map": [
+        "##########",
+        "#........#",
+        "#........#",
+        "##########"
+      ],
+      "bombs": [{"x": 5, "y": 1}],
+      "player": {"px": 1200, "py": 480, "facing": "down", "speedLevel": 0, "isGhost": false, "bombPass": true, "kick": true, "slowCurse": false, "reverseCurse": false},
+      "ticks": [
+        {"move": "up", "expect": {"px": 1200, "py": 420, "x": 5, "y": 2, "facing": "up", "moving": true, "pushing": false}},
+        {"move": "up", "expect": {"px": 1200, "py": 360, "x": 5, "y": 2, "facing": "up", "moving": true, "pushing": false}}
+      ]
+    },
+    {
+      "name": "nudge-past-bomb-never-kicks",
+      "covers": "Sideways nudging past a bomb into the next lane does not kick it.",
+      "map": [
+        "##########",
+        "#........#",
+        "#........#",
+        "##########"
+      ],
+      "bombs": [{"x": 5, "y": 1}],
+      "config": {"nudgeReach": 144},
+      "player": {"px": 1300, "py": 480, "facing": "down", "speedLevel": 0, "isGhost": false, "bombPass": false, "kick": true, "slowCurse": false, "reverseCurse": false},
+      "ticks": [
+        {"move": "up", "expect": {"px": 1360, "py": 480, "x": 6, "y": 2, "facing": "up", "moving": true, "pushing": false}}
+      ]
+    },
+    {
+      "name": "off-centre-blocked-by-bomb-no-kick",
+      "covers": "Off-centre and blocked by a bomb with no lane in reach: no kick, no push.",
+      "map": [
+        "##########",
+        "#........#",
+        "#........#",
+        "##########"
+      ],
+      "bombs": [{"x": 5, "y": 1}],
+      "player": {"px": 1300, "py": 480, "facing": "down", "speedLevel": 0, "isGhost": false, "bombPass": false, "kick": true, "slowCurse": false, "reverseCurse": false},
+      "ticks": [
+        {"move": "up", "expect": {"px": 1300, "py": 480, "x": 5, "y": 2, "facing": "up", "moving": false, "pushing": false}}
+      ]
+    },
+    {
+      "name": "walk-off-own-bomb",
+      "covers": "Walk off a bomb placed on your tile, turn back while still overlapping, then stay out once |dx| reaches 240.",
+      "map": [
+        "##########",
+        "#........#",
+        "#........#",
+        "##########"
+      ],
+      "player": {"px": 1200, "py": 480, "facing": "down", "speedLevel": 0, "isGhost": false, "bombPass": false, "kick": false, "slowCurse": false, "reverseCurse": false},
+      "ticks": [
+        {"move": "right", "placeBomb": [5, 2], "expect": {"px": 1260, "py": 480, "x": 5, "y": 2, "facing": "right", "moving": true, "pushing": false}},
+        {"move": "right", "expect": {"px": 1320, "py": 480, "x": 6, "y": 2, "facing": "right", "moving": true, "pushing": false}},
+        {"move": "right", "expect": {"px": 1380, "py": 480, "x": 6, "y": 2, "facing": "right", "moving": true, "pushing": false}},
+        {"move": "left", "expect": {"px": 1320, "py": 480, "x": 6, "y": 2, "facing": "left", "moving": true, "pushing": false}},
+        {"move": "right", "expect": {"px": 1380, "py": 480, "x": 6, "y": 2, "facing": "right", "moving": true, "pushing": false}},
+        {"move": "right", "expect": {"px": 1440, "py": 480, "x": 6, "y": 2, "facing": "right", "moving": true, "pushing": false}},
+        {"move": "left", "expect": {"px": 1440, "py": 480, "x": 6, "y": 2, "facing": "left", "moving": false, "pushing": false}},
+        {"move": "left", "expect": {"px": 1440, "py": 480, "x": 6, "y": 2, "facing": "left", "moving": false, "pushing": false}}
+      ]
+    },
+    {
+      "name": "walk-through-bomb-while-overlapping",
+      "covers": "A player overlapping a bomb placed by someone else can cross its tile and leave on the far side.",
+      "map": [
+        "##########",
+        "#........#",
+        "#........#",
+        "##########"
+      ],
+      "player": {"px": 1320, "py": 480, "facing": "down", "speedLevel": 0, "isGhost": false, "bombPass": false, "kick": false, "slowCurse": false, "reverseCurse": false},
+      "ticks": [
+        {"move": "left", "placeBomb": [5, 2], "expect": {"px": 1260, "py": 480, "x": 5, "y": 2, "facing": "left", "moving": true, "pushing": false}},
+        {"move": "left", "expect": {"px": 1200, "py": 480, "x": 5, "y": 2, "facing": "left", "moving": true, "pushing": false}},
+        {"move": "left", "expect": {"px": 1140, "py": 480, "x": 5, "y": 2, "facing": "left", "moving": true, "pushing": false}},
+        {"move": "left", "expect": {"px": 1080, "py": 480, "x": 5, "y": 2, "facing": "left", "moving": true, "pushing": false}},
+        {"move": "left", "expect": {"px": 1020, "py": 480, "x": 4, "y": 2, "facing": "left", "moving": true, "pushing": false}},
+        {"move": "left", "expect": {"px": 960, "py": 480, "x": 4, "y": 2, "facing": "left", "moving": true, "pushing": false}},
+        {"move": "right", "expect": {"px": 960, "py": 480, "x": 4, "y": 2, "facing": "right", "moving": false, "pushing": false}}
+      ]
+    },
+    {
+      "name": "bomb-pass-player-becomes-ghost-on-bomb",
+      "covers": "Bomb Pass carries a living player onto a bomb; after turning into a ghost (no Bomb Pass) it still walks off.",
+      "map": [
+        "##########",
+        "#........#",
+        "#........#",
+        "##########"
+      ],
+      "bombs": [{"x": 5, "y": 2}],
+      "player": {"px": 960, "py": 480, "facing": "down", "speedLevel": 0, "isGhost": false, "bombPass": true, "kick": false, "slowCurse": false, "reverseCurse": false},
+      "ticks": [
+        {"move": "right", "expect": {"px": 1020, "py": 480, "x": 4, "y": 2, "facing": "right", "moving": true, "pushing": false}},
+        {"move": "right", "expect": {"px": 1080, "py": 480, "x": 5, "y": 2, "facing": "right", "moving": true, "pushing": false}},
+        {"move": "right", "expect": {"px": 1140, "py": 480, "x": 5, "y": 2, "facing": "right", "moving": true, "pushing": false}},
+        {"move": "right", "expect": {"px": 1200, "py": 480, "x": 5, "y": 2, "facing": "right", "moving": true, "pushing": false}},
+        {"move": "right", "player": {"isGhost": true, "bombPass": false}, "expect": {"px": 1248, "py": 480, "x": 5, "y": 2, "facing": "right", "moving": true, "pushing": false}},
+        {"move": "right", "expect": {"px": 1296, "py": 480, "x": 5, "y": 2, "facing": "right", "moving": true, "pushing": false}},
+        {"move": "right", "expect": {"px": 1344, "py": 480, "x": 6, "y": 2, "facing": "right", "moving": true, "pushing": false}},
+        {"move": "right", "expect": {"px": 1392, "py": 480, "x": 6, "y": 2, "facing": "right", "moving": true, "pushing": false}},
+        {"move": "right", "expect": {"px": 1440, "py": 480, "x": 6, "y": 2, "facing": "right", "moving": true, "pushing": false}}
+      ]
+    },
+    {
+      "name": "fast-move-sweeps-every-tile-239",
+      "covers": "With maxUnitsPerTick 239, 239 units from 1319 would pass the centre of column 6 and push the collider into the wall in column 7; the sweep stops at 1440, then the wall is a push.",
+      "map": [
+        "###########",
+        "#.........#",
+        "#.........#",
+        "#......#..#",
+        "#.........#",
+        "#.........#",
+        "###########"
+      ],
+      "terrain": [
+        "...........",
+        "...........",
+        "...........",
+        ".....i.....",
+        "...........",
+        "...........",
+        "..........."
+      ],
+      "config": {"maxUnitsPerTick": 239},
+      "player": {"px": 960, "py": 720, "facing": "down", "speedLevel": 2, "isGhost": false, "bombPass": false, "kick": false, "slowCurse": false, "reverseCurse": false},
+      "ticks": [
+        {"move": "right", "expect": {"px": 1080, "py": 720, "x": 5, "y": 3, "facing": "right", "moving": true, "pushing": false}},
+        {"move": "right", "expect": {"px": 1319, "py": 720, "x": 5, "y": 3, "facing": "right", "moving": true, "pushing": false}},
+        {"move": "right", "expect": {"px": 1440, "py": 720, "x": 6, "y": 3, "facing": "right", "moving": true, "pushing": false}},
+        {"move": "right", "expect": {"px": 1440, "py": 720, "x": 6, "y": 3, "facing": "right", "moving": false, "pushing": true}}
+      ]
+    },
+    {
+      "name": "fast-move-sweeps-every-tile-144",
+      "covers": "At the default cap, 144 units from 1319 would reach 1463; the sweep stops at the centre of column 6 before the wall in column 7.",
+      "map": [
+        "###########",
+        "#.........#",
+        "#.........#",
+        "#......#..#",
+        "#.........#",
+        "#.........#",
+        "###########"
+      ],
+      "terrain": [
+        "...........",
+        "...........",
+        "...........",
+        ".....i.....",
+        "...........",
+        "...........",
+        "..........."
+      ],
+      "player": {"px": 1319, "py": 720, "facing": "down", "speedLevel": 2, "isGhost": false, "bombPass": false, "kick": false, "slowCurse": false, "reverseCurse": false},
+      "ticks": [
+        {"move": "right", "expect": {"px": 1440, "py": 720, "x": 6, "y": 3, "facing": "right", "moving": true, "pushing": false}},
+        {"move": "right", "expect": {"px": 1440, "py": 720, "x": 6, "y": 3, "facing": "right", "moving": false, "pushing": true}}
+      ]
+    },
+    {
+      "name": "fast-move-sweeps-every-tile-left",
+      "covers": "Mirror: 144 units left from 1321 would reach 1177; the sweep stops at the centre of column 5 before the wall in column 4.",
+      "map": [
+        "###########",
+        "#.........#",
+        "#.........#",
+        "#...#.....#",
+        "#.........#",
+        "#.........#",
+        "###########"
+      ],
+      "terrain": [
+        "...........",
+        "...........",
+        "...........",
+        "......i....",
+        "...........",
+        "...........",
+        "..........."
+      ],
+      "player": {"px": 1321, "py": 720, "facing": "down", "speedLevel": 2, "isGhost": false, "bombPass": false, "kick": false, "slowCurse": false, "reverseCurse": false},
+      "ticks": [
+        {"move": "left", "expect": {"px": 1200, "py": 720, "x": 5, "y": 3, "facing": "left", "moving": true, "pushing": false}},
+        {"move": "left", "expect": {"px": 1200, "py": 720, "x": 5, "y": 3, "facing": "left", "moving": false, "pushing": true}}
+      ]
+    },
+    {
+      "name": "fast-move-stops-before-bomb-then-kicks",
+      "covers": "The sweep stops a fast player on the last centre before a bomb two tiles ahead; next tick the bomb is the blocking tile and is kicked.",
+      "map": [
+        "###########",
+        "#.........#",
+        "#.........#",
+        "#.........#",
+        "#.........#",
+        "#.........#",
+        "###########"
+      ],
+      "terrain": [
+        "...........",
+        "...........",
+        "...........",
+        ".....i.....",
+        "...........",
+        "...........",
+        "..........."
+      ],
+      "bombs": [{"x": 7, "y": 3}],
+      "config": {"maxUnitsPerTick": 239},
+      "player": {"px": 1319, "py": 720, "facing": "down", "speedLevel": 2, "isGhost": false, "bombPass": false, "kick": true, "slowCurse": false, "reverseCurse": false},
+      "ticks": [
+        {"move": "right", "expect": {"px": 1440, "py": 720, "x": 6, "y": 3, "facing": "right", "moving": true, "pushing": false}},
+        {"move": "right", "expect": {"px": 1440, "py": 720, "x": 6, "y": 3, "facing": "right", "moving": false, "pushing": false, "kickedBomb": [7, 3]}}
+      ]
+    },
+    {
+      "name": "sliding-bomb-does-not-block-move2",
+      "covers": "A sliding bomb blocks like any bomb but cannot be kicked: with Kick, move2 still slides the player sideways.",
+      "map": [
+        "##########",
+        "#........#",
+        "#........#",
+        "##########"
+      ],
+      "bombs": [{"x": 5, "y": 1, "sliding": true}],
+      "player": {"px": 1200, "py": 480, "facing": "down", "speedLevel": 0, "isGhost": false, "bombPass": false, "kick": true, "slowCurse": false, "reverseCurse": false},
+      "ticks": [
+        {"move": "up", "move2": "right", "expect": {"px": 1260, "py": 480, "x": 5, "y": 2, "facing": "right", "moving": true, "pushing": false}}
+      ]
+    },
+    {
+      "name": "sliding-bomb-no-fallback-stops",
+      "covers": "With move2Fallback false, a sliding bomb in the way stops the player without a kick or a push.",
+      "map": [
+        "##########",
+        "#........#",
+        "#........#",
+        "##########"
+      ],
+      "bombs": [{"x": 5, "y": 1, "sliding": true}],
+      "config": {"move2Fallback": false},
+      "player": {"px": 1200, "py": 480, "facing": "down", "speedLevel": 0, "isGhost": false, "bombPass": false, "kick": true, "slowCurse": false, "reverseCurse": false},
+      "ticks": [
+        {"move": "up", "move2": "right", "expect": {"px": 1200, "py": 480, "x": 5, "y": 2, "facing": "up", "moving": false, "pushing": false}}
+      ]
+    }
+  ],
+  "hurtboxVectors": {
+    "tileOf": [
+      [0, 0],
+      [119, 0],
+      [120, 1],
+      [839, 3],
+      [840, 4],
+      [1199, 5],
+      [1200, 5],
+      [1319, 5],
+      [1320, 6],
+      [1439, 6],
+      [1440, 6],
+      [23760, 99]
+    ],
+    "hits": [
+      {"name": "centre", "px": 1200, "py": 1200, "cell": [5, 5], "hit": true},
+      {"name": "dx 167 hits", "px": 1367, "py": 1200, "cell": [5, 5], "hit": true},
+      {"name": "dx 168 misses", "px": 1368, "py": 1200, "cell": [5, 5], "hit": false},
+      {"name": "dx -167 hits", "px": 1033, "py": 1200, "cell": [5, 5], "hit": true},
+      {"name": "dx -168 misses", "px": 1032, "py": 1200, "cell": [5, 5], "hit": false},
+      {"name": "dy 167 hits", "px": 1200, "py": 1367, "cell": [5, 5], "hit": true},
+      {"name": "dy 168 misses", "px": 1200, "py": 1368, "cell": [5, 5], "hit": false},
+      {"name": "midpoint hits tile 5", "px": 1320, "py": 1200, "cell": [5, 5], "hit": true},
+      {"name": "midpoint hits tile 6", "px": 1320, "py": 1200, "cell": [6, 5], "hit": true},
+      {"name": "midpoint misses the row below", "px": 1320, "py": 1200, "cell": [5, 6], "hit": false},
+      {"name": "neighbour lane misses", "px": 1200, "py": 1200, "cell": [6, 5], "hit": false},
+      {"name": "hurtRadius 0: midpoint hits only its centre tile 6", "px": 1320, "py": 720, "cell": [6, 3], "hit": true, "hurtRadius": 0},
+      {"name": "hurtRadius 0: midpoint misses tile 5", "px": 1320, "py": 720, "cell": [5, 3], "hit": false, "hurtRadius": 0},
+      {"name": "hurtRadius 0: vertical midpoint hits only its centre tile 4", "px": 1200, "py": 840, "cell": [5, 4], "hit": true, "hurtRadius": 0},
+      {"name": "hurtRadius 0: vertical midpoint misses tile 3", "px": 1200, "py": 840, "cell": [5, 3], "hit": false, "hurtRadius": 0},
+      {"name": "hurtRadius 0: one unit before the midpoint stays in tile 5", "px": 1319, "py": 720, "cell": [5, 3], "hit": true, "hurtRadius": 0},
+      {"name": "hurtRadius 48: vertical midpoint hits tile 3", "px": 1200, "py": 840, "cell": [5, 3], "hit": true}
+    ],
+    "hurtCells": [
+      {"px": 1200, "py": 1200, "cells": [[5, 5]]},
+      {"px": 1272, "py": 1200, "cells": [[5, 5]]},
+      {"px": 1273, "py": 1200, "cells": [[5, 5], [6, 5]]},
+      {"px": 1320, "py": 1200, "cells": [[5, 5], [6, 5]]},
+      {"px": 1367, "py": 1200, "cells": [[5, 5], [6, 5]]},
+      {"px": 1368, "py": 1200, "cells": [[6, 5]]},
+      {"px": 1200, "py": 1080, "cells": [[5, 4], [5, 5]]},
+      {"px": 1320, "py": 720, "cells": [[6, 3]], "hurtRadius": 0},
+      {"px": 1319, "py": 720, "cells": [[5, 3]], "hurtRadius": 0},
+      {"px": 1200, "py": 840, "cells": [[5, 4]], "hurtRadius": 0},
+      {"px": 1200, "py": 840, "cells": [[5, 3], [5, 4]]}
+    ]
+  }
+}
