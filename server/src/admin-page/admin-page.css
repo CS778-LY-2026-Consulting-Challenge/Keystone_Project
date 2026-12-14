@@ -439,6 +439,10 @@ main {
 	gap: 0.85rem;
 }
 
+.room.playtest {
+	border-color: var(--warn);
+}
+
 .room.has-match {
 	cursor: pointer;
 }
@@ -450,6 +454,7 @@ main {
 .room-head {
 	display: flex;
 	align-items: center;
+	flex-wrap: wrap;
 	gap: 0.6rem;
 }
 
@@ -484,6 +489,11 @@ main {
 .badge.playing {
 	background: var(--ok-soft);
 	color: var(--ok);
+}
+
+.badge.playtest {
+	background: var(--warn-soft);
+	color: var(--warn);
 }
 
 .room-counts {

@@ -9,6 +9,7 @@
 extends SceneTree
 
 const ProtocolV0 = preload("res://network/protocol_v0.gd")
+const ConnectionScript = preload("res://network/connection.gd")
 const LOBBY_SCENE := preload("res://screens/lobby/pinned_lobby.tscn")
 
 const CompactSquad = preload("res://screens/lobby/compact_squad.gd")
@@ -24,6 +25,7 @@ var _failures := 0
 func _initialize() -> void:
 	_check_protocol()
 	await _check_board()
+	await _check_playtest()
 	await _check_layout()
 	await _check_settings()
 	if _failures == 0:
@@ -39,11 +41,26 @@ func _check_protocol() -> void:
 	var without := _state(_five_players(), SQUAD_IDS[1])
 	without.erase("squads")
 	_check(ProtocolV0.decode_fields(without, Vector2i.ZERO), "protocol: lobby_state without squads is still valid")
+	var playtest_joined := {"type": "joined", "requestId": 1, "roomId": "room", "inviteCode": "PT1234",
+		"inviteUrl": "https://example.test/?room=playtest", "playerId": ME, "squadId": SQUAD_IDS[0],
+		"tickRateHz": 20, "playtest": true}
+	_check(ProtocolV0.decode_fields(playtest_joined, Vector2i.ZERO), "protocol: joined with playtest flag is valid")
+	var playtest_state := _state(_five_players(), SQUAD_IDS[1])
+	playtest_state.hostPlayerId = null
+	playtest_state.playtest = true
+	_check(ProtocolV0.decode_fields(playtest_state, Vector2i.ZERO), "protocol: playtest lobby_state with null host is valid")
+	_check(ConnectionScript.parse_room_from_query("?room=playtest") == "playtest"
+		and ConnectionScript.parse_room_from_query("?foo=1&room=PLAYTEST") == "playtest"
+		and ConnectionScript.parse_room_from_query("?room=other").is_empty()
+		and ConnectionScript.parse_room_from_query("?invite=ABC123").is_empty(),
+		"protocol: parse_room_from_query recognizes only ?room=playtest")
 	var bad_cases := {
 		"squads is not an array": {"squads": {}},
 		"squadId 0": {"squads": [{"squadId": 0, "members": []}]},
 		"members missing": {"squads": [{"squadId": 5}]},
 		"member without ready": {"squads": [{"squadId": 5, "members": [{"playerId": 1, "displayName": "A"}]}]},
+		"hostPlayerId 0": {"hostPlayerId": 0},
+		"playtest is not a bool": {"playtest": "yes"},
 	}
 	for label: String in bad_cases:
 		var bad := _state(_five_players(), SQUAD_IDS[1])
@@ -135,6 +152,63 @@ func _check_board() -> void:
 	_check(grid.get_child_count() == 0 and not lobby.get_node("%Others").visible, "older server: the board shows the own squad only")
 	_check(own._seats[0].name_label.text == "Me", "older server: own squad members are shown")
 	lobby.free()
+
+
+func _check_playtest() -> void:
+	var viewport := SubViewport.new()
+	viewport.size = Vector2i(1920, 1080)
+	root.add_child(viewport)
+	var lobby: LobbyScreen = LOBBY_SCENE.instantiate()
+	viewport.add_child(lobby)
+	await process_frame
+	lobby.open("PT1234", "https://example.test/dev/?room=playtest", true)
+	var title: Label = lobby.get_node("Margin/Layout/Header/Heading/Title")
+	var code_column: Control = lobby.get_node("%Invite/InviteContent/CodeColumn")
+	var link_label: Label = lobby.get_node("%InviteLinkRow/LinkLabel")
+	var link_edit: LineEdit = lobby.get_node("%InviteLink")
+	var countdown: Label = lobby.get_node("%CountdownValue")
+	var start: Button = lobby.get_node("%StartMatch")
+	var own: SquadCard = lobby.get_node("%OwnCard")
+	var readiness: Label = lobby.get_node("%Readiness")
+	var grid: GridContainer = lobby.get_node("%SquadGrid")
+
+	var state := _state(_five_players(), SQUAD_IDS[0])
+	state.hostPlayerId = null
+	state.playtest = true
+	lobby.apply_state(state, HOST)
+	for i in 3:
+		await process_frame
+	_check(title.text == LobbyScreen.PLAYTEST_TITLE, "playtest: title says Playtest lobby")
+	_check(not code_column.visible, "playtest: invite code column is hidden")
+	_check(link_label.text == LobbyScreen.PLAYTEST_LINK_LABEL and link_edit.text == "https://example.test/dev/?room=playtest",
+		"playtest: shows playtest link")
+	_check(not start.visible and start.disabled, "playtest: Start Match is hidden for all players")
+	_check(countdown.text == LobbyScreen.PLAYTEST_WAITING_TEXT, "playtest: footer says waiting for the organisers")
+	_check(readiness.text == "5 / 5 ready", "playtest: readiness bar shows no host")
+	var any_host := false
+	for seat in own._seats:
+		any_host = any_host or seat.host.visible
+	for card: CompactSquad in grid.get_children():
+		for seat in card._seats:
+			any_host = any_host or seat.host.visible
+	_check(not any_host, "playtest: nobody in the playtest lobby has a HOST badge")
+	_check((grid.get_child(1) as CompactSquad)._join.visible and not (grid.get_child(1) as CompactSquad)._join.disabled,
+		"playtest: players can still switch squads")
+	var footer_rect: Rect2 = lobby.get_node("Margin/Layout/Footer").get_global_rect()
+	_check(Rect2(0, 0, 1920, 1080).encloses(footer_rect), "playtest: footer fits inside 1920x1080")
+	lobby.show_reconnecting()
+	_check(title.text == LobbyScreen.PLAYTEST_TITLE and not code_column.visible
+		and countdown.text == LobbyScreen.PLAYTEST_WAITING_TEXT,
+		"playtest: reconnecting preserves playtest lobby appearance")
+
+	# Closing and reopening as a regular room restores normal room UI.
+	lobby.close()
+	lobby.open("ABC123", "https://example.test/dev/?invite=ABC123")
+	lobby.apply_state(_state(_five_players(), SQUAD_IDS[0]), HOST)
+	_check(title.text == LobbyScreen.ROOM_TITLE and code_column.visible and link_label.text == LobbyScreen.INVITE_LINK_LABEL
+		and start.visible and countdown.text == LobbyScreen.WAITING_TEXT,
+		"playtest: normal room restores title, invite code, Start Match and Waiting")
+	viewport.free()
 
 
 ## Check long names, the pinned squad and the scrolling list at the design resolution.

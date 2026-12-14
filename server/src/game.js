@@ -21,6 +21,7 @@ export const SQUAD_SIZE = 3;
 // Human seats in one room. The room has ROOM_CAPACITY / SQUAD_SIZE squads (rounded up). Joiners fill them
 // in order, players can switch to a squad with a free seat, and bots fill the rest of the 99 seats.
 export const ROOM_CAPACITY = MAX_SEATS;
+export const PLAYTEST_ROOM = 'playtest';
 // Sending the entire roster to every player can exceed 1 MiB per update in a full room.
 const LOBBY_UPDATE_MS = 250;
 const COUNTDOWN_MS = 10_000;
@@ -256,7 +257,8 @@ function chosen(character) {
 }
 
 function lobbyHost(room) {
-  return room.members.values().next().value;
+  if (room.playtest) return null;
+  return room.members.values().next().value ?? null;
 }
 
 export function playerCounts(room) {
@@ -471,6 +473,7 @@ export class Game {
     this.recordEvent(room, 'match_end', { ...fields, ghostMsByPlayer: Object.fromEntries(room.ghostMs),
       activity: activitySummary(room) });
     this.recentResults.unshift({ at: new Date().toISOString(), roomId: room.roomId, inviteCode: room.inviteCode,
+      ...(room.playtest && { playtest: true }),
       matchId: room.matchId ?? null, ...fields });
     this.recentResults.length = Math.min(this.recentResults.length, RECENT_RESULT_LIMIT);
   }
@@ -677,15 +680,28 @@ export class Game {
     let room;
     if (type === 'create_room') {
       room = this.createLobbyRoom();
+    } else if (type === 'join_playtest') {
+      // Fresh link opens (no squadId) are refused while any playtest match is running; lobby reconnects
+      // carry squadId so players waiting after Play again can rejoin if their connection drops.
+      if (message.squadId === undefined &&
+          [...this.rooms.values()].some(existing => existing.playtest && existing.phase === 'playing')) {
+        return this.error(client, 'MATCH_ALREADY_STARTED', requestId);
+      }
+      room = [...this.rooms.values()].find(existing => existing.playtest && existing.phase === 'lobby');
+      if (room) {
+        if (room.members.size >= this.roomCapacity) return this.error(client, 'ROOM_FULL', requestId);
+      } else {
+        room = this.createLobbyRoom({ playtest: true });
+      }
     } else {
       room = this.rooms.get(message.inviteCode);
-      if (!room) return this.error(client, 'ROOM_NOT_FOUND', requestId);
+      if (!room || room.playtest) return this.error(client, 'ROOM_NOT_FOUND', requestId);
       if (room.phase !== 'lobby') return this.error(client, 'MATCH_ALREADY_STARTED', requestId);
       if (room.members.size >= this.roomCapacity) return this.error(client, 'ROOM_FULL', requestId);
     }
     // Take the squad the joiner asks for if it has a free seat. A client asks for its last squad when it rejoins
     // after a dropped connection. Otherwise take the first squad with a free seat; the room has enough for its capacity.
-    const asked = type === 'join_room' ? room.squads.get(message.squadId) : undefined;
+    const asked = type !== 'create_room' ? room.squads.get(message.squadId) : undefined;
     const [squadId] = asked?.size < SQUAD_SIZE ? [message.squadId]
       : [...room.squads].find(([, members]) => members.size < SQUAD_SIZE);
     const requestedDisplayName = message.displayName;
@@ -702,18 +718,19 @@ export class Game {
     client.lobbyJoinedAt = this.now();
     this.recordPlayerEvent(room, 'join', client.player);
     client.send('joined', { requestId, roomId: room.roomId, inviteCode: room.inviteCode, inviteUrl: room.inviteUrl,
-      playerId: client.player.playerId, squadId, tickRateHz: TICK_RATE });
+      playerId: client.player.playerId, squadId, tickRateHz: TICK_RATE, ...(room.playtest && { playtest: true }) });
   }
-  createLobbyRoom({ playAgain = false, matchmaking = false, countdownEndsAt = null } = {}) {
+  createLobbyRoom({ playAgain = false, playtest = false, matchmaking = false, countdownEndsAt = null } = {}) {
     let inviteCode;
     do { inviteCode = Array.from({ length: 6 }, () => alphabet[randomInt(alphabet.length)]).join(''); } while (this.rooms.has(inviteCode));
     const inviteUrl = new URL(this.invitePage);
-    inviteUrl.searchParams.set('invite', inviteCode);
+    if (playtest) inviteUrl.searchParams.set('room', PLAYTEST_ROOM);
+    else inviteUrl.searchParams.set('invite', inviteCode);
     const room = {
       roomId: randomUUID(), inviteCode, inviteUrl: inviteUrl.href,
-      phase: 'lobby', playAgain, matchmaking, members: new Set(), squads: new Map(), playerIds: new Set(), tick: 0,
+      phase: 'lobby', playAgain, playtest, matchmaking, members: new Set(), squads: new Map(), playerIds: new Set(), tick: 0,
       startRequested: false, countdownEndsAt, lastCountdownSeconds: null, lobbyDirty: true, nextLobbyUpdateAt: 0,
-      ...(playAgain && { originSquads: new Map() })
+      ...((playAgain || playtest) && { originSquads: new Map() })
     };
     const squadIds = new Set();
     for (let squad = 0; squad < Math.ceil(this.roomCapacity / SQUAD_SIZE); squad++) {
@@ -846,12 +863,23 @@ export class Game {
     }
     const oldPlayer = client.player;
     const now = this.now();
-    let nextRoom = [...this.rooms.values()].find(room =>
-      room.playAgain && room.phase === 'lobby' && !room.startRequested &&
-      room.members.size < this.roomCapacity &&
-      (room.countdownEndsAt === null || room.countdownEndsAt > now)
-    );
-    nextRoom ??= this.createLobbyRoom({ playAgain: true });
+    let nextRoom;
+    if (oldRoom.playtest) {
+      nextRoom = [...this.rooms.values()].find(room => room.playtest && room.phase === 'lobby');
+      if (nextRoom) {
+        if (nextRoom.members.size >= this.roomCapacity) return this.error(client, 'ROOM_FULL', requestId);
+        nextRoom.originSquads ??= new Map();
+      } else {
+        nextRoom = this.createLobbyRoom({ playtest: true });
+      }
+    } else {
+      nextRoom = [...this.rooms.values()].find(room =>
+        room.playAgain && !room.playtest && room.phase === 'lobby' && !room.startRequested &&
+        room.members.size < this.roomCapacity &&
+        (room.countdownEndsAt === null || room.countdownEndsAt > now)
+      );
+      nextRoom ??= this.createLobbyRoom({ playAgain: true });
+    }
 
     const originKey = `${oldRoom.roomId}:${oldPlayer.squadId}`;
     const mappedSquadId = nextRoom.originSquads.get(originKey);
@@ -912,7 +940,7 @@ export class Game {
     this.recordPlayerEvent(nextRoom, 'join', client.player, { playAgain: true });
     client.send('joined', {
       requestId, roomId: nextRoom.roomId, inviteCode: nextRoom.inviteCode, inviteUrl: nextRoom.inviteUrl,
-      playerId: client.player.playerId, squadId, tickRateHz: TICK_RATE
+      playerId: client.player.playerId, squadId, tickRateHz: TICK_RATE, ...(nextRoom.playtest && { playtest: true })
     });
   }
   lobby(room, countdownMs) {
@@ -921,7 +949,7 @@ export class Game {
       members: Array.from(members, ({ player: { playerId, displayName, chosenCharacter }, ready }) => ({
         playerId, displayName, ready, ...(chosenCharacter ? { character: chosenCharacter } : {}) })) }));
     const state = { roomId: room.roomId, phase: 'lobby', seatCount: room.members.size, maxSeats: this.roomCapacity,
-      countdownMs, hostPlayerId: lobbyHost(room).player.playerId };
+      countdownMs, hostPlayerId: lobbyHost(room)?.player.playerId ?? null, ...(room.playtest && { playtest: true }) };
     for (const client of room.members) {
       // A join, departure or readiness change can cancel a start before the same tick broadcasts.
       if (client.startPending && countdownMs !== 0) {
@@ -936,7 +964,7 @@ export class Game {
   tickLobby(room) {
     if (room.members.size === 0) return;
     const now = this.now();
-    if (!room.matchmaking) {
+    if (!room.playtest && !room.matchmaking) {
       const readyToCountdown =
         (room.playAgain || room.members.size === this.roomCapacity) &&
         [...room.members].every(client => client.ready);
@@ -1090,7 +1118,8 @@ export class Game {
       x: player.x, y: player.y, ...(index < humans.length
         ? { playerKind: 'human', lobbyMs: reason === 'admin_reset' ? 0 : Math.round(startedAt - members[index].lobbyJoinedAt) }
         : { playerKind: 'bot', difficulty: room.botControllers.get(player).difficulty }) }));
-    this.recordEvent(room, 'match_start', { reason, settings, humans: humans.length, bots: room.bots.length, participants,
+    this.recordEvent(room, 'match_start', { reason, ...(room.playtest && { playtest: true }), settings,
+      humans: humans.length, bots: room.bots.length, participants,
       map: this.map.name ?? 'custom', tickMs: TICK_MS,
       gitSha: /^[a-f0-9]{7,40}$/i.test(process.env.GIT_SHA ?? '') ? process.env.GIT_SHA : 'unknown' });
     for (const client of room.members) {

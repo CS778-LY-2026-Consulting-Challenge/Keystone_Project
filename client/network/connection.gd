@@ -39,6 +39,7 @@ enum StopReason {
 }
 
 const LIVE_URL := "wss://cs778.gaoharry.com/ws"
+const PLAYTEST_ROOM := "playtest"
 const PROTOCOL_VERSION := 0
 const ProtocolV0 := preload("res://network/protocol_v0.gd")
 const SnapshotCodec := preload("res://network/snapshot_codec.gd")
@@ -77,6 +78,8 @@ var player_id := 0
 var squad_id := 0
 var invite_code := ""
 var invite_url := ""
+## True while joining, waiting in, or playing in the shared playtest room (#417).
+var is_playtest := false
 ## What match_stalled_changed last reported.
 var match_stalled := false
 var match_resyncing := false
@@ -86,6 +89,7 @@ var _socket_opened_msec := 0
 var _request_sent := false
 var _joined_on_socket := false
 var _create_new_room := false
+var _join_playtest := false
 var _display_name := ""
 ## The character picked on the start screen, or "" for a random one each match (#236).
 var _character := ""
@@ -211,6 +215,35 @@ static func invite_code_from_page() -> String:
 	return ""
 
 
+## Parses a fixed room query parameter (such as `?room=playtest`).
+static func parse_room_from_query(query: String) -> String:
+	for param in query.trim_prefix("?").split("&", false):
+		var pair := param.split("=", true, 1)
+		if pair.size() == 2 and pair[0] == "room":
+			var slug := pair[1].replace("+", " ").uri_decode().strip_edges().to_lower()
+			return PLAYTEST_ROOM if slug == PLAYTEST_ROOM else ""
+	return ""
+
+
+## True when a page query string selects the fixed playtest link (`?room=playtest`, #417).
+static func is_playtest_query(query: String) -> bool:
+	return parse_room_from_query(query) == PLAYTEST_ROOM
+
+
+## Reads a fixed room slug (such as `?room=playtest`) from a web link or `--room=` launch argument.
+static func room_from_page() -> String:
+	if OS.has_feature("web"):
+		var location := JavaScriptBridge.get_interface("location")
+		if location != null:
+			return parse_room_from_query(str(location.search))
+		return ""
+	for arg in OS.get_cmdline_user_args() + OS.get_cmdline_args():
+		if arg.begins_with("--room="):
+			var slug := arg.trim_prefix("--room=").strip_edges().to_lower()
+			return PLAYTEST_ROOM if slug == PLAYTEST_ROOM else ""
+	return ""
+
+
 ## Opens the connection and creates a room. The reply arrives as `joined` or `error`.
 ## `character` is the look picked on the start screen; "" lets the server pick one at random.
 func create_room(display_name: String, character := "") -> void:
@@ -220,6 +253,11 @@ func create_room(display_name: String, character := "") -> void:
 ## Opens the connection and joins the room with this invite code.
 func join_room(code: String, display_name: String, character := "") -> void:
 	_start(display_name, code, false, character)
+
+
+## Opens the connection and joins or creates the shared playtest lobby (#417).
+func join_playtest(display_name: String, character := "") -> void:
+	_start(display_name, "", false, character, true)
 
 
 ## Closes the connection and stops reconnecting.
@@ -243,8 +281,16 @@ func play_again() -> void:
 		_play_again_pending = false
 		_pending_request_id = 0
 		_play_again_sent_msec = 0
+	_play_again_fallback()
+
+
+func _play_again_fallback() -> void:
+	var was_playtest := is_playtest
 	leave()
-	create_room(_display_name, _character)
+	if was_playtest:
+		join_playtest(_display_name, _character)
+	else:
+		create_room(_display_name, _character)
 
 
 ## Sends one message and adds `v`. Returns false if the connection is not open.
@@ -311,8 +357,7 @@ func _process(_delta: float) -> void:
 			_play_again_pending = false
 			_pending_request_id = 0
 			_play_again_sent_msec = 0
-			leave()
-			create_room(_display_name, _character)
+			_play_again_fallback()
 		elif _in_match and not _match_finished and _joined_on_socket and _page_visible:
 			_sample_frame(now)
 			if _silence_msec(now) > MATCH_SILENCE_LIMIT_MSEC:
@@ -452,7 +497,7 @@ func _request_snapshot(immediate: bool = true, full_map: bool = false) -> void:
 		_last_sync_msec = now
 
 
-func _start(display_name: String, code: String, create_new_room: bool, character: String) -> void:
+func _start(display_name: String, code: String, create_new_room: bool, character: String, join_playtest_room := false) -> void:
 	if status == Status.ONLINE or status == Status.RECONNECTING:
 		push_error("Connection: already in a room. Call leave() first.")
 		return
@@ -461,7 +506,9 @@ func _start(display_name: String, code: String, create_new_room: bool, character
 	_character = character
 	invite_code = code
 	invite_url = ""
+	is_playtest = join_playtest_room
 	_create_new_room = create_new_room
+	_join_playtest = join_playtest_room
 	player_id = 0
 	squad_id = 0
 	error_code = ""
@@ -530,7 +577,11 @@ func _send_room_request() -> void:
 	var message := {"requestId": _pending_request_id, "displayName": _display_name}
 	if not _character.is_empty():
 		message["character"] = _character
-	if _create_new_room:
+	if _join_playtest:
+		message["type"] = "join_playtest"
+		if squad_id > 0:
+			message["squadId"] = squad_id
+	elif _create_new_room:
 		message["type"] = "create_room"
 	else:
 		message["type"] = "join_room"
@@ -620,6 +671,8 @@ func _on_joined(message: Dictionary) -> void:
 	player_id = int(message.get("playerId", 0))
 	squad_id = int(message.get("squadId", 0))
 	_tick_rate_hz = maxi(1, int(message.get("tickRateHz", 20)))
+	is_playtest = message.get("playtest") == true
+	_join_playtest = is_playtest
 	invite_code = str(message.get("inviteCode", invite_code))
 	invite_url = _invite_link(str(message.get("inviteUrl", "")))
 	_joined_on_socket = true
@@ -723,7 +776,7 @@ func _attach_match_state(snapshot: Dictionary) -> void:
 
 
 func _invite_link(fallback: String) -> String:
-	if not OS.has_feature("web") or invite_code.is_empty():
+	if not OS.has_feature("web") or (not is_playtest and invite_code.is_empty()):
 		return fallback
 	var location := JavaScriptBridge.get_interface("location")
 	if location == null or str(location.protocol) not in ["http:", "https:"]:
@@ -731,7 +784,12 @@ func _invite_link(fallback: String) -> String:
 	var url: JavaScriptObject = JavaScriptBridge.create_object("URL", str(location.href))
 	if url == null:
 		return fallback
-	url.searchParams.set("invite", invite_code)
+	if is_playtest:
+		url.searchParams.delete("invite")
+		url.searchParams.set("room", PLAYTEST_ROOM)
+	else:
+		url.searchParams.delete("room")
+		url.searchParams.set("invite", invite_code)
 	url.hash = ""
 	return str(url.href)
 
@@ -741,19 +799,23 @@ func _on_error(message: Dictionary) -> void:
 		error_code = str(message.get("code", ""))
 		_stop(StopReason.FATAL_ERROR)
 	elif _play_again_pending and message.get("code") == "INVALID_MESSAGE":
-		# Older server without play_again support: fall back to a fresh room.
+		# Older server without play_again support: fall back to a fresh room (or playtest lobby).
 		_play_again_pending = false
 		_pending_request_id = 0
 		_play_again_sent_msec = 0
-		leave()
-		create_room(_display_name, _character)
+		_play_again_fallback()
 	elif _play_again_pending and _is_reply_to_request(message):
 		_play_again_pending = false
 		_pending_request_id = 0
 		_play_again_sent_msec = 0
+		if message.get("code") == "ROOM_FULL":
+			error_code = "ROOM_FULL"
+			_stop(StopReason.JOIN_FAILED)
 	elif _in_match and message.get("code") == "MATCH_RESUME_EXPIRED":
 		_stop(StopReason.LOST_IN_MATCH)
-	elif _is_reply_to_request(message):
+	elif _is_reply_to_request(message) or (
+		not _in_room and _join_playtest and not message.has("requestId") and message.get("code") == "INVALID_MESSAGE"
+	):
 		error_code = str(message.get("code", ""))
 		_stop(StopReason.REJOIN_FAILED if status == Status.RECONNECTING else StopReason.JOIN_FAILED)
 
@@ -765,6 +827,7 @@ func _is_reply_to_request(message: Dictionary) -> bool:
 
 func _on_closed(code: int) -> void:
 	if _play_again_pending:
+		var was_playtest := is_playtest
 		_play_again_pending = false
 		_pending_request_id = 0
 		_play_again_sent_msec = 0
@@ -772,7 +835,10 @@ func _on_closed(code: int) -> void:
 			_stop(StopReason.REFUSED)
 		else:
 			_stop(StopReason.LEFT)
-			create_room(_display_name, _character)
+			if was_playtest:
+				join_playtest(_display_name, _character)
+			else:
+				create_room(_display_name, _character)
 		return
 	if _match_finished:
 		_retry_at_msec = -1

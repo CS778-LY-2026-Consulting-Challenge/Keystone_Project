@@ -120,6 +120,7 @@ static func _read_joined(message: Dictionary) -> bool:
 		and invite_code is String
 		and RegEx.create_from_string("^[A-Z0-9]{6}\\z").search(invite_code) != null
 		and _non_empty_string(message.get("inviteUrl"))
+		and (not message.has("playtest") or message.playtest is bool)
 	)
 
 
@@ -128,11 +129,14 @@ static func _read_lobby(message: Dictionary) -> bool:
 		not _non_empty_string(message.get("roomId"))
 		or not message.get("phase") is String
 		or message.phase != "lobby"
-		or not _read_ints(message, ["maxSeats", "hostPlayerId", "squadId"], 1)
+		or not _read_ints(message, ["maxSeats", "squadId"], 1)
+		or not message.has("hostPlayerId")
+		or (message.hostPlayerId != null and not _read_ints(message, ["hostPlayerId"], 1))
 		or not _read_ints(message, ["seatCount"])
 		or message.seatCount > message.maxSeats
 		or not message.has("countdownMs")
 		or (message.countdownMs != null and not _read_ints(message, ["countdownMs"]))
+		or (message.has("playtest") and not message.playtest is bool)
 	):
 		return false
 	if not _read_members(message.get("squadMembers")):

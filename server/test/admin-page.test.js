@@ -562,3 +562,51 @@ test('formatSetting summarizes powerUpShare and enabledPowerUps cleanly in Engli
     '9/12 · 已关：遥控引爆、投掷手套、速爆引信',
   );
 });
+
+test('a room card marks the playtest room and its lobby waits for Start (#417)', () => {
+  const stringsCode = between('const STRINGS = {', 'const $ =');
+  const cardCode = between('function roomCard(', 'function showBots(');
+  const node = (tag, className = '', text) => {
+    const item = {
+      tag, className, textContent: text, children: [],
+      append(...items) { this.children.push(...items); },
+      setAttribute() {}, addEventListener() {},
+    };
+    item.classList = { add: name => { item.className = `${item.className} ${name}`.trim(); } };
+    return item;
+  };
+  const context = vm.createContext({
+    language: 'en',
+    element: node,
+    document: { createElement: tag => node(tag) },
+    formatDuration: ms => `${ms} ms`,
+    formatCountdown: ms => (ms === null ? 'Waiting for players' : `Starts in ${ms} ms`),
+    formatWinner: id => String(id),
+    button: (text, disabled) => ({ tag: 'button', textContent: text, disabled, attributes: {}, setAttribute() {} }),
+    command() {}, openMatchEvents() {},
+  });
+  vm.runInContext(`${stringsCode}\nglobalThis.STRINGS = STRINGS;\nfunction t(key, ...values) {
+    const text = STRINGS[language][key] ?? STRINGS.en[key] ?? key;
+    return typeof text === 'function' ? text(...values) : text;
+  }\n${cardCode}`, context);
+  const texts = item => [item.textContent, ...(item.children ?? []).flatMap(texts)].filter(text => text !== undefined);
+  const lobby = { roomId: 'r1', inviteCode: 'PLAY01', phase: 'lobby', playtest: true, humans: 3, connected: 3, ready: 1,
+    bots: 0, alive: 0, ghosts: 0, countdownMs: null };
+
+  const card = context.roomCard(lobby);
+  assert.match(card.className, /\bplaytest\b/);
+  const head = card.children[0];
+  assert.ok(head.children.some(item => item.className === 'badge playtest' && item.textContent === 'Playtest'));
+  assert.ok(texts(card).includes('Waiting for admin'));
+  const start = card.children.at(-1).children.find(item => item.textContent === 'Start');
+  assert.equal(start.disabled, false, 'Start is available on the playtest lobby');
+
+  const ordinary = context.roomCard({ ...lobby, playtest: undefined, inviteCode: 'ROOM01' });
+  assert.doesNotMatch(ordinary.className, /playtest/);
+  assert.ok(!texts(ordinary).includes('Playtest'));
+  assert.ok(texts(ordinary).includes('Waiting for players'));
+
+  context.language = 'zh';
+  const zh = context.roomCard(lobby);
+  assert.ok(texts(zh).includes('测试房') && texts(zh).includes('等待管理员开始'));
+});
