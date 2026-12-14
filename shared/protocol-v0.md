@@ -39,7 +39,7 @@ WebSocket connect
 
 `match_start.clientSamples: true` enables reporting for this match. Absent or false disables it. Clients may ignore this flag. All three JSON messages use `v: 0` and the current `matchId`. The WebSocket heartbeat remains independent.
 
-1. A visible Godot client sends `sample_ping` about every five seconds while playing. Its `sentMs` is a positive safe integer from the client's monotonic clock.
+1. A visible Godot client sends `sample_ping` about every five seconds while playing. Its `sentMs` is a positive safe integer from the client's monotonic clock. After a hidden tab becomes visible, the client waits 2.1 seconds before resuming FPS sampling and playtest pings so the hidden interval cannot skew the reported FPS.
 2. The server replies with `sample_pong`, echoing `sentMs`. The client ignores stale replies. A pong does not reset the snapshot stall timer.
 3. The client sends `client_sample` with integer round-trip `pingMs` (0–60000), integer `fps` (0–1000), screen `width` and `height` (each 1–32768 pixels, CSS pixels on web), and `browser` (`chrome`, `edge`, `firefox`, `safari`, `opera`, `other` or `native`). Browser classification happens locally.
 

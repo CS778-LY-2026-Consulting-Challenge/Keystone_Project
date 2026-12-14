@@ -168,6 +168,9 @@ func _set_page_visible(visible: bool) -> void:
 	_last_snapshot_msec = -1
 	_last_sample_tick = -1
 	if _page_visible:
+		# The first Godot FPS update can include the hidden interval. Allow a
+		# second update before sampling frames or sending an overdue ping.
+		_fps_ready_msec = Time.get_ticks_msec() + 2100
 		_resync_after_focus()
 	elif _in_match:
 		match_input_suspended.emit()
@@ -310,18 +313,7 @@ func _process(_delta: float) -> void:
 			leave()
 			create_room(_display_name, _character)
 		elif _in_match and not _match_finished and _joined_on_socket and _page_visible:
-			# OS ticks include startup. Wait for a full second of rendered frames
-			# after the connection starts processing before using Engine FPS.
-			if _client_samples and now >= _fps_ready_msec:
-				var fps := clampi(roundi(Engine.get_frames_per_second()), 0, 1000)
-				_fps_min = mini(_fps_min, fps)
-				if fps < 30 and _last_frame_msec >= 0:
-					_low_fps_msec += now - _last_frame_msec
-				_last_frame_msec = now
-				if now >= _next_sample_msec:
-					_next_sample_msec = now + 5000
-					_sample_sent_msec = now
-					send({"type": "sample_ping", "matchId": _match_id, "sentMs": now})
+			_sample_frame(now)
 			if _silence_msec(now) > MATCH_SILENCE_LIMIT_MSEC:
 				_close_socket()
 				_on_closed(-1)
@@ -330,6 +322,20 @@ func _process(_delta: float) -> void:
 					_request_snapshot(false)
 				if now - _last_ack_msec >= ACK_INTERVAL_MSEC:
 					_ack_snapshot()
+
+
+func _sample_frame(now: int) -> void:
+	if not _client_samples or now < _fps_ready_msec:
+		return
+	var fps := clampi(roundi(Engine.get_frames_per_second()), 0, 1000)
+	_fps_min = mini(_fps_min, fps)
+	if fps < 30 and _last_frame_msec >= 0:
+		_low_fps_msec += now - _last_frame_msec
+	_last_frame_msec = now
+	if now >= _next_sample_msec:
+		_next_sample_msec = now + 5000
+		_sample_sent_msec = now
+		send({"type": "sample_ping", "matchId": _match_id, "sentMs": now})
 
 
 ## Reduce the user agent locally. Only a fixed family label leaves the client.

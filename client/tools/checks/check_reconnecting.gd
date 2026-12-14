@@ -142,13 +142,28 @@ func _check_samples() -> void:
 		"samples: keep the baseline across reports and retain counters on failed send")
 	connection.writable = true
 	connection._sample_sent_msec = 1
+	connection._fps_ready_msec = 0
+	connection._fps_min = 48
+	connection._low_fps_msec = 120
 	connection._set_page_visible(false)
 	connection._attach_match_state({"tick": 100})
+	var returned_at := Time.get_ticks_msec()
 	connection._set_page_visible(true)
 	connection._handle_text(pong)
 	connection._attach_match_state({"tick": 200})
 	_check(connection.sent.size() == 1 and connection._received_snapshots == 2
 		and connection._skipped_ticks == 1, "samples: tab return excludes hidden time and stale replies")
+	# An overdue ping would report the FPS reading that still includes the hidden interval.
+	connection._sample_frame(returned_at)
+	connection._sample_frame(returned_at + 2099)
+	_check(connection.sent.size() == 1 and connection._last_frame_msec == -1
+		and connection._fps_min == 48 and connection._low_fps_msec == 120,
+		"samples: tab return delays FPS and overdue pings without discarding earlier measurements")
+	var ready_at := connection._fps_ready_msec
+	connection._sample_frame(ready_at)
+	_check(connection.sent.size() == 2 and connection.sent[1].type == "sample_ping"
+		and connection._last_frame_msec == ready_at and connection._low_fps_msec == 120,
+		"samples: the first fresh frame resumes reporting without counting the pause")
 	connection._on_match_start({"matchId": "two", "map": start.map})
 	connection._attach_match_state({"tick": 1})
 	_check(not connection._client_samples and connection._received_snapshots == 0
