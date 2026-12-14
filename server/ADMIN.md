@@ -179,7 +179,7 @@ curl -fsS -H "Authorization: Bearer $ADMIN_TOKEN" https://cs778.gaoharry.com/adm
 
 For a local server, use `http://127.0.0.1:3000/admin/api/state`.
 
-The server runs many rooms at once: each invite link has its own room of up to 27 people in nine squads, which becomes its own 99-player match. `rooms` lists all of them. A room is listed from `create_room` until its last player leaves, so finished matches stay listed while someone is still on the results screen. A match can stay listed with `connected: 0` while a living player is in their 10-second disconnect grace period or a binary client has a seat they can resume within 30 seconds of disconnecting.
+The server runs many rooms at once: each invite link has its own room of up to 99 people in 33 squads, which becomes its own 99-player match. `rooms` lists all of them. A room is listed from `create_room` until its last player leaves, so finished matches stay listed while someone is still on the results screen. A match can stay listed with `connected: 0` while a living player is in their 10-second disconnect grace period or a binary client has a seat they can resume within 30 seconds of disconnecting.
 
 ```json
 {

@@ -143,6 +143,37 @@ func _check_layout() -> void:
 	var invite: Rect2 = lobby.get_node("%Invite").get_global_rect()
 	_check(Rect2(0, 0, 1920, 1080).encloses(gear) and invite.end.x <= gear.position.x,
 		"layout: the settings gear is on screen, beside the invite card")
+	for i in range(squads.size(), 33):
+		squads.append({"squadId": 1000 + i, "members": []})
+	lobby.apply_state(_state(squads, SQUAD_IDS[1]), ME)
+	for i in 3:
+		await process_frame
+	_check(lobby.get_node("%SquadGrid").get_child_count() == 33, "layout: all 33 squads have cards")
+	_check(scroll.get_v_scroll_bar().visible, "layout: the board scrolls for a 99-seat room")
+	var grid: GridContainer = lobby.get_node("%SquadGrid")
+	squads[32].members.append(squads[1].members.pop_front())
+	var last := _state(squads, squads[32].squadId)
+	lobby.apply_state(last, ME)
+	await process_frame
+	await process_frame
+	_check(scroll.get_global_rect().encloses(grid.get_child(32).get_global_rect()), "switch: last squad in view")
+	scroll.scroll_vertical = 0
+	squads[0].members[0].ready = false
+	lobby.apply_state(last, ME)
+	await process_frame
+	await process_frame
+	_check(scroll.scroll_vertical == 0, "ready update: keep browsing position")
+	lobby.get_node("%MySquad").pressed.emit()
+	await process_frame
+	_check(scroll.get_global_rect().encloses(grid.get_child(32).get_global_rect()), "My Squad: return to last squad")
+	lobby.show_reconnecting()
+	_check(lobby.get_node("%MySquad").disabled, "reconnecting: no squad to locate")
+	lobby.open("ABC123", "https://example.test/?invite=ABC123")
+	scroll.scroll_vertical = 0
+	lobby.apply_state(last, ME)
+	for i in 3:
+		await process_frame
+	_check(scroll.get_global_rect().encloses(grid.get_child(32).get_global_rect()), "rejoin: last squad in view")
 	viewport.free()
 
 
@@ -198,7 +229,7 @@ func _state(squads: Array, own_squad_id: int, countdown_ms: Variant = null) -> D
 		seats += squad.members.size()
 		if squad.squadId == own_squad_id:
 			own = squad.members
-	return {"type": "lobby_state", "roomId": "room", "phase": "lobby", "seatCount": seats, "maxSeats": 27,
+	return {"type": "lobby_state", "roomId": "room", "phase": "lobby", "seatCount": seats, "maxSeats": squads.size() * 3,
 		"countdownMs": countdown_ms, "hostPlayerId": HOST, "squadId": own_squad_id, "squadMembers": own,
 		"squads": squads}
 

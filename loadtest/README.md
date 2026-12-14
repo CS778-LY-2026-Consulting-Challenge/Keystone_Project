@@ -52,7 +52,7 @@ node loadtest/merge-results.js results-1.json results-2.json results-3.json
 node loadtest/merge-results.js results-*.json --csv > results.csv
 ```
 
-Each fake squad creates its own room, even though a room now takes up to 27 people, and the server fills each room's match to 99 with bots. So 99 fake players make 33 matches of 99, not one match of 99 players. With `--steps 10,30,60,99` it is 34 matches, because each step's new players form their own squads.
+Each fake squad creates its own room, even though a room now takes up to 99 people, and the server fills each room's match to 99 with bots. So 99 fake players make 33 matches of 99, not one match of 99 players. With `--steps 10,30,60,99` it is 34 matches, because each step's new players form their own squads.
 
 By default the script negotiates the same query flags as the Godot client (binary v7 snapshots with `squadRank`, `standings`, `collapseShape`, `powerUps`, `heal`, `bombPass`, `fastFuse` and `curses`, plus `ghosts`, `ghostCooldown5s`, `ghostDeadline`, `hits`, `spectatorStats`, `combatStats` and `startCountdown`), waits out the [start countdown](../shared/protocol-v0.md#start-countdown) before it sends input or counts snapshots, requests a sync if snapshots go quiet, and closes with code `4001` when leaving or restarting after a match so rooms clean up immediately on the server. Only snapshots contribute to the snapshot rate. Use a URL ending in `?snapshot=json` (or pass explicit query parameters) to override the defaults and test legacy clients.
 

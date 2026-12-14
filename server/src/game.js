@@ -19,7 +19,7 @@ export const MAX_BOTS = MAX_SEATS - 1;
 export const SQUAD_SIZE = 3;
 // Human seats in one room. The room has ROOM_CAPACITY / SQUAD_SIZE squads (rounded up). Joiners fill them
 // in order, players can switch to a squad with a free seat, and bots fill the rest of the 99 seats.
-export const ROOM_CAPACITY = 27;
+export const ROOM_CAPACITY = MAX_SEATS;
 const COUNTDOWN_MS = 10_000;
 const PLAY_AGAIN_COUNTDOWN_MS = 5_000;
 // The match holds tick 0 this long after match_start when every human in the room advertises startCountdown=1.

@@ -241,7 +241,7 @@ text = "PLAYERS"
 unique_name_in_owner = true
 layout_mode = 2
 theme_type_variation = &"StatValue"
-text = "8 / 27"
+text = "8 / 99"
 
 [node name="Countdown" type="VBoxContainer" parent="Margin/Layout/Footer"]
 layout_mode = 2
@@ -270,6 +270,15 @@ autowrap_mode = 3
 layout_mode = 2
 size_flags_vertical = 4
 theme_override_constants/separation = 16
+
+[node name="MySquad" type="Button" parent="Margin/Layout/Footer/Buttons"]
+unique_name_in_owner = true
+layout_mode = 2
+tooltip_text = "Scroll to your squad"
+mouse_default_cursor_shape = 2
+theme_type_variation = &"SecondaryButton"
+text = "My Squad"
+script = ExtResource("5_action_button")
 
 [node name="Leave" type="Button" parent="Margin/Layout/Footer/Buttons"]
 unique_name_in_owner = true

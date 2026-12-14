@@ -23,6 +23,7 @@ var _copy_attempt := 0
 var _copy_target := ""
 var _invite_code := ""
 var _invite_url := ""
+var _own_card: SquadCard
 
 @onready var _invite_code_view: CodeBoxes = %InviteCode
 @onready var _copy_button: Button = %Copy
@@ -32,6 +33,8 @@ var _invite_url := ""
 @onready var _seats_label: Label = %SeatCount
 @onready var _countdown_label: Label = %CountdownValue
 @onready var _squad_grid: GridContainer = %SquadGrid
+@onready var _scroll: ScrollContainer = $Margin/Layout/Squads
+@onready var _my_squad: Button = %MySquad
 @onready var _status_label: Label = %Status
 @onready var _leave_button: Button = %Leave
 @onready var _start_button: Button = %StartMatch
@@ -47,6 +50,7 @@ func _ready() -> void:
 	_copy_button.pressed.connect(_copy_text.bind("code"))
 	_copy_link_button.pressed.connect(_copy_text.bind("link"))
 	_leave_button.pressed.connect(leave_requested.emit)
+	_my_squad.pressed.connect(_scroll_to_squad)
 	_start_button.pressed.connect(_request_start)
 	_settings_button.pressed.connect(_open_settings)
 	_settings_panel.closed.connect(_on_settings_closed)
@@ -159,9 +163,23 @@ func _show_squads(squads: Array, own_squad_id: int, host_id: int, local_id: int,
 		var card: SquadCard = SQUAD_CARD.instantiate()
 		card.join_pressed.connect(_request_switch)
 		_squad_grid.add_child(card)
+	var previous_card := _own_card
+	_own_card = null
 	for index: int in squads.size():
 		var card: SquadCard = _squad_grid.get_child(index)
 		card.show_squad(index + 1, squads[index], own_squad_id, host_id, local_id, can_join)
+		if card.squad_id == own_squad_id:
+			_own_card = card
+	_my_squad.disabled = _own_card == null
+	if _own_card != null and _own_card != previous_card:
+		# Wait for the new cards to be laid out. Routine lobby updates keep the user's scroll position.
+		await get_tree().process_frame
+		_scroll_to_squad()
+
+
+func _scroll_to_squad() -> void:
+	if _own_card != null:
+		_scroll.ensure_control_visible(_own_card)
 
 
 func _request_switch(squad_id: int) -> void:
