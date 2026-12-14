@@ -1,0 +1,68 @@
+[gd_scene format=3]
+
+[ext_resource type="PackedScene" path="res://screens/lobby/lobby.tscn" id="1_lobby"]
+[ext_resource type="Script" path="res://screens/lobby/pinned_lobby.gd" id="2_pinned"]
+[ext_resource type="PackedScene" path="res://screens/lobby/squad_card.tscn" id="3_card"]
+
+[node name="Lobby" instance=ExtResource("1_lobby")]
+script = ExtResource("2_pinned")
+
+[node name="Margin" parent="." index="4"]
+theme_override_constants/margin_left = 126
+theme_override_constants/margin_right = 126
+
+[node name="OwnCard" parent="Margin/Layout" index="1" instance=ExtResource("3_card")]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_vertical = 1
+
+[node name="Column" parent="Margin/Layout/OwnCard" index="0"]
+theme_override_constants/separation = 6
+
+[node name="Header" parent="Margin/Layout/OwnCard/Column" index="0"]
+alignment = 1
+
+[node name="Spacer" parent="Margin/Layout/OwnCard/Column/Header" index="2"]
+visible = false
+
+[node name="Avatar" parent="Margin/Layout/OwnCard/Column/Seats/Seat1" index="0"]
+custom_minimum_size = Vector2(128, 108)
+sprite_size = 96
+
+[node name="Avatar" parent="Margin/Layout/OwnCard/Column/Seats/Seat2" index="0"]
+custom_minimum_size = Vector2(128, 108)
+sprite_size = 96
+
+[node name="Avatar" parent="Margin/Layout/OwnCard/Column/Seats/Seat3" index="0"]
+custom_minimum_size = Vector2(128, 108)
+sprite_size = 96
+
+[node name="Summary" type="HBoxContainer" parent="Margin/Layout" index="2"]
+layout_mode = 2
+theme_override_constants/separation = 24
+
+[node name="Others" type="Label" parent="Margin/Layout/Summary"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_type_variation = &"FieldLabel"
+text = "OTHER SQUADS"
+
+[node name="Readiness" type="Label" parent="Margin/Layout/Summary"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
+mouse_filter = 1
+theme_type_variation = &"SeatName"
+text = "98 / 99 ready"
+horizontal_alignment = 2
+clip_text = true
+text_overrun_behavior = 3
+
+[node name="SquadGrid" parent="Margin/Layout/Squads" index="0"]
+theme_override_constants/v_separation = 10
+columns = 2
+
+[editable path="Margin/Layout/OwnCard"]
+[editable path="Margin/Layout/OwnCard/Column/Seats/Seat1"]
+[editable path="Margin/Layout/OwnCard/Column/Seats/Seat2"]
+[editable path="Margin/Layout/OwnCard/Column/Seats/Seat3"]

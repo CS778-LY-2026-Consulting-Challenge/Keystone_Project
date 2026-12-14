@@ -24,7 +24,7 @@ const server = createGameServer({
   powerUpShare: process.env.POWER_UP_SHARE ? Number(process.env.POWER_UP_SHARE) : undefined,
   adminToken: process.env.ADMIN_TOKEN,
   adminGithub,
-  eventLogPath: process.env.EVENT_LOG_PATH || fileURLToPath(new URL('../data/events.jsonl', import.meta.url)),
+  eventLogPath: process.env.EVENT_LOG_PATH || fileURLToPath(new URL('../data/playtest.jsonl', import.meta.url)),
   ghostConfigPath: process.env.GHOST_CONFIG_PATH || fileURLToPath(new URL('../data/ghost-config.json', import.meta.url)),
 });
 const address = await server.listen(port, process.env.HOST || '127.0.0.1');

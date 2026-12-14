@@ -1,7 +1,7 @@
 class_name StartScreen
 extends Control
 ## The first screen: the game's name over a living island, a menu down the left, and your character and
-## name on the right. Create Room makes a room for 27 players in 9 squads, Join Room asks for an invite
+## name on the right. Create Room makes a room for 99 players in 33 squads, Join Room asks for an invite
 ## code, Find Match is not ready yet, and Quit closes the desktop build (the web build has no Quit).
 ## The character picked here is the one you play in every match (#236).
 ## Everything on it is laid out in start.tscn and styled by ui_theme.tres; this script wires it up.

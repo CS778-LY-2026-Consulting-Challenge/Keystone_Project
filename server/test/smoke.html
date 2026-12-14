@@ -72,6 +72,7 @@ function openSocket(request){
   if(m.type==='lobby_state')$('start').disabled=m.hostPlayerId!==ownId ||
    !(m.squads?.flatMap(squad=>squad.members) ?? m.squadMembers).every(member=>member.ready) || m.countdownMs===0;
   if(m.type==='match_start'){
+   // Ignore clientSamples so this diagnostic canvas doesn't contribute Godot performance data.
    $('start').disabled=true;match=m;map=m.map;appliedTick=-1;ackAt=0;playing=true;awaitingResume=false;input();
   }
   if(m.type==='snapshot'){
@@ -85,6 +86,8 @@ function openSocket(request){
    if(binary&&now-ackAt>=150){ackAt=now;send({type:'snapshot_ack',tick:appliedTick});}
    $('status').textContent=`Room ${$('code').value} | tick ${m.tick} | ack ${m.ackSeq} | you: ${ownId}`;
   }else if(m.type==='match_start')$('status').textContent='Waiting for the first snapshot';
+  else if(m.type==='lobby_state')$('status').textContent=
+   `Room ${$('code').value} | seats ${m.seatCount} / ${m.maxSeats} | squads ${m.squads?.length ?? 1} | your squad: ${m.squadId}`;
   else $('status').textContent=JSON.stringify(m,null,2);
   if(m.type==='error'&&(m.fatal||m.code==='MATCH_RESUME_EXPIRED')){match=null;socket.close();}
  };

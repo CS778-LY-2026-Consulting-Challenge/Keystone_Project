@@ -246,6 +246,8 @@ test('solo player waits 15s in queue, enters 5s fixed-countdown matchmade lobby,
   assert.equal(matchStartEvent.reason, 'matchmaking');
   assert.equal(matchStartEvent.humans, 1);
   assert.equal(matchStartEvent.bots, 98);
+  const humanParticipant = matchStartEvent.participants.find(p => p.playerId === launched[0].playerId);
+  assert.equal(humanParticipant.lobbyMs, 5_000);
 });
 
 test('joining does not reset deadline, updates coalesce per tick with per-recipient requestId, and seating is FIFO with unique names', () => {
@@ -697,7 +699,7 @@ test('backpressure while queued disconnects the slow client cleanly without disr
   assert.equal(b.socket.readyState, WebSocket.OPEN);
 });
 
-test('27 players fill the default matchmaking room into 9 full squads and start one 99-player match', async t => {
+test('99 players fill the default matchmaking room into 33 full squads and start one 99-player match', async t => {
   const { connect } = await fixture(t, {
     matchmakingWaitMs: 30_000,
     matchmakingLobbyCountdownMs: 150,

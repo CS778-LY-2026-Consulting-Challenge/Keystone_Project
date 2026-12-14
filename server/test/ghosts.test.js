@@ -78,6 +78,9 @@ test('playtest events come from resolved damage, knockouts, successful ghost bom
   const ghostBombs = events.filter(event => event.type === 'ghost_bomb');
   assert.equal(ghostBombs.length, 1);
   assert.equal(ghostBombs[0].playerId, player.playerId);
+  assert.ok(ghostBombs[0].bombId > 0);
+  assert.deepEqual(events.filter(e => e.type === 'ghost_choice').map(e => e.choice), ['ghost']);
+  assert.deepEqual([knockout.x, knockout.y, knockout.survivalMs], [49, 49, knockout.tick * 50]);
 
   const survivor = second.client.player;
   Object.assign(survivor, { x: 1, y: 1 });
@@ -90,6 +93,71 @@ test('playtest events come from resolved damage, knockouts, successful ghost bom
   assert.equal(events.at(-1).reason, 'abandoned');
   assert.equal(events.at(-1).matchId, start.matchId);
   assert.equal(events.at(-1).winnerSquadId, null);
+  assert.equal(events.at(-1).ghostMsByPlayer[player.playerId], 150);
+  assert.equal(events.at(-1).ghostMsByPlayer[survivor.playerId], 0);
+  assert.equal(events.at(-2).midMatch, true);
+});
+
+test('playtest log links anonymous participants, successful pickups and bounded client samples', () => {
+  const events = [];
+  const { game, room, first, elapse } = match({ onEvent: event => events.push(event) });
+  const { player } = first.client;
+  const { matchId, participants } = events.at(-1);
+  assert.equal(participants.filter(p => p.playerKind === 'bot').length, 97);
+  assert.ok(participants.some(p => p.playerId === player.playerId && p.playerKind === 'human'));
+  assert.equal(first.last('match_start').clientSamples, true);
+  player.x = 10;
+  room.combat.tiles[player.y * 100 + player.x] = 'b';
+  game.tick();
+  game.tick();
+  assert.deepEqual(events.filter(e => e.type === 'pickup').map(e => [e.playerId, e.powerUp]), [[player.playerId, 'b']]);
+
+  const ping = { v: 0, type: 'sample_ping', matchId, sentMs: 123 };
+  first.send(decode(JSON.stringify(ping)).message);
+  assert.deepEqual(first.last('sample_pong'), { type: 'sample_pong', matchId, sentMs: 123 });
+  const sample = { v: 0, type: 'client_sample', matchId, browser: 'edge', width: 1280, height: 720,
+    pingMs: 54, fps: 60, displayName: 'First', playerId: 1, userAgent: 'Private' };
+  for (const invalid of [{ browser: 'Private' }, { fps: -1 }, { pingMs: 1.5 }, { width: 0 }, { height: 32769 },
+    { minFps: 1001 }, { lowFpsMs: -1 }, { maxSnapshotGapMs: 60001 }, { skippedTicks: 1.1 }, { snapshots: '10' },
+    { sentMs: 0 }, { sentMs: '123' }]) {
+    assert.ok(decode(JSON.stringify({ ...sample, ...invalid })).error);
+  }
+  const send = () => first.send(decode(JSON.stringify(sample)).message);
+  first.send({ ...sample, matchId: 'stale' });
+  send();
+  send();
+  elapse(5000);
+  first.send({ ...ping, sentMs: 5123 });
+  send();
+  game.controlMatch(room, 'end');
+  elapse(5000);
+  send();
+  const samples = events.filter(e => e.type === 'client_sample');
+  assert.deepEqual(samples.map(e => [e.playerId, e.pingMs]), [[player.playerId, 54], [player.playerId, 54]]);
+  assert.doesNotMatch(JSON.stringify(events), /First|Private|displayName|userAgent/);
+});
+
+test('a delayed pong does not discard the next sample or allow duplicate reports', () => {
+  const events = [];
+  const { first, room, elapse } = match({ onEvent: e => events.push(e) });
+  const ping = sentMs => first.send({ type: 'sample_ping', matchId: room.matchId, sentMs });
+  const report = (sentMs, snapshots) => first.send({ type: 'client_sample', matchId: room.matchId,
+    sentMs, snapshots, browser: 'native', width: 1280, height: 720, pingMs: 50, fps: 60 });
+  report(100, 0); // No ping yet.
+  ping(100);
+  elapse(1500);
+  ping(1600); // Too early, must not replace the outstanding ping.
+  report(100, 30);
+  report(100, 31);
+  elapse(3500);
+  ping(5100);
+  elapse(50);
+  report(100, 32); // Stale report cannot consume the new pong.
+  report(5100, 71);
+  elapse(5000);
+  report(5100, 72);
+  assert.deepEqual(first.messages.filter(m => m.type === 'sample_pong').map(m => m.sentMs), [100, 5100]);
+  assert.deepEqual(events.filter(e => e.type === 'client_sample').map(e => e.snapshots), [30, 71]);
 });
 
 test('the knockout choice is validated and an eligible spectator can become a ghost', () => {
@@ -524,6 +592,31 @@ test('a ghost moves at 80% speed and its bomb cooldown survives a switch to spec
   game.tick();
   assert.equal(second.last('snapshot').bombs.length, 1, 'accept a bomb exactly five seconds after the first');
 });
+
+for (const ghost of [false, true]) {
+  test(`playtest counts a ${ghost ? 'ghost' : 'living'} kick once only after the first successful slide`, () => {
+    const events = [];
+    const { room, first, second, knockOut, game } = match({ onEvent: e => events.push(e) });
+    const player = first.client.player;
+    if (ghost) {
+      knockOut(first);
+      choose(first, 'ghost');
+    } else player.kick = true;
+    const tile = 49 * room.combat.width + 50;
+    assert.ok(room.combat.placeBomb({ ...second.client.player, x: 50, y: 49 }, room.tick));
+    const bomb = room.combat.bombs.get(tile);
+    room.combat.tiles[tile + 1] = '#';
+    input(first, 1, 'right');
+    for (let i = 0; i < 12; i++) game.tick();
+    assert.equal(bomb.x, 50);
+    assert.deepEqual(room.activity.get(player).uses, {});
+    room.combat.tiles[tile + 1] = '.';
+    for (let i = 0; i < 10; i++) game.tick();
+    assert.ok(bomb.x > 51);
+    game.controlMatch(room, 'end');
+    assert.deepEqual(events.at(-1).activity[player.playerId].uses, { [ghost ? 'ghostKick' : 'kick']: 1 });
+  });
+}
 
 test('ghosts can kick without the power-up and receive credit when the bomb moves', () => {
   const { game, room, first, second, knockOut } = match({ opponents: true });

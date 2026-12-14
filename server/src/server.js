@@ -101,6 +101,13 @@ export function createGameServer({ movementSpeed = 5, countdownMs, playAgainCoun
 
     tickDurations.sort((a, b) => a - b);
     const p95 = tickDurations[Math.ceil(0.95 * tickDurations.length) - 1];
+    if ([...game.rooms.values()].some(room => room.phase === 'playing')) {
+      eventLog.record({ type: 'server_sample', at: new Date().toISOString(), roomId: null, matchId: null, tick: null,
+        connections: metrics.connections, ticks: tickDurations.length, tickP95Ms: p95 ?? null,
+        tickMaxMs: tickDurations.at(-1) ?? null, cpuPercent: metrics.cpuPercent,
+        memoryRssBytes: memory.rss, memoryHeapUsedBytes: memory.heapUsed,
+        outgoingBytesPerSecond: Math.round(metrics.outgoingBytesPerSecond) });
+    }
     // Compact [atMs, tickP95Ms, outgoingBytesPerSecond] samples keep poll responses small.
     metricSamples.push([Math.round(now), p95 === undefined ? null : Math.round(p95 * 1000) / 1000,
       Math.round(metrics.outgoingBytesPerSecond)]);
