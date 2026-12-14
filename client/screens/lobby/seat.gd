@@ -24,7 +24,7 @@ func show_member(member: Dictionary, host_id: int, local_id: int) -> void:
 	name_label.text = str(member.get("displayName", ""))
 	name_label.tooltip_text = name_label.text
 	name_label.theme_type_variation = &"SeatNameYou" if is_you else &"SeatName"
-	host.visible = player_id == host_id
+	host.visible = host_id > 0 and player_id == host_id
 	you.visible = is_you
 	ready_icon.show()
 	ready_icon.icon_name = "check" if is_ready else "dots"

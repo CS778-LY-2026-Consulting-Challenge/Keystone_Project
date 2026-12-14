@@ -5,11 +5,11 @@
 body{font:16px system-ui;background:#17212b;color:#eef3f7;max-width:850px;margin:30px auto}input,button{font:inherit;padding:6px;margin:4px}canvas{background:#273746;display:block;margin-top:15px}pre{white-space:pre-wrap}
 </style>
 <h1>Room and movement smoke test</h1>
-<p>Open in two browser windows. Create a room in one and join its code in the other. Both become ready automatically. Use arrow keys or WASD; click outside or switch tabs to stop.</p>
+<p>Open in two browser windows. Create a room in one and join its code in the other. Both become ready automatically. Use arrow keys or WASD; click outside or switch tabs to stop. <b>Playtest</b> joins the one playtest lobby (#417), which has no host: start it from the admin page.</p>
 <label>URL <input id="url" value="ws://localhost:3000/ws?snapshot=binary" size="44"></label>
 <label>Name <input id="name" value="Player" maxlength="24"></label><br>
 <label>Code <input id="code" maxlength="6" size="8"></label>
-<button id="create">Create</button><button id="join">Join</button>
+<button id="create">Create</button><button id="join">Join</button><button id="playtest">Playtest</button>
 <button id="start" disabled>Start game</button>
 <pre id="status">Disconnected</pre><canvas id="board" width="640" height="480"></canvas>
 <script src="../../shared/snapshot-reader.js"></script>
@@ -48,10 +48,10 @@ function drawPlayers(players,size){
  }
  ctx.restore();
 }
-function connect(create){
+function connect(type){
  if(socket&&socket.readyState!==WebSocket.CLOSED)return;
  playing=false;keys=[];map=null;match=null;appliedTick=-1;
- openSocket({type:create?'create_room':'join_room',requestId:1,displayName:$('name').value,...(create?{}:{inviteCode:$('code').value})});
+ openSocket({type,requestId:1,displayName:$('name').value,...(type==='join_room'?{inviteCode:$('code').value}:{})});
 }
 function openSocket(request){
  seq=0;ackAt=-Infinity;
@@ -69,6 +69,7 @@ function openSocket(request){
   const m=binary?KeystoneSnapshots.decodeBinarySnapshot(event.data,match):JSON.parse(event.data);
   if(!m||m.type==='spectator_stats')return;
   if(m.type==='joined'){ownId=m.playerId;$('code').value=m.inviteCode;send({type:'client_ready',ready:true});}
+  // A playtest lobby has no host (hostPlayerId null), so Start stays disabled there.
   if(m.type==='lobby_state')$('start').disabled=m.hostPlayerId!==ownId ||
    !(m.squads?.flatMap(squad=>squad.members) ?? m.squadMembers).every(member=>member.ready) || m.countdownMs===0;
   if(m.type==='match_start'){
@@ -96,7 +97,8 @@ function openSocket(request){
  };
  socket.onerror=()=>{$('status').textContent='Connection failed. Check the URL and local server.';};
 }
-$('create').onclick=()=>connect(true);$('join').onclick=()=>connect(false);
+$('create').onclick=()=>connect('create_room');$('join').onclick=()=>connect('join_room');
+$('playtest').onclick=()=>connect('join_playtest');
 $('start').onclick=()=>send({type:'start_match'});
 function movementKey(e){return e.key.length===1?e.key.toLowerCase():e.key;}
 addEventListener('keydown',e=>{

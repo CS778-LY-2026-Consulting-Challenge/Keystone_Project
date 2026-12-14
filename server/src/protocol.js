@@ -9,7 +9,7 @@ export function decode(data, binary = false) {
   let message;
   try { message = binary ? null : JSON.parse(data.toString()); } catch { /* invalid JSON */ }
   const fail = (code = 'INVALID_MESSAGE', fatal = false) => ({ error: { code, fatal,
-    ...(['create_room', 'join_room', 'play_again'].includes(message?.type) && positive(message?.requestId)
+    ...(['create_room', 'join_room', 'join_playtest', 'play_again'].includes(message?.type) && positive(message?.requestId)
       ? { requestId: message.requestId } : {}) } });
   if (!message || typeof message !== 'object' || Array.isArray(message)) return fail();
   if (!Number.isSafeInteger(message.v) || message.v < 0) return fail();
@@ -40,10 +40,10 @@ export function decode(data, binary = false) {
   }
   if (type === 'client_ready') return typeof message.ready === 'boolean' ? { message } : fail();
   if (type === 'switch_squad') return positive(message.squadId) ? { message } : fail();
-  if (!['create_room', 'join_room'].includes(type) || !positive(message.requestId) ||
+  if (!['create_room', 'join_room', 'join_playtest'].includes(type) || !positive(message.requestId) ||
       typeof message.displayName !== 'string' || (message.character !== undefined && typeof message.character !== 'string') ||
-      (type === 'join_room' && (typeof message.inviteCode !== 'string' ||
-      (message.squadId !== undefined && !positive(message.squadId))))) return fail();
+      (type === 'join_room' && typeof message.inviteCode !== 'string') ||
+      ((type === 'join_room' || type === 'join_playtest') && message.squadId !== undefined && !positive(message.squadId))) return fail();
   const displayName = message.displayName.trim();
   if (!displayName || Array.from(displayName).length > 24 || /[\u0000-\u001f\u007f-\u009f]/u.test(displayName)) return fail('INVALID_NAME');
   const normalized = { ...message, displayName };

@@ -4,10 +4,13 @@ extends Control
 ## name on the right. Create Room makes a room for 27 players in 9 squads, Join Room asks for an invite
 ## code, Find Match is not ready yet, and Quit closes the desktop build (the web build has no Quit).
 ## The character picked here is the one you play in every match (#236).
+## Opened with the fixed playtest link (`?room=playtest`, #417), the menu starts with Join Playtest, which takes you
+## to the one playtest lobby.
 ## Everything on it is laid out in start.tscn and styled by ui_theme.tres; this script wires it up.
 
 signal create_requested(display_name: String, character: String)
 signal join_requested(invite_code: String, display_name: String, character: String)
+signal playtest_requested(display_name: String, character: String)
 signal cancel_requested
 
 const UiArt = preload("res://screens/ui/ui_art.gd")
@@ -30,6 +33,8 @@ const Profile = preload("res://screens/start/profile.gd")
 @onready var game_rules_panel: GameRulesPanel = %GameRulesWindow
 @onready var character_panel: CharacterPanel = %CharacterWindow
 @onready var status_banner: StatusBanner = %Status
+## Hidden unless the game was opened with the playtest link (#417).
+@onready var playtest_button: Button = %JoinPlaytest
 @onready var create_button: Button = %CreateRoom
 @onready var join_button: Button = %JoinRoom
 @onready var find_match_button: Button = %FindMatch
@@ -59,7 +64,7 @@ var _intro_tweens: Array[Tween] = []
 ## Goes up with each intro, so one that is still waiting for its frame knows it was replaced.
 var _intro_run := 0
 var _busy := false
-## "create" or "join" while a try started here is under way, so a failed join can reopen the code card.
+## "create", "join" or "playtest" while a try started here is under way, so a failed join can reopen the code card.
 var _last_action := ""
 
 
@@ -74,6 +79,7 @@ func _ready() -> void:
 	_intro_slides[_menu] = _menu.position
 	_intro_slides[_name_card] = _name_card.position
 
+	playtest_button.pressed.connect(request_playtest)
 	create_button.pressed.connect(request_create)
 	join_button.pressed.connect(func() -> void:
 		if join_panel.visible:
@@ -113,6 +119,28 @@ func request_create() -> void:
 	join_panel.close()
 	_last_action = "create"
 	create_requested.emit(name_field.current_name(), _character)
+
+
+## Starts joining the playtest lobby with the current name and character (#417).
+func request_playtest() -> void:
+	if _busy:
+		return
+	name_field.commit()
+	join_panel.close()
+	_last_action = "playtest"
+	playtest_requested.emit(name_field.current_name(), _character)
+
+
+## Shows Join Playtest at the top of the menu and gives it the focus. Used when the game is opened from the
+## playtest link.
+func open_playtest() -> void:
+	playtest_button.show()
+	# The menu fits six lines above the status strip. The web build has no Quit, so it has room. A desktop build,
+	# opened with --room=playtest to try this locally, drops the locked Find Match instead.
+	if quit_button != null and find_match_button.disabled:
+		find_match_button.hide()
+	if is_visible_in_tree() and not _busy and not join_panel.visible and not _window_open():
+		playtest_button.grab_focus()
 
 
 ## Starts joining the room with this invite code, with the current name and character.
@@ -161,6 +189,7 @@ func step_character(step: int) -> void:
 func set_connection_status(connecting: bool, message: String) -> void:
 	var was_busy := _busy
 	_busy = connecting
+	_set_enabled(playtest_button, not connecting)
 	_set_enabled(create_button, not connecting)
 	_set_enabled(join_button, not connecting)
 	_set_enabled(game_rules_button, not connecting)
@@ -183,7 +212,7 @@ func set_connection_status(connecting: bool, message: String) -> void:
 		if join_panel.visible:
 			join_panel.focus_default()
 		else:
-			create_button.grab_focus()
+			_first_button().grab_focus()
 
 
 ## Shows the screen again, for example after leaving a lobby or a match, with an optional message.
@@ -238,7 +267,7 @@ func _move_focus(side: Side) -> void:
 	elif join_panel.visible:
 		join_panel.focus_default()
 	elif not _busy:
-		create_button.grab_focus()
+		_first_button().grab_focus()
 
 
 func _on_visibility_changed() -> void:
@@ -256,6 +285,11 @@ func _on_visibility_changed() -> void:
 	game_rules_panel.dismiss()
 	character_panel.dismiss()
 	_page.focus_behavior_recursive = FOCUS_BEHAVIOR_INHERITED
+
+
+## The menu line that Enter starts on: Join Playtest when it shows, otherwise Create Room.
+func _first_button() -> Button:
+	return playtest_button if playtest_button.visible else create_button
 
 
 func _window_open() -> bool:
@@ -323,7 +357,7 @@ func _play_intro() -> void:
 		tween.tween_property(item, "position", _intro_slides[item], 0.5)
 		_intro_tweens.append(tween)
 	if not join_panel.visible and not _busy and not _window_open():
-		create_button.grab_focus()
+		_first_button().grab_focus()
 
 
 ## Ends any intro at once, with everything where it rests, and cancels one still waiting for its frame.

@@ -14,19 +14,30 @@ const CodeBoxes = preload("res://screens/ui/code_boxes.gd")
 const SettingsPanel = preload("res://screens/start/settings_panel.gd")
 const START_ERROR_TEXT := "Could not start the match. Try again."
 const SWITCH_ERROR_TEXT := "That squad just filled up. Pick another one."
+const ROOM_TITLE := "Room lobby"
+const PLAYTEST_TITLE := "Playtest lobby"
+const INVITE_LINK_LABEL := "INVITE LINK"
+const PLAYTEST_LINK_LABEL := "PLAYTEST LINK"
+const WAITING_TEXT := "Waiting"
+const PLAYTEST_WAITING_TEXT := "Waiting for the organisers"
 
 var _countdown_end_msec := -1
 var _can_start := false
 var _start_pending := false
+var _playtest := false
 var _clipboard_callback: JavaScriptObject
 var _copy_attempt := 0
 var _copy_target := ""
 var _invite_code := ""
 var _invite_url := ""
 
+@onready var _title_label: Label = $Margin/Layout/Header/Heading/Title
+@onready var _invite_card: Control = %Invite
+@onready var _code_column: Control = %Invite/InviteContent/CodeColumn
 @onready var _invite_code_view: CodeBoxes = %InviteCode
 @onready var _copy_button: Button = %Copy
 @onready var _invite_link_row: Control = %InviteLinkRow
+@onready var _link_label: Label = %InviteLinkRow/LinkLabel
 @onready var _invite_link_edit: LineEdit = %InviteLink
 @onready var _copy_link_button: Button = %CopyLink
 @onready var _seats_label: Label = %SeatCount
@@ -63,21 +74,27 @@ func _on_visibility_changed() -> void:
 		_page.focus_behavior_recursive = FOCUS_BEHAVIOR_INHERITED
 
 
-func open(invite_code: String, invite_url: String = "") -> void:
+func open(invite_code: String, invite_url: String = "", playtest: bool = false) -> void:
 	_reset_state()
 	_invite_code = invite_code
 	_invite_url = invite_url
+	_set_playtest(playtest)
 	_invite_code_view.code = invite_code
 	_invite_link_edit.text = invite_url
 	_invite_link_row.visible = not invite_url.is_empty()
+	_invite_card.visible = not _playtest or _invite_link_row.visible
 	_copy_button.disabled = invite_code.is_empty()
 	_copy_link_button.disabled = invite_url.is_empty()
 	_status_label.text = ""
 	show()
-	_focus(_copy_button)
+	if _playtest:
+		_focus(_copy_link_button if _invite_link_row.visible and not _copy_link_button.disabled else _leave_button)
+	else:
+		_focus(_copy_button)
 
 
 func close() -> void:
+	_set_playtest(false)
 	_reset_state()
 	hide()
 
@@ -91,6 +108,8 @@ func show_reconnecting() -> void:
 
 
 func apply_state(message: Dictionary, local_player_id: int) -> void:
+	if message.has("playtest"):
+		_set_playtest(message.get("playtest") == true)
 	var squads: Array = message.get("squads", [])
 	if squads.is_empty():
 		# Older servers send only the player's own squad.
@@ -102,17 +121,19 @@ func apply_state(message: Dictionary, local_player_id: int) -> void:
 	for member: Dictionary in members:
 		everyone_ready = everyone_ready and member.get("ready") == true
 	var countdown_ms: Variant = message.get("countdownMs")
-	_show_squads(squads, int(message.get("squadId", 0)), int(message.get("hostPlayerId", 0)), local_player_id,
+	var raw_host: Variant = message.get("hostPlayerId")
+	var host_id := int(raw_host) if raw_host is int or raw_host is float else 0
+	_show_squads(squads, int(message.get("squadId", 0)), host_id, local_player_id,
 		countdown_ms != 0)
 	_seats_label.text = "%d / %d" % [int(message.get("seatCount", 0)), int(message.get("maxSeats", 0))]
 
-	var is_host := int(message.get("hostPlayerId", 0)) == local_player_id
+	var is_host := not _playtest and host_id > 0 and host_id == local_player_id
 	_start_button.visible = is_host
 	_can_start = is_host and everyone_ready and countdown_ms != 0
 	_start_button.disabled = _start_pending or not _can_start
 
 	var is_number := countdown_ms is int or countdown_ms is float
-	if is_number and countdown_ms >= 0 and countdown_ms <= 9007199254740991:
+	if not _playtest and is_number and countdown_ms >= 0 and countdown_ms <= 9007199254740991:
 		if _status_label.text in [START_ERROR_TEXT, SWITCH_ERROR_TEXT] or countdown_ms == 0:
 			_status_label.text = ""
 		_countdown_end_msec = Time.get_ticks_msec() + int(countdown_ms)
@@ -201,10 +222,20 @@ func _reset_state() -> void:
 	_clear_countdown()
 
 
+func _set_playtest(playtest: bool) -> void:
+	_playtest = playtest
+	_title_label.text = PLAYTEST_TITLE if _playtest else ROOM_TITLE
+	_code_column.visible = not _playtest
+	_link_label.text = PLAYTEST_LINK_LABEL if _playtest else INVITE_LINK_LABEL
+	_invite_card.visible = not _playtest or not _invite_url.is_empty()
+	if _countdown_end_msec < 0:
+		_countdown_label.text = PLAYTEST_WAITING_TEXT if _playtest else WAITING_TEXT
+
+
 func _clear_countdown() -> void:
 	_countdown_end_msec = -1
 	_countdown_label.theme_type_variation = &"StatValue"
-	_countdown_label.text = "Waiting"
+	_countdown_label.text = PLAYTEST_WAITING_TEXT if _playtest else WAITING_TEXT
 	set_process(false)
 
 
@@ -233,7 +264,7 @@ func _on_web_copy_finished(args: Array) -> void:
 
 
 func _show_copy_result(copied: bool) -> void:
-	var label := "Invite link" if _copy_target == "link" else "Invite code"
+	var label := ("Playtest link" if _playtest else "Invite link") if _copy_target == "link" else "Invite code"
 	if copied:
 		_status_label.text = "%s copied." % label
 	else:

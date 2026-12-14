@@ -44,6 +44,7 @@ When you switch to another branch, stop the server with Ctrl+C and start it agai
 - **The web build.** To check a change in the browser against your local server, follow the [browser smoke check](server/README.md#browser-smoke-check) in the server README.
 - **Without Godot.** `npm test --workspace=server` runs the server tests. `server/test/smoke.html` lets you move players on your local server from a browser, as the server README explains.
 - **The admin API.** Start the server with `ADMIN_TOKEN=local-admin npm start --workspace=server` and follow [server/ADMIN.md](server/ADMIN.md) to call it, or open http://127.0.0.1:3000/admin and paste `local-admin`.
+- **The playtest link (#417).** Add `--room=playtest` after `--server-url=...` to open the client as if from `?room=playtest`: the start screen shows **Join Playtest**. Start the lobby from the admin page, as [ADMIN.md](server/ADMIN.md#running-a-playtest-417) explains. In the browser, add `?room=playtest` to the address of your local web build.
 
 ## Local client, live server
 

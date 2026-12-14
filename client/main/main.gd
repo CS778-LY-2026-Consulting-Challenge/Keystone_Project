@@ -12,6 +12,7 @@ const TRANSITION_SCENE := preload("res://main/transition/screen_transition.tscn"
 const ScreenTransition := preload("res://main/transition/screen_transition.gd")
 ## What the loading card says while the game waits for each screen.
 const JOINING_TEXT := "Joining room"
+const PLAYTEST_JOINING_TEXT := "Joining playtest"
 const MATCH_LOADING_TEXT := "Loading the match"
 
 var _home: StartScreen
@@ -35,10 +36,10 @@ func _ready() -> void:
 	_home.join_requested.connect(func(code: String, display_name: String, character: String) -> void:
 		_character = character
 		Connection.join_room(code, display_name, character))
+	_home.playtest_requested.connect(func(display_name: String, character: String) -> void:
+		_character = character
+		Connection.join_playtest(display_name, character))
 	_home.cancel_requested.connect(Connection.leave)
-	var invite_code := Connection.invite_code_from_page()
-	if not invite_code.is_empty():
-		_home.open_join(invite_code)
 
 	_lobby = LOBBY_SCENE.instantiate()
 	_lobby.hide()
@@ -62,6 +63,14 @@ func _ready() -> void:
 	Connection.match_stalled_changed.connect(_update_connection_notice)
 	Connection.match_resyncing_changed.connect(_update_connection_notice)
 	SoundEffects.play_lobby_music()
+	if Connection.room_from_page() == Connection.PLAYTEST_ROOM:
+		_home.open_playtest()
+		_character = _home.current_character()
+		Connection.join_playtest(_home.name_field.current_name(), _character)
+	else:
+		var invite_code := Connection.invite_code_from_page()
+		if not invite_code.is_empty():
+			_home.open_join(invite_code)
 	_open_first_screen()
 
 
@@ -113,7 +122,7 @@ func _on_message_received(message: Dictionary) -> void:
 func _on_status_changed(status: Connection.Status) -> void:
 	match status:
 		Connection.Status.CONNECTING:
-			_transition.begin(JOINING_TEXT, _character, true)
+			_transition.begin(PLAYTEST_JOINING_TEXT if Connection.is_playtest else JOINING_TEXT, _character, true)
 			_home.set_connection_status(true, "Connecting…")
 		Connection.Status.RECONNECTING:
 			_lobby.show_reconnecting()
@@ -129,10 +138,10 @@ func _on_status_changed(status: Connection.Status) -> void:
 func _on_room_joined() -> void:
 	# Rejoining after a dropped connection keeps the lobby on screen, so it needs no transition.
 	if not _lobby.visible:
-		_transition.begin(JOINING_TEXT, _character)
+		_transition.begin(PLAYTEST_JOINING_TEXT if Connection.is_playtest else JOINING_TEXT, _character)
 	_close_match()
 	_home.hide()
-	_lobby.open(Connection.invite_code, Connection.invite_url)
+	_lobby.open(Connection.invite_code, Connection.invite_url, Connection.is_playtest)
 	Connection.send({"type": "client_ready", "ready": true})
 	SoundEffects.play_lobby_music()
 	_transition.finish()
@@ -186,6 +195,10 @@ func _close_match() -> void:
 
 
 func _connection_message() -> String:
+	if Connection.is_playtest:
+		var message := _playtest_message()
+		if not message.is_empty():
+			return message
 	match Connection.stop_reason:
 		Connection.StopReason.JOIN_FAILED:
 			match Connection.error_code:
@@ -206,4 +219,24 @@ func _connection_message() -> String:
 			return "The server closed the connection. Try again."
 		Connection.StopReason.FATAL_ERROR:
 			return "The server could not connect you. Reload the game and try again."
+	return ""
+
+
+## Why the playtest link (#417) did not get the player into its lobby, or "" for the usual message.
+func _playtest_message() -> String:
+	match Connection.stop_reason:
+		Connection.StopReason.JOIN_FAILED:
+			match Connection.error_code:
+				"MATCH_ALREADY_STARTED":
+					return "The playtest match has already started. Try again when it ends."
+				"ROOM_FULL", "SQUAD_FULL":
+					return "The playtest lobby is full."
+				"INVALID_MESSAGE":
+					return "This server does not have the playtest lobby."
+		Connection.StopReason.REJOIN_FAILED:
+			if Connection.error_code == "MATCH_ALREADY_STARTED":
+				return "The playtest match started while you were reconnecting. Try again when it ends."
+			if Connection.error_code in ["ROOM_FULL", "SQUAD_FULL"]:
+				return "The playtest lobby is full."
+			return "Could not get back into the playtest lobby. Press Join Playtest to try again."
 	return ""

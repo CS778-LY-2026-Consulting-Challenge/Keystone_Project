@@ -139,6 +139,9 @@ const STRINGS = {
 		'phase.lobby': 'Lobby',
 		'phase.playing': 'Playing',
 		'phase.finished': 'Finished',
+		playtest: 'Playtest',
+		playtestRoom: (invite) => `Playtest (${invite})`,
+		playtestWaiting: 'Waiting for admin',
 		start: 'Start',
 		reset: 'Reset',
 		end: 'End',
@@ -377,6 +380,9 @@ const STRINGS = {
 		'phase.lobby': '大厅',
 		'phase.playing': '对局中',
 		'phase.finished': '已结束',
+		playtest: '测试房',
+		playtestRoom: (invite) => `测试房 (${invite})`,
+		playtestWaiting: '等待管理员开始',
 		start: '开始',
 		reset: '重置',
 		end: '结束',
@@ -688,7 +694,7 @@ async function act(done, request) {
 // Reset and End name the match the card showed, so a confirmation that outlives that match
 // gets a 409 instead of acting on the match that replaced it.
 async function command(room, name) {
-	const invite = room.inviteCode;
+	const invite = room.playtest ? t('playtestRoom', room.inviteCode) : room.inviteCode;
 	const mine = session;
 	if (name === 'reset' && !await ask(t('confirm.resetTitle', invite), t('confirm.reset', room.connected), t('reset'))) return;
 	if (name === 'end' && !await ask(t('confirm.endTitle', invite), t('confirm.end'), t('end'))) return;
@@ -806,12 +812,15 @@ function showRooms(rooms) {
 
 function roomCard(room) {
 	const lobby = room.phase === 'lobby';
-	const card = element('article', 'panel room');
+	const label = room.playtest ? t('playtestRoom', room.inviteCode) : room.inviteCode;
+	const card = element('article', room.playtest ? 'panel room playtest' : 'panel room');
 
 	const head = element('div', 'room-head');
-	head.append(element('span', 'room-code', room.inviteCode), element('span', `badge ${room.phase}`, t(`phase.${room.phase}`)));
+	head.append(element('span', 'room-code', room.inviteCode));
+	if (room.playtest) head.append(element('span', 'badge playtest', t('playtest')));
+	head.append(element('span', `badge ${room.phase}`, t(`phase.${room.phase}`)));
 	let time;
-	if (lobby) time = formatCountdown(room.countdownMs);
+	if (lobby) time = room.playtest && room.countdownMs == null ? t('playtestWaiting') : formatCountdown(room.countdownMs);
 	else if (room.phase === 'playing') time = t('timeLeft', formatDuration(room.remainingMs));
 	else time = t('lasted', formatDuration(room.elapsedMs));
 	head.append(element('span', 'room-time', time));
@@ -835,7 +844,7 @@ function roomCard(room) {
 		const view = button(t('viewMatchEvents'), false, () => openMatchEvents(room), 'view-match-events');
 		view.id = `view-match-events-${room.roomId}`;
 		view.setAttribute('aria-haspopup', 'dialog');
-		view.setAttribute('aria-label', t('matchEventsTitle', room.inviteCode));
+		view.setAttribute('aria-label', t('matchEventsTitle', label));
 		buttons.append(view);
 		card.classList.add('has-match');
 		card.addEventListener('click', (event) => {
@@ -863,7 +872,7 @@ function roomCard(room) {
 
 function showBots(state) {
 	const matches = state.rooms.filter((room) => room.phase !== 'lobby');
-	const options = matches.map((room) => [t('roomOption', room.inviteCode, t(`phase.${room.phase}`)), room.roomId]);
+	const options = matches.map((room) => [t('roomOption', room.playtest ? t('playtestRoom', room.inviteCode) : room.inviteCode, t(`phase.${room.phase}`)), room.roomId]);
 	if (options.length === 0) options.push([t('noMatch'), '']);
 	setOptions($('bots-room'), options, botsRoomId ?? '');
 	$('bots-room').disabled = matches.length === 0;
@@ -979,7 +988,7 @@ function countsFromPercent(count, mix) {
 
 function showMix(state) {
 	const matches = state.rooms.filter((room) => room.phase !== 'lobby');
-	const options = matches.map((room) => [t('roomOption', room.inviteCode, t(`phase.${room.phase}`)), room.roomId]);
+	const options = matches.map((room) => [t('roomOption', room.playtest ? t('playtestRoom', room.inviteCode) : room.inviteCode, t(`phase.${room.phase}`)), room.roomId]);
 	if (options.length === 0) options.push([t('noMatch'), '']);
 	setOptions($('mix-room'), options, botsRoomId ?? '');
 	$('mix-room').disabled = matches.length === 0;
@@ -1126,7 +1135,7 @@ function showPowerUps(state) {
 		powerUpsRoomId = (matches.find((room) => room.phase === 'playing') ?? matches[0])?.roomId ?? null;
 	}
 	const select = $('powerups-room');
-	const options = matches.map((room) => [t('roomOption', room.inviteCode, t(`phase.${room.phase}`)), room.roomId]);
+	const options = matches.map((room) => [t('roomOption', room.playtest ? t('playtestRoom', room.inviteCode) : room.inviteCode, t(`phase.${room.phase}`)), room.roomId]);
 	if (options.length === 0) options.push([t('noMatch'), '']);
 	setOptions(select, options, powerUpsRoomId ?? '');
 	select.disabled = matches.length === 0;
@@ -1337,7 +1346,7 @@ function showSettings(state) {
 		settingsRoomId = (matches.find((room) => room.phase === 'playing') ?? matches[0])?.roomId ?? null;
 	}
 	const select = $('settings-room');
-	const options = matches.map((room) => [t('roomOption', room.inviteCode, t(`phase.${room.phase}`)), room.roomId]);
+	const options = matches.map((room) => [t('roomOption', room.playtest ? t('playtestRoom', room.inviteCode) : room.inviteCode, t(`phase.${room.phase}`)), room.roomId]);
 	if (options.length === 0) options.push([t('noMatch'), '']);
 	setOptions(select, options, settingsRoomId ?? '');
 	select.disabled = matches.length === 0;
@@ -1609,7 +1618,7 @@ async function loadMatchEvents() {
 function showMatchEvents() {
 	if (!matchEvents) return;
 	const { room, events, empty } = matchEvents;
-	$('match-events-title').textContent = t('matchEventsTitle', room.inviteCode);
+	$('match-events-title').textContent = t('matchEventsTitle', room.playtest ? t('playtestRoom', room.inviteCode) : room.inviteCode);
 	showEventRows($('match-event-rows'), events, { empty });
 }
 
@@ -1625,7 +1634,8 @@ function showResults(latest) {
 	const rows = $('result-rows');
 	rows.replaceChildren();
 	for (const e of latest) {
-		const tr = row([formatTime(e.at), e.inviteCode ?? '–', formatWinner(e.winnerSquadId),
+		const roomName = e.inviteCode ? (e.playtest ? t('playtestRoom', e.inviteCode) : e.inviteCode) : '–';
+		const tr = row([formatTime(e.at), roomName, formatWinner(e.winnerSquadId),
 			formatDuration(e.elapsedMs), e.reason, e.humans ?? '–', e.bots ?? '–', e.alive ?? '–', e.ghosts ?? '–']);
 		for (const cell of [...tr.cells].slice(5)) cell.className = 'num';
 		rows.append(tr);
