@@ -25,3 +25,7 @@ See [Ghost rules](ghost-rules.md) for choices after knockout, ghost movement and
 ## Power-ups (#145)
 
 See [Power-ups (#145)](power-ups.md) for the power-ups hidden in breakable walls, what each one does and when players pick them up.
+
+## Matchmaking rules (#369)
+
+See [Matchmaking rules (#369)](matchmaking-rules.md) for the Find Match queue wait cap, bot filling, solo vs. squad rules and matchmade lobby flow.
