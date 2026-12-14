@@ -60,6 +60,14 @@ A room accepts up to 99 people via its invite link (`ROOM_CAPACITY` in `src/game
 
 When every human in the room connected with `startCountdown=1`, the match then holds tick 0 for `START_COUNTDOWN_MS` (4 seconds) after `match_start`, while the clients show 3, 2, 1, GO!. Nothing moves, bots included, and no snapshots go out until it ends; input during it keeps only the held direction. The match time starts at tick 1 as usual. `createGameServer({ startCountdownMs })` sets the length, and `0` turns it off. See [Start countdown](../shared/protocol-v0.md#start-countdown).
 
+## Matchmaking queue (#372)
+
+Players who send `find_match` join one server-wide FIFO queue (`Game.matchmakingQueue`) following the [matchmaking rules](../shared/matchmaking-rules.md) and [JSON v0 queue messages](../shared/protocol-v0.md#matchmaking-queue-369):
+
+- **Queue launch:** A batch of up to `roomCapacity` human players launches immediately when the queue reaches `roomCapacity` (`ROOM_CAPACITY`), or when the earliest remaining queued player has waited `MATCHMAKING_WAIT_MS` (15 seconds by default; configurable via `MATCHMAKING_WAIT_MS` or `createGameServer({ matchmakingWaitMs })`). Cancelling (`cancel_matchmaking`) or disconnecting removes the player immediately and recalculates the deadline from the next oldest queued player.
+- **Progress and admission timeout:** Queued players receive `queue_status` on entry and coalesced updates at most once per tick whenever `queuedCount` or the displayed wait second (`ceil(remainingMs / 1000)`) changes. Entering the queue clears the pre-admission timeout; cancelling without closing the socket re-arms it.
+- **Matchmade lobby:** Launched players enter a dedicated matchmade lobby (isolated from private and `play_again` lobbies), seated into squads of three in arrival order, with a fixed `MATCHMAKING_LOBBY_COUNTDOWN_MS` (5 seconds by default; configurable via `MATCHMAKING_LOBBY_COUNTDOWN_MS` or `createGameServer({ matchmakingLobbyCountdownMs })`) countdown that starts on creation and cannot be paused or reset by departures, joins/reconnects or `client_ready: false`. The host may still send `start_match` early once everyone is ready. At match start, bots fill empty seats according to the server's bot-fill and admin settings, and `match_start` is logged with `reason: "matchmaking"`.
+
 ## Bot difficulty
 
 Each match randomly picks 5 to 10 advanced bots, inclusive (capped to the match's bot count), and randomly splits the remaining bot seats between beginner and regular bots. Either of those two tiers can have zero bots. The server shuffles the assignments among its bots (by default `99 - human players`, or fewer when bot filling is disabled or capped in the [admin API](ADMIN.md#post-adminapiconfig)) and stores difficulty for the match. The roster and snapshots use the same fields for all players.

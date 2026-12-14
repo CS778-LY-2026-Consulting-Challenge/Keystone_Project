@@ -184,7 +184,7 @@ The log uses anonymous seat IDs. It excludes real names, nicknames, IP addresses
 
 | Event | Additional data |
 |---|---|
-| `join`, `leave` | Player ID, squad ID and player kind. A resumed join has `resumed: true`. A join from Play again has `playAgain: true`. A leave includes `voluntary` and `midMatch`. |
+| `join`, `leave` | Player ID, squad ID and player kind. A resumed join has `resumed: true`. A join from Play again has `playAgain: true`. A join from the matchmaking queue has `matchmaking: true`. A leave includes `voluntary` and `midMatch`. |
 | `play_again` | Departure from the old match with `midMatch`, `nextRoomId` and `nextPlayerId`. This replaces the old seat's `leave` event. |
 | `pickup` | Successful collection with the [power-up tile code](../shared/power-ups.md) in `powerUp` and position `x`, `y`. |
 | `client_sample` | Optional self-reported `pingMs`, `fps`, `browser`, `width` and `height`. Hidden pages skip reports. Missing samples can also mean a stalled connection or an older client. |
@@ -197,7 +197,7 @@ The log uses anonymous seat IDs. It excludes real names, nicknames, IP addresses
 | `server_sample` | Once per wall-clock second while any match is active, process CPU, RSS and heap bytes, outgoing bytes/s, connection count, tick count, P95 and maximum tick time in ms. Room, match and tick are null. Correlate via UTC timestamps. |
 | `bot_difficulty` | `difficulty` and the number of `bots` changed through the admin API. `playerId` names the bot when only one changed. |
 | `bot_mix` | The `beginner`, `regular` and `advanced` counts set through `POST /admin/api/bots/mix`. |
-| `match_start` | Start reason (`lobby`, `play_again`, `admin_start` or `admin_reset`), `playtest: true` for a [playtest](#running-a-playtest-417) match, effective settings, human and bot counts, and `participants` with `playerId`, `squadId` and `playerKind` for each seat. |
+| `match_start` | Start reason (`lobby`, `play_again`, `matchmaking`, `admin_start` or `admin_reset`), `playtest: true` for a [playtest](#running-a-playtest-417) match, effective settings, human and bot counts, and `participants` with `playerId`, `squadId` and `playerKind` for each seat. |
 | `match_end` | Finish reason, `winnerSquadId` (null for no winner), elapsed simulation time in `elapsedMs`, and human, bot, connected, alive and active ghost counts at the end. `ghostMsByPlayer` maps each human ID to simulation milliseconds in ghost mode, including disconnected ghost seats until expiry. A room removed after its last seat leaves or expires ends with `abandoned`. A running match still retained at server shutdown ends with `server_shutdown`. |
 
 ### Offline analysis
