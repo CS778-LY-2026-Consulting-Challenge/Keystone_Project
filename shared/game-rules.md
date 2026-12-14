@@ -108,6 +108,8 @@ When ghost play is disabled or the ghost deadline has passed, you can spectate, 
 
 ### Playing as a ghost
 
+While ghost play is available, knocked-out bots automatically become ghosts. They can move, kick bombs and place bombs under the same rules as you.
+
 - Move freely with **WASD** or the arrow keys at 80% (`4/5`) of starting speed (`4.0` tiles/s on plain floor), subject to ice, mud and quicksand multipliers, corner nudging and `move2` fallback. Walls, holes and un-overlapped active bombs still block you, while newly placed bombs you overlap allow you to walk off. If the ground under your `centerTile` collapses while you are an active ghost, the game moves you to the center of the nearest available floor. If there is no space to land, you spectate. Explosions cannot damage ghosts.
 - Use **Space** to plant a bomb. Ghost bombs can damage enemies, break walls and trigger other bombs. Your blasts spare squadmates. A ghost has one bomb slot and range 1, because your upgrades dropped when you were knocked out. Bombs you placed while alive still use the range they had. Damage to enemies and enemy knockouts count toward your personal combat stats.
 - Ghost bombs have a **5-second cooldown** by default. A room with an older client uses at least **10 seconds**. The ghost panel shows the countdown for your match.

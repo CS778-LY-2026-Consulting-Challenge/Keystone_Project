@@ -22,7 +22,30 @@ Ghost choices require a playing match with ghosts enabled, a client that support
 ghost controls, and a simulation time below `ghostPlayEndsAtMs`. The server clears
 held movement and queued inputs on a mode change. Godot waits for the server's
 mode update and requires fresh key presses when it restores ghost controls.
-Knocked-out bots stop participating.
+
+## Bot ghosts (#376)
+
+While ghost play is open, knocked-out bots automatically become ghosts after
+combat resolves. They use the same landing, movement speed, Kick, bomb capacity,
+cooldown and deadline as player ghosts. They can act from the next tick and
+do not count as survivors. Without a valid landing, they spectate. Bots knocked
+out when ghost play is unavailable stay inactive.
+
+A bot retains its current difficulty when it becomes a ghost. Changing its
+difficulty during a match affects the next decision and preserves its timers.
+
+All three tiers patrol during cooldown, prefer new routes at junctions and
+can kick a stationary bomb when trapped. They ignore blast danger and pickups.
+Once a bomb is available, regular ghosts look up to two moves ahead and
+advanced ghosts up to five for a tile from which they can hit a visible living
+opponent. Beginners keep roaming. Squad vision applies to opponents in cover.
+All tiers may bomb a breakable wall or an opponent already in range, or place
+on open ground after a short random delay.
+
+Bot ghosts avoid planting on a living squadmate or blocking their last open
+exit. A squadmate with Bomb Pass can still cross a bomb. The server checks
+exits in player ID order as bombs are placed, including bombs placed earlier
+in the same tick. Only successful placements start the ghost cooldown.
 
 ## Spectating and possession
 

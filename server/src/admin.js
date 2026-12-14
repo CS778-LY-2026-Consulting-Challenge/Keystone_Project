@@ -155,6 +155,10 @@ export function adminState(game, metrics) {
     },
     metricHistory: metrics.history,
     nextMatchSettings: game.settings,
+    // A small map can skip slots whose inset did not grow. Keep the original
+    // interval offsets so a draft schedule can be previewed without saving it.
+    collapseWaveOffsets: game.collapseWaves.map(wave =>
+      (wave.atMs - game.settings.collapseStartMs) / game.settings.collapseIntervalMs),
     totals,
     rooms,
     recentResults: game.recentResults

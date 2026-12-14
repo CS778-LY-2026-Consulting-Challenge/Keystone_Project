@@ -658,6 +658,24 @@ select {
 	text-align: right;
 }
 
+.collapse-time {
+	flex-wrap: wrap;
+	gap: 0.5rem;
+}
+
+.collapse-time .with-unit {
+	margin-left: auto;
+}
+
+.collapse-time input {
+	width: 4rem;
+	padding-inline: 0.3rem;
+}
+
+#collapse-seconds {
+	width: 5.5rem;
+}
+
 input.changed {
 	border-color: var(--accent);
 	box-shadow: 0 0 0 2px var(--accent-soft);
@@ -667,6 +685,36 @@ input.changed {
 	margin: 0.65rem 0 0;
 	font-size: 0.82rem;
 	font-variant-numeric: tabular-nums;
+}
+
+#collapse-preview {
+	margin-block: 0.75rem;
+	border: 1px solid var(--line);
+	border-radius: 0.5rem;
+	overflow: hidden;
+}
+
+#collapse-preview summary {
+	padding: 0.6rem 0.75rem;
+	color: var(--accent);
+	cursor: pointer;
+	font-weight: 600;
+}
+
+#collapse-preview :is(th, td) {
+	padding: 0.4rem;
+	text-align: right;
+	white-space: nowrap;
+	font-size: 0.875rem;
+}
+
+#collapse-preview :is(th, td):first-child {
+	text-align: center;
+}
+
+#collapse-waves tr:last-child {
+	background: var(--accent-soft);
+	font-weight: 600;
 }
 
 .form-note.warn {
@@ -932,6 +980,11 @@ input[type="search"] {
 	min-width: 12rem;
 }
 
+.badge.bot-ghost {
+	margin-left: 0.5rem;
+	color: var(--accent);
+}
+
 tr.down td {
 	color: var(--muted);
 }
@@ -956,10 +1009,28 @@ tr.down td {
 	margin-left: auto;
 }
 
+.bot-settings {
+	margin-bottom: 1rem;
+	align-items: start;
+}
+
+.bot-settings summary {
+	cursor: pointer;
+	font-weight: 600;
+}
+
+.bot-settings summary::marker {
+	color: var(--accent);
+}
+
+.bot-settings form {
+	margin-top: 0.75rem;
+}
+
 /* --- Bot mix ----------------------------------------------------------------------- */
 
 .columns.even {
-	grid-template-columns: repeat(auto-fit, minmax(22rem, 1fr));
+	grid-template-columns: repeat(auto-fit, minmax(min(100%, 22rem), 1fr));
 }
 
 .panel-title {

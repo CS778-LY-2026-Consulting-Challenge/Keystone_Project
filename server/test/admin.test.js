@@ -359,6 +359,11 @@ test('admin state reports settings, metrics, lobbies and matches', async t => {
     powerUpShare: 0.8,
     enabledPowerUps: DEFAULT_ENABLED_POWER_UPS
   });
+  // The settings page uses these slot indexes to preview the same waves a new match will run.
+  assert.deepEqual(empty.collapseWaveOffsets, server.game.collapseWaves.map(wave =>
+    (wave.atMs - empty.nextMatchSettings.collapseStartMs) / empty.nextMatchSettings.collapseIntervalMs));
+  assert.ok(empty.collapseWaveOffsets.length > 0);
+  assert.equal(empty.collapseWaveOffsets[0], 0);
 
   // One room stays in the lobby, the other starts a match.
   const waiting = await connect();
@@ -555,6 +560,10 @@ test('admin collapse timing updates next matches without altering running matche
   assert.equal(nextMatchSettings.collapseIntervalMs, 10_000);
   assert.equal(nextMatchSettings.finalStageAtMs, 85_000);
   assert.equal(server.game.finalStageMs, 85_000);
+  const preview = await state();
+  assert.deepEqual(preview.collapseWaveOffsets, server.game.collapseWaves.map(wave =>
+    (wave.atMs - preview.nextMatchSettings.collapseStartMs) / preview.nextMatchSettings.collapseIntervalMs));
+  assert.equal(preview.collapseWaveOffsets.at(-1), server.game.collapseWaves.length - 1);
 
   // Start the second match (which was already in the lobby before the config change).
   const second = await startMatch(secondHost);
@@ -826,7 +835,7 @@ test('admin bot controls set the next match difficulty, list bots and change the
   assert.equal(listed.bots.length, 98);
   assert.ok(listed.bots.every(bot => bot.difficulty === 'advanced' && bot.alive && bot.hp > 0));
   assert.deepEqual(Object.keys(listed.bots[0]).sort(),
-    ['alive', 'blastRange', 'difficulty', 'displayName', 'hp', 'maxBombs', 'playerId', 'speed', 'squadId', 'x', 'y']);
+    ['alive', 'blastRange', 'difficulty', 'displayName', 'ghost', 'hp', 'maxBombs', 'playerId', 'speed', 'squadId', 'x', 'y']);
   const room = [...server.game.rooms.values()].find(candidate => candidate.roomId === roomId);
   const game = () => server.game;
   assert.ok(listed.bots.every(bot => room.players.some(player => player.playerId === bot.playerId && room.botControllers.has(player))));
@@ -1142,4 +1151,40 @@ test('admin state exposes effective powerUpShare when configured to 0', async t 
   const started = await assertNoStore(await admin('/admin/api/match/start', post({ roomId })), 200);
   assert.equal(started.settings.powerUpShare, 0);
   assert.equal(server.game.rooms.get(inviteCode).combat.hiddenPowerUps.size, 0);
+});
+
+test('one tier follows each bot through knockout, individual and full-roster edits', async t => {
+  const { server, admin } = await fixture(t, { autoTick: false });
+  const { game } = server;
+  assert.ok(game.configure({ ghostsEnabled: true, maxBots: 6, botMix: { beginner: 100, regular: 0, advanced: 0 } }));
+  const host = game.connect(() => {}, { ghostControls: true, ghostDeadline: true });
+  game.handle(host, { type: 'create_room', displayName: 'Host', requestId: 1 });
+  game.handle(host, { type: 'client_ready', ready: true });
+  game.handle(host, { type: 'start_match' });
+  server.tick();
+  const { room } = host;
+  const { roomId, matchId } = room;
+  const [first, second, inactive] = room.bots;
+  const edit = async (changes, status = 200) => assertNoStore(await admin('/admin/api/bots/difficulty',
+    post({ roomId, matchId, difficulty: 'advanced', ...changes })), status);
+  await edit({ playerId: second.playerId, difficulty: 'regular' });
+  first.hp = second.hp = inactive.hp = 0;
+  inactive.ghostMode = 'spectating';
+  server.tick();
+  const listed = await assertNoStore(await admin(`/admin/api/bots?roomId=${roomId}`), 200);
+  assert.equal(listed.bots.filter(bot => bot.ghost && !bot.alive).length, 2);
+  assert.equal(listed.bots.find(bot => bot.playerId === first.playerId).difficulty, 'beginner');
+  assert.equal(listed.bots.find(bot => bot.playerId === second.playerId).difficulty, 'regular');
+  first.lastGhostBombAtMs = 50;
+  const single = await edit({ playerId: first.playerId });
+  assert.equal(single.changed, 1);
+  assert.equal(room.botControllers.get(first).difficulty, 'advanced');
+  assert.equal(room.botControllers.get(second).difficulty, 'regular');
+  const bulk = await edit({ difficulty: 'regular' });
+  assert.equal(bulk.changed, room.bots.length);
+  assert.ok(bulk.bots.every(bot => bot.difficulty === 'regular'));
+  assert.equal(first.lastGhostBombAtMs, 50);
+  assert.equal(game.settings.botMix.beginner, 100);
+  await edit({ scope: 'ghosts' }, 400);
+  await edit({ matchId: 'stale' }, 409);
 });
