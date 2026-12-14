@@ -17,6 +17,7 @@ Open **How to Play** from the game's start screen, or read the [player guide](sh
 | [`shared/`](shared/) | What the client and the server must agree on, such as the message format |
 | [`loadtest/`](loadtest/) | Fake players and load-test scripts |
 | [`admin-dashboard/`](admin-dashboard/) | Workspace reserved for the new admin dashboard |
+| [`docs/`](docs/) | Playtest material, such as the [questionnaire](docs/playtest/questionnaire.md) |
 
 The four JavaScript workspaces share one `package-lock.json`. With Node.js 22 or newer, run these commands from the repository root.
 
