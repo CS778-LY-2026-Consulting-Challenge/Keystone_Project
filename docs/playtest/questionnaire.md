@@ -1,6 +1,6 @@
 # Playtest questionnaire (#414)
 
-For the 15 December playtest. Players fill it in after their last match. It takes about 5 minutes: 16 questions for a player who was never knocked out, 17 or 18 for everyone else.
+For the 15 December playtest. Players fill it in after their last match. It takes about 5 minutes: 17 questions for a player who was never knocked out, 18 or 19 for everyone else.
 
 **The form is online.** Anyone with its link can answer without signing in. This repo is public, so the link is not written here, to keep out answers from people who did not play. `xiln630` owns the form: ask them for the link, a change or the answers.
 
@@ -20,7 +20,12 @@ Send the game link and the form link together (#417). Fill in the time and the f
 >
 > Please pick a nickname that is not your real name.
 
-Before sending it, check that #417 is live and that both links open in a private window.
+Before sending it, check that:
+
+- #417 is live, and both links open in a private window.
+- #421 is merged and deployed. The note below describes what that build records. If the playtest runs on an earlier build, replace the "The game also records" paragraph in the form and here with this one:
+
+  > **The game also records match data,** such as match length, knockouts and the nickname you play with. We do not link it to your answers.
 
 ## Note at the top of the form
 
@@ -66,6 +71,7 @@ Before sending it, check that #417 is live and that both links open in a private
 - About right
 - A little too long
 - Much too long
+- I did not play long enough to tell
 
 **6. How easy or hard were your opponents?** *
 - Much too easy
@@ -73,6 +79,7 @@ Before sending it, check that #417 is live and that both links open in a private
 - About right
 - A little too hard
 - Much too hard
+- I did not play long enough to tell
 
 ## 3. How it ran
 
@@ -80,7 +87,14 @@ Before sending it, check that #417 is live and that both links open in a private
 
 1 (Very laggy) to 5 (Very smooth)
 
-**8. Which browser did you use?** *
+**8. What type of device did you use to play?** *
+- Desktop computer
+- Laptop
+- Tablet
+- Phone
+- Other
+
+**9. Which browser did you use?** *
 - Chrome
 - Safari
 - Edge
@@ -90,9 +104,9 @@ Before sending it, check that #417 is live and that both links open in a private
 
 ## 4. The rules
 
-**9. In your own words, how does a squad win a match?** * (short answer; "not sure" is fine)
+**10. In your own words, how does a squad win a match?** * (short answer; "not sure" is fine)
 
-**10. How clear was each of these while you played?** *
+**11. How clear was each of these while you played?** *
 
 Answer for each row: Not clear / Partly clear / Clear / Did not come across it
 - Placing bombs and avoiding blasts
@@ -100,9 +114,9 @@ Answer for each row: Not clear / Partly clear / Clear / Did not come across it
 - When and where the island collapses
 - What you can do as a ghost
 
-**11. If anything was unclear, what was it?** (optional, long answer)
+**12. If anything was unclear, what was it?** (optional, long answer)
 
-**12. Did you open How to Play in the game?** *
+**13. Did you open How to Play in the game?** *
 - Yes, I read most of it
 - Yes, I looked at part of it
 - No, I saw it but did not open it
@@ -110,7 +124,7 @@ Answer for each row: Not clear / Partly clear / Clear / Did not come across it
 
 ## 5. After a knockout
 
-**13. How fair or unfair are the bombs that ghosts place?** *
+**14. How fair or unfair are the bombs that ghosts place?** *
 - Very unfair
 - Somewhat unfair
 - Neither fair nor unfair
@@ -118,24 +132,24 @@ Answer for each row: Not clear / Partly clear / Clear / Did not come across it
 - Very fair
 - I don't know or did not see any
 
-**14. Were you knocked out, and did you play as a ghost?** *
+**15. Were you knocked out, and did you play as a ghost?** *
 - I was knocked out and played as a ghost at least once → *5a*
 - I was knocked out but never played as a ghost → *5b*
 - I was never knocked out → *6*
 
 ### 5a. Playing as a ghost
 
-**15a. How fun or not fun was playing as a ghost?** *
+**16a. How fun or not fun was playing as a ghost?** *
 
 1 (Not fun at all) to 5 (Very fun)
 
-**16a. As a ghost, how much did you feel part of your squad?** *
+**17a. As a ghost, how much did you feel part of your squad?** *
 
 1 (Not at all) to 5 (Very much)
 
 ### 5b. Not playing as a ghost
 
-**15b. Why did you not play as a ghost?** * (choose all that apply)
+**16b. Why did you not play as a ghost?** * (choose all that apply)
 - I did not know I could
 - I wanted to watch the match
 - I wanted to start a new match
@@ -162,12 +176,12 @@ Answer for each row: Not clear / Partly clear / Clear / Did not come across it
 | 1–3 | Whether new, casual and frequent players differ. Question 3 uses the options from the first survey (#60). | The answers in #60 |
 | 4, last section | How fun it was, whether they would play again, and what they would change | Share of players who start another match (#415) |
 | 5, 6 | Match pacing and bot strength | Match length and knockouts (#415) |
-| 7, 8 | Lag, and which browsers it happens on | Ping and frame rate by browser (#415) |
-| 9–12 | Which rules players misunderstood, not only which ones they say are clear | |
-| 13–16 | Whether ghosts are fair and keep knocked-out players in the game | Time spent as a ghost (#415) |
+| 7–9 | Lag, and which devices and browsers it happens on | Ping and frame rate by browser (#415) |
+| 10–13 | Which rules players misunderstood, not only which ones they say are clear | |
+| 14–17 | Whether ghosts are fair and keep knocked-out players in the game | Time spent as a ghost (#415) |
 
-**Device.** The form does not ask which device players used. The game log records browser and screen size for each player instead (#415). The log and the form are not linked, so it cannot show which device one person's answers came from.
+**Device and browser.** The game log also records browser and screen size (#415), but not the type of device. The log and the form are not linked, so compare totals, not one person's answers.
 
-**Marking question 9.** Count an answer as correct if it says the squad has to be the last one alive, or survive to the end of the timer. Count "get the most kills" as incorrect.
+**Marking question 10.** Count an answer as correct if it says the squad has to be the last one alive, or survive to the end of the timer. Also count it as correct if it describes the rarer ending where the last squads go out at the same time: the squad with the most hearts just before that wins, and a tie for first is a draw ([winning and ranking](../../shared/game-rules.md#winning-and-ranking)). Count "get the most kills" as incorrect.
 
-**Reading the results.** With a small group, report counts ("7 of 12 players"), not only percentages. Call players P01, P02 and so on when quoting them (#396).
+**Reading the results.** For questions 5 and 6, leave out "I did not play long enough to tell" when you summarise the ratings, and report how many people chose it. With a small group, report counts ("7 of 12 players"), not only percentages. Call players P01, P02 and so on when quoting them (#396).

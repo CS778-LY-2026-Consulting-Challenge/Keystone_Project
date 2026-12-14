@@ -72,6 +72,7 @@ function createPlaytestForm() {
     'About right',
     'A little too long',
     'Much too long',
+    'I did not play long enough to tell',
   ]);
   choice('How easy or hard were your opponents?', [
     'Much too easy',
@@ -79,11 +80,13 @@ function createPlaytestForm() {
     'About right',
     'A little too hard',
     'Much too hard',
+    'I did not play long enough to tell',
   ]);
 
   // 3. How it ran
   page('How it ran');
   scale('How smoothly did the game run?', 'Very laggy', 'Very smooth');
+  choiceOrOther('What type of device did you use to play?', ['Desktop computer', 'Laptop', 'Tablet', 'Phone']);
   choiceOrOther('Which browser did you use?', ['Chrome', 'Safari', 'Edge', 'Firefox', 'Not sure']);
 
   // 4. The rules
