@@ -1,0 +1,8 @@
+[gd_scene format=3]
+
+[ext_resource type="PackedScene" path="res://screens/start/start.tscn" id="1_start"]
+
+[node name="Start" instance=ExtResource("1_start")]
+
+[node name="CreateRoom" parent="Page/Menu" index="0"]
+caption = "Host up to 99 players in 33 squads"

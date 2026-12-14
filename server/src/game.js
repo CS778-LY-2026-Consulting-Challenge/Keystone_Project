@@ -20,6 +20,8 @@ export const SQUAD_SIZE = 3;
 // Human seats in one room. The room has ROOM_CAPACITY / SQUAD_SIZE squads (rounded up). Joiners fill them
 // in order, players can switch to a squad with a free seat, and bots fill the rest of the 99 seats.
 export const ROOM_CAPACITY = MAX_SEATS;
+// Sending the entire roster to every player can exceed 1 MiB per update in a full room.
+const LOBBY_UPDATE_MS = 250;
 const COUNTDOWN_MS = 10_000;
 const PLAY_AGAIN_COUNTDOWN_MS = 5_000;
 // The match holds tick 0 this long after match_start when every human in the room advertises startCountdown=1.
@@ -665,7 +667,7 @@ export class Game {
     const room = {
       roomId: randomUUID(), inviteCode, inviteUrl: inviteUrl.href,
       phase: 'lobby', playAgain, members: new Set(), squads: new Map(), playerIds: new Set(), tick: 0,
-      startRequested: false, countdownEndsAt: null, lastCountdownSeconds: null, lobbyDirty: true,
+      startRequested: false, countdownEndsAt: null, lastCountdownSeconds: null, lobbyDirty: true, nextLobbyUpdateAt: 0,
       ...(playAgain && { originSquads: new Map() })
     };
     const squadIds = new Set();
@@ -778,7 +780,11 @@ export class Game {
     if (room.startRequested) countdownMs = 0;
     else if (room.countdownEndsAt !== null) countdownMs = Math.max(0, Math.ceil(room.countdownEndsAt - now));
     const countdownSeconds = countdownMs === null ? null : Math.ceil(countdownMs / 1000);
-    if (room.lobbyDirty || countdownSeconds !== room.lastCountdownSeconds) {
+    // Coalesce roster changes once the player count exceeds one squad. Keep the dirty flag until
+    // the latest state goes out. Countdown changes (including cancellation and start) bypass the wait.
+    const rosterDue = room.members.size <= SQUAD_SIZE || now >= room.nextLobbyUpdateAt;
+    if (countdownSeconds !== room.lastCountdownSeconds || (room.lobbyDirty && rosterDue)) {
+      room.nextLobbyUpdateAt = now + LOBBY_UPDATE_MS;
       room.lobbyDirty = false;
       room.lastCountdownSeconds = countdownSeconds;
       this.lobby(room, countdownMs);

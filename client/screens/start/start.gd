@@ -74,7 +74,6 @@ func _ready() -> void:
 	_intro_slides[_menu] = _menu.position
 	_intro_slides[_name_card] = _name_card.position
 
-	create_button.set("caption", "Host up to 99 players in 33 squads")
 	create_button.pressed.connect(request_create)
 	join_button.pressed.connect(func() -> void:
 		if join_panel.visible:

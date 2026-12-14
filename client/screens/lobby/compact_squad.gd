@@ -19,11 +19,15 @@ func _ready() -> void:
 func show_squad(number: int, squad: Dictionary, host_id: int, local_id: int, can_join: bool) -> void:
 	squad_id = int(squad.squadId)
 	var members: Array = squad.members
-	_title.text = "Squad %02d" % number
+	_title.text = "Squad %d" % number
 	_join.visible = members.size() < _seats.size()
 	_join.disabled = not can_join
 	for index in _seats.size():
 		if index < members.size():
-			_seats[index].show_member(members[index], host_id, local_id)
+			var seat := _seats[index]
+			seat.show_member(members[index], host_id, local_id)
+			if not members[index].ready:
+				seat.avatar.ring = "orange"
+				seat.name_label.tooltip_text += " (Still loading)"
 		else:
 			_seats[index].show_open()

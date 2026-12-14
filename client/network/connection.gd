@@ -48,8 +48,9 @@ const RESUME_WINDOW_MSEC := 30000
 const MATCH_REPLACED_CLOSE_CODE := 4000
 const MATCH_LEFT_CLOSE_CODE := 4001
 const LEAVE_CLOSE_TIMEOUT_MSEC := 1000
-## A full 99-player snapshot uses about 8 KiB. Leave room for queued snapshots on the web.
-const INBOUND_BUFFER_BYTES := 512 * 1024
+## While a web tab is hidden, room updates can queue ahead of match_start. Keep room for
+## a full 99-player join burst, the countdown and the first snapshots until frames resume.
+const INBOUND_BUFFER_BYTES := 4 * 1024 * 1024
 ## Protocol v0: after these close codes the client waits for the player to try again.
 const NO_RETRY_CLOSE_CODES := [1007, 1008, 1009]
 ## Reconnect delays are 1, 2, 4 and 8 seconds, then 10 seconds, each varied by ±25%.

@@ -373,7 +373,7 @@ test('invite links admit three friends to the same squad and start a second squa
 });
 
 test('players switch to a squad with a free seat while the room is in the lobby', () => {
-  const { game, clients } = setup();
+  const { game, clients, advance } = setup();
   const [host, guest] = clients;
   game.tick();
   const lobby = () => guest.messages.findLast(message => message.type === 'lobby_state');
@@ -404,6 +404,7 @@ test('players switch to a squad with a free seat while the room is in the lobby'
     const member = game.connect(() => {});
     game.handle(member, { type: 'join_room', requestId: 1, displayName: name, inviteCode: host.client.room.inviteCode });
   }
+  advance(250);
   game.tick();
   assert.deepEqual(occupiedSquads(lobby().squads), [['A', 'C', 'D'], ['E'], [], [], ['B']]);
   game.handle(guest.client, { type: 'switch_squad', squadId: squadIds[0] });
@@ -752,6 +753,78 @@ test('a ready solo player waits for friends and can start manually with 98 bots'
   game.disconnect(owner, { voluntary: true });
   assert.equal(owner.player.hp, 0, 'leaving intentionally knocks the player out immediately');
   assert.equal(game.rooms.size, 0, 'bots do not keep an abandoned match alive');
+});
+
+test('a busy lobby combines roster updates but never delays a countdown change or start', () => {
+  const { game, clients, advance } = setup({ roomCapacity: 5 });
+  const [host, guest] = clients;
+  const inviteCode = host.client.room.inviteCode;
+  const states = () => host.messages.filter(m => m.type === 'lobby_state');
+  const join = displayName => {
+    const client = game.connect(() => {});
+    game.handle(client, { type: 'join_room', requestId: 1, inviteCode, displayName });
+    return client;
+  };
+  const third = join('C');
+  const fourth = join('D');
+  game.tick();
+  assert.equal(states().length, 1);
+  const target = states()[0].squads[1].squadId;
+  game.handle(guest.client, { type: 'switch_squad', squadId: target });
+  const fifth = join('E');
+  for (const client of [host.client, guest.client, third, fourth]) {
+    game.handle(client, { type: 'client_ready', ready: true });
+    advance(50);
+    game.tick();
+  }
+  assert.equal(states().length, 1, 'no intermediate roster broadcasts');
+  advance(50);
+  game.tick();
+  assert.equal(states().length, 2);
+  assert.deepEqual(occupiedSquads(states().at(-1).squads), [['A', 'C', 'E'], ['D', 'B']]);
+  assert.equal(guest.messages.at(-1).squadId, target);
+  assert.equal(states().at(-1).squads.flatMap(s => s.members).filter(m => m.ready).length, 4);
+
+  game.handle(fifth, { type: 'client_ready', ready: true });
+  game.tick();
+  assert.equal(states().at(-1).countdownMs, 10_000);
+  game.handle(fifth, { type: 'client_ready', ready: false });
+  game.tick();
+  assert.equal(states().at(-1).countdownMs, null);
+  game.handle(fifth, { type: 'client_ready', ready: true });
+  game.handle(host.client, { type: 'start_match' });
+  game.tick();
+  assert.equal(states().at(-1).countdownMs, 0);
+  assert.equal(host.messages.filter(m => m.type === 'match_start').length, 1);
+});
+
+test('a paused first player can queue a 99-player fill and match start within the Godot receive budget', () => {
+  let now = 0;
+  const game = new Game({ now: () => now });
+  let queuedBytes = 0, rosters = 0, started = false;
+  const host = game.connect((type, fields) => {
+    if (type !== 'lobby_state' && type !== 'match_start') return;
+    queuedBytes += Buffer.byteLength(JSON.stringify({ v: 0, type, ...fields }));
+    if (type === 'lobby_state') rosters++;
+    else started = true;
+  });
+  for (let i = 0; i < ROOM_CAPACITY; i++) {
+    const client = i === 0 ? host : game.connect(() => {});
+    const request = i === 0 ? { type: 'create_room' } : { type: 'join_room', inviteCode: host.room.inviteCode };
+    game.handle(client, { ...request, requestId: 1, displayName: String(i).padStart(24, 'W'), character: 'knight' });
+    game.tick();
+    now += 150;
+    game.handle(client, { type: 'client_ready', ready: true });
+    game.tick();
+    now += 100;
+  }
+  for (let i = 0; i <= 10 && !started; i++) {
+    now += 1000;
+    game.tick();
+  }
+  assert.ok(started);
+  assert.ok(rosters <= 115, `unexpected roster burst: ${rosters}`);
+  assert.ok(queuedBytes < 4 * 1024 * 1024, `queued ${queuedBytes} bytes through match_start`);
 });
 
 test('a full room of ready players starts the default countdown, which resets on withdrawal or departure', () => {

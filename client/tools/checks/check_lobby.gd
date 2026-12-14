@@ -73,7 +73,7 @@ func _check_board() -> void:
 	_check(not own._join.visible, "board: no Join on own squad")
 	_check(not cards[0]._join.visible, "board: no Join on a full squad")
 	_check(cards[1]._join.visible and not cards[1]._join.disabled, "board: Join on an empty squad")
-	_check(cards[1]._title.text == "Squad 03", "board: skipping the pinned squad preserves numbering")
+	_check(cards[1]._title.text == "Squad 3", "board: skipping the pinned squad preserves numbering")
 	_check(own._seats[0].you.visible and own._seats[0].name_label.text == "Me", "board: you are marked")
 	_check(cards[1]._seats[1].name_label.text == "Open seat" and cards[1]._seats[1].avatar.open,
 		"board: free seats say so")
@@ -83,6 +83,8 @@ func _check_board() -> void:
 	_check(own.theme_type_variation == &"OwnSquadCard" and own._seats[0].avatar.ring == "yellow",
 		"board: your squad and your ring are yellow")
 	_check(not start.visible, "board: a guest has no Start Match")
+	var readiness: Label = lobby.get_node("%Readiness")
+	_check(readiness.text == "5 / 5 ready   ·   Host: Host", "board: a guest sees the remote host")
 
 	cards[1]._join.pressed.emit()
 	_check(requests == [SQUAD_IDS[2]], "board: Join asks to switch to that squad")
@@ -110,6 +112,14 @@ func _check_board() -> void:
 	waiting[1].members[1].ready = false
 	lobby.apply_state(_state(waiting, SQUAD_IDS[0]), HOST)
 	_check(start.disabled, "host: Start Match waits for a player in another squad")
+
+	_check(readiness.text == "4 / 5 ready   ·   Waiting for Wanwan (Squad 2)",
+		"host: identifies an unready member outside the pinned squad")
+	var loading_seat = cards[0]._seats[1]
+	_check(loading_seat.avatar.ring == "orange", "board: marks the loading player")
+	lobby.apply_state(_state(_five_players(), SQUAD_IDS[0]), HOST)
+	_check(readiness.text == "5 / 5 ready" and loading_seat.avatar.ring == "panel_light" and
+		loading_seat.name_label.tooltip_text == "Wanwan", "board: clears the marker when ready")
 
 	# The pinned card stays outside the grid as its size changes.
 	var twelve := _five_players()

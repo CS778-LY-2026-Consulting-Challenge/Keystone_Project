@@ -126,6 +126,19 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 // What happens during the current measuring window (one per step). Null while players are still joining.
 let measuring = null;
 
+// Match measurements start at GO. Track the busiest rolling second of full roster
+// payloads separately, across all clients on this machine in single-room mode.
+const lobbyWindow = [];
+let lobbyBytes = 0;
+let lobbyPeakBytesPerSecond = 0;
+function recordLobbyPayload(bytes) {
+  const now = performance.now();
+  while (lobbyWindow.length && lobbyWindow[0].at <= now - 1000) lobbyBytes -= lobbyWindow.shift().bytes;
+  lobbyWindow.push({ at: now, bytes });
+  lobbyBytes += bytes;
+  lobbyPeakBytesPerSecond = Math.max(lobbyPeakBytesPerSecond, lobbyBytes);
+}
+
 class FakePlayer {
   constructor(index, step, onChange) {
     this.index = index;
@@ -173,7 +186,9 @@ class FakePlayer {
     ws.addEventListener('message', ({ data }) => {
       if (this.ws !== ws) return;
       if (typeof data === 'string') {
-        this.receive(JSON.parse(data));
+        const message = JSON.parse(data);
+        if (singleRoom && message.type === 'lobby_state') recordLobbyPayload(Buffer.byteLength(data));
+        this.receive(message);
       } else if (this.match) {
         const snapshot = snapshotReader.decodeBinarySnapshot(data, this.match);
         if (snapshot) this.onSnapshot(snapshot);
@@ -633,6 +648,7 @@ function writeResults(reached, failed) {
     startAt: startAtMs === null ? null : new Date(startAtMs).toISOString(), startedAt: startedAtIso, squadSize: config.squadSize, steps: config.steps,
     stepHoldSeconds: config.stepHoldMs / 1000, durationSeconds: config.durationMs / 1000,
     setupTimeoutSeconds: config.setupMs / 1000, players: players.length, reached, failed, setupTimedOut, interrupted, stepResults: stepRecords, errors };
+  if (singleRoom) result.lobbyPeakBytesPerSecond = lobbyPeakBytesPerSecond;
   writeFileSync(opts.out, `${JSON.stringify(result, null, 2)}\n`);
   console.log(`Saved results to ${opts.out}`);
 }
@@ -656,6 +672,7 @@ async function finish() {
   for (const p of players) p.stop();
   await sleep(300);
   writeResults(reached, failed);
+  if (singleRoom) console.log(`Lobby roster peak (rolling 1 s): ${(lobbyPeakBytesPerSecond * 8 / 1e6).toFixed(2)} Mbps`);
   console.log(`${reached}/${players.length} fake players reached a match; ${failed} disconnected or got an error.`);
   process.exit(!interrupted && !setupTimedOut && reached === players.length && started === players.length && failed === 0 ? 0 : 1);
 }

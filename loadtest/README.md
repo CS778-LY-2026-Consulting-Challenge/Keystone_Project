@@ -43,6 +43,8 @@ Run a separate match for each player count. The host shares one invite code with
 node loadtest/fake-players.js --url ws://127.0.0.1:3000/ws --single-room --players 99 --duration 60
 ```
 
+Single-room runs also print the peak combined size of `lobby_state` payloads received in a rolling one-second window, in Mbps. The JSON report stores the same peak in bytes per second as `lobbyPeakBytesPerSecond`. This includes the room filling and countdown before the match measurement window. For total upload, including the transition to `match_start`, check the server’s outgoing traffic history from before the first connection.
+
 ## Steps and several computers (#124)
 
 `--steps` adds fake players in steps. Each step is the total across every computer. A step's new players form their own squads, because a match that has started takes no one new. Steps start on a fixed timetable, every `--step-hold` seconds, so computers that start at the same time stay in step. After each step the script prints that step's numbers. On one computer they are measured from the moment its players are all in a match until the step ends. The numbers are: players playing and failed, snapshots per second, and the time from sending an input until a snapshot acknowledges it (p50, p95, p99, max). Failures count every player so far, not only the step's new ones.

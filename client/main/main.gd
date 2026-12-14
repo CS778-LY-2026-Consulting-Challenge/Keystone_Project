@@ -4,7 +4,7 @@ extends Node
 ## finish() reveals the new one when it is ready, so the game never waits for the animation.
 
 const MATCH_SCENE := preload("res://match/match.tscn")
-const START_SCENE := preload("res://screens/start/start.tscn")
+const START_SCENE := preload("res://screens/start/room_start.tscn")
 const LOBBY_SCENE := preload("res://screens/lobby/pinned_lobby.tscn")
 const ReconnectingNotice := preload("res://main/reconnecting_notice.gd")
 const RECONNECTING_SCENE := preload("res://main/reconnecting_notice.tscn")

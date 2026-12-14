@@ -26,25 +26,40 @@ alignment = 1
 visible = false
 
 [node name="Avatar" parent="Margin/Layout/OwnCard/Column/Seats/Seat1" index="0"]
-custom_minimum_size = Vector2(128, 112)
+custom_minimum_size = Vector2(128, 108)
 sprite_size = 96
 
 [node name="Avatar" parent="Margin/Layout/OwnCard/Column/Seats/Seat2" index="0"]
-custom_minimum_size = Vector2(128, 112)
+custom_minimum_size = Vector2(128, 108)
 sprite_size = 96
 
 [node name="Avatar" parent="Margin/Layout/OwnCard/Column/Seats/Seat3" index="0"]
-custom_minimum_size = Vector2(128, 112)
+custom_minimum_size = Vector2(128, 108)
 sprite_size = 96
 
-[node name="Others" type="Label" parent="Margin/Layout" index="2"]
+[node name="Summary" type="HBoxContainer" parent="Margin/Layout" index="2"]
+layout_mode = 2
+theme_override_constants/separation = 24
+
+[node name="Others" type="Label" parent="Margin/Layout/Summary"]
 unique_name_in_owner = true
 layout_mode = 2
 theme_type_variation = &"FieldLabel"
 text = "OTHER SQUADS"
 
+[node name="Readiness" type="Label" parent="Margin/Layout/Summary"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
+mouse_filter = 1
+theme_type_variation = &"SeatName"
+text = "98 / 99 ready"
+horizontal_alignment = 2
+clip_text = true
+text_overrun_behavior = 3
+
 [node name="SquadGrid" parent="Margin/Layout/Squads" index="0"]
-theme_override_constants/v_separation = 12
+theme_override_constants/v_separation = 10
 columns = 2
 
 [editable path="Margin/Layout/OwnCard"]
