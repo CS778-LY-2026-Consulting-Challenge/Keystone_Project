@@ -28,7 +28,8 @@ function setup(width = 16, difficulty = 'advanced') {
 for (const [humanCount, randomValues, expected] of [
   [1, [0, 0], { beginner: 0, regular: 93, advanced: 5 }],
   [2, [0.5, 0.25], { beginner: 22, regular: 67, advanced: 8 }],
-  [ROOM_CAPACITY, [0.999, 0.999], { beginner: 62, regular: 0, advanced: 10 }],
+  [27, [0.999, 0.999], { beginner: 62, regular: 0, advanced: 10 }],
+  [ROOM_CAPACITY, [], { beginner: 0, regular: 0, advanced: 0 }],
 ]) {
   test(`a match with ${humanCount} humans fills 99 seats with ${expected.advanced} advanced bots`, () => {
     const rolls = randomValues.values();
