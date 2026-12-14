@@ -8,10 +8,10 @@ Fake players are scripted clients without graphics. They connect to the server o
 
 `fake-players.js` starts N fake players (10 by default). Players are grouped in squads of three: the first creates a room, the others join with its invite code, everyone sends `client_ready`, and the host sends `start_match`. Each room becomes its own match, which the server fills to 99 with bots. During the match each fake player holds a random direction for 0.5–3 seconds, sometimes stops, turns when a wall blocks it, resends the held direction every second like the Godot client, and sometimes sends one `placeBomb: true` press.
 
-Requires Node.js 22 or newer. There is nothing to install. From the repository root:
+Requires Node.js 22 or newer. The fake players use Node's built-in WebSocket client. To try them with a local game server, run `npm ci` at the repository root once to install the server dependencies. From the repository root:
 
 ```sh
-npm start --prefix server                       # in another terminal
+npm start --workspace=server                    # in another terminal
 node loadtest/fake-players.js                   # 10 players against ws://localhost:3000/ws for 60 s
 node loadtest/fake-players.js --url wss://cs778.gaoharry.com/ws --duration 30
 ```

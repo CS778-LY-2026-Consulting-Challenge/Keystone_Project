@@ -1,6 +1,6 @@
 # How the game server runs on the VPS. The deploy workflow
-# (.github/workflows/deploy-server.yml) copies this folder to /srv/keystone and
-# runs `docker compose up` there. For local development, use `npm start`
+# (.github/workflows/deploy-server.yml) copies the build files to /srv/keystone
+# and runs Compose with this file. For local development, use `npm start`
 # instead (see README.md).
 #
 # It follows the conventions of the other services on the VPS: no published
@@ -13,7 +13,8 @@ name: keystone
 services:
   server:
     build:
-      context: .
+      context: ..
+      dockerfile: server/Dockerfile
       args:
         GIT_SHA: ${GIT_SHA:-unknown}
     image: keystone-server

@@ -83,7 +83,7 @@ Pick any value and start the server with it:
 
 ```sh
 export ADMIN_TOKEN=local-admin
-ADMIN_TOKEN=$ADMIN_TOKEN npm start --prefix server
+ADMIN_TOKEN=$ADMIN_TOKEN npm start --workspace=server
 ```
 
 ### On the live server
@@ -104,7 +104,7 @@ sudo chown deploy:keystone /srv/keystone.env
 sudo chmod 640 /srv/keystone.env
 # Edit only ADMIN_TOKEN; keep any ADMIN_GITHUB_* and other existing settings.
 sudoedit /srv/keystone.env
-cd /srv/keystone && docker compose up -d
+cd /srv/keystone && docker compose -f server/compose.yaml up -d
 ```
 
 The file belongs to the `deploy` user and the `keystone` group with mode `640`, so the deploy workflow and the team's accounts can read it and nobody else can. The first three lines set this before the token is written. `docker compose restart` does not pick up a new token: use `up -d`. Caddy sends every path except `/dev/` and `/play/` to the game server, so `/admin` and `/admin/api/` need no Caddy change.

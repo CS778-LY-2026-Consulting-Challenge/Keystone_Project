@@ -1,11 +1,11 @@
-# Deploys the game server to the VPS whenever server changes reach main.
+# Deploys the game server to the VPS when server build inputs change on main.
 #
 # - Deploy by hand: Actions → Deploy server → Run workflow.
 # - Roll back: re-run the last good run of this workflow, or revert the PR.
 # - Every deploy restarts the server, which ends any match in progress.
 #
 # The VPS side: the `deploy` user owns /srv/keystone, and each run replaces that
-# folder with the repo's server/ folder, so do not edit files there by hand.
+# folder with the server build files, so do not edit files there by hand.
 #
 # Secrets (Settings → Secrets and variables → Actions):
 #   DEPLOY_HOST         the VPS IP address (the domain goes through Cloudflare)
@@ -20,6 +20,11 @@ on:
     branches: [main]
     paths:
       - 'server/**'
+      - 'package.json'
+      - 'package-lock.json'
+      - 'loadtest/package.json'
+      - 'shared/package.json'
+      - 'admin-dashboard/package.json'
       - '.github/workflows/deploy-server.yml'
   workflow_dispatch:
 
@@ -42,10 +47,9 @@ jobs:
         with:
           node-version: '26'
           cache: npm
-          cache-dependency-path: server/package-lock.json
+          cache-dependency-path: package-lock.json
 
       - name: Run the server tests
-        working-directory: server
         run: |
           npm ci
           npm test
@@ -64,8 +68,11 @@ jobs:
           # known_hosts, instead of relying on the runner having no terminal.
           printf 'Host vps\n  HostName %s\n  User deploy\n  IdentityFile ~/.ssh/id_ed25519\n  StrictHostKeyChecking yes\n' "$DEPLOY_HOST" > ~/.ssh/config
 
-      - name: Copy server/ to the VPS
-        run: rsync -rlt --delete --exclude node_modules server/ vps:/srv/keystone/
+      - name: Copy the server build files to the VPS
+        run: |
+          deploy_dir="$(mktemp -d)"
+          bash server/prepare-build.sh "$deploy_dir"
+          rsync -rlt --delete "$deploy_dir/" vps:/srv/keystone/
 
       - name: Rebuild and restart the server
         env:
@@ -74,7 +81,7 @@ jobs:
           # Builds the new image first, so a failed build leaves the old server
           # running. --wait fails if the new server does not pass its health
           # check; the server's last log lines then show why.
-          if ! ssh vps "cd /srv/keystone && GIT_SHA=$GIT_SHA docker compose up -d --build --wait --wait-timeout 60"; then
+          if ! ssh vps "cd /srv/keystone && GIT_SHA=$GIT_SHA docker compose -f server/compose.yaml up -d --build --wait --wait-timeout 60"; then
             ssh vps 'docker logs --tail 50 keystone-server'
             exit 1
           fi
