@@ -6,7 +6,7 @@
 // Token-only servers retain the legacy token form. Each sign-in starts a new page
 // session: signing out clears the dashboard and drops answers still on their way.
 //
-// The page has seven tabs (overview, rooms, bots, bot mix, power-ups, settings, events); the open one
+// The page has six tabs (overview, rooms, bots, power-ups, settings, events); the open one
 // is in the URL hash. It shows in English or Chinese: STRINGS holds both, the button in the top
 // bar switches, and the choice is kept in localStorage. Event types, event details and
 // finish reasons stay as the server writes them, so they match the downloaded log.
@@ -162,6 +162,12 @@ const STRINGS = {
 		currentMatch: 'Current match',
 		settingsHelp: 'These apply to matches that start after you save, including rooms already in the lobby. Ghost settings survive a restart; bot fill and collapse timing reset to defaults.',
 		ghostCooldownSeconds: 'Ghost bomb cooldown',
+		wavePreview: 'Preview collapse times',
+		waveNumber: 'Wave',
+		waveWarning: 'Warning',
+		waveHit: 'Collapse',
+		waveRemaining: 'Time left',
+		noWaves: 'This map has no collapse waves.',
 		collapseSummary: (waves, finalAt, lastAt, duration) => `${waves} waves · final stage at ${finalAt} · last collapse at ${lastAt} (match ${duration})`,
 		collapseExceedsMatch: (lastAt, duration) => `Last collapse at ${lastAt} exceeds the ${duration} match length.`,
 		collapseMinSeconds: (minSeconds) => `Collapse start and interval must each be at least ${minSeconds} s.`,
@@ -409,6 +415,12 @@ const STRINGS = {
 		currentMatch: '当前对局',
 		settingsHelp: '保存后开始的对局会使用这些设置，已经在大厅的房间也一样。幽灵设置在重启后保留，机器人填充和塌陷节奏在重启后恢复默认值。',
 		ghostCooldownSeconds: '幽灵炸弹冷却',
+		wavePreview: '预览每一波塌陷时间',
+		waveNumber: '波次',
+		waveWarning: '预警时间',
+		waveHit: '塌陷时间',
+		waveRemaining: '对局剩余',
+		noWaves: '当前地图没有塌陷波次。',
 		collapseSummary: (waves, finalAt, lastAt, duration) => `共 ${waves} 波 · 决赛阶段开始于 ${finalAt} · 最后一波于 ${lastAt}（对局 ${duration}）`,
 		collapseExceedsMatch: (lastAt, duration) => `最后一波在 ${lastAt}，超过了 ${duration} 的对局时长。`,
 		collapseMinSeconds: (minSeconds) => `第一次塌陷和塌陷间隔都必须至少为 ${minSeconds} 秒。`,
@@ -1492,36 +1504,60 @@ function settingsMatchDurationMs() {
 	return lastState?.nextMatchSettings?.matchDurationMs ?? shownSettings?.matchDurationMs;
 }
 
+// Saving and previewing use the same limits, including all nine timing slots
+// even when a small map only uses some of them.
+function collapseError(values, duration) {
+	const { collapseStartMs, collapseIntervalMs } = values;
+	if (!Number.isSafeInteger(collapseStartMs)) return t('invalidCollapseTime');
+	if (collapseStartMs < COLLAPSE_WARNING_MS ||
+		!Number.isSafeInteger(collapseIntervalMs) || collapseIntervalMs < COLLAPSE_WARNING_MS) {
+		return t('collapseMinSeconds', COLLAPSE_WARNING_MS / 1000);
+	}
+	const last = collapseLastWaveAtMs(values);
+	if (Number.isSafeInteger(duration) && last > duration) {
+		return t('collapseExceedsMatch', formatPreciseDuration(last), formatPreciseDuration(duration));
+	}
+	return null;
+}
+
+function previewWaves({ collapseStartMs, collapseIntervalMs }, duration) {
+	// Older servers only report the configured start and interval.
+	const offsets = lastState?.collapseWaveOffsets ?? Array.from({ length: COLLAPSE_WAVE_COUNT }, (_, i) => i);
+	return offsets.map(offset => {
+		const atMs = collapseStartMs + offset * collapseIntervalMs;
+		return { atMs, warningMs: atMs - COLLAPSE_WARNING_MS, remainingMs: duration - atMs };
+	});
+}
+
+function renderWaveTable(waves) {
+	const body = $('collapse-waves');
+	$('collapse-preview').hidden = waves.length === 0;
+	// Preserve scroll position and avoid replacing identical rows on each poll.
+	const key = JSON.stringify(waves);
+	if (body.dataset.schedule === key) return;
+	body.dataset.schedule = key;
+	body.replaceChildren(...waves.map((wave, index) => row([
+		index + 1,
+		formatPreciseDuration(wave.warningMs),
+		formatPreciseDuration(wave.atMs),
+		formatPreciseDuration(wave.remainingMs),
+	])));
+}
+
 function updateCollapseSummary(values = settingsFormValues()) {
 	const summary = $('collapse-summary');
 	const duration = settingsMatchDurationMs();
-	if (!shownSettings || !Number.isSafeInteger(duration)) {
-		summary.textContent = '';
-		summary.className = 'form-note muted';
-		return;
-	}
-	const { collapseStartMs, collapseIntervalMs } = values;
-	if (!Number.isSafeInteger(collapseStartMs)) {
-		summary.textContent = t('invalidCollapseTime');
-		summary.className = 'form-note bad';
-		return;
-	}
-	if (collapseStartMs < COLLAPSE_WARNING_MS
-		|| !Number.isSafeInteger(collapseIntervalMs) || collapseIntervalMs < COLLAPSE_WARNING_MS) {
-		summary.textContent = t('collapseMinSeconds', COLLAPSE_WARNING_MS / 1000);
-		summary.className = 'form-note bad';
-		return;
-	}
-	const lastWaveAtMs = collapseLastWaveAtMs(values);
-	if (lastWaveAtMs > duration) {
-		summary.textContent = t('collapseExceedsMatch', formatPreciseDuration(lastWaveAtMs), formatPreciseDuration(duration));
-		summary.className = 'form-note bad';
-		return;
-	}
-	const finalAtMs = lastWaveAtMs - COLLAPSE_WARNING_MS;
-	summary.textContent = t('collapseSummary', COLLAPSE_WAVE_COUNT,
-		formatPreciseDuration(finalAtMs), formatPreciseDuration(lastWaveAtMs), formatPreciseDuration(duration));
-	summary.className = 'form-note muted';
+	const available = shownSettings && Number.isSafeInteger(duration);
+	const error = available ? collapseError(values, duration) : null;
+	const waves = available && !error ? previewWaves(values, duration) : [];
+	renderWaveTable(waves);
+	const last = waves.at(-1);
+	const text = !available ? '' : error ?? (last
+		? t('collapseSummary', waves.length, formatPreciseDuration(last.warningMs),
+			formatPreciseDuration(last.atMs), formatPreciseDuration(duration))
+		: t('noWaves'));
+	if (summary.textContent !== text) summary.textContent = text;
+	summary.className = error ? 'form-note bad' : 'form-note muted';
 }
 
 function markChanged() {
@@ -1542,16 +1578,8 @@ function saveSettings(event) {
 	}
 	if (Object.keys(changed).length === 0) return;
 	if (Object.hasOwn(changed, 'collapseStartMs') || Object.hasOwn(changed, 'collapseIntervalMs')) {
-		if (!Number.isSafeInteger(values.collapseStartMs)) return toast(t('invalidCollapseTime'), true);
-		if (values.collapseStartMs < COLLAPSE_WARNING_MS
-			|| !Number.isSafeInteger(values.collapseIntervalMs) || values.collapseIntervalMs < COLLAPSE_WARNING_MS) {
-			return toast(t('collapseMinSeconds', COLLAPSE_WARNING_MS / 1000), true);
-		}
-		const duration = settingsMatchDurationMs();
-		const lastWaveAtMs = collapseLastWaveAtMs(values);
-		if (Number.isSafeInteger(duration) && lastWaveAtMs > duration) {
-			return toast(t('collapseExceedsMatch', formatPreciseDuration(lastWaveAtMs), formatPreciseDuration(duration)), true);
-		}
+		const error = collapseError(values, settingsMatchDurationMs());
+		if (error) return toast(error, true);
 	}
 	const submittedSeq = {};
 	for (const name of Object.keys(changed)) {
@@ -2062,6 +2090,8 @@ function clearSession() {
 	for (const key of Object.keys(inFlightSettings)) delete inFlightSettings[key];
 	for (const key of Object.keys(settingEditSeq)) delete settingEditSeq[key];
 	settingsRoomId = null;
+	renderWaveTable([]);
+	$('collapse-preview').open = false;
 	shownPowerUps = null;
 	lastPowerUpValues = null;
 	editedPowerUps.clear();

@@ -42,6 +42,11 @@ function settingsHarness(initial, { matchDurationMs = 300_000, api } = {}) {
     value: '',
     textContent: '',
     className: '',
+    hidden: false,
+    open: false,
+    dataset: {},
+    children: [],
+    replaceChildren(...items) { this.children = items; },
     classes: new Set(),
     classList: {
       toggle(name, on) {
@@ -52,7 +57,7 @@ function settingsHarness(initial, { matchDurationMs = 300_000, api } = {}) {
   });
   const elements = new Map();
   for (const id of ['ghosts-enabled', 'ghost-cooldown', 'bot-fill-enabled', 'max-bots',
-    'collapse-minutes', 'collapse-seconds', 'collapse-interval', 'collapse-summary']) {
+    'collapse-minutes', 'collapse-seconds', 'collapse-interval', 'collapse-summary', 'collapse-waves', 'collapse-preview']) {
     const control = makeControl();
     control.classList.target = control;
     elements.set(id, control);
@@ -61,7 +66,11 @@ function settingsHarness(initial, { matchDurationMs = 300_000, api } = {}) {
     COLLAPSE_WARNING_MS,
     COLLAPSE_WAVE_COUNT,
     session: 1,
-    lastState: { nextMatchSettings: { matchDurationMs } },
+    lastState: {
+      nextMatchSettings: { matchDurationMs },
+      collapseWaveOffsets: Array.from({ length: COLLAPSE_WAVE_COUNT }, (_, i) => i),
+    },
+    row: cells => [...cells],
     shownSettings: null,
     lastSettingValues: null,
     editedSettings: new Set(),
@@ -76,6 +85,39 @@ function settingsHarness(initial, { matchDurationMs = 300_000, api } = {}) {
   vm.runInContext(settingsScript, context);
   context.fillSettingsForm(initial);
   return { context, elements, writes, toasts, getPending: () => pending };
+}
+
+function waveRows(elements) {
+  return elements.get('collapse-waves').children;
+}
+
+function assertWaveSchedule(elements, { startMs, intervalMs, durationMs, offsets }) {
+  const slots = offsets ?? Array.from({ length: COLLAPSE_WAVE_COUNT }, (_, i) => i);
+  const rows = waveRows(elements);
+  assert.equal(elements.get('collapse-preview').hidden, slots.length === 0);
+  assert.equal(rows.length, slots.length);
+  for (const [index, offset] of slots.entries()) {
+    const atMs = startMs + offset * intervalMs;
+    assert.deepEqual(rows[index], [
+      index + 1,
+      contextFormat(atMs - COLLAPSE_WARNING_MS),
+      contextFormat(atMs),
+      contextFormat(durationMs - atMs),
+    ]);
+  }
+}
+
+// Mirror formatPreciseDuration so the harness can assert the exact table cells.
+function contextFormat(ms) {
+  const totalMs = Math.max(0, Math.round(ms));
+  const wholeSeconds = Math.floor(totalMs / 1000);
+  const remainderMs = totalMs % 1000;
+  const s = Math.max(0, wholeSeconds);
+  const h = Math.floor(s / 3600);
+  const rest = `${Math.floor(s / 60) % 60}:${String(s % 60).padStart(2, '0')}`;
+  const base = h > 0 ? `${h}:${rest.padStart(5, '0')}` : rest;
+  if (remainderMs === 0) return base;
+  return `${base}.${String(remainderMs).padStart(3, '0').replace(/0+$/, '')}`;
 }
 
 test('the admin settings form sends only changed bot fill fields and preserves local drafts on poll', async () => {
@@ -128,13 +170,16 @@ test('the settings form previews, validates and saves collapse schedule changes'
   assert.equal(elements.get('collapse-interval').value, 15);
   assert.equal(elements.get('collapse-summary').textContent, 'collapseSummary:9,2:55,3:00,5:00');
   assert.equal(elements.get('collapse-summary').className, 'form-note muted');
+  assertWaveSchedule(elements, { startMs: 60_000, intervalMs: 15_000, durationMs: 300_000 });
 
-  // Schedule extending beyond matchDurationMs shows an error note and blocks submit.
+  // Schedule extending beyond matchDurationMs shows an error note, hides the table and blocks submit.
   elements.get('collapse-minutes').value = '3';
   elements.get('collapse-interval').value = '20';
   context.markChanged();
   assert.equal(elements.get('collapse-summary').textContent, 'collapseExceedsMatch:5:40,5:00');
   assert.equal(elements.get('collapse-summary').className, 'form-note bad');
+  assert.equal(elements.get('collapse-preview').hidden, true);
+  assert.equal(waveRows(elements).length, 0);
   context.saveSettings({ preventDefault() {} });
   assert.equal(writes.length, 0);
   assert.deepEqual(toasts, [{ text: 'collapseExceedsMatch:5:40,5:00', isError: true }]);
@@ -161,6 +206,7 @@ test('the settings form previews, validates and saves collapse schedule changes'
   assert.equal(elements.get('collapse-interval').classes.has('changed'), true);
   assert.equal(elements.get('ghost-cooldown').classes.has('changed'), false);
   assert.equal(elements.get('collapse-summary').textContent, 'collapseSummary:9,2:20,2:25,5:00');
+  assertWaveSchedule(elements, { startMs: 45_000, intervalMs: 12_500, durationMs: 300_000 });
 
   context.saveSettings({ preventDefault() {} });
   await getPending();
@@ -169,6 +215,60 @@ test('the settings form previews, validates and saves collapse schedule changes'
     path: '/admin/api/config',
     body: { collapseStartMs: 45_000, collapseIntervalMs: 12_500 },
   }]);
+});
+
+test('the collapse preview follows map offsets, avoids redrawing identical rows and clears when empty', () => {
+  const defaults = {
+    ghostsEnabled: false,
+    ghostBombCooldownMs: 5_000,
+    botFillEnabled: true,
+    maxBots: 98,
+    collapseStartMs: 60_000,
+    collapseIntervalMs: 15_000,
+  };
+  const { context, elements } = settingsHarness(defaults);
+  const body = elements.get('collapse-waves');
+  const preview = elements.get('collapse-preview');
+  assertWaveSchedule(elements, { startMs: 60_000, intervalMs: 15_000, durationMs: 300_000 });
+  const firstRows = body.children;
+  const firstKey = body.dataset.schedule;
+
+  // An unchanged poll must keep the same row objects so an open details panel does not jump.
+  context.syncSettingsForm(defaults);
+  assert.equal(body.dataset.schedule, firstKey);
+  assert.equal(body.children, firstRows);
+
+  // A small map may skip timing slots whose inset did not grow. Preview those offsets only.
+  context.lastState.collapseWaveOffsets = [0, 2, 5, 8];
+  elements.get('collapse-minutes').value = '1';
+  elements.get('collapse-seconds').value = '30';
+  elements.get('collapse-interval').value = '20';
+  context.markChanged();
+  assert.equal(elements.get('collapse-summary').textContent, 'collapseSummary:4,4:05,4:10,5:00');
+  assertWaveSchedule(elements, {
+    startMs: 90_000, intervalMs: 20_000, durationMs: 300_000, offsets: [0, 2, 5, 8],
+  });
+  assert.deepEqual(body.children[0], [1, '1:25', '1:30', '3:30']);
+  assert.deepEqual(body.children.at(-1), [4, '4:05', '4:10', '0:50']);
+
+  // Older servers without offsets still show all nine configured slots.
+  delete context.lastState.collapseWaveOffsets;
+  context.markChanged();
+  assertWaveSchedule(elements, { startMs: 90_000, intervalMs: 20_000, durationMs: 300_000 });
+
+  // Invalid drafts hide the table. Clearing the preview closes an open panel without a redraw loop.
+  preview.open = true;
+  elements.get('collapse-minutes').value = '4';
+  context.markChanged();
+  assert.equal(preview.hidden, true);
+  assert.equal(body.children.length, 0);
+  assert.equal(body.dataset.schedule, '[]');
+  context.renderWaveTable([]);
+  preview.open = false;
+  assert.equal(preview.hidden, true);
+  assert.equal(preview.open, false);
+  assert.equal(body.children.length, 0);
+  assert.equal(body.dataset.schedule, '[]');
 });
 
 test('a delayed settings save reconciles the response without discarding newer edits', async () => {

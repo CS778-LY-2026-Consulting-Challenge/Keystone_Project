@@ -359,6 +359,11 @@ test('admin state reports settings, metrics, lobbies and matches', async t => {
     powerUpShare: 0.8,
     enabledPowerUps: DEFAULT_ENABLED_POWER_UPS
   });
+  // The settings page uses these slot indexes to preview the same waves a new match will run.
+  assert.deepEqual(empty.collapseWaveOffsets, server.game.collapseWaves.map(wave =>
+    (wave.atMs - empty.nextMatchSettings.collapseStartMs) / empty.nextMatchSettings.collapseIntervalMs));
+  assert.ok(empty.collapseWaveOffsets.length > 0);
+  assert.equal(empty.collapseWaveOffsets[0], 0);
 
   // One room stays in the lobby, the other starts a match.
   const waiting = await connect();
@@ -555,6 +560,10 @@ test('admin collapse timing updates next matches without altering running matche
   assert.equal(nextMatchSettings.collapseIntervalMs, 10_000);
   assert.equal(nextMatchSettings.finalStageAtMs, 85_000);
   assert.equal(server.game.finalStageMs, 85_000);
+  const preview = await state();
+  assert.deepEqual(preview.collapseWaveOffsets, server.game.collapseWaves.map(wave =>
+    (wave.atMs - preview.nextMatchSettings.collapseStartMs) / preview.nextMatchSettings.collapseIntervalMs));
+  assert.equal(preview.collapseWaveOffsets.at(-1), server.game.collapseWaves.length - 1);
 
   // Start the second match (which was already in the lobby before the config change).
   const second = await startMatch(secondHost);

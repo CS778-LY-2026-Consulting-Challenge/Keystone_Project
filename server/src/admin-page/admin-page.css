@@ -687,6 +687,36 @@ input.changed {
 	font-variant-numeric: tabular-nums;
 }
 
+#collapse-preview {
+	margin-block: 0.75rem;
+	border: 1px solid var(--line);
+	border-radius: 0.5rem;
+	overflow: hidden;
+}
+
+#collapse-preview summary {
+	padding: 0.6rem 0.75rem;
+	color: var(--accent);
+	cursor: pointer;
+	font-weight: 600;
+}
+
+#collapse-preview :is(th, td) {
+	padding: 0.4rem;
+	text-align: right;
+	white-space: nowrap;
+	font-size: 0.875rem;
+}
+
+#collapse-preview :is(th, td):first-child {
+	text-align: center;
+}
+
+#collapse-waves tr:last-child {
+	background: var(--accent-soft);
+	font-weight: 600;
+}
+
 .form-note.warn {
 	color: var(--warn);
 	font-weight: 500;

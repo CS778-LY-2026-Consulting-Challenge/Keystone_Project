@@ -268,7 +268,21 @@
 							<label for="collapse-interval" data-i18n="setting.collapseIntervalMs">Time between collapses</label>
 							<span class="with-unit"><input id="collapse-interval" name="collapseIntervalMs" type="number" min="5" step="0.001" required><span data-i18n="seconds">s</span></span>
 						</div>
-						<p id="collapse-summary" class="form-note muted"></p>
+						<p id="collapse-summary" class="form-note muted" aria-live="polite"></p>
+						<details id="collapse-preview" hidden>
+							<summary data-i18n="wavePreview">Preview collapse times</summary>
+							<div class="scroll">
+								<table>
+									<thead><tr>
+										<th scope="col" data-i18n="waveNumber">Wave</th>
+										<th scope="col" data-i18n="waveWarning">Warning</th>
+										<th scope="col" data-i18n="waveHit">Collapse</th>
+										<th scope="col" data-i18n="waveRemaining">Time left</th>
+									</tr></thead>
+									<tbody id="collapse-waves"></tbody>
+								</table>
+							</div>
+						</details>
 						<div class="buttons">
 							<button type="submit" class="primary" data-i18n="save">Save</button>
 							<button id="settings-revert" type="button" data-i18n="undo">Undo</button>
