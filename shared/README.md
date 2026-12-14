@@ -25,3 +25,7 @@ See [Ghost rules](ghost-rules.md) for choices after knockout, ghost movement and
 ## Power-ups (#145)
 
 See [Power-ups (#145)](power-ups.md) for the power-ups hidden in breakable walls, what each one does and when players pick them up.
+
+## Zone plan and match timeline (#387)
+
+See [Zone plan and match timeline (#387)](zone-plan.md) for the 3-outer-zone + locked-center layout, two-stage unlock, anti-hiding mechanics, default match timeline, multi-map contract and admin timing settings.
