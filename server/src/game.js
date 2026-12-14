@@ -681,7 +681,10 @@ export class Game {
     if (type === 'create_room') {
       room = this.createLobbyRoom();
     } else if (type === 'join_playtest') {
-      if ([...this.rooms.values()].some(existing => existing.playtest && existing.phase === 'playing')) {
+      // Fresh link opens (no squadId) are refused while any playtest match is running; lobby reconnects
+      // carry squadId so players waiting after Play again can rejoin if their connection drops.
+      if (message.squadId === undefined &&
+          [...this.rooms.values()].some(existing => existing.playtest && existing.phase === 'playing')) {
         return this.error(client, 'MATCH_ALREADY_STARTED', requestId);
       }
       room = [...this.rooms.values()].find(existing => existing.playtest && existing.phase === 'lobby');

@@ -336,6 +336,71 @@ test('running playtest match refuses new link joins and play_again returns to wa
   await Promise.all([b, c, latecomer].map(client => client.wait(m => m.type === 'match_start' && m.matchId === start2.matchId)));
 });
 
+test('lobby reconnect with squadId rejoins the waiting playtest lobby while the previous match is still running', async t => {
+  const { server, postAdmin, connect } = await fixture(t, { roomCapacity: 6, countdownMs: 120, playAgainCountdownMs: 80 });
+  const [a, b, c] = await Promise.all([connect(), connect(), connect()]);
+
+  a.send({ type: 'join_playtest', requestId: 1, displayName: 'Alice' });
+  const aJoined1 = await a.wait(m => m.type === 'joined' && m.requestId === 1);
+  b.send({ type: 'join_playtest', requestId: 1, displayName: 'Bob' });
+  const bJoined1 = await b.wait(m => m.type === 'joined' && m.requestId === 1);
+  c.send({ type: 'join_playtest', requestId: 1, displayName: 'Charlie' });
+  await c.wait(m => m.type === 'joined' && m.requestId === 1);
+
+  await postAdmin('/admin/api/match/start', { roomId: aJoined1.roomId });
+  await Promise.all([a, b, c].map(client => client.wait(m => m.type === 'match_start')));
+
+  // Knock out Alice; Alice presses Play again and waits alone in the next playtest lobby while match 1 still runs.
+  const room1 = server.game.rooms.get(aJoined1.inviteCode);
+  const aliceSeat = [...room1.members].find(member => member.player.playerId === aJoined1.playerId);
+  aliceSeat.player.hp = 0;
+  aliceSeat.player.knockout = { cause: 'collapse', tick: room1.tick };
+
+  a.send({ type: 'play_again', requestId: 2 });
+  const aWaiting = await a.wait(m => m.type === 'joined' && m.requestId === 2);
+  assert.equal(aWaiting.playtest, true);
+  assert.notEqual(aWaiting.roomId, aJoined1.roomId);
+
+  // Case 1: Solo waiting player drops and reconnects with squadId while match 1 is still running.
+  a.socket.close();
+  await new Promise(resolve => setTimeout(resolve, 60));
+
+  const aReconnected1 = await connect();
+  aReconnected1.send({ type: 'join_playtest', requestId: 1, displayName: 'Alice', squadId: aWaiting.squadId });
+  const aRejoined1 = await aReconnected1.wait(m => m.type === 'joined' && m.requestId === 1);
+  assert.equal(aRejoined1.playtest, true);
+  assert.notEqual(aRejoined1.roomId, aJoined1.roomId);
+
+  // Case 2: Bob is also knocked out and joins the same waiting lobby; Alice drops and reconnects into that lobby & squad.
+  const bobSeat = [...room1.members].find(member => member.player.playerId === bJoined1.playerId);
+  bobSeat.player.hp = 0;
+  bobSeat.player.knockout = { cause: 'collapse', tick: room1.tick };
+  b.send({ type: 'play_again', requestId: 2 });
+  const bWaiting = await b.wait(m => m.type === 'joined' && m.requestId === 2);
+  assert.equal(bWaiting.roomId, aRejoined1.roomId);
+
+  const waitingLobby = await aReconnected1.wait(m => m.type === 'lobby_state' && m.roomId === aRejoined1.roomId && m.seatCount === 2);
+  const targetSquadId = waitingLobby.squads.find(s => s.squadId !== aRejoined1.squadId).squadId;
+  aReconnected1.send({ type: 'switch_squad', squadId: targetSquadId });
+  await aReconnected1.wait(m => m.type === 'lobby_state' && m.squadId === targetSquadId);
+
+  aReconnected1.socket.close();
+  await b.wait(m => m.type === 'lobby_state' && m.roomId === bWaiting.roomId && m.seatCount === 1);
+
+  const aReconnected2 = await connect();
+  aReconnected2.send({ type: 'join_playtest', requestId: 1, displayName: 'Alice', squadId: targetSquadId });
+  const aRejoined2 = await aReconnected2.wait(m => m.type === 'joined' && m.requestId === 1);
+  assert.equal(aRejoined2.roomId, bWaiting.roomId, 'rejoins the same waiting playtest lobby');
+  assert.equal(aRejoined2.squadId, targetSquadId, 'keeps the same squad on reconnect');
+
+  // Fresh link opens (without squadId) are still refused with MATCH_ALREADY_STARTED while match 1 runs.
+  const newcomer = await connect();
+  newcomer.send({ type: 'join_playtest', requestId: 1, displayName: 'Newcomer' });
+  const refused = await newcomer.wait(m => m.type === 'error' && m.requestId === 1);
+  assert.equal(refused.code, 'MATCH_ALREADY_STARTED');
+  assert.equal(refused.fatal, false);
+});
+
 test('play_again from a finished playtest match returns ROOM_FULL when the next playtest lobby is full', async t => {
   const { postAdmin, connect } = await fixture(t, { roomCapacity: 1 });
   const [first, newcomer] = await Promise.all([connect(), connect()]);

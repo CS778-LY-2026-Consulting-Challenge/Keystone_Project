@@ -136,9 +136,8 @@ func request_playtest() -> void:
 func open_playtest() -> void:
 	_menu.move_child(playtest_button, 0)
 	playtest_button.show()
-	# The menu fits six lines above the status strip. The web build has no Quit, so it has room. A desktop build,
-	# opened with --room=playtest to try this locally, drops the locked Find Match instead.
-	if quit_button != null and find_match_button.disabled:
+	# Hide the locked Find Match line so Join Playtest does not push Settings into the status banner below.
+	if find_match_button.disabled:
 		find_match_button.hide()
 	if is_visible_in_tree() and not _busy and not join_panel.visible and not _window_open():
 		playtest_button.grab_focus()

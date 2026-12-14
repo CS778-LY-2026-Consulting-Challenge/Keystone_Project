@@ -308,6 +308,29 @@ func _check_playtest() -> void:
 	screen.queue_free()
 	await process_frame
 
+	# On the web build there is no Quit button; hiding the locked Find Match keeps five lines so a two-line status
+	# banner never overlaps Settings or its caption.
+	var web_screen: StartScreen = START_SCENE.instantiate()
+	root.add_child(web_screen)
+	await process_frame
+	if web_screen.quit_button != null:
+		web_screen.quit_button.hide()
+		web_screen.quit_button = null
+	web_screen.open_playtest()
+	web_screen.show_with_status("The playtest match has already started. Try again when it ends.")
+	await process_frame
+	await process_frame
+	var web_lines: Array = web_screen.get_node("%Menu").get_children().filter(func(item: Control) -> bool: return item.visible)
+	_check(web_lines.size() == 5 and not web_screen.find_match_button.visible,
+		"%s: a web build keeps five menu lines by dropping the locked Find Match" % tag)
+	var last_item: Control = web_lines[-1]
+	var banner_top: float = web_screen.status_banner.get_global_rect().position.y
+	_check(last_item.get_global_rect().end.y <= banner_top,
+		"%s: menu clears a two-line status banner (last ends at %d, banner starts at %d)" % [
+			tag, last_item.get_global_rect().end.y, banner_top])
+	web_screen.queue_free()
+	await process_frame
+
 
 ## The keys stay inside the invite code card, so they never reach the name field.
 func _check_join_card_keys(screen: StartScreen, tag: String) -> void:
