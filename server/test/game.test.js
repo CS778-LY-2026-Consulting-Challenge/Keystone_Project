@@ -337,6 +337,12 @@ test('players can leave a bomb tile but cannot enter it until the tick after det
   s.game.tick();
   assert.equal(newcomer.player.y, 5);
 });
+// Keep the original squad positions in assertions while ignoring trailing empty squads.
+function occupiedSquads(squads) {
+  return squads.map(squad => squad.members.map(member => member.displayName))
+    .slice(0, squads.findLastIndex(squad => squad.members.length > 0) + 1);
+}
+
 test('invite links admit three friends to the same squad and start a second squad for the fourth', () => {
   const { game, clients } = setup({ inviteBaseUrl: 'http://localhost:8000/dev/?mode=local' });
   const [owner, friend] = clients;
@@ -363,7 +369,7 @@ test('invite links admit three friends to the same squad and start a second squa
   assert.notEqual(fourth[0].squadId, owner.messages[0].squadId);
   assert.equal(third.room.members.size, 4);
   assert.equal(third.room.squads.size, ROOM_CAPACITY / SQUAD_SIZE);
-  assert.deepEqual([...third.room.squads.values()].map(squad => squad.size), [3, 1, 0, 0, 0, 0, 0, 0, 0]);
+  assert.deepEqual([...third.room.squads.values()].map(squad => squad.size), [3, 1, ...Array(third.room.squads.size - 2).fill(0)]);
 });
 
 test('players switch to a squad with a free seat while the room is in the lobby', () => {
@@ -373,14 +379,13 @@ test('players switch to a squad with a free seat while the room is in the lobby'
   const lobby = () => guest.messages.findLast(message => message.type === 'lobby_state');
   const squadIds = lobby().squads.map(squad => squad.squadId);
   assert.equal(squadIds.length, ROOM_CAPACITY / SQUAD_SIZE);
-  assert.deepEqual(lobby().squads.map(squad => squad.members.length), [2, 0, 0, 0, 0, 0, 0, 0, 0]);
+  assert.deepEqual(occupiedSquads(lobby().squads), [['A', 'B']]);
 
   game.handle(guest.client, { type: 'switch_squad', squadId: squadIds[4] });
   game.tick();
   for (const { messages } of clients) {
     const state = messages.findLast(message => message.type === 'lobby_state');
-    assert.deepEqual(state.squads.map(squad => squad.members.map(member => member.displayName)),
-      [['A'], [], [], [], ['B'], [], [], [], []]);
+    assert.deepEqual(occupiedSquads(state.squads), [['A'], [], [], [], ['B']]);
   }
   assert.equal(lobby().squadId, squadIds[4]);
   assert.deepEqual(lobby().squadMembers.map(member => member.displayName), ['B']);
@@ -399,7 +404,8 @@ test('players switch to a squad with a free seat while the room is in the lobby'
     const member = game.connect(() => {});
     game.handle(member, { type: 'join_room', requestId: 1, displayName: name, inviteCode: host.client.room.inviteCode });
   }
-  assert.deepEqual([...host.client.room.squads.values()].map(squad => squad.size), [3, 1, 0, 0, 1, 0, 0, 0, 0]);
+  game.tick();
+  assert.deepEqual(occupiedSquads(lobby().squads), [['A', 'C', 'D'], ['E'], [], [], ['B']]);
   game.handle(guest.client, { type: 'switch_squad', squadId: squadIds[0] });
   assert.equal(guest.messages.at(-1).code, 'SQUAD_FULL');
   assert.equal(guest.messages.at(-1).fatal, false);
@@ -439,8 +445,7 @@ test('a player who rejoins the lobby gets back the squad they chose while it has
   game.handle(back.client, { type: 'client_ready', ready: true });
   game.tick();
   const lobby = back.messages.findLast(message => message.type === 'lobby_state');
-  assert.deepEqual(lobby.squads.map(squad => squad.members.map(member => member.displayName)),
-    [['A'], [], ['B'], [], [], [], [], [], []]);
+  assert.deepEqual(occupiedSquads(lobby.squads), [['A'], [], ['B']]);
 
   // A full squad, an unknown squad and create_room fall back to the first squad with a free seat.
   for (const name of ['C', 'D']) join(name, squadIds[2]);

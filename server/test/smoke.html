@@ -85,6 +85,8 @@ function openSocket(request){
    if(binary&&now-ackAt>=150){ackAt=now;send({type:'snapshot_ack',tick:appliedTick});}
    $('status').textContent=`Room ${$('code').value} | tick ${m.tick} | ack ${m.ackSeq} | you: ${ownId}`;
   }else if(m.type==='match_start')$('status').textContent='Waiting for the first snapshot';
+  else if(m.type==='lobby_state')$('status').textContent=
+   `Room ${$('code').value} | seats ${m.seatCount} / ${m.maxSeats} | squads ${m.squads?.length ?? 1} | your squad: ${m.squadId}`;
   else $('status').textContent=JSON.stringify(m,null,2);
   if(m.type==='error'&&(m.fatal||m.code==='MATCH_RESUME_EXPIRED')){match=null;socket.close();}
  };

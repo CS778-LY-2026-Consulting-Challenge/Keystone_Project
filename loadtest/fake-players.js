@@ -10,7 +10,7 @@
 //
 // Usage: node loadtest/fake-players.js [--url ws://localhost:3000/ws] [--players 10]
 //        [--steps 10,30,60,99] [--step-hold 60] [--machine 1/1] [--start-at 14:30]
-//        [--out results.json] [--duration 60] [--squad-size 3] [--ramp-ms 100]
+//        [--out results.json] [--duration 60] [--single-room | --squad-size 3] [--ramp-ms 100]
 //        [--setup-timeout SECONDS] [--silence-timeout 10] [--report-every 5]
 // Needs Node.js 22 or newer (built-in WebSocket); no npm install.
 
@@ -55,7 +55,8 @@ const { values: opts } = parseArgs({ options: {
   'start-at': { type: 'string' },
   out: { type: 'string' },
   duration: { type: 'string', default: '60' },
-  'squad-size': { type: 'string', default: '3' },
+  'single-room': { type: 'boolean', default: false },
+  'squad-size': { type: 'string' },
   'ramp-ms': { type: 'string', default: '100' },
   'setup-timeout': { type: 'string' },
   'silence-timeout': { type: 'string', default: '10' },
@@ -63,7 +64,7 @@ const { values: opts } = parseArgs({ options: {
   help: { type: 'boolean', short: 'h', default: false }
 } });
 if (opts.help) {
-  console.log('node loadtest/fake-players.js [--url URL] [--players N | --steps N1,N2,...] [--step-hold SECONDS] [--machine K/M] [--start-at HH:MM[:SS]] [--out FILE] [--duration SECONDS] [--squad-size 1-3] [--ramp-ms MS] [--setup-timeout SECONDS] [--silence-timeout SECONDS] [--report-every SECONDS]');
+  console.log('node loadtest/fake-players.js [--url URL] [--players N | --steps N1,N2,...] [--step-hold SECONDS] [--machine K/M] [--start-at HH:MM[:SS]] [--out FILE] [--duration SECONDS] [--single-room | --squad-size 1-3] [--ramp-ms MS] [--setup-timeout SECONDS] [--silence-timeout SECONDS] [--report-every SECONDS]');
   process.exit(0);
 }
 const usage = (message) => { console.error(message); process.exit(2); };
@@ -89,6 +90,13 @@ const shared = machine.count > 1; // Several computers follow one timetable, so 
 if (shared && opts['start-at'] === undefined) usage('--machine with several computers needs the same --start-at on each one, for example --start-at 14:30');
 // Several computers always wait out the setup time before measuring, so it is shorter by default.
 opts['setup-timeout'] ??= shared ? '20' : '60';
+
+const singleRoom = opts['single-room'];
+if (singleRoom && (shared || opts.steps !== undefined || opts['squad-size'] !== undefined)) {
+  usage('--single-room requires one computer and one player count. Use --players without --steps or --squad-size.');
+}
+if (singleRoom && steps[0] > 99) usage('--single-room accepts at most 99 players.');
+opts['squad-size'] ??= '3';
 
 const config = { url: opts.url, steps, stepHoldMs: int('step-hold', 1, 86400) * 1000,
   durationMs: int('duration', 1, 86400) * 1000, squadSize: int('squad-size', 1, 3),
@@ -257,9 +265,10 @@ class FakePlayer {
         this.send({ type: 'client_ready', ready: true });
         break;
       case 'lobby_state': {
-        const members = message.squadMembers;
+        if (!this.isHost || this.startSent) break;
+        const members = message.squads?.flatMap(squad => squad.members) ?? message.squadMembers;
         // Like a host pressing Start once the whole group is in and ready.
-        if (this.isHost && !this.startSent && members.length === this.groupSize && members.every((m) => m.ready)) {
+        if (members.length === this.groupSize && members.every((m) => m.ready)) {
           this.startSent = true;
           this.send({ type: 'start_match' });
         }
@@ -431,12 +440,13 @@ class FakePlayer {
 // the squads that belong to this computer. A squad never spans two steps, because a
 // match that has started takes no new players.
 function planSquads() {
+  const groupSize = singleRoom ? config.steps[0] : config.squadSize;
   const plan = [];
   let next = 1, squadNumber = 0;
   config.steps.forEach((target, step) => {
     const squads = [];
     while (next <= target) {
-      const size = Math.min(config.squadSize, target - next + 1);
+      const size = Math.min(groupSize, target - next + 1);
       if (squadNumber++ % machine.count === machine.index - 1) {
         squads.push(Array.from({ length: size }, (_, i) => next + i));
       }
@@ -544,6 +554,7 @@ function openWindow() {
   measuring = { startedAt: performance.now(), acks: [], inputs: 0, bombs: 0 };
 }
 
+// One invite group can span all 33 squads. Each player still takes a normal seat.
 const plan = planSquads();
 const players = [];
 plan.forEach((squads, step) => {
@@ -618,7 +629,7 @@ async function runStep(step) {
 function writeResults(reached, failed) {
   if (!opts.out) return;
   const errors = Object.fromEntries(players.filter((p) => p.stats.errors.length).map((p) => [p.name, p.stats.errors]));
-  const result = { version: 2, host: hostname(), machine: `${machine.index}/${machine.count}`, url: config.url,
+  const result = { version: 2, singleRoom, host: hostname(), machine: `${machine.index}/${machine.count}`, url: config.url,
     startAt: startAtMs === null ? null : new Date(startAtMs).toISOString(), startedAt: startedAtIso, squadSize: config.squadSize, steps: config.steps,
     stepHoldSeconds: config.stepHoldMs / 1000, durationSeconds: config.durationMs / 1000,
     setupTimeoutSeconds: config.setupMs / 1000, players: players.length, reached, failed, setupTimedOut, interrupted, stepResults: stepRecords, errors };
@@ -654,8 +665,9 @@ process.once('SIGINT', () => {
   finish();
 });
 
+const grouping = singleRoom ? 'one room' : `squads of ${config.squadSize}`;
 console.log(`Fake players against ${config.url}: steps ${config.steps.join(' → ')} in total, computer ${machine.index}/${machine.count} ` +
-  `runs ${players.length}, squads of ${config.squadSize}, ${config.stepHoldMs / 1000}s per step, ${config.durationMs / 1000}s for the last.`);
+  `runs ${players.length}, ${grouping}, ${config.stepHoldMs / 1000}s per step, ${config.durationMs / 1000}s for the last.`);
 if (startAtMs !== null) {
   const delayMs = Math.max(0, startAtMs - Date.now());
   console.log(`Waiting ${(delayMs / 1000).toFixed(0)}s until ${opts['start-at']}.`);
