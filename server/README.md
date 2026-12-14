@@ -7,12 +7,12 @@ Node.js game service with [JSON v0 control messages](../shared/protocol-v0.md), 
 Requires Node.js 22 or newer. From the repository root:
 
 ```sh
-npm ci --prefix server
-npm start --prefix server
-npm test --prefix server
+npm ci
+npm start --workspace=server
+npm test --workspace=server
 ```
 
-Use `npm run smoke --prefix server` for the [automated invite and bot match check](../TESTING.md#automated-smoke-test).
+Use `npm run smoke --workspace=server` for the [automated invite and bot match check](../TESTING.md#automated-smoke-test).
 
 The server listens on `127.0.0.1:3000`: WebSocket at `/ws`, HTTP health check at `/health` and the [admin API](ADMIN.md) under `/admin/api/` with its [admin page](ADMIN.md#the-admin-page-75) at `/admin`. `HOST` and `PORT` configure the listener; an empty `HOST` uses `127.0.0.1`. `ADMIN_TOKEN` or a complete GitHub admin login configuration turns on the admin API. Caddy handles TLS for the deployed URL `wss://cs778.gaoharry.com/ws`.
 
@@ -20,7 +20,7 @@ The server listens on `127.0.0.1:3000`: WebSocket at `/ws`, HTTP health check at
 
 ## Maps (#121)
 
-`MAP_NAME` picks the map: `island` (the default) or `arena`. To play the arena on a local server, run `MAP_NAME=arena npm start --prefix server`. To switch the live server, change the default in `compose.yaml`.
+`MAP_NAME` picks the map: `island` (the default) or `arena`. To play the arena on a local server, run `MAP_NAME=arena npm start --workspace=server`. To switch the live server, change the default in `compose.yaml`.
 
 - Maps are listed in [`src/maps.js`](src/maps.js). The island's files in `src/maps/` are written by [`make_island.gd`](../client/tools/sprites/make_island.gd), together with the client's picture of it, so change the script and not the files.
 - `match_start.map` carries the map's optional `name` and `terrain`, as [Protocol v0](../shared/protocol-v0.md) describes.
@@ -33,7 +33,7 @@ The server listens on `127.0.0.1:3000`: WebSocket at `/ws`, HTTP health check at
 
 ## Deployment
 
-Every merge to `main` that changes `server/` runs the [Deploy server](../.github/workflows/deploy-server.yml) workflow. It runs the tests, copies this folder to `/srv/keystone` on the VPS and rebuilds the container from `Dockerfile` and `compose.yaml`. The deployed server uses the default `MOVEMENT_SPEED`.
+The [Deploy server](../.github/workflows/deploy-server.yml) workflow runs when a merge to `main` changes `server/`, a workspace manifest, the root lockfile or the workflow. It installs and tests from the repository root, then copies the server build files to `/srv/keystone` on the VPS and rebuilds the container with `server/compose.yaml`. To build the image locally, run `docker compose -f server/compose.yaml build` from the repository root. The deployed server uses the default `MOVEMENT_SPEED`.
 
 - To deploy by hand, open Actions → Deploy server → Run workflow.
 - To roll back, re-run the last good run of that workflow, or revert the PR.
@@ -96,7 +96,7 @@ Each breakable wall has an 80% chance to hide a power-up, such as an extra bomb,
 
 - **Mischief Skull curses (#322):** Picking up `c` applies a random 8-second curse (`reverse`, `slow` +2 ticks/step, `no_bomb`, or `auto_bomb`). A cursed living player sharing a tile with or orthogonally adjacent to an uncursed living eligible player passes the remaining curse with a 1-second transfer cooldown so it does not ping-pong. Curses clear on expiry or knockout, blasts burn uncovered skulls on the floor, and bots avoid `c` tiles when possible, never seek them, and account for `reverse` when issuing movement commands.
 - **Drops (#270):** `Game.takePowerUps()` takes the power-ups a knocked-out player has above the start, once per match (`player.droppedPowerUps`), and puts the player, and so their ghost, back to the start values (already-placed bombs keep their range, pierce and fuse duration). A disconnect knockout calls it at once; `Game.dropPowerUps()` calls it at the end of each tick for every other knockout and then places the queued drops (`room.pendingDrops`) in playerId order. `Combat.drop()` places them on the nearest plain floor within `DROP_RADIUS` (2) tiles, skipping bombs and active explosions, and returns the tile changes. The [drop rule](../shared/power-ups.md#dropping-on-knockout-270) has the order.
-- `POWER_UP_SHARE` sets the chance for a wall to hide a power-up, from `0` to `1` (default `0.8`). `POWER_UP_SHARE=0 npm start --prefix server` plays without them.
+- `POWER_UP_SHARE` sets the chance for a wall to hide a power-up, from `0` to `1` (default `0.8`). `POWER_UP_SHARE=0 npm start --workspace=server` plays without them.
 - A client sees power-ups only if it asks with `powerUps=1` in the `/ws` query, negotiates Bomb Pass (`w` tiles and flag bit 4, #318) with `bombPass=1` and Fast Fuse (`f` tiles and flag bit 6, #320) with `fastFuse=1` independently alongside `powerUps=1`, and opts into Mischief Skulls and curses (`c` tiles and `curse`, #322, binary snapshot version 7 or JSON) with `curses=1`, as the Godot client and `loadtest/fake-players.js` do. Clients without `powerUps=1` see power-up tiles as floor and no `powerUps` field; clients without `bombPass=1` or `fastFuse=1` see `w` or `f` as floor, omit those flags (and omit `powerUps` when all visible fields match the starting values), and their human players leave `w` or `f` on the floor. Clients without `curses=1` see `c` as floor, receive no `curse` field, leave `c` on the floor, cannot receive curses via contact transfer, and clear any active curse on legacy resume (bots and opted-in players still participate). Every client still receives each bomb's per-bomb `fuseDurationMs` and `fuseRemainingMs`.
 
 ## Browser smoke check

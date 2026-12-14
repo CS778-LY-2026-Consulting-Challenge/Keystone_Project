@@ -1,0 +1,5 @@
+{
+  "name": "keystone-shared",
+  "private": true,
+  "type": "commonjs"
+}

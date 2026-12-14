@@ -19,7 +19,23 @@ jobs:
         with:
           node-version: '26'
           cache: npm
-          cache-dependency-path: server/package-lock.json
+          cache-dependency-path: package-lock.json
 
-      - run: npm ci --prefix server
-      - run: npm run smoke --prefix server
+      - run: npm ci
+      - run: npm run smoke
+
+      - name: Check the server image with the deploy files
+        run: |
+          build_dir="$(mktemp -d)"
+          bash server/prepare-build.sh "$build_dir"
+          docker compose -f "$build_dir/server/compose.yaml" build server
+          container="$(docker run -d --network none keystone-server)"
+          trap 'docker rm -f "$container"' EXIT
+          for attempt in {1..15}; do
+            if docker exec "$container" wget -qO- http://127.0.0.1:3000/health; then
+              exit 0
+            fi
+            sleep 1
+          done
+          docker logs "$container"
+          exit 1

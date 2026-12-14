@@ -6,12 +6,12 @@ How to put the game online, check what is live, and undo a bad deploy (#94). Eve
 
 | Part | Address | Workflow | When it updates |
 |---|---|---|---|
-| Game server | `wss://cs778.gaoharry.com/ws`, health check at https://cs778.gaoharry.com/health | [Deploy server](.github/workflows/deploy-server.yml) | After each merge to `main` that changes `server/` |
+| Game server | `wss://cs778.gaoharry.com/ws`, health check at https://cs778.gaoharry.com/health | [Deploy server](.github/workflows/deploy-server.yml) | After each merge to `main` that changes `server/`, a workspace manifest, the root lockfile or the deploy workflow |
 | Latest web build | https://cs778.gaoharry.com/dev/ | [Deploy web](.github/workflows/deploy-web.yml), target `dev` | After each merge to `main` that changes `client/` |
 | Demo web build | https://cs778.gaoharry.com/play/ | Deploy web, target `play` | Only when someone runs it by hand |
 
 - There is one game server. `/dev` and `/play` both connect to it.
-- A merge that changes neither `server/` nor `client/`, for example a docs change or a change to `shared/` only, deploys nothing.
+- Changes to shared specs alone do not trigger either deploy.
 - Every server deploy restarts the server, which ends any match in progress. If you can, wait until a playtest or the demo is over before you merge server changes.
 
 ## After you merge
@@ -64,11 +64,11 @@ Open the red run and click the red step to see its log. "Re-run" below means **R
 
 | Red step | What happened | What to do |
 |---|---|---|
-| Run the server tests | A test failed. Nothing was deployed. | Fix it in a new PR. Run `npm test --prefix server` on your machine first. |
+| Run the server tests | Installing dependencies or running a test failed. Nothing was deployed. | From the repository root, run `npm ci` and `npm test --workspace=server`, then fix it in a PR. |
 | Rebuild and restart the server | The new image did not build, and the old server is still running. Or, if the log says `unhealthy`, the new server started but fails its health check, and the server is down. The server's last 50 log lines are under the error. | If the server is down, [roll back](#roll-back) now. Then fix it in a new PR. |
 | Export the web build | Godot could not import or export the project, for example because a file is missing. Nothing was published. | Look for `ERROR` lines in the log. Try **Project > Export > Web** on your machine and fix it in a new PR. |
 | Download Godot, Compress the build | Usually a download or network problem. Nothing was published. | Re-run. |
-| Set up SSH to the VPS, Copy server/ to the VPS, Copy the build to the VPS | GitHub could not reach the VPS. | If https://cs778.gaoharry.com/health answers, re-run. If not, see [The VPS](#the-vps). |
+| Set up SSH to the VPS, Copy the server build files to the VPS, Copy the build to the VPS | GitHub could not reach the VPS. | If https://cs778.gaoharry.com/health answers, re-run. If not, see [The VPS](#the-vps). |
 | Check the server through Caddy, Check the build through Caddy | The deploy finished, but the site does not answer as expected. | Re-run once. If it fails again, see [The VPS](#the-vps). |
 
 ## The VPS
@@ -77,13 +77,14 @@ You only need the VPS when the steps above do not help. The team's SSH accounts,
 
 ```sh
 cd /srv/keystone
-docker compose ps               # is the server up and healthy?
-docker compose logs --tail 100  # its last log lines
-docker compose restart          # restart it
+docker compose -f server/compose.yaml ps               # is the server up and healthy?
+docker compose -f server/compose.yaml logs --tail 100  # its last log lines
+docker compose -f server/compose.yaml restart          # restart it
 docker inspect -f '{{index .Config.Labels "org.opencontainers.image.revision"}}' keystone-server  # the commit it runs
 ```
 
-- Do not edit files in `/srv/keystone` or `/srv/keystone-web`. The next deploy replaces them. Deploy a fix through a PR, or re-run a good run.
+- [prepare-build.sh](server/prepare-build.sh) selects the server source, Docker and Compose files, root lockfile and npm manifests for both the PR image check and deployment. The deploy copies them to `/srv/keystone`. Compose builds from that directory and mounts the existing `keystone_event-log` volume at `/app/data` for match logs and ghost settings. Do not edit files in `/srv/keystone` or `/srv/keystone-web`. The next deploy replaces them.
+- If a rollback restores a build from before the workspace migration, its Compose file is at `/srv/keystone/compose.yaml`. Run the Compose commands from `/srv/keystone` without `-f server/compose.yaml` for that build.
 - The admin token and optional `ADMIN_GITHUB_*` login configuration are in `/srv/keystone.env`, outside `/srv/keystone`, so deploys and rollbacks leave them alone. Preserve existing entries when updating the file. [server/ADMIN.md](server/ADMIN.md#github-sign-in) explains the GitHub OAuth App, approved user IDs and token fallback.
 - Ask HuiyuGao26 before you change anything in `/srv/caddy`. A broken Caddy config takes the whole site offline.
 

@@ -16,6 +16,18 @@ Open **How to Play** from the game's start screen, or read the [player guide](sh
 | [`server/`](server/) | Node.js game server |
 | [`shared/`](shared/) | What the client and the server must agree on, such as the message format |
 | [`loadtest/`](loadtest/) | Fake players and load-test scripts |
+| [`admin-dashboard/`](admin-dashboard/) | Workspace reserved for the new admin dashboard |
+
+The four JavaScript workspaces share one `package-lock.json`. With Node.js 22 or newer, run these commands from the repository root.
+
+| Command | Purpose |
+|---|---|
+| `npm ci` | Install the locked dependencies for all workspaces. |
+| `npm start` | Start the local game server. |
+| `npm test` | Run the server test suite. |
+| `npm run smoke` | Check an invite and a bot match over local WebSockets. |
+
+To add a dependency, use `npm install <package> --workspace=server`, replacing `server` with the workspace that uses it. Commit the updated workspace manifest and root lockfile together.
 
 ## Contributing
 
