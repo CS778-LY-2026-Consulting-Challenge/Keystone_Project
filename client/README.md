@@ -181,6 +181,8 @@ There are 33 squads, too many to tell apart by colour, so every other squad shar
 
 ## Server connection (#96)
 
+During a visible match, [Connection](network/connection.gd) sends [optional playtest samples](../shared/protocol-v0.md#optional-playtest-samples-415) about every five seconds when the server enables them. These include round-trip time, current and minimum FPS, time below 30 FPS, browser family, screen dimensions, snapshot counts and gaps. The raw browser user agent stays on the device.
+
 [`network/connection.gd`](network/connection.gd) runs as the autoload `Connection`. It is the only code that talks to the server.
 
 - **Joining.** When the player enters the lobby, call `Connection.create_room(name)` or `Connection.join_room(code, name)`. This opens the connection and sends the request. Do not connect earlier: the server closes a connection that has not joined a room within 30 seconds.

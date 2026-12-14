@@ -31,6 +31,7 @@ export class EventLog {
   #done;
   #error;
   #temporaryDirectory;
+  #skipped = 0;
 
   constructor(path, onError) {
     if (path === undefined) {
@@ -47,6 +48,16 @@ export class EventLog {
   }
 
   record(event, room) {
+    // Shed periodic samples first if the disk falls behind. Never wait on disk in a game tick.
+    if (this.#stream.writableLength > 1024 * 1024 &&
+        ['positions', 'client_sample', 'server_sample'].includes(event.type)) {
+      this.#skipped++;
+      return;
+    }
+    if (this.#skipped) {
+      event = { ...event, skippedSamplesBefore: this.#skipped };
+      this.#skipped = 0;
+    }
     this.#events.record(event);
     if (room && event.matchId) {
       let match = this.#roomEvents.get(room);

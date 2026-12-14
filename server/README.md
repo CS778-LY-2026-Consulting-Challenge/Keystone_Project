@@ -4,6 +4,8 @@ Node.js game service with [JSON v0 control messages](../shared/protocol-v0.md), 
 
 ## Run locally
 
+For playtest analysis, see [what the event log collects and how to download it](ADMIN.md#playtest-events-116). The local default is `server/data/playtest.jsonl`.
+
 Requires Node.js 22 or newer. From the repository root:
 
 ```sh

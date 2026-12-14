@@ -35,6 +35,18 @@ WebSocket connect
 - The server reports `countdownMs: null` when the lobby is waiting and otherwise the remaining whole milliseconds rounded up. Clients round up to seconds for display. The server sends an update when the displayed second changes and sends `countdownMs: 0` before each match, including a manual start. At start, it completes every squad in the room with bots and adds squads of three until the match has 99 players (or fewer when bot filling is switched off or capped through the [admin API](../server/ADMIN.md#post-adminapiconfig)). The server randomly assigns 5 to 10 bots (capped to the bot count) to the advanced tier and randomly splits the remaining bots between the beginner and regular tiers. Either of those two tiers can be empty. For playtests, the [admin API](../server/ADMIN.md#bot-controls-285) can set the share of each tier for the next match instead, or change tiers during a match. Difficulty stays internal to the server. See [bot behavior](../server/README.md#bot-difficulty).
 - Send `match_start` with `tick: 0`, then an initial `snapshot` with `tick: 0`, `elapsedMs: 0`, `ackSeq: 0` and every player's spawn position. For clients with ghost controls, a `ghost_state` message precedes that snapshot. Humans and bots draw distinct spawn positions from the same shuffled floor tiles. Clients keep the initial map for the match. In a room where every human client asked for it, the match then holds tick 0 for a [start countdown](#start-countdown) before tick 1.
 
+### Optional playtest samples (#415)
+
+`match_start.clientSamples: true` enables reporting for this match. Absent or false disables it. Clients may ignore this flag. All three JSON messages use `v: 0` and the current `matchId`. The WebSocket heartbeat remains independent.
+
+1. A visible Godot client sends `sample_ping` about every five seconds while playing. Its `sentMs` is a positive safe integer from the client's monotonic clock.
+2. The server replies with `sample_pong`, echoing `sentMs`. The client ignores stale replies. A pong does not reset the snapshot stall timer.
+3. The client sends `client_sample` with integer round-trip `pingMs` (0–60000), integer `fps` (0–1000), screen `width` and `height` (each 1–32768 pixels, CSS pixels on web), and `browser` (`chrome`, `edge`, `firefox`, `safari`, `opera`, `other` or `native`). Browser classification happens locally.
+
+The report may also include integer counters for the visible interval since the previous report or match start. `minFps` (0–1000) is the minimum engine FPS. `lowFpsMs` measures time below 30 FPS. `snapshots` counts snapshots with advancing ticks, `skippedTicks` counts gaps in those ticks and `maxSnapshotGapMs` measures the longest gap between arrivals. All four counters other than `minFps` are bounded to 0–60000. The client excludes the countdown pause and resets the arrival baseline after resuming or hiding the tab. Older clients may omit these fields.
+
+The server accepts at most one ping and one report per seat per four seconds during the matching active game. It supplies identity from the seat and logs only the listed measurements plus the current acknowledgement lag and standard event fields. Samples have no effect on gameplay.
+
 ## Client → server
 
 Every message in both tables also requires the common fields `v: 0` and `type: string`; the tables list the additional fields.

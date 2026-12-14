@@ -16,6 +16,7 @@ RUN mkdir data && chown node:node data
 # The commit this image was built from, so `docker inspect` shows what is live.
 # It comes last because a new value invalidates the cache of later steps.
 ARG GIT_SHA=unknown
+ENV GIT_SHA=$GIT_SHA
 LABEL org.opencontainers.image.revision=$GIT_SHA
 
 # The image's unprivileged user, not root.
