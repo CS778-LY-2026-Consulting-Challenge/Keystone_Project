@@ -80,6 +80,14 @@ The admin API can replace this split for the next match with a share of bots for
 
 Each bot can pick up one speed power-up per match. It leaves any further speed power-ups on the floor for other players.
 
+### Bot ghosts (#376)
+
+[Ghost decisions](src/ghost-bots.js) use the current bot difficulty, squad visibility and the combat engine's blast tiles. Beginners patrol, regular ghosts search up to two moves ahead and advanced ghosts up to five. Patrols remember the last six tiles and can turn back at dead ends. Once eligible to bomb, a ghost waits up to 39 ticks for a target before considering open ground. It can wait longer while approaching an opponent or protecting an ally's exit.
+
+In **Admin → Bots**, living bots and ghosts share one roster and one difficulty per bot. The Ghost badge indicates a change of state. A knockout preserves the bot’s current difficulty. The same page provides per-bot edits, a match-wide tier, redistribution by count and default percentages for new matches.
+
+The [ghost rules](../shared/ghost-rules.md#bot-ghosts-376) describe knockout, targeting and cooldowns. Run `node --test server/test/bots.test.js server/test/ghosts.test.js` from the repository root to check both bot and player ghosts.
+
 ## Bomb rules (#101)
 
 ### Personal combat stats (#260)
@@ -128,7 +136,7 @@ For a local Godot Web check, export the Web preset and serve `build/web` at `htt
 - Slow receivers exceeding 256 KiB of queued outgoing data close with 1008. These local-test limits need measurement before 99-player deployment; they are not load-test results.
 - Disconnected match participants remain in the roster until the room is discarded. Binary clients can resume their seat within 30 seconds. A player who resumes within the first 10 seconds and is still alive keeps playing. An intentional exit knocks out a living player immediately and releases the seat.
 
-Ghost play is disabled by default. Enable it for new matches through the [admin API](ADMIN.md#post-adminapiconfig). Clients that support ghost controls can choose to play as a ghost after a normal knockout or resume as an automatically activated ghost if knocked out while disconnected. With current clients, ghost play ends one minute before the time limit. If an older ghost-capable client joins before the match starts, the whole room uses the final collapse warning as the ghost deadline. The default time between successful ghost bomb placements is five seconds. A room with an older client uses at least ten seconds for that match. The [shared ghost rules](../shared/ghost-rules.md) describe eligibility, movement and bomb cooldowns.
+Ghost play is disabled by default. When enabled, knocked-out bots automatically become ghosts while ghost play is open. They use the same movement, Kick, placement checks, cooldown and deadline as human ghosts. Enable it for new matches through the [admin API](ADMIN.md#post-adminapiconfig). Clients that support ghost controls can choose to play as a ghost after a normal knockout or resume as an automatically activated ghost if knocked out while disconnected. With current clients, ghost play ends one minute before the time limit. If an older ghost-capable client joins before the match starts, the whole room uses the final collapse warning as the ghost deadline. The default time between successful ghost bomb placements is five seconds. A room with an older client uses at least ten seconds for that match. The [shared ghost rules](../shared/ghost-rules.md) describe eligibility, movement and bomb cooldowns.
 
 The automated tests use Node's test runner, deterministic simulation steps and actual loopback WebSockets. They cover invite capacity, countdown cancellation and restart, 99-seat filling, distinct floor spawns, authoritative movement, 20 Hz delivery, burst folding, stale sequences, timeout, walls, lobby cleanup, version/type errors, retrying on the same connection, admission/rate/size limits, invalid UTF-8, missing pongs in both lobby and match phases, readiness withdrawal, empty/control-character names, version-error precedence, idempotent disconnect cleanup and mixed-case keyboard releases. They do not establish Godot Web compatibility, live deployment or 99-player performance; those require integration and load tests.
 

@@ -169,7 +169,17 @@ test('the mix form binds its draft to the match returned with its bot data', () 
   vm.runInContext(between('function showMix(', 'function fillMixNext('), context);
   context.showMix(state);
   assert.equal(context.mixNowFilledFor, 'match-A');
-  assert.equal(elements.get('mix-now-rows').dataset.key, 'match-A 1');
+  const rows = elements.get('mix-now-rows');
+  assert.equal(rows.dataset.key, 'match-A 1');
+  const writes = [];
+  context.writeMix = (_, counts) => writes.push(counts);
+  context.tallyBots = () => ({ beginner: 0, regular: 1, advanced: 0 });
+  context.showMix(state);
+  assert.equal(writes.at(-1).regular, 1);
+  rows.dataset.draft = 'true';
+  context.tallyBots = () => ({ beginner: 0, regular: 0, advanced: 1 });
+  context.showMix(state);
+  assert.equal(writes.length, 1, 'polling preserves an edited draft');
 });
 
 test('a drafted bot mix keeps its displayed match ID when fresher bot data arrives', async () => {
@@ -200,3 +210,52 @@ for (const changed of ['session', 'draft']) {
     assert.equal(context.mixNowFilledFor, changed === 'session' ? 'match-A' : 'new-draft');
   });
 }
+
+test('ghost rows share the same difficulty controls and match ID as living bots', async () => {
+  const elements = new Map(), controls = [], writes = [], rows = [];
+  const displayed = data('A');
+  displayed.bots = [
+    { ...displayed.bots[0], alive: false, ghost: true, difficulty: 'regular', x: 4, y: 7 },
+    { playerId: 11, alive: true, difficulty: 'beginner' },
+    { playerId: 12, alive: false, ghost: false, difficulty: 'advanced' },
+  ];
+  const { context } = harness({
+    botsData: displayed, BOT_TIERS: ['beginner', 'regular', 'advanced'], botTierFilter: 'all',
+    setOptions() {},
+    segmented(current, disabled, pick) { controls.push({ current, disabled, pick }); return { children: [] }; },
+    row(cells) { rows.push(cells); return { cells: cells.map(() => ({ append() {} })) }; },
+    element: () => ({}),
+    $(id) {
+      if (!elements.has(id)) elements.set(id, {
+        value: id === 'bots-status' ? 'ghost' : '', replaceChildren() {}, append() {},
+        previousElementSibling: { querySelector: () => ({}) },
+      });
+      return elements.get(id);
+    },
+    act: (done, request) => request(),
+    api: (method, path, body) => writes.push({ ...body }),
+  });
+  vm.runInContext(between('function showBots(', '// Three buttons, one per bot tier'), context);
+  context.showBots(context.lastState);
+  assert.equal(elements.has('ghost-bulk'), false);
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0][4], '4, 7');
+  assert.equal(controls.length, 2);
+  assert.ok(controls.slice(1).every(control => !control.disabled && control.current === 'regular'));
+  context.botsData = data('B');
+  controls[0].pick('advanced');
+  controls[1].pick('beginner');
+  assert.deepEqual(writes, [
+    { roomId: 'A', matchId: 'match-A', difficulty: 'advanced' },
+    { roomId: 'A', matchId: 'match-A', difficulty: 'beginner', playerId: 10 },
+  ]);
+  context.botsData = displayed;
+  elements.get('bots-status').value = 'all';
+  controls.length = 0;
+  context.showBots(context.lastState);
+  assert.deepEqual(controls.slice(1).map(control => control.disabled), [false, false, true]);
+  displayed.phase = 'finished';
+  controls.length = 0;
+  context.showBots(context.lastState);
+  assert.ok(controls.every(control => control.disabled));
+});

@@ -1,5 +1,6 @@
 import { randomInt, randomUUID } from 'node:crypto';
 import { BOT_DIFFICULTIES, BotController, forecastDanger } from './bots.js';
+import { blocksTeammate } from './ghost-bots.js';
 import { Combat, FUSE_MS, INVULNERABILITY_MS, MAX_HEARTS } from './combat.js';
 import ghostDefaults from './ghost-config.json' with { type: 'json' };
 import {
@@ -268,12 +269,16 @@ export function playerCounts(room) {
     ghosts: room.players.filter(player => player.ghostMode === 'ghost').length };
 }
 
+function setPlayerGhostMode(room, player, mode) {
+  player.ghostMode = mode;
+  room.ghostRevision++;
+}
+
 // Mode changes consume queued input without carrying held movement into the new mode.
 function setGhostMode(client, mode) {
   const activity = client.room.activity?.get(client.player);
   if (activity) activity.idleMs = 0;
-  client.player.ghostMode = mode;
-  client.room.ghostRevision++;
+  setPlayerGhostMode(client.room, client.player, mode);
   client.pendingGhostReturnTargetId = undefined;
   if (client.pending) client.ackSeq = client.pending.lastSeq;
   client.pending = null;
@@ -281,11 +286,19 @@ function setGhostMode(client, mode) {
 }
 
 function endGhostPlay(room) {
+  for (const bot of room.bots) {
+    if (bot.ghostMode === 'ghost') setPlayerGhostMode(room, bot, 'spectating');
+  }
   for (const client of room.members) {
     if (client.player.ghostMode === 'ghost' || client.player.ghostMode === 'choosing') {
       setGhostMode(client, 'spectating');
     }
   }
+}
+
+function ghostBombReady(player, room) {
+  return player.lastGhostBombAtMs === undefined ||
+    room.tick * TICK_MS - player.lastGhostBombAtMs >= room.settings.ghostBombCooldownMs;
 }
 
 function ghostPlayOpen(room) {
@@ -328,6 +341,21 @@ function findGhostLandingBeside(room, targetId) {
     if (room.combat.isOpenFloor(x, y)) return { x, y };
   }
   return null;
+}
+
+// Resolve bot knockouts after combat so a collapsed tile cannot become a ghost spawn.
+function updateBotGhosts(room) {
+  if (!ghostPlayOpen(room)) return;
+  for (const [bot, controller] of room.botControllers) {
+    if (bot.hp > 0 || bot.ghostMode === 'spectating') continue;
+    if (!ensureGhostFloor(bot, room.combat)) {
+      setPlayerGhostMode(room, bot, 'spectating');
+    } else if (!bot.ghostMode) {
+      bot.wasGhost = true;
+      setPlayerGhostMode(room, bot, 'ghost');
+      controller.startGhost(room.tick);
+    }
+  }
 }
 
 function becomeGhost(client, landing = null) {
@@ -533,11 +561,11 @@ export class Game {
     return room.players.filter(player => room.botControllers.has(player)).map(bot => {
       const { playerId, displayName, squadId, hp, x, y, maxBombs, blastRange, speed } = bot;
       return { playerId, displayName, squadId, difficulty: room.botControllers.get(bot).difficulty,
-        hp, alive: hp > 0, x, y, maxBombs, blastRange, speed };
+        hp, alive: hp > 0, ghost: bot.ghostMode === 'ghost', x, y, maxBombs, blastRange, speed };
     });
   }
-  // Sets the difficulty of one bot, or of every bot when playerId is undefined, while the match
-  // runs. Bots read their difficulty every tick, so the change takes effect on the next tick.
+  // A bot keeps the same controller and tier when it becomes a ghost.
+  // Controllers use the new tier on their next decision without resetting their timers.
   // Returns the number of bots changed, or null when the room or player cannot take it.
   setBotDifficulty(room, difficulty, playerId) {
     if (room.phase !== 'playing' || !BOT_DIFFICULTIES.includes(difficulty)) return null;
@@ -1746,6 +1774,17 @@ export class Game {
       const dangerAt = forecastDanger(room.combat, warnedWave, this.ventDangerForBots(room, elapsedMs));
       const activeBots = [];
       for (const [bot, controller] of room.botControllers) {
+        if (bot.ghostMode === 'ghost') {
+          const ready = ghostBombReady(bot, room);
+          if (room.tick >= controller.nextMoveTick) {
+            const move = controller.chooseGhostMove(bot, room, ready,
+              opponent => !this.isConcealedFromSquad(opponent, bot.squadId, room));
+            this.movePlayer(bot, controller, move, room);
+          }
+          // Placement is independent of the movement timer, just like a human's input.
+          if (ready) activeBots.push([bot, controller]);
+          continue;
+        }
         if (bot.hp === 0 || room.tick < controller.nextMoveTick) continue;
         const moveInterval = this.ticksPerStep(bot.x, bot.y, bot.speed, room.combat,
           this.activeCurseType(bot, elapsedMs) === 'slow');
@@ -1784,11 +1823,15 @@ export class Game {
         }
       }
       for (const [bot, controller] of activeBots) {
+        const canSeeOpponent = opponent => !this.isConcealedFromSquad(opponent, bot.squadId, room);
+        if (bot.ghostMode === 'ghost') {
+          if (controller.wantsGhostBomb(bot, room, canSeeOpponent)) bombPlacements.push(bot);
+          continue;
+        }
         const curseType = this.activeCurseType(bot, elapsedMs);
         if (curseType === 'no_bomb') continue;
         const moveInterval = this.ticksPerStep(bot.x, bot.y, bot.speed, room.combat, curseType === 'slow');
-        if (controller.wantsBomb(bot, room, dangerAt, moveInterval,
-          opponent => !this.isConcealedFromSquad(opponent, bot.squadId, room))) bombPlacements.push(bot);
+        if (controller.wantsBomb(bot, room, dangerAt, moveInterval, canSeeOpponent)) bombPlacements.push(bot);
       }
       const placementSet = new Set(bombPlacements);
       for (const player of room.players) {
@@ -1799,8 +1842,9 @@ export class Game {
       for (const player of orderedPlacements) {
         const isGhost = player.ghostMode === 'ghost';
         if (!isGhost && this.activeCurseType(player, elapsedMs) === 'no_bomb') continue;
-        if (isGhost && player.lastGhostBombAtMs !== undefined &&
-            elapsedMs - player.lastGhostBombAtMs < room.settings.ghostBombCooldownMs) continue;
+        if (isGhost && !ghostBombReady(player, room)) continue;
+        // Recheck in placement order: an earlier bomb may have closed another exit.
+        if (isGhost && room.botControllers.has(player) && blocksTeammate(player, player.x, player.y, room)) continue;
         if (!room.combat.placeBomb(player, room.tick)) continue;
         const bomb = room.combat.bombs.get(player.y * this.map.width + player.x);
         if (room.combat.activeBombs.get(player.playerId) > START.bombs) countUse(room, player, 'bomb');
@@ -1811,6 +1855,8 @@ export class Game {
           { bombId: bomb.bombId, x: player.x, y: player.y });
         if (isGhost) {
           player.lastGhostBombAtMs = elapsedMs;
+          const readyTick = room.tick + Math.ceil(room.settings.ghostBombCooldownMs / TICK_MS);
+          room.botControllers.get(player)?.planGhostBomb(readyTick);
           room.ghostRevision++;
         }
       }
@@ -1902,6 +1948,7 @@ export class Game {
           : survivingSquads === 0 ? 'all_eliminated' : 'time_limit');
       }
       // Landing uses settled combat tiles and only runs while the match is still playing.
+      updateBotGhosts(room);
       for (const client of room.members) this.updateGhostAfterCombat(client);
       this.snapshot(room, room.members, { tileChanges: [...tileChanges.values()], hitsByAttacker });
     }

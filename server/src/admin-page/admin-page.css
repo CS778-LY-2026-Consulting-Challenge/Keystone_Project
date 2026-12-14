@@ -932,6 +932,11 @@ input[type="search"] {
 	min-width: 12rem;
 }
 
+.badge.bot-ghost {
+	margin-left: 0.5rem;
+	color: var(--accent);
+}
+
 tr.down td {
 	color: var(--muted);
 }
@@ -956,10 +961,28 @@ tr.down td {
 	margin-left: auto;
 }
 
+.bot-settings {
+	margin-bottom: 1rem;
+	align-items: start;
+}
+
+.bot-settings summary {
+	cursor: pointer;
+	font-weight: 600;
+}
+
+.bot-settings summary::marker {
+	color: var(--accent);
+}
+
+.bot-settings form {
+	margin-top: 0.75rem;
+}
+
 /* --- Bot mix ----------------------------------------------------------------------- */
 
 .columns.even {
-	grid-template-columns: repeat(auto-fit, minmax(22rem, 1fr));
+	grid-template-columns: repeat(auto-fit, minmax(min(100%, 22rem), 1fr));
 }
 
 .panel-title {
