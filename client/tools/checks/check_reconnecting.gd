@@ -1,5 +1,5 @@
 ## Checks the match notice for stalls (#114) and resyncs (#148), including snapshots applied by the match view, and
-## that the quiet start countdown is not taken for a stall.
+## that the quiet start countdown is not taken for a stall. Also checks playtest samples (#415).
 ## It needs no server: it sets Connection's match state by hand.
 ## Run from the repo root. The first command is only needed once on a fresh clone, to import the art:
 ##   godot --headless --path client --import
@@ -16,7 +16,20 @@ var _failures := 0
 var _reports := []
 
 
+class SampleConnection:
+	extends "res://network/connection.gd"
+
+	var sent: Array[Dictionary] = []
+	var writable := true
+
+	func send(message: Dictionary) -> bool:
+		if writable:
+			sent.append(message)
+		return writable
+
+
 func _initialize() -> void:
+	_check_samples()
 	var connection: Node = root.get_node("Connection")
 	connection.set_process(false) # The checks call _update_match_stalled() themselves.
 	connection.match_stalled_changed.connect(func(stalled: bool) -> void: _reports.append(stalled))
@@ -25,6 +38,9 @@ func _initialize() -> void:
 	await process_frame
 	var notice: CanvasLayer = main.get_node("Reconnecting")
 	var limit: int = connection.STALL_NOTICE_MSEC
+	# A simulated past message must be later than the default quiet deadline (zero).
+	while Time.get_ticks_msec() <= limit + 100:
+		await process_frame
 
 	connection._in_match = false
 	connection._last_message_msec = Time.get_ticks_msec() - limit * 5
@@ -75,10 +91,70 @@ func _initialize() -> void:
 
 	_check_start_countdown(connection, notice)
 	_check_resync(connection, main, notice)
+	await process_frame # Let the returning start screen finish its deferred intro setup.
 	main.free()
 	if _failures == 0:
-		print("All %d reconnecting notice checks passed." % _checks)
+		print("All %d reconnecting and sampling checks passed." % _checks)
 	quit(1 if _failures > 0 else 0)
+
+
+func _check_samples() -> void:
+	var connection := SampleConnection.new()
+	var agents := {
+		"Chrome/1 Safari/1 Edg/1": "edge", "Chrome/1 Safari/1 OPR/1": "opera",
+		"FxiOS/1 Safari/1": "firefox", "CriOS/1 Safari/1": "chrome",
+		"Version/1 Safari/1": "safari", "Unknown/1": "other",
+	}
+	for agent: String in agents:
+		_check(SampleConnection._browser_family(agent) == agents[agent], "browser family: " + agent)
+
+	var start := {"matchId": "one", "tick": 0, "map": {"width": 5, "height": 5}, "clientSamples": true}
+	connection._on_match_start(start)
+	connection._attach_match_state({"tick": 0})
+	connection._last_snapshot_msec -= 4000
+	connection._attach_match_state({"tick": 1})
+	_check(connection._max_snapshot_gap == 0, "samples: countdown pause excluded")
+	connection._last_snapshot_msec -= 120
+	connection._attach_match_state({"tick": 4})
+	connection._attach_match_state({"tick": 4})
+	connection._attach_match_state({"tick": 3})
+	_check(connection._received_snapshots == 3 and connection._skipped_ticks == 2
+		and connection._max_snapshot_gap >= 120, "samples: count advancing ticks and gaps once")
+
+	connection._sample_sent_msec = 1
+	connection._report_sample({"matchId": "old", "sentMs": 1})
+	connection._report_sample({"matchId": "one", "sentMs": 2})
+	_check(connection.sent.is_empty() and connection._received_snapshots == 3, "samples: ignore stale pongs")
+	var pong := '{"v":0,"type":"sample_pong","matchId":"one","sentMs":1}'
+	connection._handle_text(pong)
+	connection._handle_text(pong)
+	_check(connection.sent.size() == 1 and connection.sent[0].sentMs == 1
+		and connection.sent[0].skippedTicks == 2 and connection.sent[0].snapshots == 3,
+		"samples: one matching report with the measured counters")
+	_check(connection._received_snapshots == 0 and connection._skipped_ticks == 0
+		and connection._max_snapshot_gap == 0, "samples: a sent report clears window totals")
+
+	connection._attach_match_state({"tick": 6})
+	connection._sample_sent_msec = 1
+	connection.writable = false
+	connection._handle_text(pong)
+	_check(connection._skipped_ticks == 1 and connection._received_snapshots == 1,
+		"samples: keep the baseline across reports and retain counters on failed send")
+	connection.writable = true
+	connection._sample_sent_msec = 1
+	connection._set_page_visible(false)
+	connection._attach_match_state({"tick": 100})
+	connection._set_page_visible(true)
+	connection._handle_text(pong)
+	connection._attach_match_state({"tick": 200})
+	_check(connection.sent.size() == 1 and connection._received_snapshots == 2
+		and connection._skipped_ticks == 1, "samples: tab return excludes hidden time and stale replies")
+	connection._on_match_start({"matchId": "two", "map": start.map})
+	connection._attach_match_state({"tick": 1})
+	_check(not connection._client_samples and connection._received_snapshots == 0
+		and connection._last_sample_tick == -1 and connection._skipped_ticks == 0,
+		"samples: a new match clears state and requires opt-in")
+	connection.free()
 
 
 ## The server sends no snapshots during the start countdown (match_start.startCountdownMs), so the stall notice counts

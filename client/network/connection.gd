@@ -105,6 +105,7 @@ var _quiet_until_msec := 0
 var _match_id := ""
 var _client_samples := false
 var _sample_sent_msec := -1
+var _next_sample_msec := 0
 var _fps_min := 1000
 var _fps_ready_msec := -1
 var _low_fps_msec := 0
@@ -162,6 +163,7 @@ func _on_visibility_changed(_args: Array) -> void:
 
 func _set_page_visible(visible: bool) -> void:
 	_page_visible = visible
+	_sample_sent_msec = -1
 	_last_frame_msec = -1
 	_last_snapshot_msec = -1
 	_last_sample_tick = -1
@@ -316,7 +318,8 @@ func _process(_delta: float) -> void:
 				if fps < 30 and _last_frame_msec >= 0:
 					_low_fps_msec += now - _last_frame_msec
 				_last_frame_msec = now
-				if _sample_sent_msec < 0 or now - _sample_sent_msec >= 5000:
+				if now >= _next_sample_msec:
+					_next_sample_msec = now + 5000
 					_sample_sent_msec = now
 					send({"type": "sample_ping", "matchId": _match_id, "sentMs": now})
 			if _silence_msec(now) > MATCH_SILENCE_LIMIT_MSEC:
@@ -349,20 +352,23 @@ func _report_sample(message: Dictionary) -> void:
 		return
 	if message.matchId != _match_id or message.sentMs != _sample_sent_msec:
 		return
-	var ping := Time.get_ticks_msec() - _sample_sent_msec
+	var sent_ms := _sample_sent_msec
+	_sample_sent_msec = -1
+	var ping := Time.get_ticks_msec() - sent_ms
 	var size := DisplayServer.screen_get_size()
 	var browser := "native"
 	if OS.has_feature("web"):
 		browser = _browser_family(str(JavaScriptBridge.get_interface("navigator").userAgent))
 		var screen := JavaScriptBridge.get_interface("screen")
 		size = Vector2i(int(screen.width), int(screen.height))
-	send({"type": "client_sample", "matchId": _match_id, "pingMs": mini(ping, 60000),
+	var sent := send({"type": "client_sample", "matchId": _match_id, "sentMs": sent_ms, "pingMs": mini(ping, 60000),
 		"minFps": _fps_min, "lowFpsMs": mini(_low_fps_msec, 60000),
 		"maxSnapshotGapMs": mini(_max_snapshot_gap, 60000), "skippedTicks": mini(_skipped_ticks, 60000),
 		"snapshots": mini(_received_snapshots, 60000),
 		"fps": clampi(roundi(Engine.get_frames_per_second()), 0, 1000), "browser": browser,
 		"width": clampi(size.x, 1, 32768), "height": clampi(size.y, 1, 32768)})
-	_reset_sample_window()
+	if sent:
+		_reset_sample_window()
 
 
 func _reset_sample_window() -> void:
@@ -655,6 +661,7 @@ func _on_match_start(message: Dictionary) -> void:
 	_match_id = match_id
 	_client_samples = message.get("clientSamples") == true
 	_sample_sent_msec = -1
+	_next_sample_msec = 0
 	_reset_sample_window()
 	_last_frame_msec = -1
 	_last_snapshot_msec = -1

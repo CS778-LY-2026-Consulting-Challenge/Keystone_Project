@@ -19,6 +19,7 @@ export function decode(data, binary = false) {
   if (type === 'sample_ping' || type === 'client_sample') {
     if (typeof message.matchId !== 'string' || message.matchId.length !== 36) return fail();
     if (type === 'sample_ping') return positive(message.sentMs) ? { message } : fail();
+    if (message.sentMs !== undefined && !positive(message.sentMs)) return fail();
     const { pingMs, fps, browser, width, height } = message;
     for (const key of ['minFps', 'lowFpsMs', 'maxSnapshotGapMs', 'skippedTicks', 'snapshots']) {
       const value = message[key];

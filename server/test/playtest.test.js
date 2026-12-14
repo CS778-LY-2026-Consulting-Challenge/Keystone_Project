@@ -1,7 +1,28 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import { EventLog, EVENT_LIMIT } from '../src/event-log.js';
 import { Game } from '../src/game.js';
 import { report } from '../playtest-report.js';
+
+test('high-volume telemetry stays in JSONL without displacing either admin event window', async t => {
+  const log = new EventLog(undefined, assert.fail);
+  t.after(() => log.close());
+  const room = { matchId: 'match' };
+  const rows = [{ type: 'knockout', matchId: room.matchId }];
+  for (let i = 0; i < EVENT_LIMIT; i++) {
+    for (const type of ['bomb', 'positions', 'client_sample', 'server_sample']) {
+      rows.push({ type, matchId: type === 'server_sample' ? null : room.matchId, tick: i });
+    }
+  }
+  rows.push({ type: 'leave', matchId: room.matchId });
+  for (const row of rows) log.record(row, room);
+  await log.flush();
+  const expected = [rows[0], rows.at(-1)];
+  assert.deepEqual(log.recent(EVENT_LIMIT), expected);
+  assert.deepEqual(log.recentForMatch(room, EVENT_LIMIT), expected);
+  assert.deepEqual((await readFile(log.path, 'utf8')).trim().split('\n').map(JSON.parse), rows);
+});
 
 test('human activity skips the lobby, idle heartbeats, disconnected time and spectator positions', async () => {
   const events = [];

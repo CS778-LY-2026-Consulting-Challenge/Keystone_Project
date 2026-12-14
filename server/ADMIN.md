@@ -162,7 +162,9 @@ curl -fsS -H "Authorization: Bearer $ADMIN_TOKEN" "$ADMIN_API/events?limit=50"
 curl -fsS -H "Authorization: Bearer $ADMIN_TOKEN" "$ADMIN_API/log" -o events.jsonl
 ```
 
-`GET /events` returns `{ "events": [...] }` in oldest-to-newest order within the requested window. `limit` defaults to 50 and accepts integers from 1 to 200. The latest 200 records are kept in memory for the current process. `GET /log` serves the full JSONL file as an attachment, one event per line in recording order. The local default is `server/data/playtest.jsonl`. Use `EVENT_LOG_PATH` to set a different path. Docker stores it on the `event-log` volume, so the file survives container replacement.
+`GET /events` returns `{ "events": [...] }` in oldest-to-newest order within the requested window. `limit` defaults to 50 and accepts integers from 1 to 200. The global and per-match windows each retain up to 200 events. Both exclude `bomb`, `positions`, `client_sample` and `server_sample` so frequent reports cannot push out joins, departures and knockouts. The full download includes all four types.
+
+`GET /log` serves the full JSONL file as an attachment, one event per line in recording order. The local default is `server/data/playtest.jsonl`. Use `EVENT_LOG_PATH` to set a different path. Docker stores it on the `event-log` volume, so the file survives container replacement.
 
 Add `matchId` from `GET /state` to `GET /events` to read the current match of a room. Each room keeps up to 200 events for its match independently of the global event window. The endpoint returns `404` after the room is removed or starts another match. Use the downloaded JSONL log to look up those matches or older events by `matchId`.
 

@@ -569,14 +569,19 @@ export class Game {
     if (type === 'sample_ping' || type === 'client_sample') {
       const { room, player } = client;
       if (room?.phase !== 'playing' || message.matchId !== room.matchId) return;
-      const now = this.now();
       if (type === 'sample_ping') {
+        const now = this.now();
         if (now < player.nextPingAt) return;
         player.nextPingAt = now + 4000;
+        client.pendingSample = { matchId: room.matchId, sentMs: message.sentMs };
         client.send('sample_pong', { matchId: room.matchId, sentMs: message.sentMs });
       } else {
-        if (now < player.nextSampleAt) return;
-        player.nextSampleAt = now + 4000;
+        // A slow pong can put two valid reports less than four seconds apart.
+        // Consume one report per accepted ping, scoped to this socket and match.
+        const pending = client.pendingSample;
+        if (pending?.matchId !== room.matchId ||
+            (message.sentMs !== undefined && message.sentMs !== pending.sentMs)) return;
+        client.pendingSample = null;
         const { pingMs, fps, browser, width, height } = message;
         const { minFps, lowFpsMs, maxSnapshotGapMs, skippedTicks, snapshots } = message;
         const ackLagTicks = client.lastAckTick >= 0 ? room.tick - client.lastAckTick : null;
@@ -1464,9 +1469,8 @@ export class Game {
       return true;
     }
     if (player.kick || player.ghostMode === 'ghost') {
-      if (room.combat.kickBomb(x, y, [dx, dy], room.tick, player)) {
-        countUse(room, player, player.hp > 0 ? 'kick' : 'ghostKick');
-      }
+      const kind = player.hp > 0 ? 'kick' : 'ghostKick';
+      room.combat.kickBomb(x, y, [dx, dy], room.tick, player, () => countUse(room, player, kind));
     }
     return false;
   }
