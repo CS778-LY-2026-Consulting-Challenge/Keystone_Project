@@ -6,12 +6,27 @@ Each match starts with a **3, 2, 1** countdown over the island, so you can see w
 
 Bombs explode **2 seconds** after you plant them (or **1.2 seconds** with **Fast Fuse**). A chain reaction or Remote can set them off sooner.
 
+- [Free movement](#free-movement)
 - [Winning and ranking](#winning-and-ranking)
 - [Island terrain](#island-terrain)
 - [Finding and picking up items](#finding-and-picking-up-items)
 - [What each item does](#what-each-item-does)
 - [Ghosts and spectating](#ghosts-and-spectating)
 - [Bot difficulty](#bot-difficulty)
+
+## Free movement
+
+Players move continuously along tile lanes instead of jumping tile by tile.
+
+- **Coordinates and lane model.** Positions use fixed-point integer units with `UNITS_PER_TILE = 240`. Tile `(tx, ty)` has its center at `(tx * 240, ty * 240)` and occupies `[tx - 0.5, tx + 0.5) × [ty - 0.5, ty + 0.5)`. A player's center tile is `centerTile(px, py) = (floor((px + 120) / 240), floor((py + 120) / 240))`, so an exact halfway boundary (`.5`) rounds deterministically toward `+x` or `+y`. At every tick, at least one axis stays aligned to a lane center (`px % 240 == 0` or `py % 240 == 0`). Each player has a `1 × 1` tile movement collider and players do not collide with each other. When advancing along an axis, movement sweeps every tile the `1 × 1` collider would newly cover and clamps at the boundary of the first impassable tile, so a player never overlaps a wall at any configured speed cap.
+- **Four directions only.** You can only move `up`, `down`, `left`, `right` or stop (`none`)—there is no diagonal movement and no diagonal speed gain. Turning onto a perpendicular lane while off-center happens as an L-shaped step: the character aligns the perpendicular axis first, then spends any remaining per-tick budget along the primary axis.
+- **Holding two direction keys.** The primary direction `move` follows Last-Key-Wins (the most recently pressed key that is still held; releasing it falls back to the previously held key). With `move2Fallback` enabled (default `true`, configured in `match_start.movement`), if `move` is blocked with zero displacement and a perpendicular direction key `move2` is also held, the character spends the tick's budget moving along `move2` and faces `move2`—so holding right and pressing up slides along a north wall until the next opening. **Kick takes priority over `move2` fallback**: when lane-aligned and pressing `move` into a stationary (non-sliding) kickable bomb (with Kick and without Bomb Pass), you kick the bomb instead of sliding past it via `move2`. If the blocking bomb is already sliding (and therefore not kickable again), Kick does not trigger and `move2` fallback is allowed. When `move2Fallback` is `false`, a blocked `move` stops in place.
+- **Corner nudging.** Enabled by default with `nudgeReach = 120` units (`0.50` tile, configurable via `match_start.movement`, tunable e.g. `120–144`). When off-center on the perpendicular axis, the character aligns toward the nearest lane `L0` if both the transition tile `(curA, L0)` and the tile ahead in `L0` are passable; otherwise, if the adjacent lane `L1` is within `nudgeReach` and both `(curA, L1)` and the tile ahead in `L1` are passable, the character slides toward `L1`. Sideways nudging moves at normal speed and never triggers Kick.
+- **Pushing into a wall.** Holding a direction into a solid wall (`#`), breakable wall (`+`) or map edge with zero displacement still updates your facing and shows visible wall-push feedback: a sustained slower walk animation, a subtle forward lean, procedural foot dust and a bump sound on initial contact.
+- **Placing a bomb between two tiles.** A bomb is always placed on the player's `centerTile(px, py)` (the tile covering at least 50% of the player, rounding exact `.5` toward `+x` / `+y`). If that tile already holds a bomb, placement fails and never falls back to an adjacent tile. Same-tick ties go to ascending `playerId`.
+- **Walking off a newly placed bomb.** Bomb blocking uses a stateless overlap rule: `overlaps(p, T)` is true iff `|px - T.x * 240| < 240` and `|py - T.y * 240| < 240`. An active bomb blocks entry unless you currently overlap it (or are alive with Bomb Pass). Anyone overlapping a newly placed bomb—the placer, other living players or ghosts—can walk off in any open direction and even turn back while still overlapping. Once completely separated (`overlaps == false`), the bomb becomes permanently solid for that player.
+- **Hit detection and shared geometry primitives.** Bomb blasts and erupting volcanic vents check a shrunken square hurtbox centered on `(px, py)` with half-width `hurtRadius` (default `48` units / `0.20` tile; a `0.40 × 0.40` tile box). When `hurtRadius > 0`, a blast or vent tile `(cx, cy)` hits a player iff `|px - cx * 240| < 120 + hurtRadius` and `|py - cy * 240| < 120 + hurtRadius` (`< 168` units / `0.70` tile at default `hurtRadius = 48`). When `hurtRadius == 0` (center-tile mode), a tile hits iff `centerTile(px, py) == (cx, cy)`, so an exact halfway midpoint (such as `px = 1320`, which resolves to column 6) hits column 6 rather than missing both adjacent tiles. With `hurtRadius > 0`, a player straddling two tiles can have their hurtbox span both tiles, so a blast on either tile hits them (still at most one heart lost per tick, credited to the lowest qualifying `bombId`). All combat, terrain and future final-stage hazard or boss checks share three geometry primitives: `centerTile`, `hurtTiles(hurtRadius)` and `colliderTiles` (the 1–2 tiles overlapped by the `1 × 1` movement collider).
+- **Speed and terrain cap.** Per-tick speed uses the existing `ticksPerStep()` at the player's `centerTile` at the start of the tick: `unitsPerTick = clamp(floor(240 * num / (den * ticksPerStep)), 1, 144)`, with `num/den = 1/1` for living players and `4/5` for ghosts. The cap `maxUnitsPerTick = 144` (`12.0` tiles/s at 20 Hz) preserves the Speed 2 + ice boost while keeping high-speed movement controllable.
 
 ## Winning and ranking
 
@@ -37,10 +52,12 @@ On the default schedule, the first collapse removes tiles one minute after the m
 
 | Tile | What to expect |
 |---|---|
-| **Ice** | Your next step is faster when you leave an ice tile. |
-| **Mud and quicksand** | Leaving either tile slows your next step. Quicksand slows you more than mud. |
-| **Cover** | Living players are hidden from distant rivals. A nearby rival or active rival ghost can reveal you within two steps. Bombs and explosions stay visible. |
-| **Healing tile** | Step onto a ready tile while missing a heart to heal one heart. The tile recharges after 20 seconds. |
+| **Ice** | Increases your movement speed while your `centerTile` is on an intact ice tile (no sliding inertia; capped at `12.0` tiles/s). |
+| **Mud and quicksand** | Slow your movement while your `centerTile` is on either tile. Quicksand slows you more than mud. |
+| **Cover** | Living players whose `centerTile` is on an intact cover tile are hidden from distant rivals. A nearby rival or active rival ghost can reveal you within two tiles. Bombs and explosions stay visible. |
+| **Healing tile** | Move your `centerTile` onto a ready tile while missing a heart to heal one heart. The tile recharges after 20 seconds. |
+| **Volcanic vent** | Cycles through calm, warning and erupting phases. Erupting vents detonate bombs on them and damage living players whose `hurtRadius = 48` hurtbox overlaps the vent tile. |
+| **Collapsing ground** | Eliminates living players whose `centerTile` collapses. Survivors overlapping an adjacent newly collapsed tile are never pulled into the hole and can always retreat toward their safe `centerTile`. |
 
 [Terrain rules](protocol-v0.md#ice-tiles-274)
 
@@ -63,8 +80,8 @@ A coloured outline on the item identifies Remote, Pierce, Throw Glove and Bomb P
 |---|---|---|
 | **Bomb** | Adds one slot for a bomb you can have active at the same time. A bomb frees the slot when it goes off or is removed. | Start with one slot and build up to four. With two slots, you can place a second bomb while the first fuse is still running. |
 | **Range** | Adds one tile to the reach of later bombs in each of the four directions. The blast also covers the tile where the bomb sits. | Start with one tile of reach and build up to four. With two tiles of reach and nothing in the way, the blast covers nine tiles altogether. |
-| **Speed** | Shortens the time to move one tile. On ordinary floor at default settings, a human takes about 0.20 seconds per tile at the start, 0.15 seconds after one upgrade and 0.10 seconds after two. | Humans can gain two Speed upgrades. Bots can gain one. |
-| **Kick** | Try to walk into an active bomb to send it sliding in that direction. You stay on your tile. The bomb stops before a living player, another bomb, a wall or a gap. It slides past ghosts. | One pickup unlocks Kick for living players. Ghosts can kick without the pickup. If the person in front is taking a step, both tiles of their step block the bomb until it finishes. If the bomb is already under a living player, it stays put. The fuse and blast reach stay the same. A blast can set off a sliding bomb. If you are the last player to move the bomb with a kick, its hits on other players count toward your damage and kills. |
+| **Speed** | Increases continuous movement speed via `ticksPerStep()`: on ordinary floor at default settings, a human moves at `5.0` tiles/s (`60` units/tick) at the start, `6.67` tiles/s (`80` units/tick) after one upgrade and `10.0` tiles/s (`120` units/tick) after two (capped at `12.0` tiles/s / `144` units/tick on ice). | Humans can gain two Speed upgrades. Bots can gain one. |
+| **Kick** | Press toward an adjacent resting bomb while lane-aligned to send it sliding in that direction. You stay put. Kick takes priority over `move2` fallback for stationary (non-sliding) bombs, while an already sliding bomb allows `move2` fallback instead; sideways corner nudging never triggers Kick. The bomb stops before a living player, another bomb, a wall or a gap. It slides past ghosts. | One pickup unlocks Kick for living players. Ghosts can kick without the pickup. Every tile overlapped by a living player's `1 × 1` collider (`colliderTiles`, one or two tiles while straddling) blocks a sliding bomb. If a bomb is already overlapped by a living player, it stays put. The fuse and blast reach stay the same. A blast can set off a sliding bomb. If you are the last player to move the bomb with a kick, its hits on other players count toward your damage and kills. |
 | **Shield** | Absorbs the next damaging blast, saves your heart and gives one second of blast protection. The shield is used up. | You can hold one shield. A collapsing tile can still knock you out. |
 | **Heal** | Restores one heart on pickup. | At two hearts, it brings you to three. At three hearts, it stays on the ground for someone else. |
 | **Remote** | Press **E** to trigger all the active bombs you placed. Normal fuses and chain reactions still apply. | One pickup unlocks Remote. A bomb can still explode before you press **E**. |
@@ -72,7 +89,7 @@ A coloured outline on the item identifies Remote, Pierce, Throw Glove and Bomb P
 | **Throw Glove** | Press **F** while standing on a bomb or facing an adjacent resting bomb to lob it 3 tiles forward over walls, bombs and players. If the landing tile is blocked, the bomb bounces forward one tile at a time until it finds open floor, stopping safely before collapsed ground or the map edge. | One pickup unlocks Throw Glove (living players only). A thrown bomb keeps its fuse, owner, reach and pierce setting. |
 | **Bomb Pass** | Lets you walk right through active bombs instead of being blocked by them. | One pickup unlocks Bomb Pass (living players only). If you also hold Kick, walking into a bomb steps onto it rather than kicking it. You still cannot place a second bomb on top of an existing one. |
 | **Fast Fuse** | Your later bombs detonate in **1.2 seconds** instead of 2 seconds. | One pickup unlocks Fast Fuse. Bombs you placed earlier keep their original fuse duration. |
-| **Mischief Skull** | Applies a random 8-second curse: reversed movement, slowed steps, no bomb placement, or automatic bomb drops. Touch another living uncursed player to pass the remaining curse. | Not held or dropped on knockout. Clears on expiry or knockout, and blasts burn skulls on the floor. |
+| **Mischief Skull** | Applies a random 8-second curse: reversed movement, slowed movement, no bomb placement, or automatic bomb drops. Come within `1.0` tile center-to-center (`dx² + dy² <= 240²`) of another living uncursed player to pass the remaining curse. | Not held or dropped on knockout. Clears on expiry or knockout, and blasts burn skulls on the floor. |
 
 ## Ghosts and spectating
 
@@ -91,7 +108,7 @@ When ghost play is disabled or the ghost deadline has passed, you can spectate, 
 
 ### Playing as a ghost
 
-- Move with **WASD** or the arrow keys at 80% of the starting speed. Walls and holes still block you. If the ground under you collapses while you are an active ghost, the game moves you to the nearest available floor. If there is no space to land, you spectate. Explosions cannot damage ghosts.
+- Move freely with **WASD** or the arrow keys at 80% (`4/5`) of starting speed (`4.0` tiles/s on plain floor), subject to ice, mud and quicksand multipliers, corner nudging and `move2` fallback. Walls, holes and un-overlapped active bombs still block you, while newly placed bombs you overlap allow you to walk off. If the ground under your `centerTile` collapses while you are an active ghost, the game moves you to the center of the nearest available floor. If there is no space to land, you spectate. Explosions cannot damage ghosts.
 - Use **Space** to plant a bomb. Ghost bombs can damage enemies, break walls and trigger other bombs. Your blasts spare squadmates. A ghost has one bomb slot and range 1, because your upgrades dropped when you were knocked out. Bombs you placed while alive still use the range they had. Damage to enemies and enemy knockouts count toward your personal combat stats.
 - Ghost bombs have a **5-second cooldown** by default. A room with an older client uses at least **10 seconds**. The ghost panel shows the countdown for your match.
 
