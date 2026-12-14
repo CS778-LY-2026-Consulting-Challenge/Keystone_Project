@@ -45,7 +45,7 @@ test('uniqueDisplayName disambiguates duplicates case-insensitively within 24 Un
   assert.equal(decoded.message.displayName, secondEmoji);
 });
 
-test('two or more players with the same name in a room get unique names in lobby, roster and events', () => {
+test('duplicate names are unique in the lobby and roster and stay out of events', () => {
   const events = [];
   const game = new Game({ startCountdownMs: 0, onEvent: event => events.push(event) });
   const a = makeClient(game);
@@ -88,8 +88,9 @@ test('two or more players with the same name in a room get unique names in lobby
     assert.equal('requestedDisplayName' in entry, false);
   }
 
-  const joinEventNames = events.filter(e => e.type === 'join').map(e => e.displayName);
-  assert.deepEqual(joinEventNames, ['Alice', 'Alice (2)', 'ALICE (3)', 'Alice (2)']);
+  const joinedIds = events.filter(e => e.type === 'join').map(e => e.playerId);
+  assert.deepEqual(joinedIds, [a, b, c, d].map(member => member.client.player.playerId));
+  assert.doesNotMatch(JSON.stringify(events), /alice|displayName/i);
 });
 
 test('play_again disambiguates collisions across rooms and restores the base name when free', () => {

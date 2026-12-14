@@ -290,6 +290,7 @@ class FakePlayer {
         break;
       }
       case 'match_start': {
+        // Ignore clientSamples. Scripted players have no rendered frames or screen to report.
         // The server holds tick 0 and sends no snapshots for startCountdownMs. Like the Godot client, send input
         // from GO, and count the silence, the snapshot rate and the step's setup up to GO.
         const countdownMs = message.startCountdownMs ?? 0;

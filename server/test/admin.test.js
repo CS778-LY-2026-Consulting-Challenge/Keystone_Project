@@ -216,8 +216,7 @@ test('recent events wrap at 200 while JSONL retains all events across server res
   }
   const { events: recent } = await assertNoStore(await request('events?limit=200'), 200);
   assert.equal(recent.length, 200);
-  assert.equal(recent[0].displayName, 'Guest 5');
-  assert.equal(recent.at(-1).displayName, 'Guest 104');
+  assert.ok(recent.every(event => !('displayName' in event)));
   assert.deepEqual(await assertNoStore(await request('events'), 200), { events: recent.slice(-50) });
   assert.deepEqual(await assertNoStore(await request('events?limit=1'), 200), { events: recent.slice(-1) });
 
@@ -228,6 +227,7 @@ test('recent events wrap at 200 while JSONL retains all events across server res
     assert.match(response.headers.get('content-type'), /^application\/x-ndjson/);
     assert.match(response.headers.get('content-disposition'), /attachment;.*events\.jsonl/);
     const body = await response.text();
+    assert.ok(!body.includes('Guest '));
     assert.ok(body.endsWith('\n'));
     assert.ok(!body.includes('127.0.0.1') && !body.includes(TOKEN));
     return body.trimEnd().split('\n').map(line => JSON.parse(line));
@@ -790,7 +790,10 @@ test('admin state follows a match through a disconnect, an expired seat and the 
   const { events } = await assertNoStore(await admin('/admin/api/events'), 200);
   const summaries = events.filter(event => event.type === 'match_end' && event.matchId === matchId);
   assert.equal(summaries.length, 1);
-  assert.deepEqual(summaries[0], {
+  const { ghostMsByPlayer, activity, ...summary } = summaries[0];
+  assert.ok(activity[guestSeat.playerId]);
+  assert.equal(Object.keys(ghostMsByPlayer).length, 2);
+  assert.deepEqual(summary, {
     type: 'match_end', at: summaries[0].at, roomId: finished.roomId, matchId, tick: room.tick,
     reason: 'last_squad', winnerSquadId: squadId, elapsedMs: finished.elapsedMs,
     humans: 2, connected: 1, bots: 97, alive: 2, ghosts: 0

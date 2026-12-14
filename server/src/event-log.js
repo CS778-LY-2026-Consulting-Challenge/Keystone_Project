@@ -5,6 +5,7 @@ import { dirname, join, resolve } from 'node:path';
 import { finished } from 'node:stream/promises';
 
 export const EVENT_LIMIT = 200;
+const PERIODIC = new Set(['positions', 'client_sample', 'server_sample']);
 
 class RecentEvents {
   #events = new Array(EVENT_LIMIT);
@@ -31,6 +32,7 @@ export class EventLog {
   #done;
   #error;
   #temporaryDirectory;
+  #skipped = 0;
 
   constructor(path, onError) {
     if (path === undefined) {
@@ -47,6 +49,19 @@ export class EventLog {
   }
 
   record(event, room) {
+    // Shed periodic samples first if the disk falls behind. Never wait on disk in a game tick.
+    const periodic = PERIODIC.has(event.type);
+    if (this.#stream.writableLength > 1024 * 1024 && periodic) {
+      this.#skipped++;
+      return;
+    }
+    if (this.#skipped) {
+      event = { ...event, skippedSamplesBefore: this.#skipped };
+      this.#skipped = 0;
+    }
+    if (!this.#stream.destroyed) this.#stream.write(`${JSON.stringify(event)}\n`);
+    // Keep high-volume telemetry in the download without evicting admin events.
+    if (periodic || event.type === 'bomb') return;
     this.#events.record(event);
     if (room && event.matchId) {
       let match = this.#roomEvents.get(room);
@@ -56,7 +71,6 @@ export class EventLog {
       }
       match.events.record(event);
     }
-    if (!this.#stream.destroyed) this.#stream.write(`${JSON.stringify(event)}\n`);
   }
 
   recent(limit) {

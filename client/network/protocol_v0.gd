@@ -36,6 +36,8 @@ static func decode_fields(message: Dictionary, map_size: Vector2i) -> bool:
 			valid = _read_lobby(message)
 		"match_start":
 			valid = _read_match_start(message)
+		"sample_pong":
+			valid = _non_empty_string(message.get("matchId")) and _read_ints(message, ["sentMs"], 1)
 		"snapshot":
 			valid = _read_snapshot(message, map_size)
 		"ghost_state":

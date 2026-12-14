@@ -183,7 +183,8 @@ test('knocked-out player plays again straight into a new bot-filled match withou
   assert.equal(playAgainEvents[0].roomId, joined1.roomId);
   assert.equal(playAgainEvents[0].matchId, start1.matchId);
   assert.equal(playAgainEvents[0].playerId, joined1.playerId);
-  assert.equal(playAgainEvents[0].displayName, 'Alice');
+  assert.equal(playAgainEvents[0].nextPlayerId, joined2.playerId);
+  assert.equal(playAgainEvents[0].displayName, undefined);
   assert.equal(playAgainEvents[0].playerKind, 'human');
   assert.equal(playAgainEvents[0].nextRoomId, joined2.roomId);
   assert.equal(events.filter(e => e.type === 'leave' && e.roomId === joined1.roomId && e.playerId === joined1.playerId).length, 0);
