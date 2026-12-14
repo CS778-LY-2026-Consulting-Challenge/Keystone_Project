@@ -1,7 +1,7 @@
 class_name StartScreen
 extends Control
 ## The first screen: the game's name over a living island, a menu down the left, and your character and
-## name on the right. Create Room makes a room for 27 players in 9 squads, Join Room asks for an invite
+## name on the right. Create Room makes a room for 99 players in 33 squads, Join Room asks for an invite
 ## code, Find Match is not ready yet, and Quit closes the desktop build (the web build has no Quit).
 ## The character picked here is the one you play in every match (#236).
 ## Opened with the fixed playtest link (`?room=playtest`, #417), the menu starts with Join Playtest, which takes you
@@ -134,6 +134,7 @@ func request_playtest() -> void:
 ## Shows Join Playtest at the top of the menu and gives it the focus. Used when the game is opened from the
 ## playtest link.
 func open_playtest() -> void:
+	_menu.move_child(playtest_button, 0)
 	playtest_button.show()
 	# The menu fits six lines above the status strip. The web build has no Quit, so it has room. A desktop build,
 	# opened with --room=playtest to try this locally, drops the locked Find Match instead.

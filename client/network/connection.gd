@@ -49,8 +49,9 @@ const RESUME_WINDOW_MSEC := 30000
 const MATCH_REPLACED_CLOSE_CODE := 4000
 const MATCH_LEFT_CLOSE_CODE := 4001
 const LEAVE_CLOSE_TIMEOUT_MSEC := 1000
-## A full 99-player snapshot uses about 8 KiB. Leave room for queued snapshots on the web.
-const INBOUND_BUFFER_BYTES := 512 * 1024
+## While a web tab is hidden, room updates can queue ahead of match_start. Keep room for
+## a full 99-player join burst, the countdown and the first snapshots until frames resume.
+const INBOUND_BUFFER_BYTES := 4 * 1024 * 1024
 ## Protocol v0: after these close codes the client waits for the player to try again.
 const NO_RETRY_CLOSE_CODES := [1007, 1008, 1009]
 ## Reconnect delays are 1, 2, 4 and 8 seconds, then 10 seconds, each varied by ±25%.
@@ -107,6 +108,18 @@ var _last_message_msec := 0
 ## snapshots. The stall notice and the silence checks count from here. Each match_start sets it.
 var _quiet_until_msec := 0
 var _match_id := ""
+var _client_samples := false
+var _sample_sent_msec := -1
+var _next_sample_msec := 0
+var _fps_min := 1000
+var _fps_ready_msec := -1
+var _low_fps_msec := 0
+var _last_frame_msec := -1
+var _last_snapshot_msec := -1
+var _last_sample_tick := -1
+var _max_snapshot_gap := 0
+var _skipped_ticks := 0
+var _received_snapshots := 0
 var _match_map_size := Vector2i.ZERO
 var _last_json_snapshot_tick := -1
 var _match_roster: Array[Dictionary] = []
@@ -155,7 +168,14 @@ func _on_visibility_changed(_args: Array) -> void:
 
 func _set_page_visible(visible: bool) -> void:
 	_page_visible = visible
+	_sample_sent_msec = -1
+	_last_frame_msec = -1
+	_last_snapshot_msec = -1
+	_last_sample_tick = -1
 	if _page_visible:
+		# The first Godot FPS update can include the hidden interval. Allow a
+		# second update before sampling frames or sending an overdue ping.
+		_fps_ready_msec = Time.get_ticks_msec() + 2100
 		_resync_after_focus()
 	elif _in_match:
 		match_input_suspended.emit()
@@ -305,6 +325,8 @@ func get_tick_rate_hz() -> int:
 
 
 func _process(_delta: float) -> void:
+	if _fps_ready_msec < 0:
+		_fps_ready_msec = Time.get_ticks_msec() + 1100
 	_update_match_resyncing()
 	_update_match_stalled()
 	if _resume_deadline_msec > 0 and Time.get_ticks_msec() >= _resume_deadline_msec:
@@ -337,6 +359,7 @@ func _process(_delta: float) -> void:
 			_play_again_sent_msec = 0
 			_play_again_fallback()
 		elif _in_match and not _match_finished and _joined_on_socket and _page_visible:
+			_sample_frame(now)
 			if _silence_msec(now) > MATCH_SILENCE_LIMIT_MSEC:
 				_close_socket()
 				_on_closed(-1)
@@ -345,6 +368,67 @@ func _process(_delta: float) -> void:
 					_request_snapshot(false)
 				if now - _last_ack_msec >= ACK_INTERVAL_MSEC:
 					_ack_snapshot()
+
+
+func _sample_frame(now: int) -> void:
+	if not _client_samples or now < _fps_ready_msec:
+		return
+	var fps := clampi(roundi(Engine.get_frames_per_second()), 0, 1000)
+	_fps_min = mini(_fps_min, fps)
+	if fps < 30 and _last_frame_msec >= 0:
+		_low_fps_msec += now - _last_frame_msec
+	_last_frame_msec = now
+	if now >= _next_sample_msec:
+		_next_sample_msec = now + 5000
+		_sample_sent_msec = now
+		send({"type": "sample_ping", "matchId": _match_id, "sentMs": now})
+
+
+## Reduce the user agent locally. Only a fixed family label leaves the client.
+static func _browser_family(agent: String) -> String:
+	if "Edg/" in agent or "EdgA/" in agent or "EdgiOS/" in agent:
+		return "edge"
+	if "OPR/" in agent:
+		return "opera"
+	if "Firefox/" in agent or "FxiOS/" in agent:
+		return "firefox"
+	if "Chrome/" in agent or "CriOS/" in agent:
+		return "chrome"
+	if "Safari/" in agent:
+		return "safari"
+	return "other"
+
+
+func _report_sample(message: Dictionary) -> void:
+	if not _client_samples or not _in_match or _match_finished or not _page_visible:
+		return
+	if message.matchId != _match_id or message.sentMs != _sample_sent_msec:
+		return
+	var sent_ms := _sample_sent_msec
+	_sample_sent_msec = -1
+	var ping := Time.get_ticks_msec() - sent_ms
+	var size := DisplayServer.screen_get_size()
+	var browser := "native"
+	if OS.has_feature("web"):
+		browser = _browser_family(str(JavaScriptBridge.get_interface("navigator").userAgent))
+		var screen := JavaScriptBridge.get_interface("screen")
+		size = Vector2i(int(screen.width), int(screen.height))
+	var sent := send({"type": "client_sample", "matchId": _match_id, "sentMs": sent_ms, "pingMs": mini(ping, 60000),
+		"minFps": _fps_min, "lowFpsMs": mini(_low_fps_msec, 60000),
+		"maxSnapshotGapMs": mini(_max_snapshot_gap, 60000), "skippedTicks": mini(_skipped_ticks, 60000),
+		"snapshots": mini(_received_snapshots, 60000),
+		"fps": clampi(roundi(Engine.get_frames_per_second()), 0, 1000), "browser": browser,
+		"width": clampi(size.x, 1, 32768), "height": clampi(size.y, 1, 32768)})
+	if sent:
+		_reset_sample_window()
+
+
+func _reset_sample_window() -> void:
+	_fps_min = 1000
+	_low_fps_msec = 0
+	_max_snapshot_gap = 0
+	_skipped_ticks = 0
+	_received_snapshots = 0
 
 
 func _drain_socket_packets(drop_binary: bool = false) -> bool:
@@ -526,6 +610,9 @@ func _handle_text(text: String) -> void:
 		return
 	message.v = PROTOCOL_VERSION
 	var type: String = message.type
+	if type == "sample_pong":
+		_report_sample(message)
+		return
 	if type == "ghost_state":
 		if _in_match and _ghost_controls and message.matchId == _match_id and message.tick >= _ghost_state_tick:
 			var states: Dictionary = {}
@@ -632,6 +719,13 @@ func _on_match_start(message: Dictionary) -> void:
 	else:
 		match_input_suspended.emit()
 	_match_id = match_id
+	_client_samples = message.get("clientSamples") == true
+	_sample_sent_msec = -1
+	_next_sample_msec = 0
+	_reset_sample_window()
+	_last_frame_msec = -1
+	_last_snapshot_msec = -1
+	_last_sample_tick = -1
 	_in_match = true
 	_resume_token = str(message.get("resumeToken", ""))
 	_resume_deadline_msec = 0
@@ -659,6 +753,15 @@ func _on_match_start(message: Dictionary) -> void:
 
 
 func _attach_match_state(snapshot: Dictionary) -> void:
+	if _client_samples and _page_visible and snapshot.tick > _last_sample_tick:
+		var now := Time.get_ticks_msec()
+		# Ignore the intentional pause between spawn and GO.
+		if _last_sample_tick > 0:
+			_max_snapshot_gap = maxi(_max_snapshot_gap, now - _last_snapshot_msec)
+			_skipped_ticks += int(snapshot.tick) - _last_sample_tick - 1
+		_last_sample_tick = int(snapshot.tick)
+		_last_snapshot_msec = now
+		_received_snapshots += 1
 	snapshot.erase("ghostStates") # This is a client-side field, filled only from validated ghost_state messages.
 	if _ghost_controls and _ghost_state_tick >= 0 and _ghost_state_tick <= snapshot.tick:
 		snapshot["ghostStates"] = _ghost_states

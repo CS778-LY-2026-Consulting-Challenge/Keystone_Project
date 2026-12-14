@@ -1,7 +1,6 @@
 class_name SquadCard
 extends PanelContainer
-## One squad in the lobby: its number, its three seats side by side and a Join button. It is laid out in
-## squad_card.tscn; the lobby adds one per squad in lobby_state.squads and calls show_squad() on every update.
+## The pinned card in squad_card.tscn shows the local squad and its three seats.
 
 signal join_pressed(squad_id: int)
 

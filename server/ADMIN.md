@@ -158,28 +158,63 @@ curl -fsS -H "Authorization: Bearer $ADMIN_TOKEN" -H 'Content-Type: application/
 
 ## Playtest events (#116)
 
+Use the full log after a playtest to answer these questions (#415).
+
+- How long did matches last, who won, and how did bot counts affect outcomes?
+- What knocked players out, which power-ups did they collect, and how long did they play as ghosts?
+- Who left early, resumed, or chose Play again? How many reached another match?
+- At which match ticks did round-trip time rise or frame rate fall? Do those patterns differ by browser family or screen size?
+- Which spawn points, terrain and routes see early knockouts? How quickly do players move and place their first bomb?
+- How often do players use their power-ups, hit themselves, choose ghost play or reconnect? How does each bot tier perform?
+
 ```sh
 curl -fsS -H "Authorization: Bearer $ADMIN_TOKEN" "$ADMIN_API/events?limit=50"
 curl -fsS -H "Authorization: Bearer $ADMIN_TOKEN" "$ADMIN_API/log" -o events.jsonl
 ```
 
-`GET /events` returns `{ "events": [...] }` in oldest-to-newest order within the requested window. `limit` defaults to 50 and accepts integers from 1 to 200. The latest 200 records are kept in memory for the current process. `GET /log` serves the full JSONL file as an attachment, one event per line in recording order. The local default is `server/data/events.jsonl`. Use `EVENT_LOG_PATH` to set a different path. Docker stores it on the `event-log` volume, so the file survives container replacement.
+`GET /events` returns `{ "events": [...] }` in oldest-to-newest order within the requested window. `limit` defaults to 50 and accepts integers from 1 to 200. The global and per-match windows each retain up to 200 events. Both exclude `bomb`, `positions`, `client_sample` and `server_sample` so frequent reports cannot push out joins, departures and knockouts. The full download includes all four types.
+
+`GET /log` serves the full JSONL file as an attachment, one event per line in recording order. The local default is `server/data/playtest.jsonl`. Use `EVENT_LOG_PATH` to set a different path. Docker stores it on the `event-log` volume, so the file survives container replacement.
 
 Add `matchId` from `GET /state` to `GET /events` to read the current match of a room. Each room keeps up to 200 events for its match independently of the global event window. The endpoint returns `404` after the room is removed or starts another match. Use the downloaded JSONL log to look up those matches or older events by `matchId`.
 
-Each event includes `type`, UTC timestamp `at`, `roomId`, `matchId`, and simulation `tick`. Lobby events have a null `matchId` and `tick`. For player identity the log records anonymous IDs and in-game nicknames only. It never records IP addresses, request headers, admin tokens or resume tokens.
+Each event includes `type`, UTC timestamp `at`, `roomId`, `matchId`, and simulation `tick`. Lobby events have a null `matchId` and `tick`. Link lobby joins to participants by `roomId` and `playerId`, then group events by `matchId`. Count a departure followed by a resumed join separately from a permanent exit. Follow Play again to the next lobby and check its participants to confirm another start. Independent visits have no persistent player identifier.
+
+The log uses anonymous seat IDs. It excludes real names, nicknames, IP addresses, invite codes, raw user agents, request headers and tokens. Older `events.jsonl` files may contain nicknames. The default local and Docker paths now use a fresh `playtest.jsonl`. If overriding `EVENT_LOG_PATH`, choose a fresh path before collecting data. The download still uses the filename `events.jsonl`.
 
 | Event | Additional data |
 |---|---|
-| `join`, `leave` | Player ID, squad ID, nickname and player kind. A resumed join has `resumed: true`; a join from Play again has `playAgain: true`. A leave includes `voluntary`. |
-| `play_again` | Player ID, squad ID, nickname, player kind and `nextRoomId` when a knocked-out or finished player leaves a match via **Play again** (#147). Recorded on the old match instead of `leave`. |
+| `join`, `leave` | Player ID, squad ID and player kind. A resumed join has `resumed: true`. A join from Play again has `playAgain: true`. A leave includes `voluntary` and `midMatch`. |
+| `play_again` | Departure from the old match with `midMatch`, `nextRoomId` and `nextPlayerId`. This replaces the old seat's `leave` event. |
+| `pickup` | Successful collection with the [power-up tile code](../shared/power-ups.md) in `powerUp` and position `x`, `y`. |
+| `client_sample` | Optional self-reported `pingMs`, `fps`, `browser`, `width` and `height`. Hidden pages skip reports. Missing samples can also mean a stalled connection or an older client. |
 | `hit` | Victim and credited attacker IDs, bomb ID, damage and remaining hearts. A shielded hit has `damage: 0`. |
-| `knockout` | Player and cause (`bomb`, `collapse` or `disconnect`). Bomb knockouts identify the bomb and the attacker credited for it. After a dropped connection, a `disconnect` knockout is recorded only if the player is still alive when the 10-second grace period expires. |
-| `ghost_bomb` | Player and position of a successful ghost bomb placement. |
+| `knockout` | Player and cause (`bomb`, `vent`, `collapse` or `disconnect`). Bomb knockouts identify the bomb and the attacker credited for it. After a dropped connection, a `disconnect` knockout is recorded only if the player is still alive when the 10-second grace period expires. |
+| `bomb`, `ghost_bomb` | Successful placement with `bombId`, player, and tile `x`, `y`. Match hits to placements by match and bomb ID. |
+| `ghost_choice` | Accepted explicit choice (`ghost` or `spectate`) and previous mode in `from`. Automatic changes on disconnect or timeout are excluded. |
+| `heal` | A heart restored on a healing tile and its coordinates. Pickup hearts use `pickup` with code `h`. |
+| `positions` | Once per simulation second, `points` contains `[playerId, x, y, ghostFlag]` for connected human seats that are alive or playing as ghosts. |
+| `server_sample` | Once per wall-clock second while any match is active, process CPU, RSS and heap bytes, outgoing bytes/s, connection count, tick count, P95 and maximum tick time in ms. Room, match and tick are null. Correlate via UTC timestamps. |
 | `bot_difficulty` | `difficulty` and the number of `bots` changed through the admin API. `playerId` names the bot when only one changed. |
 | `bot_mix` | The `beginner`, `regular` and `advanced` counts set through `POST /admin/api/bots/mix`. |
-| `match_start` | Start reason (`lobby`, `play_again`, `admin_start` or `admin_reset`), `playtest: true` for a [playtest](#running-a-playtest-417) match, effective settings, and human and bot counts. |
-| `match_end` | Finish reason, `winnerSquadId` (null for no winner), elapsed simulation time in `elapsedMs`, and human, bot, connected, alive and active ghost counts at the end. A room removed after its last seat leaves or expires ends with `abandoned`. A running match still retained at server shutdown ends with `server_shutdown`. |
+| `match_start` | Start reason (`lobby`, `play_again`, `admin_start` or `admin_reset`), `playtest: true` for a [playtest](#running-a-playtest-417) match, effective settings, human and bot counts, and `participants` with `playerId`, `squadId` and `playerKind` for each seat. |
+| `match_end` | Finish reason, `winnerSquadId` (null for no winner), elapsed simulation time in `elapsedMs`, and human, bot, connected, alive and active ghost counts at the end. `ghostMsByPlayer` maps each human ID to simulation milliseconds in ghost mode, including disconnected ghost seats until expiry. A room removed after its last seat leaves or expires ends with `abandoned`. A running match still retained at server shutdown ends with `server_shutdown`. |
+
+### Offline analysis
+
+After downloading the complete file, run this command from the repository root with Node.js 22 or newer.
+
+```sh
+node server/playtest-report.js events.jsonl > report.json
+```
+
+The report groups seats by match and includes tile counts keyed by `"x,y"` for movement, ghost movement, placements, pickups and deaths. Movement samples cover humans. The other maps include bots. Use `match_start` for the map, server build SHA (`unknown` without a valid `GIT_SHA`), spawn coordinates, starting bot difficulty and lobby wait in wall-clock milliseconds. Admin resets have no lobby wait. A lobby exit without a start can be timed from the original join and leave rows.
+
+- **Activity.** `match_end.activity` contains human first successful movement, terrain time and inactivity in simulation ms. An uninterrupted stretch of at least 10 seconds without movement input or an action counts in full as AFK. Neutral input heartbeats do not interrupt it. Disconnects, spectator mode and the countdown are excluded. Blocked movement counts as activity. The log never stores individual keys. The first bomb time includes automatic placements. Knockouts record coordinates and survival time. Surviving seats use match length in the report.
+- **Retention.** The report links consecutive starts only through Play again. `exitAfterKnockoutMs` measures wall time to a departure and clears on resume. `resumeRate` uses resumable drops as its denominator, including connection replacement. A resumed join records `reconnectMs`. First-choice shares cover only players who made an explicit choice. An unfinished match or a download before the last departure can have incomplete totals.
+- **Combat.** Hit rate is the fraction of placed bombs that hit at least one other player, including shield blocks. Ghost bomb damage follows the original placement. Damage dealt and kills follow game credit including kicks. Self-knockouts use that same credit. Damage taken counts hearts removed by hits. Bot kills per minute divide credited kills by assigned bot seat minutes, including eliminated seats and mid-game tier changes.
+- **Power-ups.** `uses` counts successful kicks, throws, remote triggers, shield blocks, healing pickups, skull applications and transfers. Passive upgrades count steps with speed, steps through bombs, placements above the default simultaneous capacity, and placements with upgraded range, piercing or fast fuse. These measure use while equipped, without estimating how much advantage each gave.
+- **Performance.** Ping summaries use the sampled round trips. See the [optional client counters](../shared/protocol-v0.md#optional-playtest-samples-415). `ackLagTicks` is the server tick minus the last acknowledged snapshot tick, or null before an acknowledgement. Snapshot gaps can reflect pauses, resyncs, or delayed processing and cannot establish packet loss. Final partial windows may be absent. The server skips periodic samples when more than 1 MiB of file writes are queued and adds `skippedSamplesBefore` to the next accepted event. Check `skippedSamples` in the report and monitor disk space during long tests. The file is append-only.
 
 ## `GET /admin/api/state`
 
@@ -189,7 +224,7 @@ curl -fsS -H "Authorization: Bearer $ADMIN_TOKEN" https://cs778.gaoharry.com/adm
 
 For a local server, use `http://127.0.0.1:3000/admin/api/state`.
 
-The server runs many rooms at once: each invite link has its own room of up to 27 people in nine squads, which becomes its own 99-player match. The [playtest link](#running-a-playtest-417) leads to one more room of the same size. `rooms` lists all of them. A room is listed from `create_room` until its last player leaves, so finished matches stay listed while someone is still on the results screen. A match can stay listed with `connected: 0` while a living player is in their 10-second disconnect grace period or a binary client has a seat they can resume within 30 seconds of disconnecting.
+The server runs many rooms at once: each invite link has its own room of up to 99 people in 33 squads, which becomes its own 99-player match. The [playtest link](#running-a-playtest-417) leads to one more room of the same size. `rooms` lists all of them. A room is listed from `create_room` until its last player leaves, so finished matches stay listed while someone is still on the results screen. A match can stay listed with `connected: 0` while a living player is in their 10-second disconnect grace period or a binary client has a seat they can resume within 30 seconds of disconnecting.
 
 ```json
 {

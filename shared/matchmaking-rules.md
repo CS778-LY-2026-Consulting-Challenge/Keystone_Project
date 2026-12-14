@@ -8,7 +8,7 @@ Rules for **Find Match** matchmaking in Block 2 (#349), so the server queue (#37
 |---|---|
 | Maximum queue wait | **15 seconds** from when the earliest player in the batch entered the queue |
 | Matchmade lobby countdown | **5 seconds** fixed countdown starting immediately when the matchmade lobby is created (never paused or reset), for **20 seconds** hard worst-case wait before `match_start` |
-| Early start when full | Immediately when the queue reaches `roomCapacity` human players (`27` now; `99` after #370) |
+| Early start when full | Immediately when the queue reaches `roomCapacity` human players (`99` by default) |
 | Minimum human players | **1** — a solo player still gets a match when the 15-second wait expires |
 | Bot filling | **Yes** — bots fill empty seats up to **99 total players**, following the server's bot-fill and admin API settings |
 | Friends queueing together | **No (solo queue only)** in Sprint 3 — friends play together via **Create Room** / **Join Room** (and **Play Again** keeps former squadmates together) |
@@ -19,7 +19,7 @@ Rules for **Find Match** matchmaking in Block 2 (#349), so the server queue (#37
 - **15-second hard cap per player.** Each queued entry records its `queuedAt` timestamp. The active batch deadline is `oldest.queuedAt + 15_000 ms`, where `oldest` is the earliest player still in the queue.
   - Joining the queue never resets or extends the deadline for players already waiting.
   - If the oldest queued player cancels or disconnects, the deadline recalculates from the next oldest remaining player's `queuedAt` (launching immediately if that player has already waited 15 seconds). If the queue becomes empty, the timer stops.
-- **Immediate launch when full.** As soon as the queue holds at least `roomCapacity` human players (`27` now; `99` once #370 raises `ROOM_CAPACITY`), the server immediately takes the first `roomCapacity` players in FIFO order and forms a matchmade lobby without waiting for the timer. Any remaining queued players stay in the queue with their original `queuedAt` timestamps for the next batch.
+- **Immediate launch when full.** As soon as the queue holds at least `roomCapacity` human players (`99` by default), the server immediately takes the first `roomCapacity` players in FIFO order and forms a matchmade lobby without waiting for the timer. Any remaining queued players stay in the queue with their original `queuedAt` timestamps for the next batch.
 - **Timer expiry launch.** When the 15-second deadline is reached with at least one player in the queue, the server takes all queued players (up to `roomCapacity`) and forms a matchmade lobby. Even a single queued player starts a match rather than waiting indefinitely.
 - **Queue status and cancelling.** While queued, players see the current queued player count, the room's human capacity (`targetCount`, equal to `roomCapacity`) and the remaining wait time (rounded up to whole seconds). A player can cancel at any time before a match is formed and return to the start screen without penalty.
 - **Disconnects while queued.** If a queued player's WebSocket closes or drops, the server removes them from the queue immediately, recalculates the batch deadline from the oldest remaining player, and updates `queue_status` for the remaining queued players. On the client (#373), a drop while queued (before `joined`) returns to the start screen with a retryable error rather than silently re-queueing, so the player knows their queue wait was interrupted and can press **Find Match** again.
@@ -64,6 +64,6 @@ For automated tests and playtest tuning, the server may expose the queue wait ca
 |---|---|---|
 | `MATCHMAKING_WAIT_MS` | `15_000` (15 s) | Maximum time any player waits in the queue before a matchmade lobby is formed |
 | `MATCHMAKING_LOBBY_COUNTDOWN_MS` | `5_000` (5 s) | Fixed countdown in a matchmade lobby starting immediately on creation (cannot be paused or reset) |
-| `ROOM_CAPACITY` | `27` (`99` after #370) | Human player count that triggers immediate launch from the queue |
+| `ROOM_CAPACITY` | `99` | Human player count that triggers immediate launch from the queue |
 | `MAX_SEATS` | `99` | Total match roster size after bot filling |
 | `SQUAD_SIZE` | `3` | Seats per squad |

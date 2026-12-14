@@ -8,7 +8,7 @@
 ## It prints each failed check and exits with code 1 if there are any.
 extends SceneTree
 
-const START_SCENE := preload("res://screens/start/start.tscn")
+const START_SCENE := preload("res://screens/start/room_start.tscn")
 const Profile = preload("res://screens/start/profile.gd")
 const UiArt = preload("res://screens/ui/ui_art.gd")
 const MapView = preload("res://match/map/map.gd")
@@ -82,6 +82,8 @@ func _check_screen() -> void:
 	Profile.save_name("Harry")
 	Profile.save_character("knight")
 	var screen: StartScreen = START_SCENE.instantiate()
+	_check(screen.get_node("%CreateRoom").get("caption") == "Host up to 99 players in 33 squads",
+		"screen: the scene itself shows the current room capacity before scripts run")
 	root.add_child(screen)
 	await process_frame
 	await process_frame

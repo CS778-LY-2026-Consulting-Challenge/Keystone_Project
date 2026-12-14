@@ -5,10 +5,15 @@ extends Control
 
 const UiArt = preload("res://screens/ui/ui_art.gd")
 
-## The 96 px character sheet at 64 px: each 16 px art pixel is 4 screen pixels.
-const SPRITE_SCALE := 2.0 / 3.0
 ## How far the feet are below the middle of a sheet frame, in sheet pixels.
 const FEET := 40.0
+
+## Keep art pixels whole at 48, 64 and 96 px on the compact, standard and pinned seats.
+@export_enum("Compact:48", "Standard:64", "Large:96") var sprite_size := 64:
+	set(value):
+		sprite_size = value
+		if is_node_ready():
+			_place()
 
 ## The name of a sheet in assets/player/characters/. Empty shows the ring alone.
 @export var character := "":
@@ -31,7 +36,6 @@ var _sprite := AnimatedSprite2D.new()
 
 func _init() -> void:
 	custom_minimum_size = Vector2(96, 78)
-	_sprite.scale = Vector2.ONE * SPRITE_SCALE
 	add_child(_sprite)
 
 
@@ -53,7 +57,9 @@ func _feet() -> Vector2:
 
 func _place() -> void:
 	# A little above the middle of the ring, so the front of the ring shows under the feet.
-	_sprite.position = (_feet() - Vector2(0, FEET * SPRITE_SCALE + 4.0)).round()
+	var sprite_scale := sprite_size / 96.0
+	_sprite.scale = Vector2.ONE * sprite_scale
+	_sprite.position = (_feet() - Vector2(0, FEET * sprite_scale + 4.0)).round()
 
 
 func _show() -> void:

@@ -285,12 +285,12 @@ export class Combat {
   }
 
   // Starts a bomb sliding away from an eligible player who walks into it.
-  kickBomb(x, y, [dx, dy], tick, { playerId, squadId }) {
+  kickBomb(x, y, [dx, dy], tick, { playerId, squadId }, onFirstStep) {
     // Without this a step past the left or right edge would wrap to the next row (#234 review).
     if (!this.inBounds(x, y)) return false;
     const bomb = this.bombs.get(y * this.width + x);
     if (!bomb || bomb.slide) return false;
-    bomb.slide = { dx, dy, nextTick: tick + SLIDE_TICKS, kicker: { playerId, squadId } };
+    bomb.slide = { dx, dy, nextTick: tick + SLIDE_TICKS, kicker: { playerId, squadId }, onFirstStep };
     return true;
   }
 
@@ -324,6 +324,10 @@ export class Combat {
       // before the first slide step leaves the previous attacker in place.
       bomb.lastKicker = bomb.slide.kicker;
       this.bombs.set(tile, bomb);
+      if (bomb.slide.onFirstStep) {
+        bomb.slide.onFirstStep();
+        delete bomb.slide.onFirstStep;
+      }
       bomb.slide.nextTick = tick + SLIDE_TICKS;
     }
   }

@@ -3,13 +3,13 @@ extends Control
 ## The room before a match: the invite code and link, a card for each squad with its seats, the player
 ## count and countdown, and Leave room and Start Match. The gear opens the same Settings window as the start
 ## screen, with the volume. It is laid out in lobby.tscn over the living island, in the shared menu style.
-## The squad cards come from squad_card.tscn, one per squad in lobby_state.
+## The pinned lobby listens for squad changes and presents the roster.
 
 signal leave_requested
 signal start_requested
 signal switch_requested(squad_id: int)
+signal squads_changed(squads: Array, own_squad_id: int, host_id: int, local_id: int, can_join: bool)
 
-const SQUAD_CARD := preload("res://screens/lobby/squad_card.tscn")
 const CodeBoxes = preload("res://screens/ui/code_boxes.gd")
 const SettingsPanel = preload("res://screens/start/settings_panel.gd")
 const START_ERROR_TEXT := "Could not start the match. Try again."
@@ -42,7 +42,6 @@ var _invite_url := ""
 @onready var _copy_link_button: Button = %CopyLink
 @onready var _seats_label: Label = %SeatCount
 @onready var _countdown_label: Label = %CountdownValue
-@onready var _squad_grid: GridContainer = %SquadGrid
 @onready var _status_label: Label = %Status
 @onready var _leave_button: Button = %Leave
 @onready var _start_button: Button = %StartMatch
@@ -123,7 +122,7 @@ func apply_state(message: Dictionary, local_player_id: int) -> void:
 	var countdown_ms: Variant = message.get("countdownMs")
 	var raw_host: Variant = message.get("hostPlayerId")
 	var host_id := int(raw_host) if raw_host is int or raw_host is float else 0
-	_show_squads(squads, int(message.get("squadId", 0)), host_id, local_player_id,
+	squads_changed.emit(squads, int(message.get("squadId", 0)), host_id, local_player_id,
 		countdown_ms != 0)
 	_seats_label.text = "%d / %d" % [int(message.get("seatCount", 0)), int(message.get("maxSeats", 0))]
 
@@ -170,21 +169,6 @@ func _focus(button: Button) -> void:
 		button.grab_focus()
 
 
-func _show_squads(squads: Array, own_squad_id: int, host_id: int, local_id: int, can_join: bool) -> void:
-	# The board keeps three columns (set in lobby.tscn): nine squads fit on screen, and a bigger room scrolls down.
-	while _squad_grid.get_child_count() > squads.size():
-		var extra := _squad_grid.get_child(_squad_grid.get_child_count() - 1)
-		_squad_grid.remove_child(extra)
-		extra.queue_free()
-	while _squad_grid.get_child_count() < squads.size():
-		var card: SquadCard = SQUAD_CARD.instantiate()
-		card.join_pressed.connect(_request_switch)
-		_squad_grid.add_child(card)
-	for index: int in squads.size():
-		var card: SquadCard = _squad_grid.get_child(index)
-		card.show_squad(index + 1, squads[index], own_squad_id, host_id, local_id, can_join)
-
-
 func _request_switch(squad_id: int) -> void:
 	if _status_label.text == SWITCH_ERROR_TEXT:
 		_status_label.text = ""
@@ -215,7 +199,7 @@ func _reset_state() -> void:
 	_copy_attempt += 1
 	_can_start = false
 	_start_pending = false
-	_show_squads([], 0, 0, 0, false)
+	squads_changed.emit([], 0, 0, 0, false)
 	_seats_label.text = "—"
 	_start_button.disabled = true
 	_start_button.hide()

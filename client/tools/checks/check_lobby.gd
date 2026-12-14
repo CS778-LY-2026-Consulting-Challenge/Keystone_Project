@@ -10,7 +10,9 @@ extends SceneTree
 
 const ProtocolV0 = preload("res://network/protocol_v0.gd")
 const ConnectionScript = preload("res://network/connection.gd")
-const LOBBY_SCENE := preload("res://screens/lobby/lobby.tscn")
+const LOBBY_SCENE := preload("res://screens/lobby/pinned_lobby.tscn")
+
+const CompactSquad = preload("res://screens/lobby/compact_squad.gd")
 
 const HOST := 11
 const ME := 21
@@ -79,35 +81,46 @@ func _check_board() -> void:
 
 	# I am a guest in squad 2. Squad 1 is full, squads 2 and 3 have free seats, the rest are empty.
 	lobby.apply_state(_state(_five_players(), SQUAD_IDS[1]), ME)
-	_check(grid.get_child_count() == SQUAD_IDS.size(), "board: one card per squad")
-	_check(grid.columns == 3, "board: three columns")
-	var cards: Array[SquadCard] = []
-	for card: SquadCard in grid.get_children():
+	var own: SquadCard = lobby.get_node("%OwnCard")
+	_check(grid.get_child_count() == SQUAD_IDS.size() - 1 and grid.columns == 2, "board: two columns of other squads")
+	var cards: Array[CompactSquad] = []
+	for card: CompactSquad in grid.get_children():
 		cards.append(card)
-	_check(cards[1]._tag.text == "YOUR SQUAD", "board: own squad is marked")
-	_check(not cards[1]._join.visible, "board: no Join on own squad")
-	_check(not cards[0]._join.visible and cards[0]._tag.text == "FULL", "board: no Join on a full squad")
-	_check(cards[2]._join.visible and not cards[2]._join.disabled, "board: Join on a squad with a free seat")
-	_check(cards[5]._join.visible and cards[5]._tag.text == "EMPTY", "board: Join on an empty squad")
-	_check(cards[0]._seats[0].host.visible and not cards[0]._seats[1].host.visible, "board: host is marked")
-	_check(cards[1]._seats[0].you.visible, "board: you are marked")
-	_check(cards[2]._seats[1].name_label.text == "Open seat" and cards[2]._seats[1].avatar.open,
+	_check(own._tag.text == "YOUR SQUAD" and own._title.text == "Squad 2", "board: own squad is marked")
+	_check(not own._join.visible, "board: no Join on own squad")
+	_check(not cards[0]._join.visible, "board: no Join on a full squad")
+	_check(cards[1]._join.visible and not cards[1]._join.disabled, "board: Join on an empty squad")
+	_check(cards[1]._title.text == "Squad 3", "board: skipping the pinned squad preserves numbering")
+	_check(own._seats[0].you.visible and own._seats[0].name_label.text == "Me", "board: you are marked")
+	_check(cards[1]._seats[1].name_label.text == "Open seat" and cards[1]._seats[1].avatar.open,
 		"board: free seats say so")
-	_check(cards[0]._seats[1].avatar.character == "ninja_blue" and not cards[0]._seats[1].avatar.open,
-		"board: a player's character stands on their seat")
+	_check(cards[0]._seats[1].avatar.character == "ninja_blue" and cards[0]._seats[1].name_label.text == "Gabi",
+		"board: other squads show each character and name")
 	_check(cards[0]._seats[0].avatar.character.is_empty(), "board: a player without a character shows an empty ring")
-	_check(cards[1].theme_type_variation == &"OwnSquadCard" and cards[1]._seats[0].avatar.ring == "yellow",
+	_check(own.theme_type_variation == &"OwnSquadCard" and own._seats[0].avatar.ring == "yellow",
 		"board: your squad and your ring are yellow")
 	_check(not start.visible, "board: a guest has no Start Match")
+	var readiness: Label = lobby.get_node("%Readiness")
+	_check(readiness.text == "5 / 5 ready   ·   Host: Host", "board: a guest sees the remote host")
 
-	cards[2]._join.pressed.emit()
+	cards[1]._join.pressed.emit()
 	_check(requests == [SQUAD_IDS[2]], "board: Join asks to switch to that squad")
 	lobby.handle_switch_rejected()
 	_check(status.text == LobbyScreen.SWITCH_ERROR_TEXT, "board: a full squad shows a message")
 	lobby.apply_state(_state(_five_players(), SQUAD_IDS[1], 10_000), ME)
 	_check(status.text.is_empty(), "board: a countdown clears the switch message")
 	lobby.apply_state(_state(_five_players(), SQUAD_IDS[1], 0), ME)
-	_check(cards[2]._join.disabled and cards[5]._join.disabled, "board: Join is disabled while the match starts")
+	_check(cards[1]._join.disabled and cards[5]._join.disabled, "board: Join is disabled while the match starts")
+
+	# A new lobby state moves the name and YOU badge together, even when the old seat is reused.
+	var switched := _five_players()
+	switched[2].members.append(switched[1].members.pop_front())
+	lobby.apply_state(_state(switched, SQUAD_IDS[2]), ME)
+	_check(own._seats[0].name_label.text == "Me" and own._seats[0].you.visible,
+		"board: your name follows you to the new squad")
+	_check(cards[1]._join.visible and cards[1]._seats[0].name_label.text == "Wanwan" and not cards[1]._seats[0].you.visible,
+		"board: the previous seat shows its new occupant")
+	_check(cards[1]._seats[1].name_label.tooltip_text.is_empty(), "board: a free seat clears the previous name")
 
 	# The host can start only when everyone in the room is ready, not just their own squad.
 	lobby.apply_state(_state(_five_players(), SQUAD_IDS[0]), HOST)
@@ -117,19 +130,27 @@ func _check_board() -> void:
 	lobby.apply_state(_state(waiting, SQUAD_IDS[0]), HOST)
 	_check(start.disabled, "host: Start Match waits for a player in another squad")
 
-	# A bigger room keeps three columns and scrolls.
+	_check(readiness.text == "4 / 5 ready   ·   Waiting for Wanwan (Squad 2)",
+		"host: identifies an unready member outside the pinned squad")
+	var loading_seat = cards[0]._seats[1]
+	_check(loading_seat.avatar.ring == "orange", "board: marks the loading player")
+	lobby.apply_state(_state(_five_players(), SQUAD_IDS[0]), HOST)
+	_check(readiness.text == "5 / 5 ready" and loading_seat.avatar.ring == "panel_light" and
+		loading_seat.name_label.tooltip_text == "Wanwan", "board: clears the marker when ready")
+
+	# The pinned card stays outside the grid as its size changes.
 	var twelve := _five_players()
 	for extra in 3:
 		twelve.append({"squadId": 200 + extra, "members": []})
 	lobby.apply_state(_state(twelve, SQUAD_IDS[1]), ME)
-	_check(grid.get_child_count() == 12 and grid.columns == 3, "board: twelve squads keep three columns")
+	_check(grid.get_child_count() == 11 and grid.columns == 2, "board: eleven rows for twelve squads")
 
 	# Older servers send only the player's own squad.
 	var old := _state(_five_players(), SQUAD_IDS[1])
 	old.erase("squads")
 	lobby.apply_state(old, ME)
-	_check(grid.get_child_count() == 1, "older server: the board shows the own squad only")
-	_check((grid.get_child(0) as SquadCard)._seats[0].name_label.text == "Me", "older server: own squad members are shown")
+	_check(grid.get_child_count() == 0 and not lobby.get_node("%Others").visible, "older server: the board shows the own squad only")
+	_check(own._seats[0].name_label.text == "Me", "older server: own squad members are shown")
 	lobby.free()
 
 
@@ -147,6 +168,8 @@ func _check_playtest() -> void:
 	var link_edit: LineEdit = lobby.get_node("%InviteLink")
 	var countdown: Label = lobby.get_node("%CountdownValue")
 	var start: Button = lobby.get_node("%StartMatch")
+	var own: SquadCard = lobby.get_node("%OwnCard")
+	var readiness: Label = lobby.get_node("%Readiness")
 	var grid: GridContainer = lobby.get_node("%SquadGrid")
 
 	var state := _state(_five_players(), SQUAD_IDS[0])
@@ -161,12 +184,15 @@ func _check_playtest() -> void:
 		"playtest: shows playtest link")
 	_check(not start.visible and start.disabled, "playtest: Start Match is hidden for all players")
 	_check(countdown.text == LobbyScreen.PLAYTEST_WAITING_TEXT, "playtest: footer says waiting for the organisers")
+	_check(readiness.text == "5 / 5 ready", "playtest: readiness bar shows no host")
 	var any_host := false
-	for card: SquadCard in grid.get_children():
+	for seat in own._seats:
+		any_host = any_host or seat.host.visible
+	for card: CompactSquad in grid.get_children():
 		for seat in card._seats:
 			any_host = any_host or seat.host.visible
 	_check(not any_host, "playtest: nobody in the playtest lobby has a HOST badge")
-	_check((grid.get_child(2) as SquadCard)._join.visible and not (grid.get_child(2) as SquadCard)._join.disabled,
+	_check((grid.get_child(1) as CompactSquad)._join.visible and not (grid.get_child(1) as CompactSquad)._join.disabled,
 		"playtest: players can still switch squads")
 	var footer_rect: Rect2 = lobby.get_node("Margin/Layout/Footer").get_global_rect()
 	_check(Rect2(0, 0, 1920, 1080).encloses(footer_rect), "playtest: footer fits inside 1920x1080")
@@ -185,8 +211,7 @@ func _check_playtest() -> void:
 	viewport.free()
 
 
-## The board fits nine squads at 1920×1080 without scrolling, and a host who is also you and ready, with
-## the longest name, does not widen their seat past the others.
+## Check long names, the pinned squad and the scrolling list at the design resolution.
 func _check_layout() -> void:
 	var viewport := SubViewport.new()
 	viewport.size = Vector2i(1920, 1080)
@@ -203,8 +228,8 @@ func _check_layout() -> void:
 	for i in 3:
 		await process_frame
 	var scroll: ScrollContainer = lobby.get_node("Margin/Layout/Squads")
-	_check(not scroll.get_v_scroll_bar().visible, "layout: nine squads fit without scrolling")
-	var card: SquadCard = lobby.get_node("%SquadGrid").get_child(1)
+	_check(scroll.get_v_scroll_bar().visible, "layout: only the list of other squads scrolls")
+	var card: SquadCard = lobby.get_node("%OwnCard")
 	var widths: Array = card._seats.map(func(seat: Control) -> float: return seat.size.x)
 	_check(card._seats[0].host.visible and card._seats[0].you.visible, "layout: the host who is you shows both badges")
 	_check(widths.max() - widths.min() <= 1.0, "layout: the seats on a card stay the same width (%s)" % [widths])
@@ -212,6 +237,41 @@ func _check_layout() -> void:
 	var invite: Rect2 = lobby.get_node("%Invite").get_global_rect()
 	_check(Rect2(0, 0, 1920, 1080).encloses(gear) and invite.end.x <= gear.position.x,
 		"layout: the settings gear is on screen, beside the invite card")
+
+	var full_squads := []
+	for index in 33:
+		var members := []
+		for seat in 3:
+			var player_id := index * 3 + seat + 1
+			members.append(_member(player_id, "W".repeat(22) + ("%02d" % player_id), "knight"))
+		full_squads.append({"squadId": 101 + index, "members": members})
+	var full := _state(full_squads, 133)
+	_check(ProtocolV0.decode_fields(full, Vector2i.ZERO), "protocol: accepts all 99 seats")
+	lobby.apply_state(full, 99)
+	for frame in 3:
+		await process_frame
+	var grid: GridContainer = lobby.get_node("%SquadGrid")
+	_check(grid.get_child_count() == 32 and grid.columns == 2, "layout: 32 other squads in two columns")
+	_check(lobby.get_node("%SeatCount").text == "99 / 99", "layout: full seat count")
+	for index in full_squads.size():
+		var squad_card = card if index == 32 else grid.get_child(index)
+		for seat_index in 3:
+			var label: Label = squad_card._seats[seat_index].name_label
+			var expected: String = full_squads[index].members[seat_index].displayName
+			_check(label.visible and label.text == expected and label.tooltip_text == expected,
+				"board: squad %d seat %d shows its own full display name" % [index + 1, seat_index + 1])
+	_check(card._seats[2].you.visible and card._title.text == "Squad 33",
+		"layout: the last player sees their squad at the top")
+	_check(scroll.get_global_rect().encloses(grid.get_child(5).get_global_rect()),
+		"layout: three complete rows fit above the footer")
+	var pinned := card.get_global_rect()
+	scroll.scroll_vertical = 1000
+	await process_frame
+	var position := scroll.scroll_vertical
+	lobby.apply_state(full, 99)
+	await process_frame
+	_check(position > 0 and scroll.scroll_vertical == position, "layout: lobby updates preserve manual scrolling")
+	_check(card.get_global_rect() == pinned and pinned.end.y <= scroll.global_position.y, "layout: own squad stays pinned")
 	viewport.free()
 
 
@@ -267,7 +327,7 @@ func _state(squads: Array, own_squad_id: int, countdown_ms: Variant = null) -> D
 		seats += squad.members.size()
 		if squad.squadId == own_squad_id:
 			own = squad.members
-	return {"type": "lobby_state", "roomId": "room", "phase": "lobby", "seatCount": seats, "maxSeats": 27,
+	return {"type": "lobby_state", "roomId": "room", "phase": "lobby", "seatCount": seats, "maxSeats": squads.size() * 3,
 		"countdownMs": countdown_ms, "hostPlayerId": HOST, "squadId": own_squad_id, "squadMembers": own,
 		"squads": squads}
 
