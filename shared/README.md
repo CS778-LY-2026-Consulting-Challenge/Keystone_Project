@@ -33,3 +33,7 @@ See [Power-ups (#145)](power-ups.md) for the power-ups hidden in breakable walls
 ## Matchmaking rules (#369)
 
 See [Matchmaking rules (#369)](matchmaking-rules.md) for the Find Match queue wait cap, bot filling, solo vs. squad rules and matchmade lobby flow.
+
+## Zone plan and match timeline (#387)
+
+See [Zone plan and match timeline (#387)](zone-plan.md) for the 3-outer-zone + locked-center layout, two-stage unlock, anti-hiding mechanics, default match timeline, multi-map contract and admin timing settings.
