@@ -315,6 +315,7 @@ test('a bot escapes a coastline collapse wave on the island map', () => {
 function knockOutBot(tier = 'regular') {
   const match = setup(16, tier, true);
   const { bot, room, game } = match;
+  room.botKnockoutCount = 3;
   bot.hp = 0;
   bot.knockout = { cause: 'collapse', tick: room.tick };
   game.tick();
@@ -344,6 +345,7 @@ for (const tier of ['beginner', 'regular', 'advanced']) {
 
 test('a pre-knockout bomb blocks ghost placement without starting cooldown, then the exact deadline allows it', () => {
   const { game, bot, controller, room, tile } = setup(16, 'advanced', true);
+  room.botKnockoutCount = 3;
   assert.ok(room.combat.placeBomb(bot, room.tick));
   bot.hp = 0;
   game.tick();
@@ -395,6 +397,7 @@ test('the ghost cutoff stops bot movement and bombing before the deadline tick i
 
 test('a blast knockout creates a bot ghost, and an early match result ends ghost play', () => {
   const { game, room, bot, client, controller } = setup(16, 'regular', true);
+  room.botKnockoutCount = 3;
   bot.hp = 1;
   controller.nextMoveTick = 61;
   Object.assign(client.player, { x: 4, y: 3 });
@@ -500,6 +503,7 @@ test('two ghost teammates cannot close both exits in the same tick', () => {
   const second = new BotController(() => 0.5, 'regular');
   room.botControllers.set(other, second);
   controller.nextMoveTick = Infinity;
+  room.botKnockoutCount = 3;
   game.tick();
   second.nextMoveTick = Infinity;
   controller.nextBombTick = second.nextBombTick = room.tick + 1;
@@ -530,6 +534,7 @@ test('ghosts sharing a tile use player ID order and only the successful placemen
   const second = new BotController(() => 0.5, 'advanced');
   room.botControllers.set(other, second);
   controller.nextMoveTick = Infinity;
+  room.botKnockoutCount = 3;
   game.tick();
   second.nextMoveTick = Infinity;
   controller.nextBombTick = second.nextBombTick = room.tick + 1;

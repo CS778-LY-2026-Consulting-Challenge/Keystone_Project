@@ -47,6 +47,8 @@ const COLLAPSE_START_MS = 60_000;
 const COLLAPSE_INTERVAL_MS = 15_000;
 const MATCH_DURATION_MS = 300_000;
 const GHOST_FREE_FINAL_MS = 60_000;
+const BOT_GHOST_EVERY_N = 4;
+const FINAL_STAGE_MAX_BOT_GHOSTS = 5;
 export const COLLAPSE_WAVE_COUNT = 9;
 const COLLAPSE_STEP = ARENA_BLOCK_SIZE / 2;
 // A healing tile ('h' in map.terrain) gives one heart, then rests this long.
@@ -344,16 +346,43 @@ function findGhostLandingBeside(room, targetId) {
 }
 
 // Resolve bot knockouts after combat so a collapsed tile cannot become a ghost spawn.
-function updateBotGhosts(room) {
+// Only 1 in 4 knocked-out bots becomes a ghost; once final stage starts, no new bot ghosts
+// spawn and at most 5 randomly chosen active bot ghosts remain.
+function updateBotGhosts(room, botRandom = Math.random) {
   if (!ghostPlayOpen(room)) return;
+  const inFinalStage = room.tick * TICK_MS >= room.settings.finalStageAtMs;
+  const activeBotGhosts = [];
   for (const [bot, controller] of room.botControllers) {
     if (bot.hp > 0 || bot.ghostMode === 'spectating') continue;
-    if (!ensureGhostFloor(bot, room.combat)) {
+    if (bot.ghostMode === 'ghost') {
+      if (!ensureGhostFloor(bot, room.combat)) {
+        setPlayerGhostMode(room, bot, 'spectating');
+      } else {
+        activeBotGhosts.push(bot);
+      }
+      continue;
+    }
+    if (inFinalStage) {
       setPlayerGhostMode(room, bot, 'spectating');
-    } else if (!bot.ghostMode) {
-      bot.wasGhost = true;
-      setPlayerGhostMode(room, bot, 'ghost');
-      controller.startGhost(room.tick);
+      continue;
+    }
+    room.botKnockoutCount = (room.botKnockoutCount ?? 0) + 1;
+    if (room.botKnockoutCount % BOT_GHOST_EVERY_N !== 0 || !ensureGhostFloor(bot, room.combat)) {
+      setPlayerGhostMode(room, bot, 'spectating');
+      continue;
+    }
+    bot.wasGhost = true;
+    setPlayerGhostMode(room, bot, 'ghost');
+    controller.startGhost(room.tick);
+    activeBotGhosts.push(bot);
+  }
+  if (inFinalStage && activeBotGhosts.length > FINAL_STAGE_MAX_BOT_GHOSTS) {
+    for (let i = activeBotGhosts.length - 1; i > 0; i--) {
+      const j = Math.min(i, Math.floor(botRandom() * (i + 1)));
+      [activeBotGhosts[i], activeBotGhosts[j]] = [activeBotGhosts[j], activeBotGhosts[i]];
+    }
+    for (const bot of activeBotGhosts.slice(FINAL_STAGE_MAX_BOT_GHOSTS)) {
+      setPlayerGhostMode(room, bot, 'spectating');
     }
   }
 }
@@ -1116,6 +1145,7 @@ export class Game {
       ? botDifficultiesFromMix(room.bots.length, room.settings.botMix)
       : mixedBotDifficulties(room.bots.length, this.botRandom);
     room.botControllers = new Map(room.bots.map((bot, index) => [bot, new BotController(this.botRandom, difficulties[index])]));
+    room.botKnockoutCount = 0;
     const players = [...humans, ...room.bots];
     // Keep the same authoritative totals for humans and bots. A seat retains
     // its totals through reconnects and while another player is watching it.
@@ -1948,7 +1978,7 @@ export class Game {
           : survivingSquads === 0 ? 'all_eliminated' : 'time_limit');
       }
       // Landing uses settled combat tiles and only runs while the match is still playing.
-      updateBotGhosts(room);
+      updateBotGhosts(room, this.botRandom);
       for (const client of room.members) this.updateGhostAfterCombat(client);
       this.snapshot(room, room.members, { tileChanges: [...tileChanges.values()], hitsByAttacker });
     }

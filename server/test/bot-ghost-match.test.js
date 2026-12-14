@@ -35,6 +35,7 @@ async function openMatch(t, guestSupportsGhosts = true) {
   bomb.detonateAtMs = room.combat.tickMs;
   controller.nextMoveTick = 2;
   controller.random = () => 0;
+  room.botKnockoutCount = 3;
   server.tick();
   await snapshotsAt(1);
   assert.equal(bot.ghostMode, 'ghost');
@@ -105,7 +106,7 @@ test('resetting a match clears ghost history, cooldowns and difficulty overrides
   assert.equal(room.combat.bombs.size, 0);
 });
 
-test('97 simultaneous bot ghosts retain their tiers, legal positions and individual cooldowns', () => {
+test('every 4th knocked-out bot becomes a ghost across 97 knockouts and retains its tier, position and cooldown', () => {
   const placements = [];
   const game = new Game({ map, now: () => 0, botRandom: () => 0.5,
     onEvent: event => { if (event.type === 'ghost_bomb') placements.push(event); } });
@@ -116,25 +117,29 @@ test('97 simultaneous bot ghosts retain their tiers, legal positions and individ
   game.controlMatch(room, 'start');
   assert.equal(room.players.length, 99);
   const rival = room.bots.find(bot => bot.squadId !== host.player.squadId);
-  const ghosts = room.bots.filter(bot => bot !== rival);
-  const tiers = new Map(ghosts.map(bot => [bot.playerId, room.botControllers.get(bot).difficulty]));
+  const knockedOut = room.bots.filter(bot => bot !== rival);
+  const expectedGhosts = knockedOut.filter((_, index) => (index + 1) % 4 === 0);
+  const expectedSpectators = knockedOut.filter((_, index) => (index + 1) % 4 !== 0);
+  const tiers = new Map(expectedGhosts.map(bot => [bot.playerId, room.botControllers.get(bot).difficulty]));
   // Keep two squads in play so that the test ends after two full cooldowns.
   host.player.invulnerableUntilMs = rival.invulnerableUntilMs = Infinity;
   room.botControllers.get(rival).nextMoveTick = Infinity;
-  ghosts.forEach((bot, i) => Object.assign(bot, { hp: 0, x: 1 + (i % 10) * 3, y: 1 + Math.floor(i / 10) * 3 }));
-  const origins = ghosts.map(bot => bot.y * map.width + bot.x);
+  knockedOut.forEach((bot, i) => Object.assign(bot, { hp: 0, x: 1 + (i % 10) * 3, y: 1 + Math.floor(i / 10) * 3 }));
+  const origins = expectedGhosts.map(bot => bot.y * map.width + bot.x);
   const moved = new Set();
   const cooldownTicks = room.settings.ghostBombCooldownMs / room.combat.tickMs;
   for (let i = 0; i < 2 * cooldownTicks + TICK_RATE; i++) {
     game.tick();
-    for (const [index, bot] of ghosts.entries()) {
+    for (const bot of expectedSpectators) assert.equal(bot.ghostMode, 'spectating');
+    for (const [index, bot] of expectedGhosts.entries()) {
       assert.equal(bot.ghostMode, 'ghost');
       assert.equal(bot.hp, 0);
       assert.ok(room.combat.canEnter(bot.x, bot.y, true));
       if (bot.y * map.width + bot.x !== origins[index]) moved.add(bot.playerId);
     }
   }
-  assert.equal(moved.size, 97);
+  assert.equal(expectedGhosts.length, 24);
+  assert.equal(moved.size, 24);
   const previous = new Map();
   for (const event of placements) {
     assert.equal(event.playerKind, 'bot');
@@ -142,9 +147,9 @@ test('97 simultaneous bot ghosts retain their tiers, legal positions and individ
     if (previous.has(event.playerId)) assert.ok(event.tick - previous.get(event.playerId) >= cooldownTicks);
     previous.set(event.playerId, event.tick);
   }
-  assert.equal(previous.size, 97);
+  assert.equal(previous.size, 24);
   assert.ok(placements.length > previous.size);
-  for (const bot of ghosts) assert.equal(room.botControllers.get(bot).difficulty, tiers.get(bot.playerId));
+  for (const bot of expectedGhosts) assert.equal(room.botControllers.get(bot).difficulty, tiers.get(bot.playerId));
 });
 
 test('both peers see inherited difficulty, mid-match tier edits and a bomb that outlives the ghost cutoff', async t => {
@@ -221,4 +226,92 @@ test('a ghost that loses its floor relocates for both peers and spectates when n
   for (const peer of peers) {
     assert.equal(ghostAt(peer, room.matchId, 3, bot.playerId).mode, 'spectating');
   }
+});
+
+test('only every 4th knocked-out bot becomes a ghost and resetting a match resets the counter', () => {
+  const game = new Game({ map, now: () => 0, botRandom: () => 0.5 });
+  assert.ok(game.configure({ ghostsEnabled: true, maxBots: 9 }));
+  const host = game.connect(() => {}, { ghostControls: true, ghostDeadline: true });
+  game.handle(host, { type: 'create_room', displayName: 'Host', requestId: 1 });
+  const { room } = host;
+  game.controlMatch(room, 'start');
+  assert.equal(room.bots.length, 9);
+  host.player.invulnerableUntilMs = Infinity;
+  const survivor = room.bots.at(-1);
+  survivor.invulnerableUntilMs = Infinity;
+  room.botControllers.get(survivor).nextMoveTick = Infinity;
+
+  const firstBatch = room.bots.slice(0, 8);
+  for (const bot of firstBatch) bot.hp = 0;
+  game.tick();
+  assert.deepEqual(firstBatch.map(bot => bot.ghostMode),
+    ['spectating', 'spectating', 'spectating', 'ghost', 'spectating', 'spectating', 'spectating', 'ghost']);
+  assert.equal(room.botKnockoutCount, 8);
+
+  assert.ok(game.controlMatch(room, 'reset'));
+  assert.equal(room.botKnockoutCount, 0);
+  room.bots[0].hp = 0;
+  game.tick();
+  assert.equal(room.bots[0].ghostMode, 'spectating');
+  assert.equal(room.botKnockoutCount, 1);
+});
+
+test('final stage randomly keeps 5 bot ghosts, blocks new bot ghosts, and allows human ghosts', () => {
+  let randomStep = 0;
+  const randomValues = [0.1, 0.9, 0.2, 0.8, 0.3, 0.7, 0.4];
+  const game = new Game({ map, now: () => 0, botRandom: () => randomValues[randomStep++ % randomValues.length] });
+  assert.ok(game.configure({ ghostsEnabled: true, maxBots: 32 }));
+  const host = game.connect(() => {}, { ghostControls: true, ghostDeadline: true });
+  const humanA = game.connect(() => {}, { ghostControls: true, ghostDeadline: true });
+  const humanB = game.connect(() => {}, { ghostControls: true, ghostDeadline: true });
+  game.handle(host, { type: 'create_room', displayName: 'Host', requestId: 1 });
+  const { room } = host;
+  const { inviteCode } = room;
+  game.handle(humanA, { type: 'join_room', displayName: 'HumanA', requestId: 1, inviteCode });
+  game.handle(humanB, { type: 'join_room', displayName: 'HumanB', requestId: 1, inviteCode });
+  game.controlMatch(room, 'start');
+
+  // Ensure finalStage starts before ghostPlayEndsAtMs.
+  room.settings = { ...room.settings, finalStageAtMs: 200, ghostPlayEndsAtMs: 5000 };
+  host.player.invulnerableUntilMs = Infinity;
+  const survivor = room.bots.find(bot => bot.squadId !== host.player.squadId);
+  survivor.invulnerableUntilMs = Infinity;
+  room.botControllers.get(survivor).nextMoveTick = Infinity;
+
+  // Knock out 28 bots before final stage -> 7 bot ghosts (indices 3, 7, 11, 15, 19, 23, 27).
+  const preFinalBots = room.bots.filter(bot => bot !== survivor).slice(0, 28);
+  for (const bot of preFinalBots) bot.hp = 0;
+  game.tick(); // tick 1 (50 ms)
+  const initialBotGhosts = preFinalBots.filter(bot => bot.ghostMode === 'ghost');
+  assert.equal(initialBotGhosts.length, 7);
+
+  // Human A becomes a ghost before final stage.
+  humanA.player.hp = 0;
+  game.tick(); // tick 2 (100 ms)
+  game.handle(humanA, { type: 'knockout_choice', choice: 'ghost' });
+  assert.equal(humanA.player.ghostMode, 'ghost');
+
+  // Advance to finalStage (tick 4 = 200 ms): 5 random bot ghosts remain, human A stays a ghost.
+  room.tick = 3;
+  game.tick(); // tick 4 (200 ms)
+  const keptBotGhosts = initialBotGhosts.filter(bot => bot.ghostMode === 'ghost');
+  const trimmedBotGhosts = initialBotGhosts.filter(bot => bot.ghostMode === 'spectating');
+  assert.equal(keptBotGhosts.length, 5);
+  assert.equal(trimmedBotGhosts.length, 2);
+  assert.equal(humanA.player.ghostMode, 'ghost');
+
+  // Knock out 4 more bots during final stage -> none become ghosts; human B still can become a ghost.
+  const duringFinalBots = room.bots.filter(bot => bot !== survivor).slice(28, 32);
+  assert.equal(duringFinalBots.length, 3);
+  for (const bot of duringFinalBots) bot.hp = 0;
+  humanB.player.hp = 0;
+  game.tick(); // tick 5 (250 ms)
+  for (const bot of duringFinalBots) assert.equal(bot.ghostMode, 'spectating');
+  assert.equal(room.bots.filter(bot => bot.ghostMode === 'ghost').length, 5);
+  game.handle(humanB, { type: 'knockout_choice', choice: 'ghost' });
+  assert.equal(humanB.player.ghostMode, 'ghost');
+
+  // On subsequent final-stage ticks, the same 5 bot ghosts stay active.
+  game.tick();
+  assert.deepEqual(keptBotGhosts.map(bot => bot.ghostMode), ['ghost', 'ghost', 'ghost', 'ghost', 'ghost']);
 });
