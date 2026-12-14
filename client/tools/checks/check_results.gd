@@ -26,6 +26,7 @@ func _initialize() -> void:
 	await _check_final_warning_with_ghost_menu_open()
 	await _check_final_warning_without_becoming_a_ghost()
 	await _check_play_again_connection_reuse()
+	await _check_duplicate_name_spectator_tracking()
 	_check_protocol_v0_results()
 	_check_ghost_protocol()
 	_check_binary_codec()
@@ -1127,6 +1128,47 @@ func _check_play_again_connection_reuse() -> void:
 	conn.room_joined.disconnect(on_joined)
 	conn.leave()
 	main.queue_free()
+	await process_frame
+
+
+func _check_duplicate_name_spectator_tracking() -> void:
+	var view := await _start_match(1, [
+		{"playerId": 1, "squadId": 1, "displayName": "Me"},
+		{"playerId": 2, "squadId": 2, "displayName": "Alice", "character": "samurai"},
+		{"playerId": 3, "squadId": 3, "displayName": "Alice", "character": "egg_boy"},
+	])
+	var results: CanvasLayer = view._results
+	var player_card: Control = results._spectator_card
+	var player_name: Label = player_card.get_node("%PlayerName")
+	var player_picker: Control = results._spectator_picker
+	var players_toggle: Button = player_picker.get_node("%PlayersToggle")
+	var player_list: ItemList = player_picker.get_node("%SpectatorPlayers")
+
+	_apply(view, 1, [
+		_player(1, 1, 1, 1, 0, {"cause": "collapse", "tick": 1}),
+		_player(2, 2, 3, 3, 3),
+		_player(3, 3, 6, 6, 2),
+	])
+	results.get_node("KnockoutDock/%Spectate").pressed.emit()
+	view._process(0.016)
+	players_toggle.button_pressed = true
+	_check(view._camera_player_id == 2 and results._watching_player_id == 2 and player_name.text == "Alice",
+		"duplicate names: spectator tracks initial target by player_id")
+	_check(player_list.item_count == 2 and player_list.is_selected(0) and player_list.get_item_metadata(0) == 2,
+		"duplicate names: spectator picker selects first Alice by player_id")
+
+	# Direct set_spectator_target with identical name/index/total still updates when player_id changes.
+	results.set_spectator_target("Alice", 0, 2, 3)
+	_check(results._watching_player_id == 3 and player_list.is_selected(1) and player_list.get_item_metadata(1) == 3,
+		"duplicate names: set_spectator_target refreshes selection when player_id changes with identical name")
+
+	# Switching via the picker selects the second Alice and updates camera/HUD subject.
+	view._select_spectator_target(3)
+	view._process(0.016)
+	_check(view._camera_player_id == 3 and results._watching_player_id == 3 and view._hud_subject_id == 3,
+		"duplicate names: selecting second identical-name player updates camera and HUD")
+
+	view.queue_free()
 	await process_frame
 
 

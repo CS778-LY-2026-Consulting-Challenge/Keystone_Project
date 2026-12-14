@@ -18,6 +18,22 @@ const names = [...firstNames, ...nicknames, ...firstNames.flatMap(first => [
 // and the client draws each name from client/assets/player/characters/<name>.png. A client that doesn't know a
 // name keeps its old sprites.
 export const CHARACTERS = Object.freeze(characterNames);
+export const MAX_DISPLAY_NAME_LENGTH = 24;
+
+// Ensures a player's displayName is unique within a room (case-insensitively) while staying within
+// the 24 Unicode code point limit: "Alice" -> "Alice (2)", "Alice (3)", ...
+export function uniqueDisplayName(desired, existingNames) {
+  const used = new Set(Array.from(existingNames, name => name.toLowerCase()));
+  if (!used.has(desired.toLowerCase())) return desired;
+  const basePoints = Array.from(desired);
+  for (let n = 2; ; n++) {
+    const suffix = ` (${n})`;
+    const maxBase = MAX_DISPLAY_NAME_LENGTH - suffix.length;
+    const prefix = basePoints.slice(0, maxBase).join('').trimEnd();
+    const candidate = `${prefix}${suffix}`;
+    if (!used.has(candidate.toLowerCase())) return candidate;
+  }
+}
 
 export function randomCharacter() {
   return CHARACTERS[randomInt(CHARACTERS.length)];
