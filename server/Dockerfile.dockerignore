@@ -1,0 +1,9 @@
+**
+!package.json
+!package-lock.json
+!server/package.json
+!server/src/
+!server/src/**
+!loadtest/package.json
+!shared/package.json
+!admin-dashboard/package.json

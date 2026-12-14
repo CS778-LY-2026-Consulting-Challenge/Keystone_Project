@@ -19,9 +19,9 @@ How to run the game on your own machine to try a change or check a pull request.
 
 ## Automated smoke test
 
-Install the server dependencies once with `npm ci --prefix server`, then run `npm run smoke --prefix server` from the repo root. The test starts its own loopback server on a free port. A scripted client joins by invite, the server fills the match with bots, and both connected clients must receive the same final result. The test advances the game clock in batches while using real WebSocket connections.
+From the repo root, install the workspace dependencies with `npm ci`, then run `npm run smoke --workspace=server`. The test starts its own loopback server on a free port. A scripted client joins by invite, the server fills the match with bots, and both connected clients must receive the same final result. The test advances the game clock in batches while using real WebSocket connections.
 
-The [Smoke test workflow](.github/workflows/smoke-test.yml) runs the same command on every PR targeting `main`.
+The [Smoke test workflow](.github/workflows/smoke-test.yml) runs the same test on every PR targeting `main`. It also builds the image from the files selected by `server/prepare-build.sh` and checks `/health` inside an isolated container.
 
 ## Local client, local server
 
@@ -29,8 +29,8 @@ The [Smoke test workflow](.github/workflows/smoke-test.yml) runs the same comman
 2. **Start the server** and leave it running:
 
    ```sh
-   npm ci --prefix server
-   npm start --prefix server
+   npm ci
+   npm start --workspace=server
    ```
 
    It prints `Keystone listening on 127.0.0.1:3000 (/ws, /health)`, and http://127.0.0.1:3000/health returns `{"status":"ok"}`.
@@ -39,11 +39,11 @@ The [Smoke test workflow](.github/workflows/smoke-test.yml) runs the same comman
    - **From a terminal:** `godot --path client -- --server-url=ws://127.0.0.1:3000/ws`. Run it again in another terminal for each extra player.
 4. Click **Create Room** in one window. Other windows click **Join Room** and type the six-character **code**. Don't open the invite link: it points to `/dev`, which uses the live server, where your room doesn't exist.
 
-When you switch to another branch, stop the server with Ctrl+C and start it again, because it doesn't reload changed files. Run `npm ci --prefix server` again if `server/package-lock.json` changed.
+When you switch to another branch, stop the server with Ctrl+C and start it again, because it doesn't reload changed files. Run `npm ci` from the repo root again if `package-lock.json` changed.
 
 - **The web build.** To check a change in the browser against your local server, follow the [browser smoke check](server/README.md#browser-smoke-check) in the server README.
-- **Without Godot.** `npm test --prefix server` runs the server tests. `server/test/smoke.html` lets you move players on your local server from a browser, as the server README explains.
-- **The admin API.** Start the server with `ADMIN_TOKEN=local-admin npm start --prefix server` and follow [server/ADMIN.md](server/ADMIN.md) to call it, or open http://127.0.0.1:3000/admin and paste `local-admin`.
+- **Without Godot.** `npm test --workspace=server` runs the server tests. `server/test/smoke.html` lets you move players on your local server from a browser, as the server README explains.
+- **The admin API.** Start the server with `ADMIN_TOKEN=local-admin npm start --workspace=server` and follow [server/ADMIN.md](server/ADMIN.md) to call it, or open http://127.0.0.1:3000/admin and paste `local-admin`.
 
 ## Local client, live server
 
