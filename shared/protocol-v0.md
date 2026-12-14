@@ -49,7 +49,7 @@ Every message in both tables also requires the common fields `v: 0` and `type: s
 | `knockout_choice` | `choice: "ghost" \| "spectate"`, optional `targetPlayerId: integer >= 1` | Choose after knockout or switch between ghost and spectator modes while eligible. A spectator returning to ghost mode may supply the player they are following. |
 | `play_again` | `requestId: integer >= 1` | Leave a finished match, or an active match after knockout (`hp == 0`), and enter an auto-starting play-again lobby on the same connection (#147). Returns non-fatal `INVALID_ACTION` (echoing `requestId`) outside a match or while still alive in a playing match. |
 
-`requestId` starts at 1; clients use a fresh value for each create/join/play-again attempt, including retries. The server validates only that it is a positive safe integer, not uniqueness or monotonicity; it is a correlation value, not an idempotency key. For a recognized `create_room`, `join_room` or `play_again` request with a valid `requestId`, echo it in `joined` or `error`, including errors in other fields. Omit `error.requestId` if it is missing/invalid or the message is not one of those requests. `seq` starts at 1 on each connection (and restarts at 1 after `play_again` enters a new lobby) and increases for every input; no wraparound. Track the highest accepted sequence and ignore repeated or older inputs. WebSocket delivers messages in order, so fold each newly accepted input immediately into one pending `{move, placeBomb, lastSeq}` per connection: replace `move`, OR `placeBomb` with its pending value (initially `false`), and set `lastSeq` to the accepted `seq`. This uses constant memory without a per-tick input queue. Inputs that carry `tick` are queued instead ([Input timing](#input-timing)). At each 50 ms tick, consume the pending state, apply movement once using its final direction, and set that client's `snapshot.ackSeq` to `lastSeq`. Clear the pending state after consumption; retain `ackSeq` until newer input is processed, and hold the movement direction until newer input or the movement timeout. If the pending state requests a bomb, the server attempts one placement after movement. The request is consumed even if placement fails. With no pending input, continue the held direction and retain `ackSeq`. A blocked move is still processed and acknowledged. At a tick, a non-`"none"` resulting movement direction sets `facing` even when a wall or map boundary blocks displacement; `move: "none"` retains the previous facing. Snapshots carry the authoritative facing. Missing sequences need no wait. `ackSeq: 0` means no input has been processed yet. This lets the scripted client time input confirmation using its own monotonic clock.
+`requestId` starts at 1; clients use a fresh value for each create/join/play-again attempt, including retries. The server validates only that it is a positive safe integer, not uniqueness or monotonicity; it is a correlation value, not an idempotency key. For a recognized `create_room`, `join_room` or `play_again` request with a valid `requestId`, echo it in `joined` or `error`, including errors in other fields. Omit `error.requestId` if it is missing/invalid or the message is not one of those requests. `seq` starts at 1 on each connection (and restarts at 1 after `play_again` enters a new lobby) and increases for every input; no wraparound. Track the highest accepted sequence and ignore repeated or older inputs. WebSocket delivers messages in order, so fold each newly accepted input immediately into one pending `{move, placeBomb, lastSeq}` per connection: replace `move`, OR `placeBomb` with its pending value (initially `false`), and set `lastSeq` to the accepted `seq`. This uses constant memory without a per-tick input queue. A server with free movement queues inputs instead ([Input timing](#input-timing)). At each 50 ms tick, consume the pending state, apply movement once using its final direction, and set that client's `snapshot.ackSeq` to `lastSeq`. Clear the pending state after consumption; retain `ackSeq` until newer input is processed, and hold the movement direction until newer input or the movement timeout. If the pending state requests a bomb, the server attempts one placement after movement. The request is consumed even if placement fails. With no pending input, continue the held direction and retain `ackSeq`. A blocked move is still processed and acknowledged. At a tick, a non-`"none"` resulting movement direction sets `facing` even when a wall or map boundary blocks displacement; `move: "none"` retains the previous facing. Snapshots carry the authoritative facing. Missing sequences need no wait. `ackSeq: 0` means no input has been processed yet. This lets the scripted client time input confirmation using its own monotonic clock.
 
 Before `match_start`, the server ignores structurally valid `input` without folding it into pending state, updating its sequence tracking or refreshing the hold timeout. On receiving `match_start`, the client sends its current held direction with a fresh `seq` and `placeBomb: false` (use `move: "none"` if unfocused). After a `match_start` with `startCountdownMs`, it sends that input when the countdown ends instead (see [Start countdown](#start-countdown)).
 
@@ -120,10 +120,10 @@ When `match_start` carries `movement` with `mode: "free"`, players move continuo
 |---|---|---|
 | `mode` | `"free"` | Free movement is on. |
 | `unitsPerTile` | `240` | Position units per tile. Always `240` in this version, because [binary version 8](binary-snapshots.md#version-8-free-movement-360) sends positions in these units. |
-| `maxUnitsPerTick` | integer `1`–`239`, default `144` | Speed cap per tick. `144` is 12 tiles per second at 20 Hz. Below one tile per tick, a player enters at most one new tile per tick, so movement needs no sub-steps. |
+| `maxUnitsPerTick` | integer `1`–`239`, default `144` | Speed cap per tick. `144` is 12 tiles per second at 20 Hz. `tryMove` checks every tile the collider reaches on the way, so movement needs no sub-steps at any speed. |
 | `nudgeReach` | integer `120`–`239`, default `120` | How far, in units, corner nudging may move a player sideways to reach the farther lane. |
 | `move2Fallback` | boolean, default `true` | Whether a blocked `move` falls back to `move2`. |
-| `hurtRadius` | integer `0`–`120`, default `48` | Half-width of the hurtbox for bomb blasts and erupting vents. `48` is 0.20 tile. |
+| `hurtRadius` | integer `0`–`120`, default `48` | Half-width of the hurtbox for bomb blasts and erupting vents. `48` is 0.20 tile; `0` means the centre tile only. |
 
 The server is the only source of these values. It can change them for a new match, for example from an environment variable or the admin API, to compare settings in a playtest without a new client build. The client predicts with the values from `match_start`, so its prediction stays exact. `movementSpeed` still sets the step interval that the speeds come from.
 
@@ -157,7 +157,8 @@ step(p, move, move2):
   if move is "none": stop, keeping facing
   budget = unitsPerTick
   if tryMove(move, budget) changes the position: facing = move, moving = true, stop
-  if p is on a lane across move, the tile that blocked move holds a bomb and p has Kick or is a ghost:
+  if p is on a lane across move, the tile that blocked move holds a resting (not sliding) bomb,
+  and p has Kick or is a ghost:
     facing = move, kick that bomb, stop
   if move2Fallback, move2 is on the other axis and tryMove(move2, budget) changes the position:
     facing = move2, moving = true, stop
@@ -172,29 +173,46 @@ tryMove(dir, budget):   A = the axis of dir, s = +1 for right or down and -1 for
     if there is none: blocked by the next tile along A in lane L0
     move along Q towards that lane by up to budget, and subtract the distance from budget
     if p is not on that lane yet: done
-  move along A by budget, but if the next tile along A in p's lane is not passable,
-    stop at the centre of tileOf(A) (a player already past that centre stays where they are)
+  start = p's position on A, target = start + s * budget
+  sweep the tiles along A in p's lane, nearest first; the collider reaches tile t
+  once p's centre passes the centre of the tile before it:
+    s = +1: t = floor(start / 240) + 1, then t + 1, ..., while target > (t - 1) * 240
+    s = -1: t = ceil(start / 240) - 1, then t - 1, ..., while target < (t + 1) * 240
+    at the first tile t that is not passable: target = max(start, (t - 1) * 240) if s = +1,
+      or min(start, (t + 1) * 240) if s = -1; t is the tile that blocked the move; stop sweeping
+  move p to target on A
 ```
 
 - **Corner nudging.** Nudging moves at the normal speed and never kicks. A turn can take one tick: sideways onto the lane, then forward with the rest of the budget. With the default `nudgeReach` of 120 a player only nudges into the nearest lane, or into either lane from exactly half way.
-- **Holes and walls never trap.** The tile in the target lane at the player's position must be passable, so nudging never moves a player into a tile that has just collapsed, and moving back towards the centre of the current tile is always possible.
-- **Kick.** Kick needs the player on a lane and pressing straight into the bomb, so Kick wins over `move2`. The server then starts the bomb sliding as on the grid ([Power-ups](power-ups.md#kicking)).
+- **No overlap at any speed.** The sweep checks every tile the collider would reach, so whatever the budget, the collider never moves onto a wall, a hole or a bomb it was not already overlapping. For example, with `maxUnitsPerTick` 144 a player at `px = 1319` moving right towards a wall in column 7 stops at `1440`, the centre of column 6, instead of `1463`. A move that cannot start reports the first tile in the way, which decides Kick and `pushing`.
+- **Holes and walls never trap.** The tile in the target lane at the player's position must be passable, so nudging never moves a player into a tile that has just collapsed. A player whose collider already overlaps a tile that has just collapsed cannot move further into it, because the sweep starts with that tile and keeps `target` at `start`, but can always move back towards the centre of its own tile.
+- **Kick.** Kick needs the player on a lane and pressing straight into a resting bomb, so Kick wins over `move2`. The server then starts the bomb sliding as on the grid ([Power-ups](power-ups.md#kicking)). A sliding bomb blocks like any other bomb but cannot be kicked, so `move2` still applies; with nothing else to do the player stops with `pushing` false.
 
 #### Bombs and hits
 
 - A bomb request places the bomb on the player's centre tile after movement. If that tile already holds a bomb, placement fails; it never moves to a neighbouring tile.
 - A bomb blocks a player unless the player overlaps its tile or is alive with Bomb Pass. Everyone who overlaps a new bomb can walk off it, can turn back while still overlapping it, and is blocked by it once `overlaps` is false. The server keeps no per-bomb list of players, so a client predicts this from the bomb list and its own position.
-- A living player is hit by a blast on tile `(cx, cy)` when `|px - cx * 240| < 120 + hurtRadius` and `|py - cy * 240| < 120 + hurtRadius`, which is `168` by default. Erupting vents use the same test. A player between two tiles can be hit from either. A player still loses at most one heart per tick, credited to the lowest eligible bomb ID.
+- Blasts and erupting vents use one hit test for a living player and a tile `(cx, cy)`:
+  - With `hurtRadius` above 0 (default `48`), the player is hit when `|px - cx * 240| < 120 + hurtRadius` and `|py - cy * 240| < 120 + hurtRadius`, which is `168` by default. A player between two tiles can be hit from either.
+  - With `hurtRadius` 0, the player is hit only when their centre tile is `(cx, cy)`. A player exactly half way between columns 5 and 6 (`px = 1320`) is in column 6, so a blast on column 6 hits them and a blast on column 5 does not.
+- A player still loses at most one heart per tick, credited to the lowest eligible bomb ID.
 - Other rules that depend on where a player is, such as healing, pick-ups, cover, collapse and curse transfer, are in [How to play](game-rules.md#free-movement), [Bomb rules](bomb-rules.md) and [Power-ups](power-ups.md).
 
 #### Input timing
 
-An `input` with `tick` is meant for that server tick. A server with free movement keeps up to 32 such inputs per connection in `seq` order, and treats each input's `tick` as at least the `tick` of the input before it. At the start of tick `T` it folds every queued input with `tick <= T`, in `seq` order, as described for `input` above: the last one's `move` and `move2` become the held directions (a missing `move2` counts as `"none"`), `placeBomb`, `detonate` and `throwBomb` are ORed together, and `ackSeq` becomes the last folded `seq`.
+A server with free movement puts every `input`, with or without `tick`, into one queue per connection, so inputs always take effect in `seq` order. `N` is the next tick the server will run.
 
-- An input whose `tick` has already passed when it arrives is folded at the next tick. The server never rolls back.
-- A `tick` more than 10 ticks after the next tick counts as the next tick plus 10.
-- When a 33rd input arrives, the oldest queued input is folded at the next tick.
-- An input without `tick` is folded at the next tick, as before, so older clients, the smoke test and the fake players keep working.
+1. When an input arrives, the server works out its target tick. Without `tick` the target is `N`. With `tick` it is `tick` clamped to `N`…`N + 10`: a tick that has already passed counts as `N`, and one more than 10 ticks ahead counts as `N + 10`.
+2. Every queued input that would take effect after that target tick is pulled forward to it. The new input then joins the end of the queue with the target tick.
+3. At the start of tick `T` the server folds every input at the front of the queue whose tick is `T` or earlier, in `seq` order, as described for `input` above: the last one's `move` and `move2` become the held directions (a missing `move2` counts as `"none"`), `placeBomb`, `detonate` and `throwBomb` are ORed together, and `ackSeq` becomes the last folded `seq`.
+4. The queue holds up to 32 inputs. When another arrives, the oldest queued input is folded at once into what tick `N` will use, ahead of anything folded at `N`, before the new one is added.
+
+This guarantees:
+
+- Ticks never decrease along the queue, so the server always folds a run from the front, in `seq` order, and `ackSeq` never goes backwards. The server never rolls back.
+- A newer input's `move` and `move2` replace those of every older input no later than its target tick. For example, with `N = 101`, `seq` 10 with `tick: 110` and `move: "right"`, then `seq` 11 with `move: "none"` and no `tick`: both are folded at tick 101, the player stops at 101 with `ackSeq` 11, and nothing is left for tick 110.
+- A bomb, detonate or throw press in an input that is pulled forward is not lost: it is ORed in at the earlier tick.
+- An input without `tick` takes effect at the next tick, as before, so older clients, the smoke test and the fake players keep working.
 - The two-second hold timeout and the start countdown rules apply when an input arrives, not when it is folded.
 - A `tick` that is not a non-negative safe integer, or a `move2` that is not one of the five directions, returns non-fatal `INVALID_MESSAGE`.
 

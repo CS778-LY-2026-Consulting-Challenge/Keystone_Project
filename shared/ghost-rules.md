@@ -113,8 +113,10 @@ disconnects and combat.
   bombs. A knockout [drops every power-up on the floor](power-ups.md#dropping-on-knockout-270).
   Ghosts have the starting bomb capacity and range, and retain innate Kick
   without the Kick pickup: when lane-aligned and pressing `move` into a
-  non-overlapped resting bomb, Kick takes priority over `move2` fallback
-  (sideways corner nudging never triggers Kick). Only living players can
+  non-overlapped stationary (non-sliding) bomb, Kick takes priority over
+  `move2` fallback; if the blocking bomb is already sliding (not kickable
+  again), Kick does not trigger and `move2` fallback is allowed (sideways corner
+  nudging never triggers Kick). Only living players can
   collect a power-up or use a healing tile. A ghost can walk or land on a
   healing tile without putting it on cooldown.
 - Use **WASD** or the arrow keys to move and **Space** to place a bomb on
