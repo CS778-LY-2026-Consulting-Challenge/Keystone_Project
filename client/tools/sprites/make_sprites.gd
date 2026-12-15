@@ -81,20 +81,21 @@ const POWER_UP_HEART_PLUS: Array[String] = [
 	"..owo..",
 	"..ooo..",
 ]
-## Speed (#432): electric-cyan winged sneaker with backward-sweeping white wing and speed streaks.
+## Speed (#432): emerald-and-lime winged sneaker with white wing and gold speed streaks,
+## distinct in both shape and colour from Shield (blue) and Bomb Pass (cyan).
 const POWER_UP_SPEED: Array[String] = [
 	"................",
 	"..oooo..........",
 	".owwwwo.........",
-	".owsswwo........",
+	".owaawwo........",
 	"..oowwwwooooo...",
-	"....oowwocccco..",
-	".ooo.ooocqccco..",
-	".oqqo..ocqccco..",
-	"..oo..occccccoo.",
-	"......occcccqcco",
-	".ooo.ocbbccccccO",
-	".oqqoocbbbbbbbcO",
+	"....oowwoGGGGo..",
+	".ooo.oooGLGGGo..",
+	".oggo..oGLGGGo..",
+	"..oo..oGGGGGGoo.",
+	"......oGGGGGLGGo",
+	".ooo.oGEEGGGGGGO",
+	".oggooGEEEEEEEGO",
 	"..oo.owwwwwwwwwo",
 	".....oooooooooo.",
 	"................",
@@ -284,7 +285,7 @@ const POWER_UP_COLOURS := {
 	"y": "f1c471", "s": "b8dce5", "r": "e66a3a", "p": "ff8b62", "f": "e46d3a", "F": "ff9554",
 	"g": "ffe18d", "h": "fce2ca", "m": "4a5270", "R": "e0394c", "P": "ef9597", "D": "8f3e56",
 	"C": "9c6546", "d": "ef914f", "K": "d78b4a", "t": "965340", "S": "5f7160", "B": "4e484a",
-	"G": "74a334", "L": "adbc3a", "a": "abc2bc", "v": "a5608b",
+	"G": "74a334", "L": "adbc3a", "E": "56864c", "a": "abc2bc", "v": "a5608b",
 }
 
 var _here := ""

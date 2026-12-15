@@ -51,7 +51,7 @@ const CHAPTERS: Array[Dictionary] = [
 	},
 	{
 		"title": "6. Haunt Rivals as a Ghost",
-		"story": "Knocked out? Until 1:00 remains, return as a Ghost! Ghosts move at 80% speed, shrug off blasts, can kick bombs, and drop bombs on a cooldown to help their squad.",
+		"story": "Knocked out? When ghost play is enabled, you can return as a Ghost until 1:00 remains! Ghosts move at 80% speed, shrug off blasts, can kick bombs, and drop bombs on a cooldown to help their squad.",
 		"objective": "As a Ghost, move near the rival and press Space to drop a bomb (or kick it) to knock them out!",
 		"keys": ["W A S D", "Space"],
 		"key_hint": "Move at 80% speed · Space drops a ghost bomb",

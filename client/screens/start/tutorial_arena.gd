@@ -11,6 +11,7 @@ signal step_completed(step_index: int)
 signal status_changed(message: String)
 
 const MapView = preload("res://match/map/map.gd")
+const CollapseWarning = preload("res://match/map/collapse_warning.gd")
 const ExplosionArt = preload("res://match/bomb/explosion.gd")
 const ArtStyle = preload("res://match/art_style.gd")
 const UiArt = preload("res://screens/ui/ui_art.gd")
@@ -31,7 +32,7 @@ const BOMB_FUSE_SEC := 2.0
 const KICK_PRACTICE_FUSE_SEC := 8.0
 const KICKED_FUSE_SEC := 1.1
 const BLAST_DURATION_SEC := 0.55
-const COLLAPSE_WARNING_SEC := 4.2
+const COLLAPSE_WARNING_SEC := CollapseWarning.WARNING_DURATION_SEC
 const COLLAPSE_AFTER_SAFE_SEC := 0.75
 const GHOST_COOLDOWN_SEC := 3.5
 
@@ -85,6 +86,8 @@ var _safe_zone_reached := false
 var _completed := false
 var _anim_time := 0.0
 var _held_dirs: Array[String] = []
+var _crack_textures_early: Array[ImageTexture] = []
+var _crack_textures_deep: Array[ImageTexture] = []
 
 
 func _init() -> void:
@@ -738,19 +741,36 @@ func _draw() -> void:
 			elif ch == "+":
 				_draw_atlas(MapView.MAP_TILES_TEX, rect, MapView.BREAKABLE_WALL)
 
-	# 2. Safe zone highlight & collapse warning flashes on Chapter 5.
+	# 2. Safe zone highlight & collapse warning flashes + fractures on Chapter 5 (matching CollapseWarningView).
 	if step_index == STEP_COLLAPSE:
 		var safe_rect := Rect2(origin + Vector2(3.0 * CELL, 1.0 * CELL), Vector2(5.0 * CELL, 5.0 * CELL))
-		draw_rect(safe_rect, Color(UiArt.palette.green, 0.16))
-		draw_rect(safe_rect, UiArt.palette.green, false, 3.0)
-		_draw_centered_label("COMPASS ARENA", safe_rect.position + Vector2(safe_rect.size.x * 0.5, 22.0), 18, UiArt.palette.green)
+		draw_rect(safe_rect, Color(0.22, 0.72, 0.42, 0.44))
+		draw_rect(safe_rect.grow(2.0), UiArt.palette.ink, false, 6.0)
+		draw_rect(safe_rect, UiArt.palette.green, false, 4.0)
+		_draw_pill(safe_rect.position + Vector2(safe_rect.size.x * 0.5, 24.0), "SAFE · COMPASS ARENA", UiArt.palette.green, UiArt.palette.ink)
 		if not _warning_tiles.is_empty():
-			var urgency := clampf(1.0 - _warning_timer / COLLAPSE_WARNING_SEC, 0.0, 1.0)
-			var pulse := 0.32 + 0.36 * absf(sin(_anim_time * lerpf(5.0, 14.0, urgency)))
+			_ensure_crack_textures()
+			var progress := clampf(1.0 - _warning_timer / COLLAPSE_WARNING_SEC, 0.0, 1.0)
+			var urgent := progress >= CollapseWarning.URGENT_PROGRESS
+			var freq := lerpf(CollapseWarning.FLASH_FREQ_START_HZ, CollapseWarning.FLASH_FREQ_END_HZ, progress)
+			var pulse := 0.5 + 0.5 * sin(_anim_time * freq * TAU)
+			var flash_color := CollapseWarning.FLASH_COLOR_URGENT if urgent else CollapseWarning.FLASH_COLOR_EARLY
+			var highlight := CollapseWarning.FLASH_HIGHLIGHT_URGENT if urgent else CollapseWarning.FLASH_HIGHLIGHT_EARLY
+			var flash_alpha := lerpf(0.22, 0.56 if urgent else 0.44, pulse)
+			var deep := progress >= CollapseWarning.DEEP_CRACK_PROGRESS
+			var cracks: Array[ImageTexture] = _crack_textures_deep if deep else _crack_textures_early
+			var tremor := 1.6 * sin(_anim_time * 38.0) if progress >= CollapseWarning.TREMOR_START_PROGRESS else 0.0
 			for cell: Vector2i in _warning_tiles:
+				var jitter := Vector2(tremor if (cell.x + cell.y) % 2 == 0 else -tremor, 0.0)
 				var rect := _cell_rect(origin, cell)
-				draw_rect(rect, Color(UiArt.palette.red, pulse))
-				draw_rect(rect.grow(-6), Color(UiArt.palette.ink, 0.45), false, 2.0)
+				rect.position += jitter
+				draw_rect(rect, Color(flash_color, flash_alpha))
+				draw_rect(rect.grow(-4.0), Color(highlight, flash_alpha * 0.45), false, 2.0)
+				var variant := (cell.x * 7 + cell.y * 13) % cracks.size()
+				draw_texture_rect(cracks[variant], rect, false, Color(1.0, 1.0, 1.0, 0.92 if deep else 0.78))
+			var border_color := CollapseWarning.SAFE_BORDER_URGENT if urgent else CollapseWarning.SAFE_BORDER_EARLY
+			var border_alpha := lerpf(0.55, 1.0, pulse)
+			draw_rect(safe_rect.grow(5.0), Color(border_color, border_alpha), false, 4.0)
 
 	# 3. Beacon on Chapter 1.
 	if _beacon_tile.x >= 0:
@@ -861,6 +881,25 @@ func _draw() -> void:
 		var pos := _cell_center(origin, word.pos as Vector2) + Vector2(0.0, -CELL * 0.7 - progress * 34.0)
 		var color := Color(word.color as Color, 1.0 - maxf(0.0, (progress - 0.6) / 0.4))
 		_draw_centered_label(str(word.text), pos, 22, color)
+
+
+func _ensure_crack_textures() -> void:
+	if not _crack_textures_early.is_empty():
+		return
+	for pattern: Array in CollapseWarning.CRACK_PATTERNS:
+		for deep: bool in [false, true]:
+			var img := Image.create(16, 16, false, Image.FORMAT_RGBA8)
+			for y in 16:
+				var row_str: String = pattern[y]
+				for x in 16:
+					var ch := row_str[x]
+					if ch == "1" or (deep and ch == "2"):
+						img.set_pixel(x, y, CollapseWarning.WALL_CRACK_COLOR)
+			var tex := ImageTexture.create_from_image(img)
+			if deep:
+				_crack_textures_deep.append(tex)
+			else:
+				_crack_textures_early.append(tex)
 
 
 func _cell_rect(origin: Vector2, cell: Vector2i) -> Rect2:

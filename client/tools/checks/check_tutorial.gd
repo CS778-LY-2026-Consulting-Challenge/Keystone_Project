@@ -101,6 +101,8 @@ func _check_all_six_playable_chapters() -> void:
 
 	# Step 5: Escape flashing outer shore into the safe Compass Arena before collapse.
 	panel.go_to_step(4)
+	_check(is_equal_approx(arena._warning_timer, 5.0),
+		"step 5 (shrinking zone): collapse warning timer starts at 5.0 s matching the chapter text")
 	arena.set_move_direction("right")
 	_step(arena, 0.65)
 	arena.set_move_direction("")

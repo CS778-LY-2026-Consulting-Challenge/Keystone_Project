@@ -99,11 +99,8 @@ const POWER_UP_HINT_ROWS := [
 	{"key": "fastFuse", "icon": FAST_FUSE_ICON, "action": "Bombs detonate in 1.2s"},
 ]
 
-## Prominent pickup callout for Remote Detonator (#432) so players immediately see the E key.
-const REMOTE_PROMPT_TIME := 4.5
-const REMOTE_PROMPT_FADE_TIME := 0.45
-const REMOTE_PROMPT_POP_TIME := 0.22
-const UI_THEME := preload("res://screens/ui/ui_theme.tres")
+## Prominent pickup callout scene for Remote Detonator (#432), instantiated here so hud.tscn stays untouched.
+const REMOTE_PROMPT_SCENE := preload("res://match/hud/remote_prompt.tscn")
 
 ## match_start.matchDurationMs and match_start.finalStageAtMs, or -1 when match_start had none.
 var _match_duration_ms := -1
@@ -111,9 +108,7 @@ var _final_stage_at_ms := -1
 var _in_final_stage := false
 var _notice_tween: Tween
 var _start_tween: Tween
-var _remote_prompt: PanelContainer
-var _remote_prompt_text := ""
-var _remote_prompt_tween: Tween
+var _remote_prompt: RemotePrompt
 ## The start countdown number on screen, or 0 when none is.
 var _start_seconds := 0
 ## The controls hint rows for power-ups you hold, by key in POWER_UP_HINT_ROWS.
@@ -150,65 +145,19 @@ func _ready() -> void:
 	_hint_offset_right = _controls_hint.offset_right
 	# hud.tscn shows the alive count, so the editor shows it. In a match it waits for the roster.
 	_player_count.hide()
-	_build_remote_prompt()
-
-
-func _build_remote_prompt() -> void:
-	var holder := CenterContainer.new()
-	holder.name = "RemotePromptHolder"
-	holder.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	holder.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_WIDE)
-	holder.offset_top = -236.0
-	holder.offset_bottom = -152.0
-	add_child(holder)
-
-	_remote_prompt = PanelContainer.new()
-	_remote_prompt.name = "RemotePrompt"
-	_remote_prompt.theme = UI_THEME
-	_remote_prompt.theme_type_variation = &"ControlsHint"
-	_remote_prompt.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_remote_prompt.hide()
-	holder.add_child(_remote_prompt)
-
-	var row := HBoxContainer.new()
-	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	row.add_theme_constant_override("separation", 12)
-	row.alignment = BoxContainer.ALIGNMENT_CENTER
-	_remote_prompt.add_child(row)
-
-	row.add_child(_power_up_icon(REMOTE_ICON, 40))
-	row.add_child(_label("Remote Detonator — Press", &"HudKeyAction"))
-	var keycap := _label("E", &"HudKeyCap")
-	keycap.custom_minimum_size.x = 40
-	keycap.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	row.add_child(keycap)
-	row.add_child(_label("to detonate your bombs", &"HudKeyAction"))
-	_remote_prompt_text = "Remote Detonator — Press E to detonate your bombs"
+	_remote_prompt = REMOTE_PROMPT_SCENE.instantiate() as RemotePrompt
+	add_child(_remote_prompt)
 
 
 ## Shows a clear HUD callout telling the player that E sets off Remote Detonator bombs (#432).
 func show_remote_pickup_hint() -> void:
-	if _remote_prompt == null:
-		return
-	if _remote_prompt_tween != null:
-		_remote_prompt_tween.kill()
-	_remote_prompt.show()
-	_remote_prompt.modulate.a = 1.0
-	_remote_prompt.pivot_offset = _remote_prompt.get_combined_minimum_size() * 0.5
-	_remote_prompt.scale = Vector2.ONE * 1.15
-	_remote_prompt_tween = create_tween()
-	_remote_prompt_tween.tween_property(_remote_prompt, "scale", Vector2.ONE, REMOTE_PROMPT_POP_TIME) \
-		.set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
-	_remote_prompt_tween.tween_interval(REMOTE_PROMPT_TIME - REMOTE_PROMPT_POP_TIME - REMOTE_PROMPT_FADE_TIME)
-	_remote_prompt_tween.tween_property(_remote_prompt, "modulate:a", 0.0, REMOTE_PROMPT_FADE_TIME)
-	_remote_prompt_tween.tween_callback(_remote_prompt.hide)
+	if _remote_prompt != null:
+		_remote_prompt.show_prompt()
 
 
 func hide_remote_pickup_hint() -> void:
-	if _remote_prompt_tween != null:
-		_remote_prompt_tween.kill()
 	if _remote_prompt != null:
-		_remote_prompt.hide()
+		_remote_prompt.hide_prompt()
 
 
 func remote_prompt_visible() -> bool:
@@ -216,7 +165,7 @@ func remote_prompt_visible() -> bool:
 
 
 func remote_prompt_text() -> String:
-	return _remote_prompt_text if remote_prompt_visible() else ""
+	return _remote_prompt.prompt_text() if _remote_prompt != null else ""
 
 
 ## A row of the controls hint, as the rows in hud.tscn: keycaps, or a power-up icon when icon is set, then what they do.
