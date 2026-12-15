@@ -160,7 +160,7 @@ const STRINGS = {
 		noRooms: 'No rooms yet. A room appears here when someone creates one in the game.',
 		nextMatch: 'Next match',
 		currentMatch: 'Current match',
-		settingsHelp: 'These apply to matches that start after you save, including rooms already in the lobby. Ghost settings survive a restart; bot fill and collapse timing reset to defaults.',
+		settingsHelp: 'These apply to matches that start after you save, including rooms already in the lobby. Ghost settings survive a restart; bot fill and match timing reset to defaults.',
 		ghostCooldownSeconds: 'Ghost bomb cooldown',
 		wavePreview: 'Preview collapse times',
 		waveNumber: 'Wave',
@@ -223,6 +223,11 @@ const STRINGS = {
 		'setting.map': 'Map',
 		'setting.movementSpeed': 'Movement speed (tiles/s)',
 		'setting.countdownMs': 'Lobby countdown',
+		'setting.zonesEnabled': 'Locked zones',
+		'setting.zoneWarningMs': 'Zone warning',
+		'setting.outerZoneOpenMs': 'Outer zones open',
+		'setting.centerZoneOpenMs': 'Center arena opens',
+		'invalidZones': 'Use a warning of at least 1 s, then open outer zones by wave 3 and the center by wave 7, in that order.',
 		'setting.matchDurationMs': 'Match length',
 		'setting.collapseStartMs': 'First collapse',
 		'setting.collapseIntervalMs': 'Time between collapses',
@@ -413,7 +418,7 @@ const STRINGS = {
 		noRooms: '还没有房间。有人在游戏里创建房间后会显示在这里。',
 		nextMatch: '下一局',
 		currentMatch: '当前对局',
-		settingsHelp: '保存后开始的对局会使用这些设置，已经在大厅的房间也一样。幽灵设置在重启后保留，机器人填充和塌陷节奏在重启后恢复默认值。',
+		settingsHelp: '保存后开始的对局会使用这些设置，已经在大厅的房间也一样。幽灵设置在重启后保留，机器人填充和对局节奏在重启后恢复默认值。',
 		ghostCooldownSeconds: '幽灵炸弹冷却',
 		wavePreview: '预览每一波塌陷时间',
 		waveNumber: '波次',
@@ -475,6 +480,11 @@ const STRINGS = {
 		'setting.map': '地图',
 		'setting.movementSpeed': '移动速度（格/秒）',
 		'setting.countdownMs': '大厅倒计时',
+		'setting.zonesEnabled': '锁定区域',
+		'setting.zoneWarningMs': '区域开放预警',
+		'setting.outerZoneOpenMs': '外围区域开放',
+		'setting.centerZoneOpenMs': '中心区域开放',
+		'invalidZones': '预警至少 1 秒，之后按顺序开放外围和中心，分别不晚于第 3 和第 7 波。',
 		'setting.matchDurationMs': '对局时长',
 		'setting.collapseStartMs': '第一次塌陷',
 		'setting.collapseIntervalMs': '塌陷间隔',
@@ -1391,6 +1401,8 @@ function showSettings(state) {
 
 function editableSettings(next) {
 	return {
+		zonesEnabled: next.zonesEnabled,
+		...Object.fromEntries(timingFields.map(name => [name, next[name]])),
 		ghostsEnabled: next.ghostsEnabled,
 		ghostBombCooldownMs: next.ghostBombCooldownMs,
 		botFillEnabled: next.botFillEnabled,
@@ -1400,8 +1412,12 @@ function editableSettings(next) {
 	};
 }
 
+const timingFields = ['zoneWarningMs', 'outerZoneOpenMs', 'centerZoneOpenMs', 'matchDurationMs'];
+
 function setSettingControl(name, value) {
-	if (name === 'ghostsEnabled') $('ghosts-enabled').checked = value;
+	if (name === 'zonesEnabled') $('zonesEnabled').checked = value;
+	else if (timingFields.includes(name)) $(name).value = value / 1000;
+	else if (name === 'ghostsEnabled') $('ghosts-enabled').checked = value;
 	else if (name === 'ghostBombCooldownMs') $('ghost-cooldown').value = value / 1000;
 	else if (name === 'botFillEnabled') $('bot-fill-enabled').checked = value;
 	else if (name === 'maxBots') $('max-bots').value = value;
@@ -1433,6 +1449,9 @@ function renderSettingsState(values) {
 	$('ghosts-enabled').classList.toggle('changed', values.ghostsEnabled !== shownSettings.ghostsEnabled);
 	$('ghost-cooldown').classList.toggle('changed', values.ghostBombCooldownMs !== shownSettings.ghostBombCooldownMs);
 	$('bot-fill-enabled').classList.toggle('changed', values.botFillEnabled !== shownSettings.botFillEnabled);
+	for (const name of ['zonesEnabled', ...timingFields]) {
+		$(name).classList.toggle('changed', values[name] !== shownSettings[name]);
+	}
 	$('max-bots').classList.toggle('changed', values.maxBots !== shownSettings.maxBots);
 	for (const id of ['collapse-minutes', 'collapse-seconds']) {
 		$(id).classList.toggle('changed', values.collapseStartMs !== shownSettings.collapseStartMs);
@@ -1487,6 +1506,8 @@ function settingsFormValues() {
 	const maxBotsRaw = String($('max-bots').value).trim();
 	const collapseIntervalRaw = String($('collapse-interval').value).trim();
 	return {
+		zonesEnabled: $('zonesEnabled').checked,
+		...Object.fromEntries(timingFields.map(name => [name, Math.round(Number($(name).value) * 1000)])),
 		ghostsEnabled: $('ghosts-enabled').checked,
 		ghostBombCooldownMs: Math.round(Number($('ghost-cooldown').value) * 1000),
 		botFillEnabled: $('bot-fill-enabled').checked,
@@ -1500,10 +1521,6 @@ function collapseLastWaveAtMs({ collapseStartMs, collapseIntervalMs }) {
 	return collapseStartMs + (COLLAPSE_WAVE_COUNT - 1) * collapseIntervalMs;
 }
 
-function settingsMatchDurationMs() {
-	return lastState?.nextMatchSettings?.matchDurationMs ?? shownSettings?.matchDurationMs;
-}
-
 // Saving and previewing use the same limits, including all nine timing slots
 // even when a small map only uses some of them.
 function collapseError(values, duration) {
@@ -1513,6 +1530,11 @@ function collapseError(values, duration) {
 		!Number.isSafeInteger(collapseIntervalMs) || collapseIntervalMs < COLLAPSE_WARNING_MS) {
 		return t('collapseMinSeconds', COLLAPSE_WARNING_MS / 1000);
 	}
+	const { zonesEnabled, zoneWarningMs, outerZoneOpenMs, centerZoneOpenMs } = values;
+	if (duration > 0xffffffff || !timingFields.every(name => Number.isSafeInteger(values[name]))) return t('invalidCollapseTime');
+	if (zoneWarningMs < 1000 || outerZoneOpenMs < zoneWarningMs || centerZoneOpenMs < outerZoneOpenMs ||
+		(zonesEnabled && (outerZoneOpenMs > collapseStartMs + 2 * collapseIntervalMs ||
+			centerZoneOpenMs > collapseStartMs + 6 * collapseIntervalMs))) return t('invalidZones');
 	const last = collapseLastWaveAtMs(values);
 	if (Number.isSafeInteger(duration) && last > duration) {
 		return t('collapseExceedsMatch', formatPreciseDuration(last), formatPreciseDuration(duration));
@@ -1546,7 +1568,7 @@ function renderWaveTable(waves) {
 
 function updateCollapseSummary(values = settingsFormValues()) {
 	const summary = $('collapse-summary');
-	const duration = settingsMatchDurationMs();
+	const duration = values.matchDurationMs;
 	const available = shownSettings && Number.isSafeInteger(duration);
 	const error = available ? collapseError(values, duration) : null;
 	const waves = available && !error ? previewWaves(values, duration) : [];
@@ -1577,8 +1599,8 @@ function saveSettings(event) {
 		if (value !== shownSettings[name]) changed[name] = value;
 	}
 	if (Object.keys(changed).length === 0) return;
-	if (Object.hasOwn(changed, 'collapseStartMs') || Object.hasOwn(changed, 'collapseIntervalMs')) {
-		const error = collapseError(values, settingsMatchDurationMs());
+	if (['zonesEnabled', ...timingFields, 'collapseStartMs', 'collapseIntervalMs'].some(key => Object.hasOwn(changed, key))) {
+		const error = collapseError(values, values.matchDurationMs);
 		if (error) return toast(error, true);
 	}
 	const submittedSeq = {};

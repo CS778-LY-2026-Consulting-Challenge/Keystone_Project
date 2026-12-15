@@ -20,7 +20,9 @@ export function adminRouter({ game, metrics, eventLog, saveGhostConfig, token, a
           error: `send any of ghostsEnabled (boolean), ghostBombCooldownMs (integer >= ${MIN_GHOST_BOMB_COOLDOWN_MS}), `
             + `botFillEnabled (boolean), maxBots (integer from 0 to ${MAX_BOTS}), `
             + `collapseStartMs (integer >= ${COLLAPSE_WARNING_MS}), collapseIntervalMs (integer >= ${COLLAPSE_WARNING_MS}, `
-            + `last wave <= ${game.settings.matchDurationMs} ms), `
+            + `last wave <= matchDurationMs), matchDurationMs (integer), zonesEnabled (boolean), `
+            + 'zoneWarningMs (integer >= 1000), outerZoneOpenMs and centerZoneOpenMs (ordered after warning, '
+            + 'by waves 3 and 7 respectively when enabled), '
             + 'botMix (null, or whole percentages for beginner, regular and advanced that add up to 100) and '
             + `enabledPowerUps (non-empty object of booleans for ${POWER_UP_KINDS.join(', ')})`
         });

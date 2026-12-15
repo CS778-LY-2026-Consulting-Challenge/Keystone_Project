@@ -446,6 +446,10 @@ Clients that can show a 3, 2, 1 countdown before the match starts advertise `sta
 
 Both are simulation times, like `elapsedMs`, so snapshots carry nothing new for the HUD timer. A binary connection (#113) gets them in its JSON `match_start` too.
 
+#### Zone timing (#389)
+
+On maps with locked barriers, `match_start` can include an optional `zoneTiming` object with integer `zoneWarningMs`, `outerZoneOpenMs` and `centerZoneOpenMs`. Opening times use elapsed simulation time after the countdown. Each warning begins `zoneWarningMs` before its opening. Reconnects retain the original schedule. Without this object there are no scheduled notices. The server sends opened tiles through normal map updates, with collapse taking precedence on the same tick. See the [zone plan](zone-plan.md).
+
 #### Collapse and results (#107)
 
 | Snapshot field | Meaning |

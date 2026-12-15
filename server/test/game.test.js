@@ -1326,3 +1326,59 @@ test('match_start reports movementSpeed for default and custom speed games', () 
   fastGame.start();
   assert.equal(fastGame.clients[0].messages.find(m => m.type === 'match_start').movementSpeed, 10);
 });
+
+test('zone timing follows the room clock and collapse wins simultaneous unlocks', () => {
+  const tiles = [...MAP.tiles];
+  for (const index of [101, 1212, 5050, 5051]) tiles[index] = '#';
+  const map = { ...MAP, tiles: tiles.join(''), barriers: { outer_barrier: [5050], center_barrier: [101, 1212, 5051] } };
+  const { game, clients, start } = setup({ map });
+  start();
+  const { client, messages } = clients[0];
+  const room = client.room;
+  assert.deepEqual(messages.find(m => m.type === 'match_start').zoneTiming,
+    { zoneWarningMs: 5000, outerZoneOpenMs: 45000, centerZoneOpenMs: 90000 });
+  assert.ok(game.configure({ zonesEnabled: false, matchDurationMs: 240000 }));
+  assert.equal(room.settings.matchDurationMs, 300000);
+  assert.equal(game.settings.ghostPlayEndsAtMs, 180000);
+  room.tick = 898;
+  game.tick();
+  assert.equal(room.combat.tiles[5050], '#');
+  game.tick();
+  assert.equal(room.combat.tiles[5050], '.');
+  assert.equal(room.combat.tiles[5051], '#');
+  assert.ok(messages.at(-1).tileChanges.some(c => c.x === 50 && c.y === 50 && c.tile === '.'));
+  room.tick = 1199;
+  game.tick();
+  assert.equal(room.combat.tiles[101], '~');
+  room.tick = 1799;
+  game.tick();
+  assert.equal(room.combat.tiles[101], '~');
+  assert.equal(room.combat.tiles[5051], '.');
+  assert.equal(room.combat.tiles[1212], '~');
+  assert.deepEqual(messages.at(-1).tileChanges.filter(c => c.x === 12 && c.y === 12),
+    [{ x: 12, y: 12, tile: '~' }]);
+  assert.equal(room.collapseWave, 3);
+
+  const open = setup({ map });
+  assert.ok(open.game.configure({ zonesEnabled: false }));
+  open.start();
+  const initial = open.clients[0].messages.find(m => m.type === 'match_start');
+  assert.equal(initial.map.tiles[5050], '.');
+  assert.equal(initial.zoneTiming, undefined);
+  assert.equal(map.tiles[5050], '#');
+});
+
+test('match pacing validates the merged schedule atomically', () => {
+  const game = new Game();
+  const before = game.settings;
+  for (const patch of [{ zonesEnabled: 1 }, { zoneWarningMs: 999 }, { outerZoneOpenMs: 4999 },
+    { outerZoneOpenMs: 90001, centerZoneOpenMs: 100000 }, { centerZoneOpenMs: 44999 },
+    { centerZoneOpenMs: 150001 }, { matchDurationMs: 179999 }, { matchDurationMs: 2 ** 32 },
+    { matchDurationMs: 305000, zoneWarningMs: 50000 }]) {
+    assert.equal(game.configure(patch), false);
+    assert.equal(game.settings, before);
+  }
+  assert.ok(game.configure({ collapseStartMs: 45000, outerZoneOpenMs: 60000 }));
+  assert.equal(game.settings.finalStageAtMs, 160000);
+  assert.ok(game.configure({ outerZoneOpenMs: 45000, centerZoneOpenMs: 45000 }));
+});

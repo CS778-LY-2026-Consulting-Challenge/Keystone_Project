@@ -99,18 +99,18 @@ Any map (circular island, square, rectangular, or irregular) supports this pacin
 3. **Balanced collapse pressure and protocol-aligned collapse shape**: Each outer zone has a comparable outer edge exposed to Wave 1 and a comparable travel distance to the center barrier.
    - Circular/irregular islands use `collapseShape: "coastline"` and declare their final-arena connectivity starting tile.
    - Square/rectangular maps use `collapseShape: "rectangle"` with the existing shared single `inset` on all four sides ([protocol-v0.md](protocol-v0.md#collapse-and-results-107)) so server collapses and client warning bands stay aligned. Rectangular maps should use a moderate aspect ratio so the final shared-inset rectangle fits cleanly inside the Center Arena (independent X/Y insets would require a separate protocol capability negotiation and legacy fallback).
-4. **Explicit barrier markers**: `outer_barrier` and `center_barrier` tiles marked separately from permanent walls `#`.
+4. **Explicit barrier markers**: `outer_barrier` and `center_barrier` tiles marked separately from permanent walls `#`. The server map uses `#` for locked cells and supplies their distinct row-major indices in `barriers.outer_barrier` and `barriers.center_barrier` arrays. Maps without `barriers` have no unlock events.
 
 ## Admin-configurable timings (for #389)
 
-All match-pacing timings live in next-match server settings and can be adjusted from the admin page without restarting:
+All match-pacing timings live in next-match server settings and can be adjusted from the admin page without restarting. With accelerated startup collapse settings the server caps the default outer and center openings at Waves 3 and 7. Disabling zones skips those two wave limits.
 
 | Setting | Default | Validation / Notes |
 |---|---:|---|
 | `zonesEnabled` | `true` | `boolean`. When `false`, all barrier tiles start as open floor `.`. |
 | `zoneWarningMs` | `5_000` ms | Warning duration before each barrier group opens (`>= 1_000` ms). |
 | `outerZoneOpenMs` | `45_000` ms | Integer `>= zoneWarningMs`. May be before or after `collapseStartMs` (to allow playtest presets), at most `collapseStartMs + 2 * collapseIntervalMs`. |
-| `centerZoneOpenMs` | `90_000` ms | Integer `>= outerZoneOpenMs`. Setting `centerZoneOpenMs === outerZoneOpenMs` produces a single-stage full unlock. Must open at least 1–2 waves before collapse reaches the center barrier. |
+| `centerZoneOpenMs` | `90_000` ms | Integer `>= outerZoneOpenMs`. Setting `centerZoneOpenMs === outerZoneOpenMs` produces a single-stage full unlock. Open by Wave 7, one interval before Wave 8 reaches the reference center barrier. |
 | `collapseStartMs` | `60_000` ms | Integer `>= 5_000` ms (`COLLAPSE_WARNING_MS`). |
 | `collapseIntervalMs` | `15_000` ms | Integer `>= 5_000` ms. Last wave must finish at or before `matchDurationMs`. |
 | `matchDurationMs` | `300_000` ms | Integer, leaving room for Final Stage. Ghost deadline is `max(0, matchDurationMs - 60_000)` when every ghost-capable client in the starting lobby advertises `ghostDeadline=1`, or `finalStageAtMs` when any ghost-capable client lacks that flag ([protocol-v0.md](protocol-v0.md#ghost-play-111)). |
