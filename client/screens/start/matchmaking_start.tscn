@@ -1,0 +1,22 @@
+[gd_scene format=3]
+
+[ext_resource type="PackedScene" path="res://screens/start/room_start.tscn" id="1_room_start"]
+[ext_resource type="PackedScene" path="res://screens/start/queue_panel.tscn" id="2_queue_panel"]
+
+[node name="Start" instance=ExtResource("1_room_start")]
+
+[node name="FindMatch" parent="Page/Menu" index="3"]
+tooltip_text = ""
+focus_mode = 2
+mouse_default_cursor_shape = 2
+disabled = false
+badge = ""
+
+[node name="QueuePanel" parent="Page" instance=ExtResource("2_queue_panel")]
+unique_name_in_owner = true
+visible = false
+layout_mode = 0
+offset_left = 640.0
+offset_top = 356.0
+offset_right = 1155.0
+offset_bottom = 768.0

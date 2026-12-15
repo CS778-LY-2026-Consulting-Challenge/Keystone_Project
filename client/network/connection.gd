@@ -10,8 +10,10 @@ extends Node
 
 ## Emitted when status changes. When it becomes OFFLINE, stop_reason says why.
 signal status_changed(new_status: Status)
-## Emitted whenever the server accepts create_room, join_room or play_again and enters a lobby.
+## Emitted whenever the server accepts create_room, join_room, find_match or play_again and enters a lobby.
 signal room_joined
+## Emitted whenever a validated `queue_status` arrives for the active `find_match` request (#373).
+signal queue_status_changed(queue_status: Dictionary)
 ## Emitted after decoding a recognized JSON message or a binary snapshot.
 signal message_received(message: Dictionary)
 signal match_input_suspended
@@ -24,15 +26,17 @@ signal match_resyncing_changed(resyncing: bool)
 enum Status {
 	OFFLINE, ## Not connected and not trying to connect.
 	CONNECTING, ## Opening the connection and waiting for `joined`.
+	QUEUEING, ## Waiting in the matchmaking queue for a match (#373).
 	ONLINE, ## In a room.
 	RECONNECTING, ## Lost the connection in the lobby and trying to get back into the room.
 }
 
 enum StopReason {
 	NONE,
-	LEFT, ## leave() was called.
-	JOIN_FAILED, ## The server refused create_room or join_room. error_code says why.
+	LEFT, ## leave() or cancel_matchmaking() was called.
+	JOIN_FAILED, ## The server refused create_room, join_room or find_match. error_code says why.
 	REJOIN_FAILED, ## Reconnected, but could not get back into the room. error_code says why.
+	MATCHMAKING_LOST, ## The connection dropped or timed out while searching for a match.
 	LOST_IN_MATCH, ## The connection dropped during a match.
 	REFUSED, ## The server closed the connection with 1007, 1008 or 1009.
 	FATAL_ERROR, ## The server sent a fatal error or an unsupported protocol version.
@@ -57,8 +61,10 @@ const NO_RETRY_CLOSE_CODES := [1007, 1008, 1009]
 ## Reconnect delays are 1, 2, 4 and 8 seconds, then 10 seconds, each varied by ±25%.
 const RETRY_BASE_SEC := 1.0
 const RETRY_MAX_SEC := 10.0
-## Each attempt must get `joined` within this time. Otherwise the client closes it and tries again.
+## Each attempt must get `joined` (or the first `queue_status`) within this time. Otherwise the client closes it.
 const ATTEMPT_TIMEOUT_MSEC := 10000
+## While queued, the server sends `queue_status` each second as the timer ticks. This much silence means the connection died.
+const QUEUE_SILENCE_LIMIT_MSEC := 10000
 ## The server sends 20 snapshots a second during a match, so this much silence means the connection is dead.
 const MATCH_SILENCE_LIMIT_MSEC := 10000
 ## This much silence during a match shows the reconnecting notice. Snapshots normally arrive every 50 ms.
@@ -83,6 +89,8 @@ var is_playtest := false
 ## What match_stalled_changed last reported.
 var match_stalled := false
 var match_resyncing := false
+## Latest validated `queue_status` while searching for a match (#373).
+var queue_status: Dictionary = {}
 
 var _socket: WebSocketPeer
 var _socket_opened_msec := 0
@@ -90,6 +98,10 @@ var _request_sent := false
 var _joined_on_socket := false
 var _create_new_room := false
 var _join_playtest := false
+var _finding_match := false
+var _in_queue := false
+var _cancel_matchmaking_pending := false
+var _cancel_sent_msec := 0
 var _display_name := ""
 ## The character picked on the start screen, or "" for a random one each match (#236).
 var _character := ""
@@ -247,17 +259,39 @@ static func room_from_page() -> String:
 ## Opens the connection and creates a room. The reply arrives as `joined` or `error`.
 ## `character` is the look picked on the start screen; "" lets the server pick one at random.
 func create_room(display_name: String, character := "") -> void:
-	_start(display_name, "", true, character)
+	_start(display_name, "", true, character, false, false)
 
 
 ## Opens the connection and joins the room with this invite code.
 func join_room(code: String, display_name: String, character := "") -> void:
-	_start(display_name, code, false, character)
+	_start(display_name, code, false, character, false, false)
+
+
+## Opens the connection and joins the solo matchmaking queue (#373).
+func find_match(display_name: String, character := "") -> void:
+	_start(display_name, "", false, character, false, true)
+
+
+## Cancels an active matchmaking queue search cleanly, or closes the connection if not yet queued.
+func cancel_matchmaking() -> void:
+	if not _finding_match or status != Status.QUEUEING:
+		leave()
+		return
+	if _cancel_matchmaking_pending:
+		return
+	if _socket != null and _socket.get_ready_state() == WebSocketPeer.STATE_OPEN and _request_sent:
+		_cancel_matchmaking_pending = true
+		_cancel_sent_msec = Time.get_ticks_msec()
+		if send({"type": "cancel_matchmaking"}):
+			return
+		_cancel_matchmaking_pending = false
+		_cancel_sent_msec = 0
+	_stop(StopReason.LEFT)
 
 
 ## Opens the connection and joins or creates the shared playtest lobby (#417).
 func join_playtest(display_name: String, character := "") -> void:
-	_start(display_name, "", false, character, true)
+	_start(display_name, "", false, character, true, false)
 
 
 ## Closes the connection and stops reconnecting.
@@ -346,8 +380,14 @@ func _process(_delta: float) -> void:
 	if state == WebSocketPeer.STATE_CLOSED:
 		_socket = null
 		_on_closed(socket.get_close_code())
+	elif _finding_match and _cancel_matchmaking_pending and now - _cancel_sent_msec >= LEAVE_CLOSE_TIMEOUT_MSEC:
+		_stop(StopReason.LEFT)
+	elif not _joined_on_socket and _finding_match and _in_queue:
+		if now - _last_message_msec > QUEUE_SILENCE_LIMIT_MSEC:
+			_close_socket()
+			_on_closed(-1)
 	elif not _joined_on_socket and now - _socket_opened_msec > ATTEMPT_TIMEOUT_MSEC:
-		# No `joined` yet: the server or the network is not answering.
+		# No `joined` (or first `queue_status`) yet: the server or the network is not answering.
 		_close_socket()
 		_on_closed(-1)
 	elif state == WebSocketPeer.STATE_OPEN:
@@ -497,9 +537,9 @@ func _request_snapshot(immediate: bool = true, full_map: bool = false) -> void:
 		_last_sync_msec = now
 
 
-func _start(display_name: String, code: String, create_new_room: bool, character: String, join_playtest_room := false) -> void:
-	if status == Status.ONLINE or status == Status.RECONNECTING:
-		push_error("Connection: already in a room. Call leave() first.")
+func _start(display_name: String, code: String, create_new_room: bool, character: String, join_playtest_room := false, finding_match := false) -> void:
+	if status == Status.ONLINE or status == Status.RECONNECTING or status == Status.QUEUEING:
+		push_error("Connection: already in a room or queue. Call leave() or cancel_matchmaking() first.")
 		return
 	_close_socket()
 	_display_name = display_name
@@ -509,6 +549,11 @@ func _start(display_name: String, code: String, create_new_room: bool, character
 	is_playtest = join_playtest_room
 	_create_new_room = create_new_room
 	_join_playtest = join_playtest_room
+	_finding_match = finding_match
+	_in_queue = false
+	_cancel_matchmaking_pending = false
+	_cancel_sent_msec = 0
+	queue_status = {}
 	player_id = 0
 	squad_id = 0
 	error_code = ""
@@ -523,7 +568,7 @@ func _start(display_name: String, code: String, create_new_room: bool, character
 	_resume_token = ""
 	_resume_deadline_msec = 0
 	_retry_count = 0
-	_set_status(Status.CONNECTING)
+	_set_status(Status.QUEUEING if finding_match else Status.CONNECTING)
 	_open_socket()
 
 
@@ -562,11 +607,14 @@ func _open_socket() -> void:
 	if err != OK:
 		push_warning("Connection: could not open %s (error %d)." % [server_url, err])
 		_socket = null
-		_schedule_retry()
+		if _finding_match:
+			_stop(StopReason.LEFT if _cancel_matchmaking_pending else StopReason.MATCHMAKING_LOST)
+		else:
+			_schedule_retry()
 
 
-## Creates a room or joins one. After the first `joined` it always joins, so a reconnect goes back to the same room,
-## in the same squad if it still has a free seat.
+## Creates a room, joins one, or enters the matchmaking queue. After the first `joined` it always joins,
+## so a reconnect goes back to the same room, in the same squad if it still has a free seat.
 func _send_room_request() -> void:
 	_request_sent = true
 	if _in_match and not _resume_token.is_empty():
@@ -577,7 +625,9 @@ func _send_room_request() -> void:
 	var message := {"requestId": _pending_request_id, "displayName": _display_name}
 	if not _character.is_empty():
 		message["character"] = _character
-	if _join_playtest:
+	if _finding_match:
+		message["type"] = "find_match"
+	elif _join_playtest:
 		message["type"] = "join_playtest"
 		if squad_id > 0:
 			message["squadId"] = squad_id
@@ -610,6 +660,24 @@ func _handle_text(text: String) -> void:
 		return
 	message.v = PROTOCOL_VERSION
 	var type: String = message.type
+	if type == "queue_status":
+		if _finding_match and not _cancel_matchmaking_pending and _is_reply_to_request(message):
+			_last_message_msec = Time.get_ticks_msec()
+			_in_queue = true
+			queue_status = message.duplicate()
+			queue_status_changed.emit(queue_status)
+			message_received.emit(message)
+		return
+	if type == "matchmaking_cancelled":
+		if _finding_match and _is_reply_to_request(message):
+			_last_message_msec = Time.get_ticks_msec()
+			message_received.emit(message)
+			_stop(StopReason.LEFT)
+		return
+	if type == "joined" and _finding_match and _cancel_matchmaking_pending:
+		# A match formed while cancel_matchmaking was in flight: leave the seat and finish cancelling.
+		_stop(StopReason.LEFT)
+		return
 	if type == "sample_pong":
 		_report_sample(message)
 		return
@@ -668,6 +736,11 @@ func _on_joined(message: Dictionary) -> void:
 	_pending_request_id = 0
 	_play_again_pending = false
 	_play_again_sent_msec = 0
+	_finding_match = false
+	_in_queue = false
+	_cancel_matchmaking_pending = false
+	_cancel_sent_msec = 0
+	queue_status = {}
 	player_id = int(message.get("playerId", 0))
 	squad_id = int(message.get("squadId", 0))
 	_tick_rate_hz = maxi(1, int(message.get("tickRateHz", 20)))
@@ -798,6 +871,13 @@ func _on_error(message: Dictionary) -> void:
 	if message.get("fatal") == true:
 		error_code = str(message.get("code", ""))
 		_stop(StopReason.FATAL_ERROR)
+	elif _finding_match and _cancel_matchmaking_pending:
+		# e.g. INVALID_ACTION if a match formed just before cancel_matchmaking reached the server.
+		_stop(StopReason.LEFT)
+	elif _finding_match and not _in_queue and message.get("code") == "INVALID_MESSAGE" and not message.has("requestId"):
+		# Older server without matchmaking omits requestId on INVALID_MESSAGE for find_match (#369).
+		error_code = str(message.get("code", ""))
+		_stop(StopReason.JOIN_FAILED)
 	elif _play_again_pending and message.get("code") == "INVALID_MESSAGE":
 		# Older server without play_again support: fall back to a fresh room (or playtest lobby).
 		_play_again_pending = false
@@ -844,6 +924,14 @@ func _on_closed(code: int) -> void:
 		_retry_at_msec = -1
 		_resume_deadline_msec = 0
 		return
+	if _finding_match:
+		if _cancel_matchmaking_pending:
+			_stop(StopReason.LEFT)
+		elif code in NO_RETRY_CLOSE_CODES:
+			_stop(StopReason.REFUSED)
+		else:
+			_stop(StopReason.MATCHMAKING_LOST)
+		return
 	if code in NO_RETRY_CLOSE_CODES:
 		_stop(StopReason.REFUSED)
 	elif _in_match:
@@ -887,6 +975,11 @@ func _stop(reason: StopReason) -> void:
 	_match_finished = false
 	_play_again_pending = false
 	_play_again_sent_msec = 0
+	_finding_match = false
+	_in_queue = false
+	_cancel_matchmaking_pending = false
+	_cancel_sent_msec = 0
+	queue_status = {}
 	_match_map_size = Vector2i.ZERO
 	_last_json_snapshot_tick = -1
 	_resume_token = ""

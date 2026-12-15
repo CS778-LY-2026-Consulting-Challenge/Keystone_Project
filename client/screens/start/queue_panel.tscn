@@ -1,0 +1,113 @@
+[gd_scene format=3]
+
+[ext_resource type="Theme" path="res://screens/ui/ui_theme.tres" id="1_theme"]
+[ext_resource type="Script" path="res://screens/start/queue_panel.gd" id="2_queue_panel"]
+[ext_resource type="Script" path="res://screens/start/status_icon.gd" id="3_status_icon"]
+[ext_resource type="Script" path="res://screens/ui/action_button.gd" id="4_action_button"]
+
+[node name="QueuePanel" type="PanelContainer"]
+offset_right = 515.0
+offset_bottom = 412.0
+theme = ExtResource("1_theme")
+theme_type_variation = &"JoinCard"
+script = ExtResource("2_queue_panel")
+
+[node name="Column" type="VBoxContainer" parent="."]
+layout_mode = 2
+theme_override_constants/separation = 16
+
+[node name="Header" type="HBoxContainer" parent="Column"]
+layout_mode = 2
+theme_override_constants/separation = 14
+
+[node name="Spinner" type="Control" parent="Column/Header"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(40, 40)
+layout_mode = 2
+size_flags_vertical = 4
+script = ExtResource("3_status_icon")
+
+[node name="Title" type="Label" parent="Column/Header"]
+layout_mode = 2
+size_flags_horizontal = 3
+theme_type_variation = &"CardTitle"
+text = "Finding a match"
+
+[node name="StateLabel" type="Label" parent="Column"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_type_variation = &"StatusText"
+text = "Searching for players…"
+
+[node name="StatsRow" type="HBoxContainer" parent="Column"]
+layout_mode = 2
+theme_override_constants/separation = 14
+
+[node name="PlayersCard" type="PanelContainer" parent="Column/StatsRow"]
+layout_mode = 2
+size_flags_horizontal = 3
+theme_type_variation = &"Inset"
+
+[node name="Margin" type="MarginContainer" parent="Column/StatsRow/PlayersCard"]
+layout_mode = 2
+theme_override_constants/margin_left = 14
+theme_override_constants/margin_top = 10
+theme_override_constants/margin_right = 14
+theme_override_constants/margin_bottom = 12
+
+[node name="Column" type="VBoxContainer" parent="Column/StatsRow/PlayersCard/Margin"]
+layout_mode = 2
+theme_override_constants/separation = 4
+
+[node name="Label" type="Label" parent="Column/StatsRow/PlayersCard/Margin/Column"]
+layout_mode = 2
+theme_type_variation = &"FieldLabel"
+text = "PLAYERS"
+
+[node name="PlayersValue" type="Label" parent="Column/StatsRow/PlayersCard/Margin/Column"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_type_variation = &"StatValue"
+text = "1 / 99"
+
+[node name="WaitCard" type="PanelContainer" parent="Column/StatsRow"]
+layout_mode = 2
+size_flags_horizontal = 3
+theme_type_variation = &"Inset"
+
+[node name="Margin" type="MarginContainer" parent="Column/StatsRow/WaitCard"]
+layout_mode = 2
+theme_override_constants/margin_left = 14
+theme_override_constants/margin_top = 10
+theme_override_constants/margin_right = 14
+theme_override_constants/margin_bottom = 12
+
+[node name="Column" type="VBoxContainer" parent="Column/StatsRow/WaitCard/Margin"]
+layout_mode = 2
+theme_override_constants/separation = 4
+
+[node name="Label" type="Label" parent="Column/StatsRow/WaitCard/Margin/Column"]
+layout_mode = 2
+theme_type_variation = &"FieldLabel"
+text = "MAX WAIT"
+
+[node name="WaitValue" type="Label" parent="Column/StatsRow/WaitCard/Margin/Column"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_type_variation = &"StatValueLive"
+text = "15s"
+
+[node name="Hint" type="Label" parent="Column"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_type_variation = &"Hint"
+text = "Bots fill empty seats when the timer ends."
+autowrap_mode = 3
+
+[node name="Cancel" type="Button" parent="Column"]
+unique_name_in_owner = true
+layout_mode = 2
+mouse_default_cursor_shape = 2
+theme_type_variation = &"SecondaryButton"
+text = "Cancel"
+script = ExtResource("4_action_button")
