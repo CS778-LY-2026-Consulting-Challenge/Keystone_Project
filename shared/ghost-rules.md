@@ -25,11 +25,17 @@ mode update and requires fresh key presses when it restores ghost controls.
 
 ## Bot ghosts (#376)
 
-While ghost play is open, knocked-out bots automatically become ghosts after
-combat resolves. They use the same landing, movement speed, Kick, bomb capacity,
-cooldown and deadline as player ghosts. They can act from the next tick and
-do not count as survivors. Without a valid landing, they spectate. Bots knocked
-out when ghost play is unavailable stay inactive.
+While ghost play is open before the final stage, every fourth knocked-out bot in
+the match automatically becomes a ghost after combat resolves; the other knocked-out
+bots spectate. Bot ghosts use the same landing, movement speed, Kick, bomb
+capacity, cooldown and deadline as player ghosts. They can act from the next tick
+and do not count as survivors. Without a valid landing, they spectate. Bots
+knocked out when ghost play is unavailable stay inactive.
+
+Once the final stage starts (`elapsedMs >= finalStageAtMs`) while ghost play is
+still open, no new bot ghosts are created and at most 5 active bot ghosts—chosen
+at random—remain on the field; any excess bot ghosts switch to spectating. Human
+players can still become and remain ghosts under the normal ghost play rules.
 
 A bot retains its current difficulty when it becomes a ghost. Changing its
 difficulty during a match affects the next decision and preserves its timers.

@@ -1156,7 +1156,7 @@ test('admin state exposes effective powerUpShare when configured to 0', async t 
 test('one tier follows each bot through knockout, individual and full-roster edits', async t => {
   const { server, admin } = await fixture(t, { autoTick: false });
   const { game } = server;
-  assert.ok(game.configure({ ghostsEnabled: true, maxBots: 6, botMix: { beginner: 100, regular: 0, advanced: 0 } }));
+  assert.ok(game.configure({ ghostsEnabled: true, maxBots: 10, botMix: { beginner: 100, regular: 0, advanced: 0 } }));
   const host = game.connect(() => {}, { ghostControls: true, ghostDeadline: true });
   game.handle(host, { type: 'create_room', displayName: 'Host', requestId: 1 });
   game.handle(host, { type: 'client_ready', ready: true });
@@ -1164,11 +1164,14 @@ test('one tier follows each bot through knockout, individual and full-roster edi
   server.tick();
   const { room } = host;
   const { roomId, matchId } = room;
-  const [first, second, inactive] = room.bots;
+  const first = room.bots[3];
+  const second = room.bots[7];
+  const inactive = room.bots[8];
   const edit = async (changes, status = 200) => assertNoStore(await admin('/admin/api/bots/difficulty',
     post({ roomId, matchId, difficulty: 'advanced', ...changes })), status);
   await edit({ playerId: second.playerId, difficulty: 'regular' });
-  first.hp = second.hp = inactive.hp = 0;
+  for (const bot of room.bots.slice(0, 8)) bot.hp = 0;
+  inactive.hp = 0;
   inactive.ghostMode = 'spectating';
   server.tick();
   const listed = await assertNoStore(await admin(`/admin/api/bots?roomId=${roomId}`), 200);
