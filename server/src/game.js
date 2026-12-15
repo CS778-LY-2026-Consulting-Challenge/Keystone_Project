@@ -127,28 +127,29 @@ function validEnabledPowerUps(config) {
 // usual split between bot tiers (#269), or the percentage of bots in each tier, adding up to 100.
 function validMatchConfig(config, currentSettings) {
   if (!config || typeof config !== 'object' || Array.isArray(config)) return false;
-  const { botMix, botFillEnabled, maxBots, collapseStartMs, collapseIntervalMs, enabledPowerUps, ...ghostConfig } = config;
+  if (!Object.keys(config).length) return false;
+  const { botMix, botFillEnabled, maxBots, collapseStartMs, collapseIntervalMs, matchDurationMs,
+    zonesEnabled, zoneWarningMs, outerZoneOpenMs, centerZoneOpenMs, enabledPowerUps, ...ghostConfig } = config;
   const hasBotMix = Object.hasOwn(config, 'botMix');
   const hasBotFill = Object.hasOwn(config, 'botFillEnabled');
   const hasMaxBots = Object.hasOwn(config, 'maxBots');
-  const hasCollapseStart = Object.hasOwn(config, 'collapseStartMs');
-  const hasCollapseInterval = Object.hasOwn(config, 'collapseIntervalMs');
   const hasEnabledPowerUps = Object.hasOwn(config, 'enabledPowerUps');
   const hasGhost = Object.keys(ghostConfig).length > 0;
-  if (!hasBotMix && !hasBotFill && !hasMaxBots && !hasCollapseStart && !hasCollapseInterval && !hasEnabledPowerUps && !hasGhost) {
-    return false;
-  }
   if (hasBotMix && botMix !== null && !validBotMix(botMix, 100)) return false;
   if (hasBotFill && typeof botFillEnabled !== 'boolean') return false;
   if (hasMaxBots && (!Number.isSafeInteger(maxBots) || maxBots < 0 || maxBots > MAX_BOTS)) return false;
   if (hasEnabledPowerUps && !validEnabledPowerUps(enabledPowerUps)) return false;
   if (hasGhost && !validGhostConfig(ghostConfig)) return false;
-  if (hasCollapseStart || hasCollapseInterval) {
-    const nextStart = hasCollapseStart ? collapseStartMs : currentSettings.collapseStartMs;
-    const nextInterval = hasCollapseInterval ? collapseIntervalMs : currentSettings.collapseIntervalMs;
-    if (!validCollapseTiming(nextStart, nextInterval, currentSettings.matchDurationMs)) return false;
-  }
-  return true;
+  const next = { ...currentSettings, ...config };
+  if (!validCollapseTiming(next.collapseStartMs, next.collapseIntervalMs, next.matchDurationMs)
+      || !Number.isSafeInteger(next.matchDurationMs) || next.matchDurationMs > 0xffffffff
+      || typeof next.zonesEnabled !== 'boolean'
+      || !Number.isSafeInteger(next.zoneWarningMs) || next.zoneWarningMs < 1000
+      || !Number.isSafeInteger(next.outerZoneOpenMs) || next.outerZoneOpenMs < next.zoneWarningMs
+      || !Number.isSafeInteger(next.centerZoneOpenMs) || next.centerZoneOpenMs < next.outerZoneOpenMs) return false;
+  // Wave 8 reaches the reference center. Allow at least one full wave to enter.
+  return !next.zonesEnabled || (next.outerZoneOpenMs <= next.collapseStartMs + 2 * next.collapseIntervalMs
+    && next.centerZoneOpenMs <= next.collapseStartMs + 6 * next.collapseIntervalMs);
 }
 
 function squadHealth(players) {
@@ -476,6 +477,20 @@ export class Game {
       throw new Error('Invalid match map');
     }
     // name and terrain are optional. Clients use name to pick the art.
+    if (map.barriers) {
+      const { outer_barrier, center_barrier } = map.barriers;
+      const seen = new Set();
+      for (const cells of [outer_barrier, center_barrier]) {
+        if (!Array.isArray(cells)) throw new Error('Missing barrier group');
+        for (const index of cells) {
+          if (!Number.isInteger(index) || map.tiles[index] !== '#' || seen.has(index)) {
+            throw new Error('Expected distinct wall tiles for zone barriers');
+          }
+          seen.add(index);
+        }
+      }
+      this.barriers = { outer_barrier: [...outer_barrier], center_barrier: [...center_barrier] };
+    }
     this.map = { width: map.width, height: map.height, tiles: map.tiles,
       ...(map.name && { name: map.name }), ...(map.terrain && { terrain: map.terrain }) };
     this.collapseWaves = buildCollapseWaves(map, collapseStartMs, collapseIntervalMs);
@@ -486,6 +501,9 @@ export class Game {
     // Freeze each version so matches keep the settings they started with.
     this.settings = Object.freeze({
       map: Object.freeze({ name: this.map.name ?? null, width: map.width, height: map.height }),
+      zonesEnabled: true, zoneWarningMs: 5000,
+      outerZoneOpenMs: Math.min(45_000, collapseStartMs + 2 * collapseIntervalMs),
+      centerZoneOpenMs: Math.min(90_000, collapseStartMs + 6 * collapseIntervalMs),
       movementSpeed, countdownMs, matchDurationMs, collapseStartMs, collapseIntervalMs, finalStageAtMs: this.finalStageMs,
       ghostPlayEndsAtMs: Math.max(0, matchDurationMs - GHOST_FREE_FINAL_MS),
       ...ghostDefaults, botFillEnabled: true, maxBots: MAX_BOTS, botMix: null,
@@ -555,7 +573,7 @@ export class Game {
     return this.configure(config, saveGhostConfig);
   }
   // Updates next-match settings, persisting ghost fields before publishing any change.
-  // Collapse timing, bot settings (botFillEnabled, maxBots, botMix) and power-up toggles stay in memory and reset on restart.
+  // Match timing, bot settings (botFillEnabled, maxBots, botMix) and power-up toggles stay in memory and reset on restart.
   configure(config, saveGhostConfig) {
     if (!validMatchConfig(config, this.settings)) return false;
     const botMix = config.botMix ? Object.freeze(Object.fromEntries(BOT_DIFFICULTIES.map(tier => [tier, config.botMix[tier]]))) : config.botMix;
@@ -569,11 +587,13 @@ export class Game {
     const nextInterval = Object.hasOwn(config, 'collapseIntervalMs') ? config.collapseIntervalMs : this.settings.collapseIntervalMs;
     const collapseChanged = nextStart !== this.settings.collapseStartMs || nextInterval !== this.settings.collapseIntervalMs;
     const collapseWaves = collapseChanged ? buildCollapseWaves(this.map, nextStart, nextInterval) : this.collapseWaves;
-    const finalStageAtMs = collapseChanged ? finalStageAt(collapseWaves, this.settings.matchDurationMs) : this.settings.finalStageAtMs;
+    const duration = config.matchDurationMs ?? this.settings.matchDurationMs;
+    const finalStageAtMs = finalStageAt(collapseWaves, duration);
     const nextSettings = {
       ...this.settings, ...config,
       ...(botMix !== undefined && { botMix }),
       ...(enabledPowerUps !== undefined && { enabledPowerUps }),
+      ghostPlayEndsAtMs: Math.max(0, duration - GHOST_FREE_FINAL_MS),
       finalStageAtMs
     };
     if (Object.hasOwn(config, 'ghostsEnabled') || Object.hasOwn(config, 'ghostBombCooldownMs')) {
@@ -1112,16 +1132,34 @@ export class Game {
     const useCoastline = this.map.name === 'island'
       && members.length > 0
       && members.every(member => member.coastlineCollapse);
-    room.combat = new Combat(this.map, TICK_MS, { coastlineCollapse: useCoastline,
+    room.unlocks = [];
+    let openMap = this.map;
+    if (this.barriers) {
+      const { zonesEnabled, outerZoneOpenMs, centerZoneOpenMs } = room.settings;
+      const { outer_barrier, center_barrier } = this.barriers;
+      if (zonesEnabled) {
+        room.unlocks.push({ atMs: outerZoneOpenMs, cells: outer_barrier },
+          { atMs: centerZoneOpenMs, cells: center_barrier });
+      }
+      // Temporary barriers must not split the static coastline connectivity mask.
+      const tiles = Array.from(this.map.tiles);
+      for (const index of [...outer_barrier, ...center_barrier]) tiles[index] = '.';
+      openMap = { ...this.map, tiles: tiles.join('') };
+    }
+    room.startMap = room.settings.zonesEnabled ? this.map : openMap;
+    room.combat = new Combat(openMap, TICK_MS, { coastlineCollapse: useCoastline,
       powerUpShare: this.powerUpShare, enabledPowerUps: room.settings.enabledPowerUps,
       random: this.powerUpRandom, fuseMs: this.fuseMs, defaultRange: this.startRange });
+    for (const { cells } of room.unlocks) {
+      for (const index of cells) room.combat.tiles[index] = '#';
+    }
     room.collapseShape = room.combat.islandDistSq ? 'coastline' : 'rectangle';
     // Hold tick 0 for the start countdown only when every human can show it, so an older client never stands still
     // without knowing why.
     const startCountdownMs = members.length > 0 && members.every(member => member.startCountdown)
       ? this.startCountdownMs : 0;
     room.startCountdownEndsAt = startCountdownMs > 0 ? this.now() + startCountdownMs : null;
-    room.fullTiles = this.map.tiles;
+    room.fullTiles = room.startMap.tiles;
     room.pendingTiles = new Map();
     // Power-ups taken from knocked-out players, placed on the map at the end of the next tick (#270).
     room.pendingDrops = [];
@@ -1198,7 +1236,7 @@ export class Game {
   sendMatchStart(client) {
     const { room } = client;
     const { tiles, ...withoutTiles } = this.map;
-    const map = client.binarySnapshots ? withoutTiles : this.map;
+    const map = client.binarySnapshots ? withoutTiles : room.startMap ?? this.map;
     const { movementSpeed, matchDurationMs, finalStageAtMs, ghostsEnabled, ghostPlayEndsAtMs } = room.settings;
     // A resume can use an older build than the one that originally joined this match.
     // Keep the room's rules frozen and give that build a value it can decode.
@@ -1210,6 +1248,10 @@ export class Game {
     const startCountdownMs = this.startCountingDown(room, now) ? Math.ceil(room.startCountdownEndsAt - now) : 0;
     client.send('match_start', { matchId: room.matchId, tick: room.tick, map, roster: room.roster, clientSamples: true,
       movementSpeed, matchDurationMs, finalStageAtMs, ghostsEnabled, ghostBombCooldownMs, healCooldownMs: HEAL_COOLDOWN_MS,
+      ...(this.barriers && room.settings.zonesEnabled && { zoneTiming: {
+        zoneWarningMs: room.settings.zoneWarningMs, outerZoneOpenMs: room.settings.outerZoneOpenMs,
+        centerZoneOpenMs: room.settings.centerZoneOpenMs
+      } }),
       ...(client.startCountdown && startCountdownMs > 0 && { startCountdownMs }),
       ...(client.ghostDeadline && { ghostPlayEndsAtMs }),
       ...(hasMatchGhostControls(client) && { ghostControls: true }),
@@ -1778,6 +1820,14 @@ export class Game {
         tileChanges.set(index, { x: index % this.map.width, y: Math.floor(index / this.map.width), tile });
       }
       room.pendingTiles.clear();
+      // Open before movement. A collapse later this tick overwrites the same change.
+      while (room.unlocks[0]?.atMs <= elapsedMs) {
+        for (const index of room.unlocks.shift().cells) {
+          if (room.combat.tiles[index] !== '#') continue;
+          room.combat.tiles[index] = '.';
+          tileChanges.set(index, { x: index % this.map.width, y: Math.floor(index / this.map.width), tile: '.' });
+        }
+      }
       const bombPlacements = [];
       const bombThrows = [];
       const detonations = [];

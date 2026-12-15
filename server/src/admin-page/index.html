@@ -238,7 +238,7 @@
 				<div class="columns">
 					<form id="settings-form" class="panel">
 						<h2 data-i18n="nextMatch">Next match</h2>
-						<p class="muted" data-i18n="settingsHelp">These apply to matches that start after you save, including rooms already in the lobby. Ghost settings survive a restart; bot fill and collapse timing reset to defaults.</p>
+						<p class="muted" data-i18n="settingsHelp">These apply to matches that start after you save, including rooms already in the lobby. Ghost settings survive a restart; bot fill and match timing reset to defaults.</p>
 						<div class="field">
 							<label for="ghosts-enabled" data-i18n="setting.ghostsEnabled">Ghosts</label>
 							<label class="switch"><input id="ghosts-enabled" name="ghostsEnabled" type="checkbox"><span aria-hidden="true"></span></label>
@@ -254,6 +254,26 @@
 						<div class="field">
 							<label for="max-bots" data-i18n="setting.maxBots">Max bots</label>
 							<span class="with-unit"><input id="max-bots" name="maxBots" type="number" min="0" max="98" step="1" required><span data-i18n="unitBots">bots</span></span>
+						</div>
+						<div class="field">
+							<label for="zonesEnabled" data-i18n="setting.zonesEnabled">Locked zones</label>
+							<label class="switch"><input id="zonesEnabled" name="zonesEnabled" type="checkbox"><span aria-hidden="true"></span></label>
+						</div>
+						<div class="field">
+							<label for="zoneWarningMs" data-i18n="setting.zoneWarningMs">Zone warning</label>
+							<span class="with-unit"><input id="zoneWarningMs" name="zoneWarningMs" type="number" min="1" step="0.001" required><span data-i18n="seconds">s</span></span>
+						</div>
+						<div class="field">
+							<label for="outerZoneOpenMs" data-i18n="setting.outerZoneOpenMs">Outer zones open</label>
+							<span class="with-unit"><input id="outerZoneOpenMs" name="outerZoneOpenMs" type="number" min="1" step="0.001" required><span data-i18n="seconds">s</span></span>
+						</div>
+						<div class="field">
+							<label for="centerZoneOpenMs" data-i18n="setting.centerZoneOpenMs">Center arena opens</label>
+							<span class="with-unit"><input id="centerZoneOpenMs" name="centerZoneOpenMs" type="number" min="1" step="0.001" required><span data-i18n="seconds">s</span></span>
+						</div>
+						<div class="field">
+							<label for="matchDurationMs" data-i18n="setting.matchDurationMs">Match length</label>
+							<span class="with-unit"><input id="matchDurationMs" name="matchDurationMs" max="4294967.295" type="number" min="1" step="0.001" required><span data-i18n="seconds">s</span></span>
 						</div>
 						<div class="field collapse-time" role="group" aria-labelledby="collapse-start-label">
 							<span id="collapse-start-label" data-i18n="setting.collapseStartMs">First collapse</span>

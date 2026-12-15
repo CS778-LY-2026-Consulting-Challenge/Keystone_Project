@@ -353,6 +353,7 @@ test('admin state reports settings, metrics, lobbies and matches', async t => {
   assert.ok(Number.isInteger(empty.uptimeSeconds));
   assert.deepEqual(empty.nextMatchSettings, {
     map: { name: null, width: 100, height: 100 }, movementSpeed: 5, countdownMs: 150, matchDurationMs: 210_000,
+    zonesEnabled: true, zoneWarningMs: 5000, outerZoneOpenMs: 45000, centerZoneOpenMs: 90000,
     collapseStartMs: 60_000, collapseIntervalMs: 15_000, finalStageAtMs: server.game.finalStageMs,
     ghostsEnabled: false, ghostBombCooldownMs: 5_000, ghostPlayEndsAtMs: 150_000,
     botFillEnabled: true, maxBots: 98, botMix: null,
@@ -550,7 +551,7 @@ test('admin collapse timing updates next matches without altering running matche
   assert.equal((await state()).nextMatchSettings.ghostsEnabled, false);
 
   // Update both collapse fields together, then refine collapseStartMs alone.
-  const firstUpdate = await assertNoStore(await configure({ collapseStartMs: 15_000, collapseIntervalMs: 10_000 }), 200);
+  const firstUpdate = await assertNoStore(await configure({ zonesEnabled: false, collapseStartMs: 15_000, collapseIntervalMs: 10_000 }), 200);
   assert.equal(firstUpdate.nextMatchSettings.collapseStartMs, 15_000);
   assert.equal(firstUpdate.nextMatchSettings.collapseIntervalMs, 10_000);
   assert.equal(firstUpdate.nextMatchSettings.finalStageAtMs, 15_000 + 8 * 10_000 - 5_000);

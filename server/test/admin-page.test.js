@@ -57,7 +57,8 @@ function settingsHarness(initial, { matchDurationMs = 300_000, api } = {}) {
   });
   const elements = new Map();
   for (const id of ['ghosts-enabled', 'ghost-cooldown', 'bot-fill-enabled', 'max-bots',
-    'collapse-minutes', 'collapse-seconds', 'collapse-interval', 'collapse-summary', 'collapse-waves', 'collapse-preview']) {
+    'collapse-minutes', 'collapse-seconds', 'zonesEnabled', 'zoneWarningMs', 'outerZoneOpenMs', 'centerZoneOpenMs', 'matchDurationMs',
+    'collapse-interval', 'collapse-summary', 'collapse-waves', 'collapse-preview']) {
     const control = makeControl();
     control.classList.target = control;
     elements.set(id, control);
@@ -83,6 +84,7 @@ function settingsHarness(initial, { matchDurationMs = 300_000, api } = {}) {
     api: api ?? (async (method, path, body) => { writes.push({ method, path, body: { ...body } }); }),
   });
   vm.runInContext(settingsScript, context);
+
   context.fillSettingsForm(initial);
   return { context, elements, writes, toasts, getPending: () => pending };
 }
@@ -122,6 +124,7 @@ function contextFormat(ms) {
 
 test('the admin settings form sends only changed bot fill fields and preserves local drafts on poll', async () => {
   const defaults = {
+    zonesEnabled: true, zoneWarningMs: 5000, outerZoneOpenMs: 45000, centerZoneOpenMs: 90000, matchDurationMs: 300000,
     ghostsEnabled: false,
     ghostBombCooldownMs: 5000,
     botFillEnabled: true,
@@ -157,6 +160,7 @@ test('the admin settings form sends only changed bot fill fields and preserves l
 
 test('the settings form previews, validates and saves collapse schedule changes', async () => {
   const defaults = {
+    zonesEnabled: true, zoneWarningMs: 5000, outerZoneOpenMs: 45000, centerZoneOpenMs: 90000, matchDurationMs: 300000,
     ghostsEnabled: false,
     ghostBombCooldownMs: 5_000,
     botFillEnabled: true,
@@ -219,6 +223,7 @@ test('the settings form previews, validates and saves collapse schedule changes'
 
 test('the collapse preview follows map offsets, avoids redrawing identical rows and clears when empty', () => {
   const defaults = {
+    zonesEnabled: true, zoneWarningMs: 5000, outerZoneOpenMs: 45000, centerZoneOpenMs: 90000, matchDurationMs: 300000,
     ghostsEnabled: false,
     ghostBombCooldownMs: 5_000,
     botFillEnabled: true,
@@ -273,6 +278,7 @@ test('the collapse preview follows map offsets, avoids redrawing identical rows 
 
 test('a delayed settings save reconciles the response without discarding newer edits', async () => {
   const defaults = {
+    zonesEnabled: true, zoneWarningMs: 5000, outerZoneOpenMs: 45000, centerZoneOpenMs: 90000, matchDurationMs: 300000,
     ghostsEnabled: false,
     ghostBombCooldownMs: 5_000,
     botFillEnabled: true,
@@ -716,7 +722,8 @@ test('a room card marks the playtest room and its lobby waits for Start (#417)',
 });
 
 test('first collapse combines minutes and seconds and preserves precision across a poll', async () => {
-  const defaults = { ghostsEnabled: false, ghostBombCooldownMs: 5000, botFillEnabled: true,
+  const defaults = { zonesEnabled: true, zoneWarningMs: 5000, outerZoneOpenMs: 45000,
+    centerZoneOpenMs: 90000, matchDurationMs: 300000, ghostsEnabled: false, ghostBombCooldownMs: 5000, botFillEnabled: true,
     maxBots: 98, collapseStartMs: 119999, collapseIntervalMs: 10000 };
   const { context, elements, writes, getPending } = settingsHarness(defaults);
   const minutes = elements.get('collapse-minutes'), seconds = elements.get('collapse-seconds');
@@ -738,4 +745,26 @@ test('first collapse combines minutes and seconds and preserves precision across
   context.saveSettings({ preventDefault() {} });
   await getPending();
   assert.deepEqual(writes[0].body, { collapseStartMs: 135125 });
+});
+
+test('draft pacing controls validate together and preview the edited match length', async () => {
+  const { elements, context, writes, getPending, toasts } = settingsHarness({
+    ghostsEnabled: false, ghostBombCooldownMs: 5000, botFillEnabled: true, maxBots: 98,
+    zonesEnabled: true, zoneWarningMs: 5000, outerZoneOpenMs: 45000, centerZoneOpenMs: 90000,
+    collapseStartMs: 60000, collapseIntervalMs: 15000, matchDurationMs: 300000,
+  });
+  elements.get('matchDurationMs').value = '240';
+  elements.get('zoneWarningMs').value = '3.5';
+  elements.get('outerZoneOpenMs').value = '60';
+  elements.get('centerZoneOpenMs').value = '55';
+  context.saveSettings({ preventDefault() {} });
+  assert.equal(toasts.at(-1).text, 'invalidZones');
+  assert.equal(writes.length, 0);
+  elements.get('centerZoneOpenMs').value = '75';
+  context.updateCollapseSummary();
+  assertWaveSchedule(elements, { startMs: 60000, intervalMs: 15000, durationMs: 240000 });
+  context.saveSettings({ preventDefault() {} });
+  await getPending();
+  assert.deepEqual(writes[0].body, { matchDurationMs: 240000, zoneWarningMs: 3500,
+    outerZoneOpenMs: 60000, centerZoneOpenMs: 75000 });
 });
