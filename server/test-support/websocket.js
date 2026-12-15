@@ -7,8 +7,10 @@ export async function fixture(t, options = {}) {
   t.after(() => server.close());
   const address = await server.listen(0);
 
-  async function connect({ ghostDeadline = false, ...options } = {}) {
+  async function connect({ ghostDeadline = false, ghosts = false, shortGhostCooldown = false, ...options } = {}) {
     const url = new URL(`ws://127.0.0.1:${address.port}/ws`);
+    if (ghosts) url.searchParams.set('ghosts', '1');
+    if (shortGhostCooldown) url.searchParams.set('ghostCooldown5s', '1');
     if (ghostDeadline) url.searchParams.set('ghostDeadline', '1');
     const socket = new WebSocket(url, options);
     const messages = [];

@@ -7,7 +7,8 @@ import { createHttpApp } from './http-app.js';
 import { decode, MATCH_LEFT_CLOSE_CODE } from './protocol.js';
 import { createTickScheduler } from './tick-scheduler.js';
 
-export function createGameServer({ movementSpeed = 5, countdownMs, playAgainCountdownMs, startCountdownMs, inviteBaseUrl, roomCapacity,
+export function createGameServer({ movementSpeed = 5, countdownMs, playAgainCountdownMs, startCountdownMs,
+  matchmakingWaitMs, matchmakingLobbyCountdownMs, inviteBaseUrl, roomCapacity,
   collapseStartMs, collapseIntervalMs, matchDurationMs, map, powerUpShare, adminToken, adminGithub, adminGithubFetch, eventLogPath, ghostConfigPath,
   admissionMs = 30000, pingMs = 30000, maxCatchUpTicks, autoTick = true,
   burst = 240, rate = 60, maxPayload = 4096, maxBuffered = 262144, onError = (error) => console.error('Server error:', error) } = {}) {
@@ -26,7 +27,8 @@ export function createGameServer({ movementSpeed = 5, countdownMs, playAgainCoun
     maxCatchUpTicks,
     onTick: runTick,
   });
-  game = new Game({ movementSpeed, countdownMs, playAgainCountdownMs, startCountdownMs, inviteBaseUrl, roomCapacity, collapseStartMs, collapseIntervalMs, matchDurationMs, map,
+  game = new Game({ movementSpeed, countdownMs, playAgainCountdownMs, startCountdownMs, matchmakingWaitMs,
+    matchmakingLobbyCountdownMs, inviteBaseUrl, roomCapacity, collapseStartMs, collapseIntervalMs, matchDurationMs, map,
     powerUpShare });
   let saveGhostConfig;
   if (ghostConfigPath) {
@@ -152,9 +154,16 @@ export function createGameServer({ movementSpeed = 5, countdownMs, playAgainCoun
     // The client shows a 3, 2, 1 countdown while the match holds tick 0.
     const startCountdown = query.get('startCountdown') === '1';
     let stopping = false;
+    let admission = null;
+    const clearAdmission = () => {
+      if (admission === null) return;
+      clearTimeout(admission);
+      admission = null;
+    };
     const close = (code) => {
       if (stopping) return;
       stopping = true;
+      clearAdmission();
       // Remove the seat immediately; lobby notifications are coalesced by Game.
       game.disconnect(client);
       socket.close(code);
@@ -169,8 +178,15 @@ export function createGameServer({ movementSpeed = 5, countdownMs, playAgainCoun
     }, { binarySnapshots, collapseSnapshots, rankedSnapshots, standingsSnapshots, powerUpSnapshots, bombPassSnapshots,
       fastFuseSnapshots, healSnapshots, curseSnapshots, coastlineCollapse, ghostControls, shortGhostCooldown,
       ghostDeadline, hitFeedback, combatStats, spectatorStats, startCountdown, close });
+    const armAdmission = () => {
+      if (stopping || admission !== null) return;
+      admission = setTimeout(() => {
+        admission = null;
+        if (!client.room && !client.queueEntry) close(1008);
+      }, admissionMs);
+    };
     let tokens = burst, last = performance.now(), alive = true;
-    const admission = setTimeout(() => { if (!client.room) close(1008); }, admissionMs);
+    armAdmission();
     const heartbeat = setInterval(() => {
       if (!alive) { game.disconnect(client); socket.terminate(); return; }
       alive = false; if (socket.readyState === WebSocket.OPEN) socket.ping();
@@ -188,13 +204,14 @@ export function createGameServer({ movementSpeed = 5, countdownMs, playAgainCoun
         return;
       }
       game.handle(client, result.message);
-      if (client.room) clearTimeout(admission);
+      if (client.room || client.queueEntry) clearAdmission();
+      else armAdmission();
     });
     // ws closes invalid UTF-8 with 1007 and oversized messages with 1009.
     socket.on('error', () => { game.disconnect(client); });
     socket.on('close', code => {
       stopping = true;
-      clearTimeout(admission);
+      clearAdmission();
       clearInterval(heartbeat);
       game.disconnect(client, { voluntary: code === MATCH_LEFT_CLOSE_CODE });
     });

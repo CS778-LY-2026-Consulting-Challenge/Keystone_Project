@@ -1,5 +1,6 @@
 import { MAX_HEARTS } from './combat.js';
 import { activeCurse, BOT_SPEED_LIMIT, isSkull, MAX, reverseMove } from './power-ups.js';
+import { chooseGhostMove } from './ghost-bots.js';
 import { directions } from './protocol.js';
 
 const moves = ['up', 'down', 'left', 'right'];
@@ -9,6 +10,7 @@ const ADVANCED_ESCAPE_STEPS = 16;
 const REGULAR_ESCAPE_STEPS = 2;
 const REGULAR_REACTION_TICKS = 5;
 const POWER_UP_SEARCH_STEPS = 5;
+const GHOST_PATROL_WAIT_TICKS = 40;
 
 // Forecast with today's walls. Rebuild on the next tick after a bomb or wall changes.
 function markBlast(combat, bomb, tick, danger, seen) {
@@ -123,6 +125,13 @@ function findPowerUpMove(combat, player, dangerAt) {
   return 'none';
 }
 
+function hasBombTarget(player, combat, players, canSeeOpponent) {
+  const blast = combat.blastTiles(player);
+  return blast.some(cell => combat.tiles[cell] === '+') || players.some(target =>
+    target.hp > 0 && target.squadId !== player.squadId &&
+    blast.includes(target.y * combat.width + target.x) && canSeeOpponent(target));
+}
+
 export class BotController {
   constructor(random, difficulty) {
     this.random = random;
@@ -131,6 +140,33 @@ export class BotController {
     this.nextMoveTick = 1;
     this.nextTurnTick = 1;
     this.nextBombTick = 14 + Math.floor(this.random() * 42);
+  }
+
+  startGhost(tick) {
+    this.move = 'none';
+    this.nextMoveTick = Math.max(this.nextMoveTick, tick + 1);
+    this.nextTurnTick = tick + 1;
+    this.recentGhostTiles = [];
+    this.pursuingOpponent = false;
+    this.planGhostBomb(tick + 1);
+  }
+
+  // Wait up to two seconds for a target before bombing open ground.
+  planGhostBomb(readyTick) {
+    this.nextBombTick = readyTick + Math.floor(this.random() * GHOST_PATROL_WAIT_TICKS);
+  }
+
+  chooseGhostMove(player, room, ready, canSeeOpponent) {
+    this.move = chooseGhostMove(this, player, room, ready, canSeeOpponent);
+    return this.move;
+  }
+
+  wantsGhostBomb(player, room, canSeeOpponent) {
+    const { combat, players, tick } = room;
+    if (!combat.hasBombLeft(player) || !combat.isOpenFloor(player.x, player.y)) return false;
+    // Keep the bomb for the planned approach instead of dropping it halfway there.
+    return (!this.pursuingOpponent && tick >= this.nextBombTick) ||
+      hasBombTarget(player, combat, players, canSeeOpponent);
   }
 
   chooseMove(player, { combat, tick }, dangerAt, moveInterval) {
@@ -186,7 +222,7 @@ export class BotController {
 
   wantsBomb(player, { combat, players, tick }, dangerAt, moveInterval, canSeeOpponent = () => true) {
     if (tick < this.nextBombTick || !combat.hasBombLeft(player)) return false;
-    const { x, y, squadId } = player;
+    const { x, y } = player;
     if (this.difficulty === 'beginner') {
       this.nextBombTick = tick + 40 + Math.floor(this.random() * 61);
       return combat.isOpenFloor(x, y);
@@ -194,9 +230,7 @@ export class BotController {
 
     this.nextBombTick = tick + 8 + Math.floor(this.random() * 28);
     if (dangerAt(x, y) !== undefined || !combat.isOpenFloor(x, y)) return false;
-    const blast = combat.blastTiles(player);
-    if (!blast.some(cell => combat.tiles[cell] === '+') && !players.some(opponent =>
-      opponent.hp > 0 && opponent.squadId !== squadId && canSeeOpponent(opponent) && blast.includes(opponent.y * combat.width + opponent.x))) return false;
+    if (!hasBombTarget(player, combat, players, canSeeOpponent)) return false;
     if (this.difficulty === 'regular') return true;
 
     const additionalBlastTicks = new Map();

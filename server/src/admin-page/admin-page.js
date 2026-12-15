@@ -6,7 +6,7 @@
 // Token-only servers retain the legacy token form. Each sign-in starts a new page
 // session: signing out clears the dashboard and drops answers still on their way.
 //
-// The page has seven tabs (overview, rooms, bots, bot mix, power-ups, settings, events); the open one
+// The page has six tabs (overview, rooms, bots, power-ups, settings, events); the open one
 // is in the URL hash. It shows in English or Chinese: STRINGS holds both, the button in the top
 // bar switches, and the choice is kept in localStorage. Event types, event details and
 // finish reasons stay as the server writes them, so they match the downloaded log.
@@ -20,7 +20,7 @@ const EVENTS_SHOWN = 50;
 const EVENTS_READ = 200;
 const TOKEN_KEY = 'keystone-admin-token';
 const LANGUAGE_KEY = 'keystone-admin-language';
-const VIEWS = ['overview', 'rooms', 'bots', 'mix', 'powerups', 'settings', 'events'];
+const VIEWS = ['overview', 'rooms', 'bots', 'powerups', 'settings', 'events'];
 const BOT_TIERS = ['beginner', 'regular', 'advanced'];
 const POWER_UP_SPECS = [
 	{ key: 'bomb', tile: 'b', weight: 24, rare: false },
@@ -76,12 +76,16 @@ const STRINGS = {
 		'login.failed': 'GitHub sign-in failed. Please try again.',
 		botsButton: 'Bots',
 		noBotMatch: 'Bots join when a match starts. Start a match to see its bots here.',
-		setAllBots: 'Set every bot in this match to',
-		botsHelp: 'Bots switch on the next tick. A reset or a new match uses the next-match settings in Bot mix again.',
+		setAllBots: 'All bots in this match',
+		botsHelp: 'Each bot keeps its difficulty as a ghost. Use the list below to change one bot.',
 		matchOver: 'This match has finished, so its bots can no longer change.',
 		difficultyFilter: 'Difficulty filter',
 		allTiers: 'All difficulties',
+		botStatus: 'Bot status',
+		allBotStates: 'All statuses',
 		aliveOnly: 'Alive only',
+		ghostOnly: 'Ghosts only',
+		ghostBot: 'Ghost',
 		searchName: 'Search by name',
 		name: 'Name',
 		squadCol: 'Squad',
@@ -93,7 +97,7 @@ const STRINGS = {
 		speedCol: 'Speed',
 		noBots: 'No bot matches the filter.',
 		noBotsInMatch: 'This match has no bots.',
-		botsSummary: (alive, total, counts) => `${alive} of ${total} alive · ${counts}`,
+		botsSummary: (alive, total, ghosts, counts) => `${alive} of ${total} alive · ${ghosts} ghosts · ${counts}`,
 		'tier.beginner': 'Beginner',
 		'tier.regular': 'Regular',
 		'tier.advanced': 'Advanced',
@@ -139,6 +143,9 @@ const STRINGS = {
 		'phase.lobby': 'Lobby',
 		'phase.playing': 'Playing',
 		'phase.finished': 'Finished',
+		playtest: 'Playtest',
+		playtestRoom: (invite) => `Playtest (${invite})`,
+		playtestWaiting: 'Waiting for admin',
 		start: 'Start',
 		reset: 'Reset',
 		end: 'End',
@@ -155,9 +162,18 @@ const STRINGS = {
 		currentMatch: 'Current match',
 		settingsHelp: 'These apply to matches that start after you save, including rooms already in the lobby. Ghost settings survive a restart; bot fill and collapse timing reset to defaults.',
 		ghostCooldownSeconds: 'Ghost bomb cooldown',
+		wavePreview: 'Preview collapse times',
+		waveNumber: 'Wave',
+		waveWarning: 'Warning',
+		waveHit: 'Collapse',
+		waveRemaining: 'Time left',
+		noWaves: 'This map has no collapse waves.',
 		collapseSummary: (waves, finalAt, lastAt, duration) => `${waves} waves · final stage at ${finalAt} · last collapse at ${lastAt} (match ${duration})`,
 		collapseExceedsMatch: (lastAt, duration) => `Last collapse at ${lastAt} exceeds the ${duration} match length.`,
 		collapseMinSeconds: (minSeconds) => `Collapse start and interval must each be at least ${minSeconds} s.`,
+		minutes: 'min',
+		timeSeconds: 'sec',
+		invalidCollapseTime: 'Enter whole minutes from zero and seconds from 0 to 59.999.',
 		seconds: 's',
 		save: 'Save',
 		undo: 'Undo',
@@ -218,7 +234,6 @@ const STRINGS = {
 		'setting.botMix': 'Bot mix',
 		'setting.powerUpShare': 'Wall drop chance',
 		'setting.enabledPowerUps': 'Power-ups',
-		'tab.mix': 'Bot mix',
 		'tab.powerups': 'Power-ups',
 		powerUpsNext: 'Power-ups in next match',
 		powerUpsHelp: (chance) => `Toggle which power-ups can appear inside breakable walls in matches that start after you save. Breakable walls currently have a ${chance} drop chance (POWER_UP_SHARE); percentages show each enabled item's share among actual drops. These toggles return to their defaults after a server restart. Throw Glove is off by default.`,
@@ -262,14 +277,14 @@ const STRINGS = {
 		'powerUpDesc.bombPass': 'Walk through active bombs',
 		'powerUpDesc.fastFuse': 'Bombs detonate faster (1.2 s instead of 2 s)',
 		'powerUpDesc.skull': 'Applies a random 8 s curse that transfers on contact',
-		mixNow: 'This match',
-		mixNowHelp: 'Set how many bots have each difficulty. The total must match the bots in this match; the server picks which bots get which difficulty at random.',
+		mixNow: 'This match · redistribute by count',
+		mixNowHelp: 'Set counts for all bots, including ghosts. Applying randomly reassigns tiers and replaces individual edits.',
 		mixNowOver: 'This match has finished, so its bots can no longer change.',
 		mixEven: 'Split evenly',
 		mixCurrent: 'Back to current',
 		mixApply: 'Apply to this match',
-		mixNext: 'Next match',
-		mixNextHelp: 'The number of bots depends on how many people join, so the next match uses percentages.',
+		mixNext: 'New matches · default percentages',
+		mixNextHelp: 'Set the starting mix for new and reset matches. Matches in progress keep their current tiers.',
 		mixDefault: 'Usual split',
 		mixDefaultHelp: '5 to 10 advanced bots; the rest split at random between beginner and regular.',
 		mixCustom: 'Custom percentages',
@@ -314,12 +329,16 @@ const STRINGS = {
 		'login.failed': 'GitHub 登录失败，请重试。',
 		botsButton: '机器人',
 		noBotMatch: '机器人在对局开始时加入。开始一局后，这里会显示它的机器人。',
-		setAllBots: '把这局的所有机器人设为',
-		botsHelp: '下一帧生效。重置或开新局时，会重新按“机器人比例”里的下一局设置分配。',
+		setAllBots: '本局全部机器人',
+		botsHelp: '机器人变成幽灵后保留原难度。要单独调整，请在下方名单中修改。',
 		matchOver: '这局已经结束，机器人不能再修改。',
 		difficultyFilter: '难度筛选',
 		allTiers: '全部难度',
+		botStatus: '机器人状态',
+		allBotStates: '全部状态',
 		aliveOnly: '只看存活',
+		ghostOnly: '只看幽灵',
+		ghostBot: '幽灵',
 		searchName: '按名字搜索',
 		name: '名字',
 		squadCol: '小队',
@@ -331,7 +350,7 @@ const STRINGS = {
 		speedCol: '速度',
 		noBots: '没有符合条件的机器人。',
 		noBotsInMatch: '这局没有机器人。',
-		botsSummary: (alive, total, counts) => `存活 ${alive} / ${total} · ${counts}`,
+		botsSummary: (alive, total, ghosts, counts) => `存活 ${alive} / ${total} · 幽灵 ${ghosts} · ${counts}`,
 		'tier.beginner': '简单',
 		'tier.regular': '普通',
 		'tier.advanced': '困难',
@@ -377,6 +396,9 @@ const STRINGS = {
 		'phase.lobby': '大厅',
 		'phase.playing': '对局中',
 		'phase.finished': '已结束',
+		playtest: '测试房',
+		playtestRoom: (invite) => `测试房 (${invite})`,
+		playtestWaiting: '等待管理员开始',
 		start: '开始',
 		reset: '重置',
 		end: '结束',
@@ -393,9 +415,18 @@ const STRINGS = {
 		currentMatch: '当前对局',
 		settingsHelp: '保存后开始的对局会使用这些设置，已经在大厅的房间也一样。幽灵设置在重启后保留，机器人填充和塌陷节奏在重启后恢复默认值。',
 		ghostCooldownSeconds: '幽灵炸弹冷却',
+		wavePreview: '预览每一波塌陷时间',
+		waveNumber: '波次',
+		waveWarning: '预警时间',
+		waveHit: '塌陷时间',
+		waveRemaining: '对局剩余',
+		noWaves: '当前地图没有塌陷波次。',
 		collapseSummary: (waves, finalAt, lastAt, duration) => `共 ${waves} 波 · 决赛阶段开始于 ${finalAt} · 最后一波于 ${lastAt}（对局 ${duration}）`,
 		collapseExceedsMatch: (lastAt, duration) => `最后一波在 ${lastAt}，超过了 ${duration} 的对局时长。`,
 		collapseMinSeconds: (minSeconds) => `第一次塌陷和塌陷间隔都必须至少为 ${minSeconds} 秒。`,
+		minutes: '分',
+		timeSeconds: '秒',
+		invalidCollapseTime: '分钟请填写非负整数，秒数范围为 0 至 59.999。',
 		seconds: '秒',
 		save: '保存',
 		undo: '撤销',
@@ -455,7 +486,6 @@ const STRINGS = {
 		'setting.botMix': '机器人难度分配',
 		'setting.powerUpShare': '墙内道具掉落率',
 		'setting.enabledPowerUps': '道具',
-		'tab.mix': '难度分配',
 		'tab.powerups': '道具',
 		powerUpsNext: '下一局道具',
 		powerUpsHelp: (chance) => `控制保存后新开对局中可从可破坏墙掉落的道具。当前服务器墙内掉落率（POWER_UP_SHARE）为 ${chance}，右侧百分比表示各已开启道具在实际掉落中的占比；重启服务器后会恢复默认设置，投掷手套默认关闭。`,
@@ -499,14 +529,14 @@ const STRINGS = {
 		'powerUpDesc.bombPass': '可直接穿过已放置的炸弹',
 		'powerUpDesc.fastFuse': '炸弹引爆更快（1.2 秒而非 2 秒）',
 		'powerUpDesc.skull': '施加 8 秒随机诅咒，接触其他玩家可传染',
-		mixNow: '当前对局',
-		mixNowHelp: '设置每种难度的机器人数量。合计必须等于这局的机器人总数，具体哪个机器人是哪种难度由服务器随机决定。',
+		mixNow: '本局 · 按人数重新分配',
+		mixNowHelp: '包含存活和幽灵机器人。应用后会按人数随机重新分配难度，覆盖本局的单独调整。',
 		mixNowOver: '这局已经结束，机器人不能再修改。',
 		mixEven: '平均分配',
 		mixCurrent: '恢复为当前',
 		mixApply: '应用到这局',
-		mixNext: '下一局',
-		mixNextHelp: '机器人数量取决于有多少人加入，所以下一局按百分比分配。',
+		mixNext: '新对局 · 默认难度比例',
+		mixNextHelp: '仅在新开或重置对局时生效，当前对局的难度保持不变。',
 		mixDefault: '默认规则',
 		mixDefaultHelp: '5 到 10 个困难机器人，其余随机分成简单和普通。',
 		mixCustom: '自定义比例',
@@ -640,13 +670,13 @@ async function loadBots(id = pollId, mine = session) {
 	if (!matches.some((room) => room.roomId === botsRoomId)) {
 		botsRoomId = (matches.find((room) => room.phase === 'playing') ?? matches[0])?.roomId ?? null;
 	}
-	if (!['bots', 'mix'].includes(currentView()) || !botsRoomId) {
+	if (currentView() !== 'bots' || !botsRoomId) {
 		if (!botsRoomId) botsData = null;
 		return;
 	}
 	const roomId = botsRoomId;
 	const current = () => mine === session && id === pollId && roomId === botsRoomId
-		&& ['bots', 'mix'].includes(currentView());
+		&& currentView() === 'bots';
 	try {
 		const data = await api('GET', `/admin/api/bots?roomId=${encodeURIComponent(roomId)}`).then((r) => r.json());
 		if (!current()) return;
@@ -688,7 +718,7 @@ async function act(done, request) {
 // Reset and End name the match the card showed, so a confirmation that outlives that match
 // gets a 409 instead of acting on the match that replaced it.
 async function command(room, name) {
-	const invite = room.inviteCode;
+	const invite = room.playtest ? t('playtestRoom', room.inviteCode) : room.inviteCode;
 	const mine = session;
 	if (name === 'reset' && !await ask(t('confirm.resetTitle', invite), t('confirm.reset', room.connected), t('reset'))) return;
 	if (name === 'end' && !await ask(t('confirm.endTitle', invite), t('confirm.end'), t('end'))) return;
@@ -806,12 +836,15 @@ function showRooms(rooms) {
 
 function roomCard(room) {
 	const lobby = room.phase === 'lobby';
-	const card = element('article', 'panel room');
+	const label = room.playtest ? t('playtestRoom', room.inviteCode) : room.inviteCode;
+	const card = element('article', room.playtest ? 'panel room playtest' : 'panel room');
 
 	const head = element('div', 'room-head');
-	head.append(element('span', 'room-code', room.inviteCode), element('span', `badge ${room.phase}`, t(`phase.${room.phase}`)));
+	head.append(element('span', 'room-code', room.inviteCode));
+	if (room.playtest) head.append(element('span', 'badge playtest', t('playtest')));
+	head.append(element('span', `badge ${room.phase}`, t(`phase.${room.phase}`)));
 	let time;
-	if (lobby) time = formatCountdown(room.countdownMs);
+	if (lobby) time = room.playtest && room.countdownMs == null ? t('playtestWaiting') : formatCountdown(room.countdownMs);
 	else if (room.phase === 'playing') time = t('timeLeft', formatDuration(room.remainingMs));
 	else time = t('lasted', formatDuration(room.elapsedMs));
 	head.append(element('span', 'room-time', time));
@@ -835,7 +868,7 @@ function roomCard(room) {
 		const view = button(t('viewMatchEvents'), false, () => openMatchEvents(room), 'view-match-events');
 		view.id = `view-match-events-${room.roomId}`;
 		view.setAttribute('aria-haspopup', 'dialog');
-		view.setAttribute('aria-label', t('matchEventsTitle', room.inviteCode));
+		view.setAttribute('aria-label', t('matchEventsTitle', label));
 		buttons.append(view);
 		card.classList.add('has-match');
 		card.addEventListener('click', (event) => {
@@ -863,7 +896,7 @@ function roomCard(room) {
 
 function showBots(state) {
 	const matches = state.rooms.filter((room) => room.phase !== 'lobby');
-	const options = matches.map((room) => [t('roomOption', room.inviteCode, t(`phase.${room.phase}`)), room.roomId]);
+	const options = matches.map((room) => [t('roomOption', room.playtest ? t('playtestRoom', room.inviteCode) : room.inviteCode, t(`phase.${room.phase}`)), room.roomId]);
 	if (options.length === 0) options.push([t('noMatch'), '']);
 	setOptions($('bots-room'), options, botsRoomId ?? '');
 	$('bots-room').disabled = matches.length === 0;
@@ -877,26 +910,30 @@ function showBots(state) {
 	const hasBots = data.bots.length > 0;
 	const counts = BOT_TIERS.map((tier) => [tier, data.bots.filter((bot) => bot.difficulty === tier).length]);
 	const alive = data.bots.filter((bot) => bot.alive).length;
-	$('bots-summary').textContent = t('botsSummary', alive, data.bots.length,
+	const ghosts = data.bots.filter((bot) => bot.ghost);
+	$('bots-summary').textContent = t('botsSummary', alive, data.bots.length, ghosts.length,
 		counts.map(([tier, count]) => `${t(`tier.${tier}`)} ${count}`).join(' · '));
 	const allSame = hasBots ? counts.find(([, count]) => count === data.bots.length)?.[0] : undefined;
 	$('bulk-buttons').replaceChildren(...segmented(allSame, !playing || !hasBots, (tier) => setBotDifficulty(tier, undefined, data)).children);
 	$('bulk-buttons').previousElementSibling.querySelector('p').textContent = !hasBots ? t('noBotsInMatch') : playing ? t('botsHelp') : t('matchOver');
 
+	const status = $('bots-status').value || 'all';
+	setOptions($('bots-status'), [[t('allBotStates'), 'all'], [t('aliveOnly'), 'alive'], [t('ghostOnly'), 'ghost']], status);
 	setOptions($('bots-filter'), [[t('allTiers'), 'all'], ...BOT_TIERS.map((tier) => [t(`tier.${tier}`), tier])], botTierFilter);
 	const search = $('bots-search').value.trim().toLowerCase();
 	const shown = data.bots.filter((bot) => (botTierFilter === 'all' || bot.difficulty === botTierFilter)
-		&& (!$('bots-alive').checked || bot.alive)
+		&& (status === 'all' || (status === 'alive' ? bot.alive : bot.ghost))
 		&& (!search || bot.displayName.toLowerCase().includes(search)));
 	const rows = $('bot-rows');
 	rows.replaceChildren();
 	for (const bot of shown) {
 		// Squad IDs are long random numbers; the last four digits are enough to tell squads apart.
-		const tr = row([bot.displayName, `…${String(bot.squadId).slice(-4)}`, '', bot.hp, bot.alive ? `${bot.x}, ${bot.y}` : '–',
+		const tr = row([bot.displayName, `…${String(bot.squadId).slice(-4)}`, '', bot.hp, bot.alive || bot.ghost ? `${bot.x}, ${bot.y}` : '–',
 			bot.maxBombs, bot.blastRange, bot.speed]);
-		if (!bot.alive) tr.className = 'down';
+		if (bot.ghost) tr.cells[0].append(element('span', 'badge bot-ghost', t('ghostBot')));
+		else if (!bot.alive) tr.className = 'down';
 		tr.cells[1].title = bot.squadId;
-		const control = segmented(bot.difficulty, !playing || !bot.alive, (tier) => setBotDifficulty(tier, bot, data), 'small');
+		const control = segmented(bot.difficulty, !playing || (!bot.alive && !bot.ghost), (tier) => setBotDifficulty(tier, bot, data), 'small');
 		tr.cells[2].append(control);
 		for (const cell of [tr.cells[3], ...[...tr.cells].slice(5)]) cell.className = 'num';
 		rows.append(tr);
@@ -978,12 +1015,6 @@ function countsFromPercent(count, mix) {
 }
 
 function showMix(state) {
-	const matches = state.rooms.filter((room) => room.phase !== 'lobby');
-	const options = matches.map((room) => [t('roomOption', room.inviteCode, t(`phase.${room.phase}`)), room.roomId]);
-	if (options.length === 0) options.push([t('noMatch'), '']);
-	setOptions($('mix-room'), options, botsRoomId ?? '');
-	$('mix-room').disabled = matches.length === 0;
-
 	// This match
 	const data = botsData?.roomId === botsRoomId ? botsData : null;
 	$('mix-now-body').hidden = !data;
@@ -1001,10 +1032,15 @@ function showMix(state) {
 			buildMixRows(rows, total, t('unitBots'), updateMixNow);
 			writeMix(rows, typed ?? current);
 		}
+		// Keep the count form in sync with individual edits until the operator starts a draft.
 		if (mixNowFilledFor !== matchId) {
 			mixNowFilledFor = matchId;
-			writeMix(rows, current);
+			delete rows.dataset.draft;
+			delete rows.dataset.counts;
 		}
+		const counts = JSON.stringify(current);
+		if (!rows.dataset.draft && rows.dataset.counts !== counts) writeMix(rows, current);
+		rows.dataset.counts = counts;
 		for (const line of rows.children) line.querySelector('.now').textContent = t('mixNowCount', current[line.firstChild.dataset.tier]);
 		const playing = data.phase === 'playing';
 		const hasBots = total > 0;
@@ -1126,7 +1162,7 @@ function showPowerUps(state) {
 		powerUpsRoomId = (matches.find((room) => room.phase === 'playing') ?? matches[0])?.roomId ?? null;
 	}
 	const select = $('powerups-room');
-	const options = matches.map((room) => [t('roomOption', room.inviteCode, t(`phase.${room.phase}`)), room.roomId]);
+	const options = matches.map((room) => [t('roomOption', room.playtest ? t('playtestRoom', room.inviteCode) : room.inviteCode, t(`phase.${room.phase}`)), room.roomId]);
 	if (options.length === 0) options.push([t('noMatch'), '']);
 	setOptions(select, options, powerUpsRoomId ?? '');
 	select.disabled = matches.length === 0;
@@ -1325,7 +1361,7 @@ function savePowerUps(event) {
 	});
 }
 
-// The form edits ghost, bot-fill and collapse settings; the bot mix for the next match is on the Bot mix tab.
+// The form edits ghost, bot-fill and collapse settings; the bot mix for the next match is on the Bots tab.
 // Each poll updates only fields the user has not edited locally, so an unrelated update never discards a draft.
 // The table beside it compares one match's settings with the next.
 function showSettings(state) {
@@ -1337,7 +1373,7 @@ function showSettings(state) {
 		settingsRoomId = (matches.find((room) => room.phase === 'playing') ?? matches[0])?.roomId ?? null;
 	}
 	const select = $('settings-room');
-	const options = matches.map((room) => [t('roomOption', room.inviteCode, t(`phase.${room.phase}`)), room.roomId]);
+	const options = matches.map((room) => [t('roomOption', room.playtest ? t('playtestRoom', room.inviteCode) : room.inviteCode, t(`phase.${room.phase}`)), room.roomId]);
 	if (options.length === 0) options.push([t('noMatch'), '']);
 	setOptions(select, options, settingsRoomId ?? '');
 	select.disabled = matches.length === 0;
@@ -1369,8 +1405,10 @@ function setSettingControl(name, value) {
 	else if (name === 'ghostBombCooldownMs') $('ghost-cooldown').value = value / 1000;
 	else if (name === 'botFillEnabled') $('bot-fill-enabled').checked = value;
 	else if (name === 'maxBots') $('max-bots').value = value;
-	else if (name === 'collapseStartMs') $('collapse-start').value = value / 1000;
-	else if (name === 'collapseIntervalMs') $('collapse-interval').value = value / 1000;
+	else if (name === 'collapseStartMs') {
+		$('collapse-minutes').value = Math.floor(value / 60000);
+		$('collapse-seconds').value = (value % 60000) / 1000;
+	} else if (name === 'collapseIntervalMs') $('collapse-interval').value = value / 1000;
 }
 
 function recordSettingEdits(values) {
@@ -1396,7 +1434,9 @@ function renderSettingsState(values) {
 	$('ghost-cooldown').classList.toggle('changed', values.ghostBombCooldownMs !== shownSettings.ghostBombCooldownMs);
 	$('bot-fill-enabled').classList.toggle('changed', values.botFillEnabled !== shownSettings.botFillEnabled);
 	$('max-bots').classList.toggle('changed', values.maxBots !== shownSettings.maxBots);
-	$('collapse-start').classList.toggle('changed', values.collapseStartMs !== shownSettings.collapseStartMs);
+	for (const id of ['collapse-minutes', 'collapse-seconds']) {
+		$(id).classList.toggle('changed', values.collapseStartMs !== shownSettings.collapseStartMs);
+	}
 	$('collapse-interval').classList.toggle('changed', values.collapseIntervalMs !== shownSettings.collapseIntervalMs);
 	updateCollapseSummary(values);
 }
@@ -1434,16 +1474,24 @@ function syncSettingsForm(next, submitted = null, submittedSeq = null) {
 	renderSettingsState(lastSettingValues);
 }
 
+function readCollapseStartMs() {
+	const minutes = $('collapse-minutes').value;
+	const seconds = $('collapse-seconds').value;
+	if (minutes === '' || seconds === '') return NaN;
+	const min = Number(minutes), sec = Number(seconds);
+	if (!Number.isSafeInteger(min) || min < 0 || !Number.isFinite(sec) || sec < 0 || sec > 59.999) return NaN;
+	return min * 60000 + Math.round(sec * 1000);
+}
+
 function settingsFormValues() {
 	const maxBotsRaw = String($('max-bots').value).trim();
-	const collapseStartRaw = String($('collapse-start').value).trim();
 	const collapseIntervalRaw = String($('collapse-interval').value).trim();
 	return {
 		ghostsEnabled: $('ghosts-enabled').checked,
 		ghostBombCooldownMs: Math.round(Number($('ghost-cooldown').value) * 1000),
 		botFillEnabled: $('bot-fill-enabled').checked,
 		maxBots: maxBotsRaw === '' ? NaN : Number(maxBotsRaw),
-		collapseStartMs: collapseStartRaw === '' ? NaN : Math.round(Number(collapseStartRaw) * 1000),
+		collapseStartMs: readCollapseStartMs(),
 		collapseIntervalMs: collapseIntervalRaw === '' ? NaN : Math.round(Number(collapseIntervalRaw) * 1000),
 	};
 }
@@ -1456,31 +1504,60 @@ function settingsMatchDurationMs() {
 	return lastState?.nextMatchSettings?.matchDurationMs ?? shownSettings?.matchDurationMs;
 }
 
+// Saving and previewing use the same limits, including all nine timing slots
+// even when a small map only uses some of them.
+function collapseError(values, duration) {
+	const { collapseStartMs, collapseIntervalMs } = values;
+	if (!Number.isSafeInteger(collapseStartMs)) return t('invalidCollapseTime');
+	if (collapseStartMs < COLLAPSE_WARNING_MS ||
+		!Number.isSafeInteger(collapseIntervalMs) || collapseIntervalMs < COLLAPSE_WARNING_MS) {
+		return t('collapseMinSeconds', COLLAPSE_WARNING_MS / 1000);
+	}
+	const last = collapseLastWaveAtMs(values);
+	if (Number.isSafeInteger(duration) && last > duration) {
+		return t('collapseExceedsMatch', formatPreciseDuration(last), formatPreciseDuration(duration));
+	}
+	return null;
+}
+
+function previewWaves({ collapseStartMs, collapseIntervalMs }, duration) {
+	// Older servers only report the configured start and interval.
+	const offsets = lastState?.collapseWaveOffsets ?? Array.from({ length: COLLAPSE_WAVE_COUNT }, (_, i) => i);
+	return offsets.map(offset => {
+		const atMs = collapseStartMs + offset * collapseIntervalMs;
+		return { atMs, warningMs: atMs - COLLAPSE_WARNING_MS, remainingMs: duration - atMs };
+	});
+}
+
+function renderWaveTable(waves) {
+	const body = $('collapse-waves');
+	$('collapse-preview').hidden = waves.length === 0;
+	// Preserve scroll position and avoid replacing identical rows on each poll.
+	const key = JSON.stringify(waves);
+	if (body.dataset.schedule === key) return;
+	body.dataset.schedule = key;
+	body.replaceChildren(...waves.map((wave, index) => row([
+		index + 1,
+		formatPreciseDuration(wave.warningMs),
+		formatPreciseDuration(wave.atMs),
+		formatPreciseDuration(wave.remainingMs),
+	])));
+}
+
 function updateCollapseSummary(values = settingsFormValues()) {
 	const summary = $('collapse-summary');
 	const duration = settingsMatchDurationMs();
-	if (!shownSettings || !Number.isSafeInteger(duration)) {
-		summary.textContent = '';
-		summary.className = 'form-note muted';
-		return;
-	}
-	const { collapseStartMs, collapseIntervalMs } = values;
-	if (!Number.isSafeInteger(collapseStartMs) || collapseStartMs < COLLAPSE_WARNING_MS
-		|| !Number.isSafeInteger(collapseIntervalMs) || collapseIntervalMs < COLLAPSE_WARNING_MS) {
-		summary.textContent = t('collapseMinSeconds', COLLAPSE_WARNING_MS / 1000);
-		summary.className = 'form-note bad';
-		return;
-	}
-	const lastWaveAtMs = collapseLastWaveAtMs(values);
-	if (lastWaveAtMs > duration) {
-		summary.textContent = t('collapseExceedsMatch', formatPreciseDuration(lastWaveAtMs), formatPreciseDuration(duration));
-		summary.className = 'form-note bad';
-		return;
-	}
-	const finalAtMs = lastWaveAtMs - COLLAPSE_WARNING_MS;
-	summary.textContent = t('collapseSummary', COLLAPSE_WAVE_COUNT,
-		formatPreciseDuration(finalAtMs), formatPreciseDuration(lastWaveAtMs), formatPreciseDuration(duration));
-	summary.className = 'form-note muted';
+	const available = shownSettings && Number.isSafeInteger(duration);
+	const error = available ? collapseError(values, duration) : null;
+	const waves = available && !error ? previewWaves(values, duration) : [];
+	renderWaveTable(waves);
+	const last = waves.at(-1);
+	const text = !available ? '' : error ?? (last
+		? t('collapseSummary', waves.length, formatPreciseDuration(last.warningMs),
+			formatPreciseDuration(last.atMs), formatPreciseDuration(duration))
+		: t('noWaves'));
+	if (summary.textContent !== text) summary.textContent = text;
+	summary.className = error ? 'form-note bad' : 'form-note muted';
 }
 
 function markChanged() {
@@ -1501,15 +1578,8 @@ function saveSettings(event) {
 	}
 	if (Object.keys(changed).length === 0) return;
 	if (Object.hasOwn(changed, 'collapseStartMs') || Object.hasOwn(changed, 'collapseIntervalMs')) {
-		if (!Number.isSafeInteger(values.collapseStartMs) || values.collapseStartMs < COLLAPSE_WARNING_MS
-			|| !Number.isSafeInteger(values.collapseIntervalMs) || values.collapseIntervalMs < COLLAPSE_WARNING_MS) {
-			return toast(t('collapseMinSeconds', COLLAPSE_WARNING_MS / 1000), true);
-		}
-		const duration = settingsMatchDurationMs();
-		const lastWaveAtMs = collapseLastWaveAtMs(values);
-		if (Number.isSafeInteger(duration) && lastWaveAtMs > duration) {
-			return toast(t('collapseExceedsMatch', formatPreciseDuration(lastWaveAtMs), formatPreciseDuration(duration)), true);
-		}
+		const error = collapseError(values, settingsMatchDurationMs());
+		if (error) return toast(error, true);
 	}
 	const submittedSeq = {};
 	for (const name of Object.keys(changed)) {
@@ -1609,7 +1679,7 @@ async function loadMatchEvents() {
 function showMatchEvents() {
 	if (!matchEvents) return;
 	const { room, events, empty } = matchEvents;
-	$('match-events-title').textContent = t('matchEventsTitle', room.inviteCode);
+	$('match-events-title').textContent = t('matchEventsTitle', room.playtest ? t('playtestRoom', room.inviteCode) : room.inviteCode);
 	showEventRows($('match-event-rows'), events, { empty });
 }
 
@@ -1625,7 +1695,8 @@ function showResults(latest) {
 	const rows = $('result-rows');
 	rows.replaceChildren();
 	for (const e of latest) {
-		const tr = row([formatTime(e.at), e.inviteCode ?? '–', formatWinner(e.winnerSquadId),
+		const roomName = e.inviteCode ? (e.playtest ? t('playtestRoom', e.inviteCode) : e.inviteCode) : '–';
+		const tr = row([formatTime(e.at), roomName, formatWinner(e.winnerSquadId),
 			formatDuration(e.elapsedMs), e.reason, e.humans ?? '–', e.bots ?? '–', e.alive ?? '–', e.ghosts ?? '–']);
 		for (const cell of [...tr.cells].slice(5)) cell.className = 'num';
 		rows.append(tr);
@@ -1651,6 +1722,7 @@ function downloadLog() {
 // --- Tabs, dialog and messages -------------------------------------------------
 
 function currentView() {
+	if (location.hash === '#mix') return 'bots'; // Existing admin bookmarks.
 	return VIEWS.includes(location.hash.slice(1)) ? location.hash.slice(1) : VIEWS[0];
 }
 
@@ -1815,6 +1887,7 @@ function formatSetting(name, value) {
 		}
 		return t('powerUpsSummaryOn', enabled.length, POWER_UP_SPECS.length, enabled.map((spec) => t(`powerUp.${spec.key}`)).join(sep));
 	}
+	if (name === 'collapseStartMs') return formatPreciseDuration(value);
 	if (name.endsWith('Ms')) return formatDuration(value);
 	return String(value);
 }
@@ -2017,6 +2090,8 @@ function clearSession() {
 	for (const key of Object.keys(inFlightSettings)) delete inFlightSettings[key];
 	for (const key of Object.keys(settingEditSeq)) delete settingEditSeq[key];
 	settingsRoomId = null;
+	renderWaveTable([]);
+	$('collapse-preview').open = false;
 	shownPowerUps = null;
 	lastPowerUpValues = null;
 	editedPowerUps.clear();
@@ -2034,7 +2109,7 @@ function clearSession() {
 		$(id).replaceChildren();
 		for (const key of ['key', 'language']) delete $(id).dataset[key];
 	}
-	for (const id of ['bots-room', 'bots-filter', 'mix-room', 'powerups-room']) {
+	for (const id of ['bots-room', 'bots-filter', 'bots-status', 'powerups-room']) {
 		$(id).replaceChildren();
 		delete $(id).dataset.options;
 	}
@@ -2083,21 +2158,28 @@ for (const tab of document.querySelectorAll('#tabs [data-view]')) {
 }
 window.addEventListener('hashchange', () => {
 	showView();
-	if (['bots', 'mix'].includes(currentView()) && hasAuthentication()) poll();
+	if (currentView() === 'bots' && hasAuthentication()) poll();
 });
 $('bots-room').addEventListener('change', (event) => { botsRoomId = event.target.value; botsData = null; render(); poll(); });
 $('bots-filter').addEventListener('change', (event) => { botTierFilter = event.target.value; render(); });
-$('bots-alive').addEventListener('change', render);
-$('mix-room').addEventListener('change', (event) => { botsRoomId = event.target.value; botsData = null; render(); poll(); });
+$('bots-status').addEventListener('change', render);
 $('mix-now').addEventListener('submit', applyMixNow);
+$('mix-now').addEventListener('input', () => { $('mix-now-rows').dataset.draft = 'true'; });
 $('mix-next').addEventListener('submit', saveMixNext);
 $('mix-next').addEventListener('change', (event) => { if (event.target.name === 'mix-mode') updateMixNext(); });
 $('mix-next-undo').addEventListener('click', () => fillMixNext(shownMix ?? null));
-$('mix-current').addEventListener('click', () => { if (botsData) { writeMix($('mix-now-rows'), tallyBots(botsData.bots)); updateMixNow(); } });
+$('mix-current').addEventListener('click', () => {
+	if (!botsData) return;
+	const rows = $('mix-now-rows');
+	delete rows.dataset.draft;
+	writeMix(rows, tallyBots(botsData.bots));
+	updateMixNow();
+});
 $('mix-even').addEventListener('click', () => {
 	const total = botsData?.bots.length ?? 0;
 	const base = Math.floor(total / BOT_TIERS.length);
 	const mix = Object.fromEntries(BOT_TIERS.map((tier, index) => [tier, base + (index < total % BOT_TIERS.length ? 1 : 0)]));
+	$('mix-now-rows').dataset.draft = 'true';
 	writeMix($('mix-now-rows'), mix);
 	updateMixNow();
 });

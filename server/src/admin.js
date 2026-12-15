@@ -155,6 +155,10 @@ export function adminState(game, metrics) {
     },
     metricHistory: metrics.history,
     nextMatchSettings: game.settings,
+    // A small map can skip slots whose inset did not grow. Keep the original
+    // interval offsets so a draft schedule can be previewed without saving it.
+    collapseWaveOffsets: game.collapseWaves.map(wave =>
+      (wave.atMs - game.settings.collapseStartMs) / game.settings.collapseIntervalMs),
     totals,
     rooms,
     recentResults: game.recentResults
@@ -166,14 +170,14 @@ function lobbyState(room, now) {
   if (room.startRequested) countdownMs = 0;
   else if (room.countdownEndsAt !== null) countdownMs = Math.max(0, Math.ceil(room.countdownEndsAt - now));
   const members = [...room.members];
-  return { roomId: room.roomId, inviteCode: room.inviteCode, phase: room.phase,
+  return { roomId: room.roomId, inviteCode: room.inviteCode, ...(room.playtest && { playtest: true }), phase: room.phase,
     humans: members.length, connected: members.filter(client => client.connected).length,
     ready: members.filter(client => client.ready).length, bots: 0, alive: 0, ghosts: 0, countdownMs };
 }
 
 function matchState(room) {
   const elapsedMs = room.tick * 1000 / TICK_RATE;
-  return { roomId: room.roomId, inviteCode: room.inviteCode, phase: room.phase, matchId: room.matchId,
+  return { roomId: room.roomId, inviteCode: room.inviteCode, ...(room.playtest && { playtest: true }), phase: room.phase, matchId: room.matchId,
     ...playerCounts(room),
     elapsedMs, remainingMs: Math.max(0, room.settings.matchDurationMs - elapsedMs),
     result: room.result, settings: room.settings };

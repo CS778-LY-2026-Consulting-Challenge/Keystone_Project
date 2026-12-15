@@ -19,19 +19,28 @@ The admin API lets the team check and control the server during playtests and lo
 
 Open `/admin` on the server in a browser, for example https://cs778.gaoharry.com/admin or, on your machine, http://127.0.0.1:3000/admin. Choose **Continue with GitHub** when GitHub sign-in is configured. Only explicitly allowed GitHub users can enter; the header shows the signed-in account. The browser keeps an HttpOnly session cookie, and the page does not receive a GitHub access token. If GitHub sign-in is not configured, the page offers the existing admin-token form. The page itself holds no secrets, so it is served before sign-in.
 
-The page polls `GET /state` and `GET /events?limit=200` every 2 seconds, and `GET /bots` while either **Bots** or **Bot mix** is open. It has seven tabs, and the open tab is in the URL hash, for example `/admin#rooms`:
+The page polls `GET /state` and `GET /events?limit=200` every 2 seconds, and `GET /bots` while **Bots** is open. It has six tabs, and the open tab is in the URL hash, for example `/admin#rooms`:
 
 - **Overview**: totals for rooms in each phase, humans, bots, alive players and ghosts, then the uptime and server metrics, including memory and reconnects. Tick time turns amber from 10 ms and red from 25 ms (a tick has 50 ms). CPU turns amber from 50 % and red from 80 %. Below the current metrics, line charts show tick time p95 and outgoing traffic rate over the last five minutes (#158). The last 10 match results follow the charts.
-- **Rooms**: one card per room with its phase, countdown or time left, counts and result, and a **Bots** button once the match has started. Click a playing or finished room card or its **View events** button to see up to 200 events for that match, newest first. The dialog refreshes with the dashboard while open. **Start** forces a lobby to start. **Reset** and **End** ask for confirmation in a dialog first, and send the `matchId` the card showed, so a confirmation cannot act on a match that has replaced it. A message in the corner says whether a command worked.
-- **Bots** (#285): the bots of one match, picked in the list or with the **Bots** button on a room card. It shows how many are alive and how many have each difficulty, buttons that set every bot to one difficulty, and a table of bots with their squad, hearts, position and power-ups. Each row has its own difficulty buttons. The table can be filtered by difficulty, by alive bots and by name. A finished match can be viewed but not changed.
-- **Bot mix** (#285): how many bots have each difficulty. For a running match, three counts that must add up to its bots, with a button to split them evenly and one to go back to the match's current counts. For the next match, either the usual split or three percentages that add up to 100, since the number of bots depends on how many people join.
+- **Rooms**: one card per room with its phase, countdown or time left, counts and result, and a **Bots** button once the match has started. The [playtest](#running-a-playtest-417) room's card has a **Playtest** badge and an amber edge, and its lobby says **Waiting for admin**. Click a playing or finished room card or its **View events** button to see up to 200 events for that match, newest first. The dialog refreshes with the dashboard while open. **Start** forces a lobby to start. **Reset** and **End** ask for confirmation in a dialog first, and send the `matchId` the card showed, so a confirmation cannot act on a match that has replaced it. A message in the corner says whether a command worked.
+- **Bots** (#285, #376) lists living bots and ghosts together. Each bot keeps its difficulty when it becomes a ghost. Filter by status, difficulty or name. Change one row or set the entire match to one tier, including rows hidden by filters. Inactive rows and finished matches are read-only. Expand **This match · redistribute by count** to randomly reassign tiers across the roster. **New matches · default percentages** sets the split for new or reset matches and leaves active matches unchanged.
 - **Power-ups**: on/off switches for each power-up kind in the next match, with **Enable all** and **Disable all** shortcuts, the server's effective `POWER_UP_SHARE` wall drop chance, and each enabled kind's live share among actual drops. Beside it, a comparison table shows each power-up's on/off state in a running match next to the next match, highlighting differences.
-- **Settings**: a form for the next match's ghost settings (cooldown in seconds, five-second minimum; a room with an older client can use a ten-second minimum for that match), bot fill settings (#159: bot fill on/off and maximum bots from 0 to 98), and collapse schedule (#160: `collapseStartMs`, `collapseIntervalMs` in seconds, five-second minimum, with a live summary of the resulting final stage and last collapse times against the match length). Beside it, every setting of the next match next to those of a running match; pick the room when several matches run. Values that differ are highlighted.
+- **Settings**: a form for the next match's ghost settings (cooldown in seconds, five-second minimum; a room with an older client can use a ten-second minimum for that match), bot fill settings (#159: bot fill on/off and maximum bots from 0 to 98), and collapse schedule (#160: first collapse in minutes and seconds, interval in seconds, five-second minimum, with a live summary of the resulting final stage and last collapse times against the match length). Expand **Preview collapse times** to see each wave's warning, collapse and remaining match time; small maps that skip unused insets show only the waves a new match will run. Beside it, every setting of the next match next to those of a running match; pick the room when several matches run. Values that differ are highlighted.
 - **Events**: the latest 50 events, newest first. The filter hides `hit` events by default, because bots in a full match send many; it can show all events or one type. **Download the log** saves the JSONL from `GET /log`.
 
 The button in the top bar switches the page between English and Chinese, and the browser remembers the choice. The first visit uses Chinese when the browser's language is Chinese. Event types, event details and finish reasons stay as the server writes them, so they match the downloaded log. A new piece of text on the page needs an entry in both languages in `STRINGS` in `admin-page.js`. **Sign out** revokes a GitHub session on the server and clears everything the page showed. In token mode it removes the token from this browser. The dashboard appears only after authentication and a successful poll; answers from earlier sessions are dropped. If GitHub sign-out cannot reach the server, the page stays hidden and offers a retry instead of claiming the server session was revoked.
 
 The page is plain HTML, CSS and JavaScript in [`src/admin-page/`](src/admin-page/), with no framework and no build step. The server reads the three files at start-up and sends them with `Cache-Control: no-store` and a Content Security Policy that lets the page load only its own files and call only this server.
+
+## Running a playtest (#417)
+
+1. Send everyone the fixed link, for example https://cs778.gaoharry.com/dev/?room=playtest, as early as you like. It names no room, so it still works after a redeploy.
+2. At the agreed time, players open the link and join the playtest lobby automatically (and if they leave to change their name or character, or arrive while a match is already running, **Join Playtest** stays at the top of the start screen so they can enter again without reloading). The first one creates the playtest lobby and everyone after joins it, up to the same room capacity as **Create Room**. Nobody is host: players cannot start the match and the lobby never counts down. It says it is waiting for the organisers.
+3. Press **Start** on the room card with the **Playtest** badge on the **Rooms** tab. The match starts whether or not everyone pressed ready, with the next match settings, as for any **Start**.
+4. While the match runs, the link refuses newcomers with a message that the match has already started.
+5. **Play again**, after a knockout or at the end, takes players back to the playtest lobby, which waits for the next **Start**. While the first match is still running, its card and the new lobby's card both have the badge.
+
+The same flow works with a local server: run the client with `--room=playtest` (see [TESTING.md](../TESTING.md#local-client-local-server)). The [protocol](../shared/protocol-v0.md#playtest-lobby-417) has the details.
 
 ## GitHub sign-in
 
@@ -141,7 +150,7 @@ curl -fsS -H "Authorization: Bearer $ADMIN_TOKEN" -H 'Content-Type: application/
   -d "{\"roomId\":\"$ROOM_ID\"}" "$ADMIN_API/match/end"
 ```
 
-- `start` starts a lobby immediately, regardless of readiness or countdown.
+- `start` starts a lobby immediately, regardless of readiness or countdown. It is the only way to start the [playtest lobby](#running-a-playtest-417).
 - `reset` starts a fresh match in a playing or finished room with at least one connected player. It keeps connected players in their squads, fills vacant seats with bots and issues fresh resume tokens. If the previous match was running, the log closes it with `admin_reset` and a null winner.
 - `end` finishes a playing match under the time-limit rules. Multiple surviving squads share first place and produce a draw. The server advances one tick to deliver the final result snapshot. The event log uses `admin_end` to identify the manual finish.
 - Both `start` and `reset` apply `nextMatchSettings` through the same initialization as a normal lobby start.
@@ -174,7 +183,7 @@ The log uses anonymous seat IDs. It excludes real names, nicknames, IP addresses
 
 | Event | Additional data |
 |---|---|
-| `join`, `leave` | Player ID, squad ID and player kind. A resumed join has `resumed: true`. A join from Play again has `playAgain: true`. A leave includes `voluntary` and `midMatch`. |
+| `join`, `leave` | Player ID, squad ID and player kind. A resumed join has `resumed: true`. A join from Play again has `playAgain: true`. A join from the matchmaking queue has `matchmaking: true`. A leave includes `voluntary` and `midMatch`. |
 | `play_again` | Departure from the old match with `midMatch`, `nextRoomId` and `nextPlayerId`. This replaces the old seat's `leave` event. |
 | `pickup` | Successful collection with the [power-up tile code](../shared/power-ups.md) in `powerUp` and position `x`, `y`. |
 | `client_sample` | Optional self-reported `pingMs`, `fps`, `browser`, `width` and `height`. Hidden pages skip reports. Missing samples can also mean a stalled connection or an older client. |
@@ -185,9 +194,9 @@ The log uses anonymous seat IDs. It excludes real names, nicknames, IP addresses
 | `heal` | A heart restored on a healing tile and its coordinates. Pickup hearts use `pickup` with code `h`. |
 | `positions` | Once per simulation second, `points` contains `[playerId, x, y, ghostFlag]` for connected human seats that are alive or playing as ghosts. |
 | `server_sample` | Once per wall-clock second while any match is active, process CPU, RSS and heap bytes, outgoing bytes/s, connection count, tick count, P95 and maximum tick time in ms. Room, match and tick are null. Correlate via UTC timestamps. |
-| `bot_difficulty` | `difficulty` and the number of `bots` changed through the admin API. `playerId` names the bot when only one changed. |
+| `bot_difficulty` | `difficulty` and the number of `bots` changed through the admin API. `playerId` names the selected bot for individual edits. |
 | `bot_mix` | The `beginner`, `regular` and `advanced` counts set through `POST /admin/api/bots/mix`. |
-| `match_start` | Start reason (`lobby`, `play_again`, `admin_start` or `admin_reset`), effective settings, human and bot counts, and `participants` with `playerId`, `squadId` and `playerKind` for each seat. |
+| `match_start` | Start reason (`lobby`, `play_again`, `matchmaking`, `admin_start` or `admin_reset`), `playtest: true` for a [playtest](#running-a-playtest-417) match, effective settings, human and bot counts, and `participants` with `playerId`, `squadId` and `playerKind` for each seat. |
 | `match_end` | Finish reason, `winnerSquadId` (null for no winner), elapsed simulation time in `elapsedMs`, and human, bot, connected, alive and active ghost counts at the end. `ghostMsByPlayer` maps each human ID to simulation milliseconds in ghost mode, including disconnected ghost seats until expiry. A room removed after its last seat leaves or expires ends with `abandoned`. A running match still retained at server shutdown ends with `server_shutdown`. |
 
 ### Offline analysis
@@ -214,7 +223,7 @@ curl -fsS -H "Authorization: Bearer $ADMIN_TOKEN" https://cs778.gaoharry.com/adm
 
 For a local server, use `http://127.0.0.1:3000/admin/api/state`.
 
-The server runs many rooms at once: each invite link has its own room of up to 99 people in 33 squads, which becomes its own 99-player match. `rooms` lists all of them. A room is listed from `create_room` until its last player leaves, so finished matches stay listed while someone is still on the results screen. A match can stay listed with `connected: 0` while a living player is in their 10-second disconnect grace period or a binary client has a seat they can resume within 30 seconds of disconnecting.
+The server runs many rooms at once: each invite link has its own room of up to 99 people in 33 squads, which becomes its own 99-player match. The [playtest link](#running-a-playtest-417) leads to one more room of the same size. `rooms` lists all of them. A room is listed from `create_room` until its last player leaves, so finished matches stay listed while someone is still on the results screen. A match can stay listed with `connected: 0` while a living player is in their 10-second disconnect grace period or a binary client has a seat they can resume within 30 seconds of disconnecting.
 
 ```json
 {
@@ -262,6 +271,7 @@ The server runs many rooms at once: each invite link has its own room of up to 9
 | `metrics` | The server metrics from #115 and #152. The [server README](README.md#server-metrics-115) explains each field. |
 | `metricHistory` | Up to 300 samples from the last five minutes, oldest first. `endMs` and each sample time use the same monotonic process clock. |
 | `nextMatchSettings` | The settings the next match starts with. `POST /admin/api/config` updates ghost settings, bot fill settings, collapse timing, the next-match bot mix and enabled power-ups. |
+| `collapseWaveOffsets` | Interval indexes of the collapse waves a new match will run (`0` for the first wave). A small map can skip slots whose inset did not grow; the settings preview uses these offsets with a draft start and interval. |
 | `totals` | `rooms` and the number of rooms in each phase, then `humans`, `bots`, `alive` and `ghosts` added up over all rooms. |
 | `rooms` | One entry per room, oldest first. |
 | `recentResults` | The last 10 finished matches, newest first, kept apart from the event log so other events cannot push them out. Each has `at`, `roomId`, `inviteCode`, `matchId` and the fields of its `match_end` event: `reason`, `winnerSquadId`, `elapsedMs`, `humans`, `bots`, `connected`, `alive` and `ghosts`. The list starts empty when the server starts. |
@@ -290,6 +300,7 @@ Each room:
 | Field | Phase | Meaning |
 |---|---|---|
 | `roomId`, `inviteCode` | all | The room's ID and its six-character invite code. |
+| `playtest` | all | `true` for the playtest lobby, matches started from it, and their `recentResults` entries. Other rooms leave it out. |
 | `phase` | all | `lobby`, `playing` or `finished`. |
 | `humans` | all | People in the lobby, or human seats in the match, connected or not. |
 | `connected` | all | Humans whose connection is open. In a match, a player on the binary client can resume their seat within 30 seconds of disconnecting. |
@@ -297,7 +308,7 @@ Each room:
 | `alive` | all | Players with at least one heart. 0 in the lobby. |
 | `ghosts` | all | Players in ghost mode, including disconnected players whose seats can still be resumed. |
 | `ready` | lobby | People who pressed ready. |
-| `countdownMs` | lobby | Time left on the countdown, `0` when the host started the match, `null` when no countdown is running. |
+| `countdownMs` | lobby | Time left on the countdown, `0` when the host started the match, `null` when no countdown is running. Always `null` in the playtest lobby. |
 | `matchId` | match | The match ID from `match_start`. |
 | `elapsedMs`, `remainingMs` | match | Match time so far and time left, counted in ticks like `elapsedMs` in snapshots. They stop when the match finishes. |
 | `result` | match | `null` while playing, then `{ "winnerSquadId", "reason" }` as in the snapshot's `result`. |
@@ -332,9 +343,11 @@ curl -fsS -H "Authorization: Bearer $ADMIN_TOKEN" -H 'Content-Type: application/
   -d "{\"roomId\":\"$ROOM_ID\",\"matchId\":\"$MATCH_ID\",\"difficulty\":\"advanced\"}" "$ADMIN_API/bots/difficulty"
 ```
 
-`GET /bots` answers `{ "roomId", "matchId", "phase", "bots": [...] }` for a playing or finished match, and `409` for a lobby, which has no bots yet. Each bot has `playerId`, `displayName`, `squadId`, `difficulty`, `hp`, `alive`, its tile `x` and `y`, and its power-up levels `maxBombs`, `blastRange` and `speed`.
+`GET /bots` answers `{ "roomId", "matchId", "phase", "bots": [...] }` for a playing or finished match, and `409` for a lobby, which has no bots yet. Each bot has `playerId`, `displayName`, `squadId`, `difficulty`, `hp`, `alive`, `ghost` (true only while playing as a ghost), its tile `x` and `y`, and its power-up levels `maxBombs`, `blastRange` and `speed`.
 
 `POST /bots/difficulty` takes `roomId`, `matchId`, `difficulty` (`beginner`, `regular` or `advanced`) and, to change one bot only, its numeric `playerId`. It works only while the match is playing (`409` otherwise) and answers `{ "changed", "bots" }`. Bots read their difficulty on every decision, so the change applies from the next tick. The event log records each change as `bot_difficulty`.
+
+The same player ID and tier carry over from living bot to ghost. Individual edits take effect on the next decision without resetting movement or bomb timers. Filters only change the displayed rows.
 
 `POST /bots/mix` takes `roomId`, `matchId` and whole counts `beginner`, `regular` and `advanced` that add up to the match's bots, dead ones included (`400` otherwise). The server hands the tiers out to the bots in a random order and answers `{ "bots" }`. It works only while the match is playing, and the event log records it as `bot_mix` with the three counts.
 

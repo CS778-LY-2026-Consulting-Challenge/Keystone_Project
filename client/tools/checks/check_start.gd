@@ -1,7 +1,7 @@
 ## Checks the start screen: random and saved names and characters, Create Room, Join Room and Find Match
 ## requests, the invite code card, the matchmaking queue card, the character list, the locked state while
-## connecting or queueing, error messages, Settings with the volume, M to mute, and the How to Play guide.
-## It needs no server, and keeps its profile in its own file.
+## connecting or queueing, error messages, Settings with the volume, M to mute, the How to Play guide,
+## and Join Playtest for the playtest link (#417). It needs no server, and keeps its profile in its own file.
 ## Run from the repo root. The first command is only needed once on a fresh clone, to import the art:
 ##   godot --headless --path client --import
 ##   godot --headless --path client --script res://tools/checks/check_start.gd
@@ -12,6 +12,7 @@ const START_SCENE := preload("res://screens/start/matchmaking_start.tscn")
 const Profile = preload("res://screens/start/profile.gd")
 const UiArt = preload("res://screens/ui/ui_art.gd")
 const MapView = preload("res://match/map/map.gd")
+const ConnectionScript = preload("res://network/connection.gd")
 
 const TEST_PROFILE := "user://check_start_profile.cfg"
 
@@ -26,6 +27,8 @@ func _initialize() -> void:
 	_check_saved_name()
 	_check_saved_character()
 	await _check_screen()
+	_check_playtest_query()
+	await _check_playtest()
 	DirAccess.remove_absolute(TEST_PROFILE)
 	if _failures == 0:
 		print("All %d start screen checks passed." % _checks)
@@ -249,6 +252,95 @@ func _check_screen() -> void:
 	screen.queue_free()
 	await process_frame
 	_check_background_without_width()
+
+
+## Which page queries count as the fixed playtest link, `?room=playtest` (#417).
+func _check_playtest_query() -> void:
+	for query: String in ["?room=playtest", "room=playtest", "?x=1&room=playtest", "?room=Playtest", "?room=%20playtest+"]:
+		_check(ConnectionScript.is_playtest_query(query), "playtest link: %s opens the playtest" % query)
+	for query: String in ["", "?invite=ABC123", "?room=", "?room=other", "?rooms=playtest", "?room=playtests"]:
+		_check(not ConnectionScript.is_playtest_query(query), "playtest link: %s does not" % query)
+
+
+## Opened with the playtest link, the menu starts with Join Playtest, which asks for the playtest lobby with the
+## name and character. Without the link it stays hidden.
+func _check_playtest() -> void:
+	var tag := "playtest"
+	Profile.save_name("Tess")
+	Profile.save_character("knight")
+	var screen: StartScreen = START_SCENE.instantiate()
+	root.add_child(screen)
+	await process_frame
+	await process_frame
+	var requested: Array = []
+	var created: Array = []
+	screen.playtest_requested.connect(func(display_name: String, character: String) -> void:
+		requested.append([display_name, character]))
+	screen.create_requested.connect(func(display_name: String, character: String) -> void:
+		created.append([display_name, character]))
+
+	_check(not screen.playtest_button.visible, "%s: Join Playtest is hidden without the link" % tag)
+	_check(screen.create_button.has_focus(), "%s: without the link Create Room has the focus" % tag)
+	screen.open_playtest()
+	_check(screen.playtest_button.visible, "%s: the link shows Join Playtest" % tag)
+	_check(screen.playtest_button.get_index() == 0, "%s: Join Playtest is the first menu line" % tag)
+	_check(screen.playtest_button.has_focus(), "%s: Join Playtest takes the focus" % tag)
+	_check(screen.create_button.visible and screen.join_button.visible, "%s: Create Room and Join Room stay" % tag)
+	var lines := screen.get_node("%Menu").get_children().filter(func(item: Control) -> bool: return item.visible)
+	_check(lines.size() == 6 and not screen.find_match_button.visible,
+		"%s: a desktop build keeps six menu lines by dropping the locked Find Match" % tag)
+	await process_frame
+	var menu: Rect2 = screen.get_node("%Menu").get_global_rect()
+	_check(menu.end.y <= 944.0, "%s: the menu stays clear of the status strip (ends at %d)" % [tag, menu.end.y])
+
+	screen.playtest_button.pressed.emit()
+	_check(requested == [["Tess", "knight"]], "%s: Join Playtest asks for the playtest with the name and character" % tag)
+	_check(created.is_empty(), "%s: Join Playtest does not create a room" % tag)
+
+	screen.set_connection_status(true, "Connecting…")
+	_check(screen.playtest_button.disabled, "%s: Join Playtest locks while connecting" % tag)
+	screen.playtest_button.pressed.emit()
+	_check(requested.size() == 1, "%s: no second request while connecting" % tag)
+	screen.show_with_status("The playtest match has already started. Try again when it ends.")
+	_check(not screen.playtest_button.disabled, "%s: Join Playtest unlocks afterwards" % tag)
+	_check(screen.status_banner.visible and screen.status_banner.label.text.begins_with("The playtest match"),
+		"%s: a refusal shows in the banner" % tag)
+	_check(not screen.join_panel.visible, "%s: a refusal does not open the code card" % tag)
+	_check(screen.playtest_button.has_focus(), "%s: Join Playtest has the focus again" % tag)
+
+	screen.hide()
+	screen.show_with_status("")
+	await process_frame
+	await process_frame
+	_check(screen.playtest_button.visible and screen.playtest_button.has_focus(),
+		"%s: coming back from a lobby keeps Join Playtest first" % tag)
+	screen.create_button.pressed.emit()
+	_check(created == [["Tess", "knight"]], "%s: Create Room still works on a playtest page" % tag)
+	screen.queue_free()
+	await process_frame
+
+	# On the web build there is no Quit button; hiding the locked Find Match keeps five lines so a two-line status
+	# banner never overlaps Settings or its caption.
+	var web_screen: StartScreen = START_SCENE.instantiate()
+	root.add_child(web_screen)
+	await process_frame
+	if web_screen.quit_button != null:
+		web_screen.quit_button.hide()
+		web_screen.quit_button = null
+	web_screen.open_playtest()
+	web_screen.show_with_status("The playtest match has already started. Try again when it ends.")
+	await process_frame
+	await process_frame
+	var web_lines: Array = web_screen.get_node("%Menu").get_children().filter(func(item: Control) -> bool: return item.visible)
+	_check(web_lines.size() == 5 and not web_screen.find_match_button.visible,
+		"%s: a web build keeps five menu lines by dropping the locked Find Match" % tag)
+	var last_item: Control = web_lines[-1]
+	var banner_top: float = web_screen.status_banner.get_global_rect().position.y
+	_check(last_item.get_global_rect().end.y <= banner_top,
+		"%s: menu clears a two-line status banner (last ends at %d, banner starts at %d)" % [
+			tag, last_item.get_global_rect().end.y, banner_top])
+	web_screen.queue_free()
+	await process_frame
 
 
 ## The keys stay inside the invite code card, so they never reach the name field.

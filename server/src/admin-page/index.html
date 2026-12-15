@@ -24,7 +24,6 @@
 				<button type="button" role="tab" data-view="overview" data-i18n="tab.overview">Overview</button>
 				<button type="button" role="tab" data-view="rooms"><span data-i18n="tab.rooms">Rooms</span> <span id="rooms-count" class="count">0</span></button>
 				<button type="button" role="tab" data-view="bots" data-i18n="tab.bots">Bots</button>
-				<button type="button" role="tab" data-view="mix" data-i18n="tab.mix">Bot mix</button>
 				<button type="button" role="tab" data-view="powerups" data-i18n="tab.powerups">Power-ups</button>
 				<button type="button" role="tab" data-view="settings" data-i18n="tab.settings">Settings</button>
 				<button type="button" role="tab" data-view="events" data-i18n="tab.events">Events</button>
@@ -130,17 +129,53 @@
 					<span id="bots-summary" class="muted"></span>
 				</div>
 				<div id="bots-empty" class="empty-state" data-i18n="noBotMatch">Bots join when a match starts. Start a match to see its bots here.</div>
+				<div class="columns even bot-settings">
+					<details class="panel">
+						<summary data-i18n="mixNow">This match · redistribute by count</summary>
+						<form id="mix-now">
+							<p class="muted" id="mix-now-help" data-i18n="mixNowHelp">Set how many bots have each difficulty. The total must match the bots in this match; the server picks which bots get which difficulty at random.</p>
+							<div id="mix-now-body">
+								<div class="mix-rows" id="mix-now-rows"></div>
+								<div class="mix-total" id="mix-now-total"></div>
+								<div class="buttons">
+									<button type="button" id="mix-even" data-i18n="mixEven">Split evenly</button>
+									<button type="button" id="mix-current" data-i18n="mixCurrent">Back to current</button>
+								</div>
+								<div class="buttons">
+									<button type="submit" class="primary" data-i18n="mixApply">Apply to this match</button>
+								</div>
+							</div>
+							<div id="mix-now-empty" class="empty-inline" data-i18n="noBotMatch">Bots join when a match starts. Start a match to see its bots here.</div>
+						</form>
+					</details>
+					<details class="panel">
+						<summary data-i18n="mixNext">New matches · default percentages</summary>
+						<form id="mix-next">
+							<p class="muted" data-i18n="mixNextHelp">The number of bots depends on how many people join, so the next match uses percentages.</p>
+							<label class="radio"><input type="radio" name="mix-mode" value="default"> <span><b data-i18n="mixDefault">Usual split</b><br><span class="muted" data-i18n="mixDefaultHelp">5 to 10 advanced bots; the rest split at random between beginner and regular.</span></span></label>
+							<label class="radio"><input type="radio" name="mix-mode" value="custom"> <span><b data-i18n="mixCustom">Custom percentages</b></span></label>
+							<div id="mix-next-custom">
+								<div class="mix-rows" id="mix-next-rows"></div>
+								<div class="mix-total" id="mix-next-total"></div>
+							</div>
+							<div class="buttons">
+								<button type="submit" class="primary" data-i18n="save">Save</button>
+								<button type="button" id="mix-next-undo" data-i18n="undo">Undo</button>
+							</div>
+						</form>
+					</details>
+				</div>
 				<div id="bots-body">
 					<div class="panel bulk">
 						<div>
-							<h2 data-i18n="setAllBots">Set every bot in this match to</h2>
-							<p class="muted" data-i18n="botsHelp">Bots switch on the next tick. A reset or a new match uses the next-match settings in Bot mix again.</p>
+							<h2 data-i18n="setAllBots">All bots in this match</h2>
+							<p class="muted" data-i18n="botsHelp">Each bot keeps its difficulty as a ghost. Use the list below to change one bot.</p>
 						</div>
 						<div id="bulk-buttons" class="segmented"></div>
 					</div>
 					<div class="toolbar">
 						<select id="bots-filter" aria-label="Difficulty filter" data-i18n-label="difficultyFilter"></select>
-						<label class="check"><input id="bots-alive" type="checkbox"> <span data-i18n="aliveOnly">Alive only</span></label>
+						<select id="bots-status" aria-label="Bot status" data-i18n-label="botStatus"></select>
 						<input id="bots-search" type="search" placeholder="Search by name" aria-label="Search by name" data-i18n-placeholder="searchName">
 					</div>
 					<div class="panel flush">
@@ -155,46 +190,6 @@
 							</table>
 						</div>
 					</div>
-				</div>
-			</section>
-
-			<!-- Bot mix -->
-			<section data-view="mix" role="tabpanel" hidden>
-				<div class="columns even">
-					<form id="mix-now" class="panel">
-						<div class="panel-title">
-							<h2 data-i18n="mixNow">This match</h2>
-							<select id="mix-room" aria-label="Match" data-i18n-label="pickMatch"></select>
-						</div>
-						<p class="muted" id="mix-now-help" data-i18n="mixNowHelp">Set how many bots have each difficulty. The total must match the bots in this match; the server picks which bots get which difficulty at random.</p>
-						<div id="mix-now-body">
-							<div class="mix-rows" id="mix-now-rows"></div>
-							<div class="mix-total" id="mix-now-total"></div>
-							<div class="buttons">
-								<button type="button" id="mix-even" data-i18n="mixEven">Split evenly</button>
-								<button type="button" id="mix-current" data-i18n="mixCurrent">Back to current</button>
-							</div>
-							<div class="buttons">
-								<button type="submit" class="primary" data-i18n="mixApply">Apply to this match</button>
-							</div>
-						</div>
-						<div id="mix-now-empty" class="empty-inline" data-i18n="noBotMatch">Bots join when a match starts. Start a match to see its bots here.</div>
-					</form>
-
-					<form id="mix-next" class="panel">
-						<div class="panel-title"><h2 data-i18n="mixNext">Next match</h2></div>
-						<p class="muted" data-i18n="mixNextHelp">The number of bots depends on how many people join, so the next match uses percentages.</p>
-						<label class="radio"><input type="radio" name="mix-mode" value="default"> <span><b data-i18n="mixDefault">Usual split</b><br><span class="muted" data-i18n="mixDefaultHelp">5 to 10 advanced bots; the rest split at random between beginner and regular.</span></span></label>
-						<label class="radio"><input type="radio" name="mix-mode" value="custom"> <span><b data-i18n="mixCustom">Custom percentages</b></span></label>
-						<div id="mix-next-custom">
-							<div class="mix-rows" id="mix-next-rows"></div>
-							<div class="mix-total" id="mix-next-total"></div>
-						</div>
-						<div class="buttons">
-							<button type="submit" class="primary" data-i18n="save">Save</button>
-							<button type="button" id="mix-next-undo" data-i18n="undo">Undo</button>
-						</div>
-					</form>
 				</div>
 			</section>
 
@@ -260,15 +255,34 @@
 							<label for="max-bots" data-i18n="setting.maxBots">Max bots</label>
 							<span class="with-unit"><input id="max-bots" name="maxBots" type="number" min="0" max="98" step="1" required><span data-i18n="unitBots">bots</span></span>
 						</div>
-						<div class="field">
-							<label for="collapse-start" data-i18n="setting.collapseStartMs">First collapse</label>
-							<span class="with-unit"><input id="collapse-start" name="collapseStartMs" type="number" min="5" step="0.001" required><span data-i18n="seconds">s</span></span>
+						<div class="field collapse-time" role="group" aria-labelledby="collapse-start-label">
+							<span id="collapse-start-label" data-i18n="setting.collapseStartMs">First collapse</span>
+							<div class="with-unit">
+								<input id="collapse-minutes" type="number" min="0" step="1" required>
+								<label for="collapse-minutes" data-i18n="minutes">min</label>
+								<input id="collapse-seconds" type="number" min="0" max="59.999" step="0.001" required>
+								<label for="collapse-seconds" data-i18n="timeSeconds">sec</label>
+							</div>
 						</div>
 						<div class="field">
 							<label for="collapse-interval" data-i18n="setting.collapseIntervalMs">Time between collapses</label>
 							<span class="with-unit"><input id="collapse-interval" name="collapseIntervalMs" type="number" min="5" step="0.001" required><span data-i18n="seconds">s</span></span>
 						</div>
-						<p id="collapse-summary" class="form-note muted"></p>
+						<p id="collapse-summary" class="form-note muted" aria-live="polite"></p>
+						<details id="collapse-preview" hidden>
+							<summary data-i18n="wavePreview">Preview collapse times</summary>
+							<div class="scroll">
+								<table>
+									<thead><tr>
+										<th scope="col" data-i18n="waveNumber">Wave</th>
+										<th scope="col" data-i18n="waveWarning">Warning</th>
+										<th scope="col" data-i18n="waveHit">Collapse</th>
+										<th scope="col" data-i18n="waveRemaining">Time left</th>
+									</tr></thead>
+									<tbody id="collapse-waves"></tbody>
+								</table>
+							</div>
+						</details>
 						<div class="buttons">
 							<button type="submit" class="primary" data-i18n="save">Save</button>
 							<button id="settings-revert" type="button" data-i18n="undo">Undo</button>

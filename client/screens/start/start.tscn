@@ -129,6 +129,19 @@ alignment = 0
 script = ExtResource("5_menu_item")
 caption = "Host a room for 27 players in 9 squads"
 
+[node name="JoinPlaytest" type="Button" parent="Page/Menu"]
+unique_name_in_owner = true
+visible = false
+layout_mode = 2
+focus_neighbor_left = NodePath(".")
+focus_neighbor_right = NodePath(".")
+mouse_default_cursor_shape = 2
+theme_type_variation = &"MenuItem"
+text = "Join Playtest"
+alignment = 0
+script = ExtResource("5_menu_item")
+caption = "Wait in the lobby for the organisers"
+
 [node name="JoinRoom" type="Button" parent="Page/Menu" unique_id=1365791306]
 unique_name_in_owner = true
 layout_mode = 2

@@ -5,7 +5,7 @@
 
 [node name="Start" instance=ExtResource("1_room_start")]
 
-[node name="FindMatch" parent="Page/Menu" index="2"]
+[node name="FindMatch" parent="Page/Menu" index="3"]
 tooltip_text = ""
 focus_mode = 2
 mouse_default_cursor_shape = 2
