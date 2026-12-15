@@ -71,6 +71,7 @@ Fake players can be knocked out by their own bombs or bombs placed by opposing b
 
 ## Reports
 
+- [2026-12-16 Live server 99-player single-room verification (#370)](reports/2026-12-16-live-single-room-370.md)
 - [2026-12-14 Single-room playtest check (#416)](reports/2026-12-14-single-room-416.md)
 - [2026-12-10 Day 9 rerun (`10 → 30 → 60 → 99`, #154)](reports/2026-12-10-rerun-154.md)
 
