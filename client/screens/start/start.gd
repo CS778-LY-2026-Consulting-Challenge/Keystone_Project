@@ -13,6 +13,7 @@ signal create_requested(display_name: String, character: String)
 signal join_requested(invite_code: String, display_name: String, character: String)
 signal find_match_requested(display_name: String, character: String)
 signal playtest_requested(display_name: String, character: String)
+signal tutorial_requested
 signal cancel_requested
 signal cancel_matchmaking_requested
 
@@ -73,7 +74,9 @@ var _queueing := false
 var _cancelling_matchmaking := false
 ## "create", "join", "find_match" or "playtest" while a try started here is under way, so a failed join can reopen the code card.
 var _last_action := ""
+var _tutorial_open := false
 var queue_panel: QueuePanel
+var replay_tutorial_button: Button
 
 
 func _ready() -> void:
@@ -87,6 +90,12 @@ func _ready() -> void:
 		queue_panel.visible = false
 		queue_panel.position = Vector2(640.0, 356.0)
 		_page.add_child(queue_panel)
+	replay_tutorial_button = get_node_or_null("%ReplayTutorial") as Button
+	if replay_tutorial_button != null:
+		replay_tutorial_button.pressed.connect(func() -> void:
+			if not _busy and not _tutorial_open:
+				join_panel.close()
+				tutorial_requested.emit())
 	for item in _menu.get_children():
 		_intro_fades.append(item)
 	_intro_fades.append(_name_card)
@@ -272,6 +281,8 @@ func _set_controls_locked(locked: bool) -> void:
 	_set_enabled(join_button, not locked)
 	_set_enabled(find_match_button, not locked)
 	_set_enabled(game_rules_button, not locked)
+	if replay_tutorial_button != null:
+		_set_enabled(replay_tutorial_button, not locked)
 	for button in [previous_character_button, next_character_button, characters_button]:
 		_set_enabled(button, not locked)
 	hero.mouse_filter = MOUSE_FILTER_IGNORE if locked else MOUSE_FILTER_STOP
@@ -287,7 +298,7 @@ func show_with_status(message: String) -> void:
 
 
 func _unhandled_input(event: InputEvent) -> void:
-	if not is_visible_in_tree():
+	if not is_visible_in_tree() or _tutorial_open:
 		return
 	if event.is_action_pressed("ui_cancel"):
 		if queue_panel.is_open():
@@ -367,7 +378,21 @@ func _first_button() -> Button:
 
 
 func _window_open() -> bool:
-	return settings_panel.is_open() or character_panel.is_open() or game_rules_panel.is_open()
+	return _tutorial_open or settings_panel.is_open() or character_panel.is_open() or game_rules_panel.is_open()
+
+
+## Keeps the start screen's controls out of keyboard focus while the first-time tutorial overlay is open (#432).
+func set_tutorial_open(open: bool) -> void:
+	_tutorial_open = open
+	if open:
+		_page.focus_behavior_recursive = FOCUS_BEHAVIOR_DISABLED
+		var focused := get_viewport().gui_get_focus_owner() if get_viewport() != null else null
+		if focused != null and _page.is_ancestor_of(focused):
+			focused.release_focus()
+	else:
+		_page.focus_behavior_recursive = FOCUS_BEHAVIOR_INHERITED
+		if is_visible_in_tree() and not _busy and not join_panel.visible and not _window_open():
+			_first_button().grab_focus()
 
 
 func _open_settings() -> void:

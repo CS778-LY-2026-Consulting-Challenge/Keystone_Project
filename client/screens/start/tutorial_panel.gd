@@ -1,0 +1,266 @@
+class_name TutorialPanel
+extends Control
+## First-time interactive tutorial (~1 minute, skippable) tied into Keystone Island's backstory (#432).
+## Covers moving, bombs, kicking bombs, power-ups (with Remote Detonator's E key), the shrinking zone
+## and ghosts. Laid out in tutorial_panel.tscn using the shared menu style (ui_theme.tres).
+
+signal finished(skipped: bool)
+
+const TutorialArenaScript = preload("res://screens/start/tutorial_arena.gd")
+const UiArt = preload("res://screens/ui/ui_art.gd")
+
+const FADE_IN := 0.18
+const FADE_OUT := 0.14
+const AUTO_ADVANCE_SECONDS := 1.05
+
+const CHAPTERS: Array[Dictionary] = [
+	{
+		"title": "1. Arrive on Keystone Island",
+		"story": "Keystone Island is a volcanic archipelago sinking into the sea. Each match, 33 squads land on the outer shores to claim the Compass Arena at the centre.",
+		"objective": "Walk across the shore to the golden beacon.",
+		"keys": ["W A S D", "Arrows"],
+		"key_hint": "Move smoothly through the lanes",
+	},
+	{
+		"title": "2. Blast Open Supply Crates",
+		"story": "Ancient supply crates block the island paths and hide vital relics. Your bombs explode in a cross after 2 seconds — step around a corner before they blow!",
+		"objective": "Press Space beside a crate to drop a bomb, then dodge the red blast preview.",
+		"keys": ["Space"],
+		"key_hint": "Drop a bomb on your tile",
+	},
+	{
+		"title": "3. Kick Bombs Across Lanes",
+		"story": "Rival explorers guard the narrow passes. With the Kick boots, walk straight into a resting bomb to send it sliding down the lane into rivals!",
+		"objective": "Pick up the Kick boots, then walk right into the bomb to kick it into the rival.",
+		"keys": ["W A S D"],
+		"key_hint": "Walk into a bomb to kick it",
+	},
+	{
+		"title": "4. Power-Ups & Remote Detonator",
+		"story": "Crates hold relics: extra Bombs, Range, Speed, Shield, and rare Remote Detonators. Remote lets you detonate all your bombs on command.",
+		"objective": "Pick up the Remote Detonator, drop a bomb (Space), step clear, and press E to blow it up!",
+		"keys": ["Space", "E"],
+		"key_hint": "Space drops a bomb · E detonates Remote bombs",
+	},
+	{
+		"title": "5. Outrun the Shrinking Zone",
+		"story": "The volcano stirs and Keystone Island crumbles from the coast inward. Flashing ground collapses into the ocean after 5 seconds — stay inside Compass Arena!",
+		"objective": "Run into the green Compass Arena in the centre before the flashing coast falls.",
+		"keys": ["W A S D"],
+		"key_hint": "Leave flashing tiles before they fall",
+	},
+	{
+		"title": "6. Haunt Rivals as a Ghost",
+		"story": "Knocked out? Until 1:00 remains, return as a Ghost! Ghosts move at 80% speed, shrug off blasts, can kick bombs, and drop bombs on a cooldown to help their squad.",
+		"objective": "As a Ghost, move near the rival and press Space to drop a bomb (or kick it) to knock them out!",
+		"keys": ["W A S D", "Space"],
+		"key_hint": "Move at 80% speed · Space drops a ghost bomb",
+	},
+]
+
+@onready var card: PanelContainer = %Card
+@onready var step_badge: Label = %StepBadge
+@onready var title_label: Label = %Title
+@onready var skip_button: Button = %SkipButton
+@onready var story_label: Label = %StoryText
+@onready var arena: TutorialArena = %TutorialArena
+@onready var objective_label: Label = %ObjectiveText
+@onready var status_label: Label = %StatusText
+@onready var key_cap_1: Label = %KeyCap1
+@onready var key_cap_2: Label = %KeyCap2
+@onready var key_hint_label: Label = %KeyHint
+@onready var back_button: Button = %BackButton
+@onready var next_button: Button = %NextButton
+@onready var step_pills: HBoxContainer = %StepPills
+
+var _step := 0
+var _completed_steps: Dictionary[int, bool] = {}
+var _closing := false
+var _tween: Tween
+var _advance_tween: Tween
+var _finish_label := "Enter the Island"
+var _auto_advance := true
+
+
+func _ready() -> void:
+	skip_button.pressed.connect(skip)
+	back_button.pressed.connect(previous_step)
+	next_button.pressed.connect(next_step)
+	arena.step_completed.connect(_on_arena_step_completed)
+	arena.status_changed.connect(_on_arena_status_changed)
+	_apply_chapter(0)
+
+
+func is_open() -> bool:
+	return visible and not _closing
+
+
+func current_step() -> int:
+	return _step
+
+
+func step_count() -> int:
+	return CHAPTERS.size()
+
+
+func open(character := "", finish_button_text := "Enter the Island") -> void:
+	_finish_label = finish_button_text if not finish_button_text.is_empty() else "Enter the Island"
+	_completed_steps.clear()
+	_closing = false
+	_cancel_advance()
+	if _tween != null:
+		_tween.kill()
+	arena.set_character(character)
+	show()
+	modulate.a = 0.0
+	card.pivot_offset = card.size * 0.5
+	card.scale = Vector2.ONE * 0.94
+	_apply_chapter(0)
+	_tween = create_tween().set_parallel().set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+	_tween.tween_property(self, "modulate:a", 1.0, FADE_IN)
+	_tween.tween_property(card, "scale", Vector2.ONE, 0.24)
+	# Keep keyboard focus off buttons so Space always places bombs in the playable arena.
+	var focused := get_viewport().gui_get_focus_owner()
+	if focused != null:
+		focused.release_focus()
+
+
+func dismiss() -> void:
+	_cancel_advance()
+	if _tween != null:
+		_tween.kill()
+	_closing = false
+	arena.clear_input()
+	modulate.a = 1.0
+	hide()
+
+
+func skip() -> void:
+	_finish(true)
+
+
+func complete() -> void:
+	_finish(false)
+
+
+func next_step() -> void:
+	if not is_open():
+		return
+	_cancel_advance()
+	if _step + 1 >= CHAPTERS.size():
+		complete()
+	else:
+		_apply_chapter(_step + 1)
+
+
+func previous_step() -> void:
+	if not is_open() or _step <= 0:
+		return
+	_cancel_advance()
+	_apply_chapter(_step - 1)
+
+
+func go_to_step(index: int) -> void:
+	if not is_open():
+		return
+	_cancel_advance()
+	_apply_chapter(clampi(index, 0, CHAPTERS.size() - 1))
+
+
+func _input(event: InputEvent) -> void:
+	if not is_open() or not is_visible_in_tree():
+		return
+	var key := event as InputEventKey
+	if key == null:
+		return
+	if key.pressed and not key.echo and (key.is_action("ui_cancel") or key.physical_keycode == KEY_ESCAPE or key.keycode == KEY_ESCAPE):
+		get_viewport().set_input_as_handled()
+		skip()
+		return
+	if key.pressed and not key.echo and (key.physical_keycode == KEY_ENTER or key.keycode == KEY_ENTER or key.physical_keycode == KEY_KP_ENTER):
+		get_viewport().set_input_as_handled()
+		next_step()
+		return
+	if arena.handle_key_event(key):
+		get_viewport().set_input_as_handled()
+
+
+func _apply_chapter(index: int) -> void:
+	_step = clampi(index, 0, CHAPTERS.size() - 1)
+	var chapter: Dictionary = CHAPTERS[_step]
+	step_badge.text = "STEP %d / %d" % [_step + 1, CHAPTERS.size()]
+	title_label.text = chapter.title
+	story_label.text = chapter.story
+	objective_label.text = chapter.objective
+	var keys: Array = chapter.keys
+	key_cap_1.text = keys[0]
+	key_cap_1.visible = true
+	if keys.size() > 1:
+		key_cap_2.text = keys[1]
+		key_cap_2.visible = true
+	else:
+		key_cap_2.visible = false
+	key_hint_label.text = chapter.key_hint
+	back_button.visible = _step > 0
+	var is_last := _step == CHAPTERS.size() - 1
+	next_button.text = _finish_label if is_last else "Next Step"
+	_refresh_step_pills()
+	arena.start_step(_step)
+	var focused := get_viewport().gui_get_focus_owner()
+	if focused != null:
+		focused.release_focus()
+
+
+func _refresh_step_pills() -> void:
+	for i in step_pills.get_child_count():
+		var pill := step_pills.get_child(i) as Label
+		if pill == null:
+			continue
+		if i == _step:
+			pill.theme_type_variation = &"ChipYellow"
+		elif _completed_steps.has(i):
+			pill.theme_type_variation = &"ChipOrange"
+		else:
+			pill.theme_type_variation = &"ChipDark"
+
+
+func _on_arena_status_changed(message: String) -> void:
+	status_label.text = message
+
+
+func _on_arena_step_completed(completed_step: int) -> void:
+	_completed_steps[completed_step] = true
+	_refresh_step_pills()
+	if completed_step == CHAPTERS.size() - 1:
+		status_label.text = "Training complete! Click \"%s\" or press Enter." % _finish_label
+		return
+	status_label.text = "Step complete! Moving to the next lesson…"
+	if _auto_advance and is_open():
+		_cancel_advance()
+		_advance_tween = create_tween()
+		_advance_tween.tween_interval(AUTO_ADVANCE_SECONDS)
+		_advance_tween.tween_callback(func() -> void:
+			if is_open() and _step == completed_step:
+				_apply_chapter(completed_step + 1))
+
+
+func _cancel_advance() -> void:
+	if _advance_tween != null and _advance_tween.is_valid():
+		_advance_tween.kill()
+	_advance_tween = null
+
+
+func _finish(skipped: bool) -> void:
+	if not is_open():
+		return
+	_closing = true
+	_cancel_advance()
+	arena.clear_input()
+	if _tween != null:
+		_tween.kill()
+	_tween = create_tween()
+	_tween.tween_property(self, "modulate:a", 0.0, FADE_OUT)
+	_tween.tween_callback(func() -> void:
+		_closing = false
+		hide())
+	finished.emit(skipped)

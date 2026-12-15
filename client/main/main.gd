@@ -5,7 +5,9 @@ extends Node
 
 const MATCH_SCENE := preload("res://match/match.tscn")
 const START_SCENE := preload("res://screens/start/matchmaking_start.tscn")
+const TUTORIAL_SCENE := preload("res://screens/start/tutorial_panel.tscn")
 const LOBBY_SCENE := preload("res://screens/lobby/pinned_lobby.tscn")
+const Profile = preload("res://screens/start/profile.gd")
 const ReconnectingNotice := preload("res://main/reconnecting_notice.gd")
 const RECONNECTING_SCENE := preload("res://main/reconnecting_notice.tscn")
 const TRANSITION_SCENE := preload("res://main/transition/screen_transition.tscn")
@@ -16,6 +18,7 @@ const PLAYTEST_JOINING_TEXT := "Joining playtest"
 const MATCH_LOADING_TEXT := "Loading the match"
 
 var _home: StartScreen
+var _tutorial: TutorialPanel
 var _lobby: LobbyScreen
 var _match_view: MatchView
 var _active_match_id := ""
@@ -26,6 +29,9 @@ var _transition: ScreenTransition
 ## The player's character, which runs on the loading card.
 var _character := ""
 var _finding_match_request := false
+## Deferred startup entry while the first-time tutorial runs (#432).
+var _pending_playtest := false
+var _pending_invite_code := ""
 
 
 func _ready() -> void:
@@ -49,6 +55,12 @@ func _ready() -> void:
 		Connection.join_playtest(display_name, character))
 	_home.cancel_requested.connect(Connection.leave)
 	_home.cancel_matchmaking_requested.connect(Connection.cancel_matchmaking)
+	_home.tutorial_requested.connect(_open_tutorial)
+
+	_tutorial = TUTORIAL_SCENE.instantiate() as TutorialPanel
+	_tutorial.hide()
+	add_child(_tutorial)
+	_tutorial.finished.connect(_on_tutorial_finished)
 
 	_lobby = LOBBY_SCENE.instantiate()
 	_lobby.hide()
@@ -73,15 +85,64 @@ func _ready() -> void:
 	Connection.match_stalled_changed.connect(_update_connection_notice)
 	Connection.match_resyncing_changed.connect(_update_connection_notice)
 	SoundEffects.play_lobby_music()
-	if Connection.room_from_page() == Connection.PLAYTEST_ROOM:
+	var is_playtest := Connection.room_from_page() == Connection.PLAYTEST_ROOM
+	var invite_code := "" if is_playtest else Connection.invite_code_from_page()
+	start_entry(is_playtest, invite_code)
+	_open_first_screen()
+
+
+## Runs the initial start-screen routing for normal, playtest (?room=playtest) and invite (?invite=CODE) links (#432).
+## On a player's first visit, opens the ~1-minute interactive tutorial before joining or opening the invite card.
+func start_entry(is_playtest: bool, invite_code: String) -> void:
+	if is_playtest:
 		_home.open_playtest()
+	if not Profile.is_tutorial_seen():
+		_pending_playtest = is_playtest
+		_pending_invite_code = invite_code
+		_open_tutorial()
+	else:
+		_apply_startup_route(is_playtest, invite_code)
+
+
+func _open_tutorial() -> void:
+	if _tutorial == null:
+		return
+	var finish_label := "Enter the Island"
+	if _pending_playtest:
+		finish_label = "Join Playtest"
+	elif not _pending_invite_code.is_empty():
+		finish_label = "Continue to Room"
+	_home.set_tutorial_open(true)
+	_tutorial.open(_home.current_character(), finish_label)
+	if _transition != null:
+		move_child(_transition, -1)
+
+
+func _dismiss_tutorial() -> void:
+	_pending_playtest = false
+	_pending_invite_code = ""
+	if _tutorial != null and _tutorial.visible:
+		_tutorial.dismiss()
+	if _home != null:
+		_home.set_tutorial_open(false)
+
+
+func _on_tutorial_finished(_skipped: bool) -> void:
+	Profile.mark_tutorial_seen(true)
+	_home.set_tutorial_open(false)
+	var is_playtest := _pending_playtest
+	var invite_code := _pending_invite_code
+	_pending_playtest = false
+	_pending_invite_code = ""
+	_apply_startup_route(is_playtest, invite_code)
+
+
+func _apply_startup_route(is_playtest: bool, invite_code: String) -> void:
+	if is_playtest:
 		_character = _home.current_character()
 		Connection.join_playtest(_home.name_field.current_name(), _character)
-	else:
-		var invite_code := Connection.invite_code_from_page()
-		if not invite_code.is_empty():
-			_home.open_join(invite_code)
-	_open_first_screen()
+	elif not invite_code.is_empty():
+		_home.open_join(invite_code)
 
 
 ## The game opens covered. Compile the transition shaders while it is, tell the web page to take its
@@ -137,9 +198,11 @@ func _on_queue_status_changed(queue_status: Dictionary) -> void:
 func _on_status_changed(status: Connection.Status) -> void:
 	match status:
 		Connection.Status.CONNECTING:
+			_dismiss_tutorial()
 			_transition.begin(PLAYTEST_JOINING_TEXT if Connection.is_playtest else JOINING_TEXT, _character, true)
 			_home.set_connection_status(true, "Connecting…")
 		Connection.Status.QUEUEING:
+			_dismiss_tutorial()
 			_home.show_matchmaking_connecting()
 		Connection.Status.RECONNECTING:
 			_lobby.show_reconnecting()
@@ -163,6 +226,7 @@ func _on_status_changed(status: Connection.Status) -> void:
 
 
 func _on_room_joined() -> void:
+	_dismiss_tutorial()
 	_finding_match_request = false
 	# Rejoining after a dropped connection keeps the lobby on screen, so it needs no transition.
 	if not _lobby.visible:
@@ -195,6 +259,7 @@ func _apply_snapshot(snapshot: Dictionary) -> void:
 
 
 func _show_match(match_start: Dictionary) -> void:
+	_dismiss_tutorial()
 	_transition.begin(MATCH_LOADING_TEXT, _character)
 	_close_match()
 	_active_match_id = match_start.matchId

@@ -1005,6 +1005,17 @@ func _set_cell_byte(layer: TileMapLayer, tile: Vector2i, tile_byte: int) -> void
 	layer.set_cell(tile, SOURCE_ID, atlas)
 
 
+## Subtle floor medallion drawn behind each map power-up so icons stay readable on every island biome (#432).
+class PowerUpPad extends Node2D:
+	var radius := 42.0
+	var fill := Color(1.0, 0.96, 0.84, 0.34)
+	var rim := Color(0.106, 0.094, 0.149, 0.48)
+
+	func _draw() -> void:
+		draw_circle(Vector2(0.0, 4.0), radius, rim)
+		draw_circle(Vector2(0.0, 4.0), radius - 4.0, fill)
+
+
 ## Shows the icon of the power-up on tile, or takes it away if the tile has none now.
 func _sync_power_up(tile: Vector2i, tile_byte: int) -> void:
 	if _power_up_layer == null:
@@ -1018,6 +1029,10 @@ func _sync_power_up(tile: Vector2i, tile_byte: int) -> void:
 		return
 	if sprite == null:
 		sprite = Sprite2D.new()
+		var pad := PowerUpPad.new()
+		pad.name = "Pad"
+		pad.show_behind_parent = true
+		sprite.add_child(pad)
 		_power_up_sprites[tile] = sprite
 		_power_up_layer.add_child(sprite)
 	var atlas := AtlasTexture.new()
@@ -1029,6 +1044,19 @@ func _sync_power_up(tile: Vector2i, tile_byte: int) -> void:
 	sprite.scale = Vector2(tile_size()) / Vector2(icon, POWER_UPS_TEX.get_height())
 	sprite.position = tile_center(tile)
 	var tile_char := POWER_UP_TILES[kind]
+	var pad_node := sprite.get_node_or_null("Pad") as PowerUpPad
+	if pad_node != null:
+		pad_node.radius = float(icon) * 0.46
+		if RARE_POWER_UPS.contains(tile_char):
+			pad_node.fill = Color(1.0, 0.88, 0.42, 0.44)
+			pad_node.rim = Color(0.106, 0.094, 0.149, 0.62)
+		elif CURSED_POWER_UPS.contains(tile_char):
+			pad_node.fill = Color(0.647, 0.376, 0.545, 0.46)
+			pad_node.rim = Color(0.106, 0.094, 0.149, 0.62)
+		else:
+			pad_node.fill = Color(1.0, 0.96, 0.84, 0.34)
+			pad_node.rim = Color(0.106, 0.094, 0.149, 0.48)
+		pad_node.queue_redraw()
 	if (RARE_POWER_UPS.contains(tile_char) or CURSED_POWER_UPS.contains(tile_char)) and not sprite.has_meta("pulse"):
 		# Grow and shrink a little, so rare and cursed ones catch the eye.
 		var pulse := sprite.create_tween().set_loops()

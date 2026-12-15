@@ -330,6 +330,12 @@ func _check_match_view() -> void:
 		and words.has("Remote: press E") and words.has("Throw Glove: press F")
 		and words.has("Bomb Pass: walk through bombs") and words.has("Fast Fuse: 1.2s bombs"),
 		"feedback: the action power-ups and Fast Fuse say how they work")
+	_check(hud.remote_prompt_visible() and hud.remote_prompt_text().contains("E"),
+		"HUD: picking up Remote Detonator shows a dedicated E-key callout")
+	var remote_row: Control = row.get_child(row.get_child_count() - 5)
+	_check((remote_row.get_child(1) as Label).theme_type_variation == &"HudKeyCap"
+		and (remote_row.get_child(1) as Label).text == "E",
+		"HUD: Remote Detonator shows its E key as a keycap badge under hearts")
 	_check(Array(hud.controls_hint_text()).slice(3) == ["E Set off your bombs",
 		"Blasts go through crates", "F Throw a bomb", "Walk through bombs", "Bombs detonate in 1.2s"],
 		"HUD: the controls hint hides kick when bombPass is held and keeps remote, pierce, throwGlove, bombPass and fastFuse in order")
@@ -362,6 +368,7 @@ func _check_match_view() -> void:
 	ko_snap["bombs"] = bomb_snap["bombs"]
 	_check(view.apply_snapshot(ko_snap), "knocked-out snapshot with bombPass applied")
 	_check(not view._can_enter_tile(Vector2i(2, 1)), "prediction: knocked-out/ghost player cannot pass bombs via bombPass")
+	_check(not hud.remote_prompt_visible(), "HUD: Remote Detonator callout hides on knockout")
 
 	me["hp"] = 3
 	me.erase("powerUps")
