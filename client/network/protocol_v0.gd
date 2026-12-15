@@ -32,6 +32,10 @@ static func decode_fields(message: Dictionary, map_size: Vector2i) -> bool:
 	match type:
 		"joined":
 			valid = _read_joined(message)
+		"queue_status":
+			valid = _read_queue_status(message)
+		"matchmaking_cancelled":
+			valid = _read_ints(message, ["requestId"], 1)
 		"lobby_state":
 			valid = _read_lobby(message)
 		"match_start":
@@ -120,6 +124,14 @@ static func _read_joined(message: Dictionary) -> bool:
 		and invite_code is String
 		and RegEx.create_from_string("^[A-Z0-9]{6}\\z").search(invite_code) != null
 		and _non_empty_string(message.get("inviteUrl"))
+	)
+
+
+static func _read_queue_status(message: Dictionary) -> bool:
+	return (
+		_read_ints(message, ["requestId", "queuedCount", "targetCount", "maxWaitMs"], 1)
+		and _read_ints(message, ["remainingMs"])
+		and message.queuedCount <= message.targetCount
 	)
 
 

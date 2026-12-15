@@ -2,13 +2,16 @@ class_name StartScreen
 extends Control
 ## The first screen: the game's name over a living island, a menu down the left, and your character and
 ## name on the right. Create Room makes a room for 99 players in 33 squads, Join Room asks for an invite
-## code, Find Match is not ready yet, and Quit closes the desktop build (the web build has no Quit).
-## The character picked here is the one you play in every match (#236).
-## Everything on it is laid out in start.tscn and styled by ui_theme.tres; this script wires it up.
+## code, Find Match joins the online matchmaking queue (#373), and Quit closes the desktop build (the
+## web build has no Quit). The character picked here is the one you play in every match (#236).
+## Everything on it is laid out in start.tscn / matchmaking_start.tscn and styled by ui_theme.tres;
+## this script wires it up.
 
 signal create_requested(display_name: String, character: String)
 signal join_requested(invite_code: String, display_name: String, character: String)
+signal find_match_requested(display_name: String, character: String)
 signal cancel_requested
+signal cancel_matchmaking_requested
 
 const UiArt = preload("res://screens/ui/ui_art.gd")
 const IslandBackground = preload("res://screens/ui/island_background.gd")
@@ -16,6 +19,8 @@ const Logo = preload("res://screens/start/logo.gd")
 const MenuItem = preload("res://screens/start/menu_item.gd")
 const NameField = preload("res://screens/start/name_field.gd")
 const JoinPanel = preload("res://screens/start/join_panel.gd")
+const QueuePanel = preload("res://screens/start/queue_panel.gd")
+const QUEUE_PANEL_SCENE := preload("res://screens/start/queue_panel.tscn")
 const SettingsPanel = preload("res://screens/start/settings_panel.gd")
 const GameRulesPanel = preload("res://screens/start/game_rules_panel.gd")
 const CharacterPanel = preload("res://screens/start/character_panel.gd")
@@ -59,8 +64,11 @@ var _intro_tweens: Array[Tween] = []
 ## Goes up with each intro, so one that is still waiting for its frame knows it was replaced.
 var _intro_run := 0
 var _busy := false
-## "create" or "join" while a try started here is under way, so a failed join can reopen the code card.
+var _queueing := false
+var _cancelling_matchmaking := false
+## "create", "join" or "find_match" while a try started here is under way, so a failed join can reopen the code card.
 var _last_action := ""
+var queue_panel: QueuePanel
 
 
 func _ready() -> void:
@@ -68,6 +76,12 @@ func _ready() -> void:
 	if OS.has_feature("web"):
 		quit_button.free()
 		quit_button = null
+	queue_panel = get_node_or_null("%QueuePanel") as QueuePanel
+	if queue_panel == null:
+		queue_panel = QUEUE_PANEL_SCENE.instantiate() as QueuePanel
+		queue_panel.visible = false
+		queue_panel.position = Vector2(640.0, 356.0)
+		_page.add_child(queue_panel)
 	for item in _menu.get_children():
 		_intro_fades.append(item)
 	_intro_fades.append(_name_card)
@@ -80,6 +94,7 @@ func _ready() -> void:
 			join_panel.close()
 		else:
 			join_panel.open())
+	find_match_button.pressed.connect(request_find_match)
 	settings_button.pressed.connect(_open_settings)
 	game_rules_button.pressed.connect(_open_game_rules)
 	if quit_button != null:
@@ -88,6 +103,7 @@ func _ready() -> void:
 	join_panel.closed.connect(func() -> void:
 		if is_visible_in_tree() and not _busy and not _window_open():
 			join_button.grab_focus())
+	queue_panel.cancel_pressed.connect(request_cancel_matchmaking)
 	settings_panel.closed.connect(_on_window_closed.bind(settings_button))
 	game_rules_panel.closed.connect(_on_window_closed.bind(game_rules_button))
 	character_panel.closed.connect(_on_window_closed.bind(create_button))
@@ -122,6 +138,45 @@ func request_join(code: String) -> void:
 	name_field.commit()
 	_last_action = "join"
 	join_requested.emit(code.to_upper(), name_field.current_name(), _character)
+
+
+## Starts queueing for a matchmade game with the current name and character (#373).
+func request_find_match() -> void:
+	if _busy:
+		return
+	name_field.commit()
+	join_panel.close()
+	status_banner.clear()
+	_last_action = "find_match"
+	find_match_requested.emit(name_field.current_name(), _character)
+
+
+## Cancels an active matchmaking queue search.
+func request_cancel_matchmaking() -> void:
+	if not _queueing or _cancelling_matchmaking:
+		return
+	_cancelling_matchmaking = true
+	queue_panel.show_cancelling()
+	cancel_matchmaking_requested.emit()
+
+
+## Locks the screen and shows the queue card while connecting to matchmaking.
+func show_matchmaking_connecting() -> void:
+	_queueing = true
+	_cancelling_matchmaking = false
+	_set_controls_locked(true)
+	join_panel.close()
+	status_banner.clear()
+	queue_panel.open_connecting()
+
+
+## Updates the queue card with the latest validated `queue_status` from the server.
+func update_queue_status(queue_status: Dictionary) -> void:
+	if not _queueing:
+		show_matchmaking_connecting()
+	if _cancelling_matchmaking:
+		return
+	queue_panel.apply_queue_status(queue_status)
 
 
 ## Opens the invite code card, filled in with `code`. Used when the game is opened from an invite link.
@@ -160,15 +215,10 @@ func step_character(step: int) -> void:
 ## last try did not work, or is empty.
 func set_connection_status(connecting: bool, message: String) -> void:
 	var was_busy := _busy
-	_busy = connecting
-	_set_enabled(create_button, not connecting)
-	_set_enabled(join_button, not connecting)
-	_set_enabled(game_rules_button, not connecting)
-	for button in [previous_character_button, next_character_button, characters_button]:
-		_set_enabled(button, not connecting)
-	hero.mouse_filter = MOUSE_FILTER_IGNORE if connecting else MOUSE_FILTER_STOP
-	name_field.set_editable(not connecting)
-	join_panel.set_busy(connecting)
+	_queueing = false
+	_cancelling_matchmaking = false
+	queue_panel.close()
+	_set_controls_locked(connecting)
 	if connecting:
 		status_banner.show_busy(message)
 	elif message.is_empty():
@@ -182,8 +232,23 @@ func set_connection_status(connecting: bool, message: String) -> void:
 	if was_busy and not connecting and is_visible_in_tree() and not _window_open():
 		if join_panel.visible:
 			join_panel.focus_default()
+		elif _last_action == "find_match" and not find_match_button.disabled:
+			find_match_button.grab_focus()
 		else:
 			create_button.grab_focus()
+
+
+func _set_controls_locked(locked: bool) -> void:
+	_busy = locked
+	_set_enabled(create_button, not locked)
+	_set_enabled(join_button, not locked)
+	_set_enabled(find_match_button, not locked)
+	_set_enabled(game_rules_button, not locked)
+	for button in [previous_character_button, next_character_button, characters_button]:
+		_set_enabled(button, not locked)
+	hero.mouse_filter = MOUSE_FILTER_IGNORE if locked else MOUSE_FILTER_STOP
+	name_field.set_editable(not locked)
+	join_panel.set_busy(locked)
 
 
 ## Shows the screen again, for example after leaving a lobby or a match, with an optional message.
@@ -196,10 +261,15 @@ func show_with_status(message: String) -> void:
 func _unhandled_input(event: InputEvent) -> void:
 	if not is_visible_in_tree():
 		return
-	if event.is_action_pressed("ui_cancel") and join_panel.visible:
-		join_panel.close()
-		get_viewport().set_input_as_handled()
-		return
+	if event.is_action_pressed("ui_cancel"):
+		if queue_panel.is_open():
+			request_cancel_matchmaking()
+			get_viewport().set_input_as_handled()
+			return
+		if join_panel.visible:
+			join_panel.close()
+			get_viewport().set_input_as_handled()
+			return
 	var side := _movement_side(event)
 	if side >= 0:
 		get_viewport().set_input_as_handled()
@@ -235,6 +305,8 @@ func _move_focus(side: Side) -> void:
 		character_panel.focus_default()
 	elif settings_panel.is_open():
 		settings_panel.close_button.grab_focus()
+	elif queue_panel.is_open():
+		queue_panel.focus_default()
 	elif join_panel.visible:
 		join_panel.focus_default()
 	elif not _busy:
@@ -251,7 +323,10 @@ func _on_visibility_changed() -> void:
 	process_mode = PROCESS_MODE_DISABLED
 	_stop_intro()
 	_last_action = ""
+	_queueing = false
+	_cancelling_matchmaking = false
 	join_panel.dismiss()
+	queue_panel.dismiss()
 	settings_panel.dismiss()
 	game_rules_panel.dismiss()
 	character_panel.dismiss()
@@ -285,8 +360,11 @@ func _open_characters() -> void:
 
 func _on_window_closed(button: Button) -> void:
 	_page.focus_behavior_recursive = FOCUS_BEHAVIOR_INHERITED
-	if is_visible_in_tree() and not _busy:
-		button.grab_focus()
+	if is_visible_in_tree():
+		if _queueing and queue_panel.is_open():
+			queue_panel.focus_default()
+		elif not _busy:
+			button.grab_focus()
 
 
 ## A locked button also gives up the keyboard focus, so it no longer looks chosen.

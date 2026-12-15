@@ -1,14 +1,14 @@
-## Checks the start screen: random and saved names and characters, Create Room and Join Room requests,
-## the invite code card, the character list, the locked state while connecting, error messages,
-## Settings with the volume, M to mute, the How to Play guide, and that Find Match stays locked. It needs no server, and keeps its profile in its
-## own file.
+## Checks the start screen: random and saved names and characters, Create Room, Join Room and Find Match
+## requests, the invite code card, the matchmaking queue card, the character list, the locked state while
+## connecting or queueing, error messages, Settings with the volume, M to mute, and the How to Play guide.
+## It needs no server, and keeps its profile in its own file.
 ## Run from the repo root. The first command is only needed once on a fresh clone, to import the art:
 ##   godot --headless --path client --import
 ##   godot --headless --path client --script res://tools/checks/check_start.gd
 ## It prints each failed check and exits with code 1 if there are any.
 extends SceneTree
 
-const START_SCENE := preload("res://screens/start/room_start.tscn")
+const START_SCENE := preload("res://screens/start/matchmaking_start.tscn")
 const Profile = preload("res://screens/start/profile.gd")
 const UiArt = preload("res://screens/ui/ui_art.gd")
 const MapView = preload("res://match/map/map.gd")
@@ -81,18 +81,27 @@ func _check_screen() -> void:
 	var screen: StartScreen = START_SCENE.instantiate()
 	_check(screen.get_node("%CreateRoom").get("caption") == "Host up to 99 players in 33 squads",
 		"screen: the scene itself shows the current room capacity before scripts run")
+	var raw_find_match: Button = screen.get_node("%FindMatch")
+	_check(not raw_find_match.disabled and raw_find_match.focus_mode == Control.FOCUS_ALL
+		and raw_find_match.get("badge") == "" and raw_find_match.tooltip_text == "",
+		"screen: Find Match is unlocked in the scene itself before scripts run")
 	root.add_child(screen)
 	await process_frame
 	await process_frame
 
 	var created: Array = []
 	var joined: Array = []
+	var matchmade: Array = []
 	var cancelled := [0]
+	var matchmaking_cancelled := [0]
 	screen.create_requested.connect(func(display_name: String, character: String) -> void:
 		created.append([display_name, character]))
 	screen.join_requested.connect(func(code: String, display_name: String, character: String) -> void:
 		joined.append([code, display_name, character]))
+	screen.find_match_requested.connect(func(display_name: String, character: String) -> void:
+		matchmade.append([display_name, character]))
 	screen.cancel_requested.connect(func() -> void: cancelled[0] += 1)
+	screen.cancel_matchmaking_requested.connect(func() -> void: matchmaking_cancelled[0] += 1)
 
 	var field := screen.name_field
 	_check(field.current_name() == "Harry" and field.edit.text == "Harry", "%s: shows the saved name" % tag)
@@ -108,7 +117,7 @@ func _check_screen() -> void:
 	field.edit.text = "Gabi"
 	field.commit()
 
-	_check(screen.find_match_button.disabled, "%s: Find Match is locked" % tag)
+	_check(not screen.find_match_button.disabled, "%s: Find Match is unlocked" % tag)
 	_check(screen.quit_button != null and screen.quit_button.visible, "%s: Quit shows outside the web build" % tag)
 
 	_check(screen.current_character() == "knight" and screen.hero.character == "knight", "%s: shows the saved character" % tag)
@@ -154,7 +163,8 @@ func _check_screen() -> void:
 	_check(joined == [["AB12CD", "Gabi", "knight"]], "%s: Join asks for the room with the code, name and character" % tag)
 
 	screen.set_connection_status(true, "Connecting…")
-	_check(screen.create_button.disabled and screen.join_button.disabled, "%s: buttons lock while connecting" % tag)
+	_check(screen.create_button.disabled and screen.join_button.disabled and screen.find_match_button.disabled,
+		"%s: buttons lock while connecting" % tag)
 	_check(not field.edit.editable, "%s: the name locks while connecting" % tag)
 	_check(screen.next_character_button.disabled, "%s: the character locks while connecting" % tag)
 	_check(screen.status_banner.visible and screen.status_banner.cancel_button.visible, "%s: Cancel shows while connecting" % tag)
@@ -229,6 +239,7 @@ func _check_screen() -> void:
 	screen.show_with_status("")
 	_check(not screen.join_panel.visible and not screen.status_banner.visible, "%s: leaving a room comes back to a clean screen" % tag)
 
+	await _check_find_match(screen, tag, matchmade, matchmaking_cancelled)
 	await _check_keys(screen, tag)
 	await _check_settings(screen, tag)
 	await _check_game_rules(screen, tag)
@@ -318,15 +329,92 @@ func _check_background_without_width() -> void:
 	background.queue_free()
 
 
+## Find Match queues with the current name and character, shows live queue status, traps keyboard
+## focus on Cancel, handles Cancel and Esc, and returns cleanly on cancel, error or lobby transition.
+func _check_find_match(screen: StartScreen, tag: String, matchmade: Array, matchmaking_cancelled: Array) -> void:
+	screen.join_button.pressed.emit()
+	_check(screen.join_panel.visible, "%s: Join card opens before Find Match" % tag)
+	screen.find_match_button.pressed.emit()
+	await create_timer(0.25).timeout
+	_check(matchmade == [["Gabi", "knight"]], "%s: Find Match sends name and character" % tag)
+	_check(not screen.join_panel.visible, "%s: Find Match shuts the code card" % tag)
+
+	screen.show_matchmaking_connecting()
+	_check(screen.queue_panel.is_open() and screen.queue_panel.cancel_button.has_focus(),
+		"%s: queueing opens the queue card and focuses Cancel" % tag)
+	_check(screen.create_button.disabled and screen.join_button.disabled and screen.find_match_button.disabled
+		and not screen.name_field.edit.editable and screen.next_character_button.disabled,
+		"%s: menu, name and character lock while queueing" % tag)
+	_check(not screen.status_banner.visible, "%s: queue card replaces the status strip" % tag)
+	screen.find_match_button.pressed.emit()
+	_check(matchmade.size() == 1, "%s: no second Find Match while queueing" % tag)
+
+	var name_before := screen.name_field.current_name()
+	for key in [KEY_W, KEY_A, KEY_S, KEY_D, KEY_UP, KEY_DOWN, KEY_LEFT, KEY_RIGHT]:
+		_press(key)
+	_check(screen.queue_panel.cancel_button.has_focus() and screen.name_field.current_name() == name_before,
+		"%s: movement keys stay on Cancel in the queue card" % tag)
+
+	screen.update_queue_status({"queuedCount": 4, "targetCount": 99, "remainingMs": 12001, "maxWaitMs": 15000})
+	_check(screen.queue_panel.players_value.text == "4 / 99" and screen.queue_panel.wait_value.text == "13s"
+		and screen.queue_panel.state_label.text == "Searching for players…",
+		"%s: queue status shows player count and rounded-up seconds" % tag)
+	screen.update_queue_status({"queuedCount": 12, "targetCount": 99, "remainingMs": 0, "maxWaitMs": 15000})
+	_check(screen.queue_panel.players_value.text == "12 / 99" and screen.queue_panel.wait_value.text == "0s"
+		and screen.queue_panel.state_label.text == "Match starting soon…",
+		"%s: queue status at 0 ms says the match is starting soon" % tag)
+
+	screen.queue_panel.cancel_button.pressed.emit()
+	screen.queue_panel.cancel_button.pressed.emit()
+	_check(matchmaking_cancelled[0] == 1 and screen.queue_panel.cancel_button.disabled
+		and screen.queue_panel.state_label.text == "Cancelling…",
+		"%s: Cancel requests cancel_matchmaking once and locks the button" % tag)
+	screen.update_queue_status({"queuedCount": 15, "targetCount": 99, "remainingMs": 5000, "maxWaitMs": 15000})
+	_check(screen.queue_panel.state_label.text == "Cancelling…",
+		"%s: late queue updates do not overwrite Cancelling" % tag)
+
+	screen.show_with_status("")
+	await create_timer(0.25).timeout
+	_check(not screen.queue_panel.visible and not screen.create_button.disabled
+		and not screen.join_button.disabled and not screen.find_match_button.disabled
+		and screen.find_match_button.has_focus(),
+		"%s: returning from cancelled matchmaking unlocks the menu and focuses Find Match" % tag)
+
+	screen.find_match_button.pressed.emit()
+	screen.show_matchmaking_connecting()
+	_press(KEY_ESCAPE)
+	_press(KEY_ESCAPE)
+	_check(matchmaking_cancelled[0] == 2, "%s: Esc cancels matchmaking once" % tag)
+	screen.show_with_status("Connection lost while finding a match. Try again.")
+	await create_timer(0.25).timeout
+	_check(not screen.queue_panel.visible and screen.status_banner.visible
+		and screen.status_banner.label.text == "Connection lost while finding a match. Try again."
+		and not screen.create_button.disabled and not screen.join_button.disabled,
+		"%s: a matchmaking error closes the queue card, shows the banner and leaves room actions usable" % tag)
+	screen.show_with_status("")
+
+	screen.find_match_button.pressed.emit()
+	screen.show_matchmaking_connecting()
+	screen.hide()
+	_check(not screen.queue_panel.visible, "%s: entering the lobby dismisses the queue card" % tag)
+	screen.show_with_status("")
+
+
 ## W A S D move the focus like the arrow keys, and stay letters in a text field.
 func _check_keys(screen: StartScreen, tag: String) -> void:
 	screen.create_button.grab_focus()
 	_press(KEY_S)
 	_check(screen.join_button.has_focus(), "%s: S moves down the menu" % tag)
 	_press(KEY_S)
-	_check(screen.game_rules_button.has_focus(), "%s: S skips the locked Find Match to How to Play" % tag)
+	_check(screen.find_match_button.has_focus(), "%s: S moves down to Find Match" % tag)
+	_press(KEY_S)
+	_check(screen.game_rules_button.has_focus(), "%s: S moves from Find Match to How to Play" % tag)
 	_press(KEY_W)
-	_check(screen.join_button.has_focus(), "%s: W moves up the menu" % tag)
+	_check(screen.find_match_button.has_focus(), "%s: W moves up to Find Match" % tag)
+	_press(KEY_W)
+	_check(screen.join_button.has_focus(), "%s: W moves up to Join Room" % tag)
+	_press(KEY_DOWN)
+	_check(screen.find_match_button.has_focus(), "%s: down reaches Find Match" % tag)
 	_press(KEY_DOWN)
 	_check(screen.game_rules_button.has_focus(), "%s: down reaches How to Play" % tag)
 	_press(KEY_DOWN)
@@ -335,6 +423,7 @@ func _check_keys(screen: StartScreen, tag: String) -> void:
 	_press(KEY_D)
 	_press(KEY_RIGHT)
 	_press(KEY_A)
+	_press(KEY_W)
 	_press(KEY_W)
 	_press(KEY_W)
 	_check(screen.join_button.has_focus() and screen.name_field.current_name() == name_before,

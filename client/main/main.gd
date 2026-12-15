@@ -4,7 +4,7 @@ extends Node
 ## finish() reveals the new one when it is ready, so the game never waits for the animation.
 
 const MATCH_SCENE := preload("res://match/match.tscn")
-const START_SCENE := preload("res://screens/start/room_start.tscn")
+const START_SCENE := preload("res://screens/start/matchmaking_start.tscn")
 const LOBBY_SCENE := preload("res://screens/lobby/pinned_lobby.tscn")
 const ReconnectingNotice := preload("res://main/reconnecting_notice.gd")
 const RECONNECTING_SCENE := preload("res://main/reconnecting_notice.tscn")
@@ -24,18 +24,26 @@ var _reconnecting: ReconnectingNotice
 var _transition: ScreenTransition
 ## The player's character, which runs on the loading card.
 var _character := ""
+var _finding_match_request := false
 
 
 func _ready() -> void:
 	_home = START_SCENE.instantiate()
 	add_child(_home)
 	_home.create_requested.connect(func(display_name: String, character: String) -> void:
+		_finding_match_request = false
 		_character = character
 		Connection.create_room(display_name, character))
 	_home.join_requested.connect(func(code: String, display_name: String, character: String) -> void:
+		_finding_match_request = false
 		_character = character
 		Connection.join_room(code, display_name, character))
+	_home.find_match_requested.connect(func(display_name: String, character: String) -> void:
+		_finding_match_request = true
+		_character = character
+		Connection.find_match(display_name, character))
 	_home.cancel_requested.connect(Connection.leave)
+	_home.cancel_matchmaking_requested.connect(Connection.cancel_matchmaking)
 	var invite_code := Connection.invite_code_from_page()
 	if not invite_code.is_empty():
 		_home.open_join(invite_code)
@@ -58,6 +66,7 @@ func _ready() -> void:
 
 	Connection.message_received.connect(_on_message_received)
 	Connection.status_changed.connect(_on_status_changed)
+	Connection.queue_status_changed.connect(_on_queue_status_changed)
 	Connection.room_joined.connect(_on_room_joined)
 	Connection.match_stalled_changed.connect(_update_connection_notice)
 	Connection.match_resyncing_changed.connect(_update_connection_notice)
@@ -110,23 +119,41 @@ func _on_message_received(message: Dictionary) -> void:
 				_match_view.apply_bomb_hits(message)
 
 
+func _on_queue_status_changed(queue_status: Dictionary) -> void:
+	if _home.visible and Connection.status == Connection.Status.QUEUEING:
+		_home.update_queue_status(queue_status)
+
+
 func _on_status_changed(status: Connection.Status) -> void:
 	match status:
 		Connection.Status.CONNECTING:
 			_transition.begin(JOINING_TEXT, _character, true)
 			_home.set_connection_status(true, "Connecting…")
+		Connection.Status.QUEUEING:
+			_home.show_matchmaking_connecting()
 		Connection.Status.RECONNECTING:
 			_lobby.show_reconnecting()
 		Connection.Status.OFFLINE:
-			_transition.begin()
+			var from_home := (
+				_home.visible
+				and not _lobby.visible
+				and _match_view == null
+				and _transition.state == ScreenTransition.State.IDLE
+			)
+			if not from_home:
+				_transition.begin()
 			_close_match()
 			_lobby.close()
-			_home.show_with_status(_connection_message())
+			var message := _connection_message()
+			_finding_match_request = false
+			_home.show_with_status(message)
 			SoundEffects.play_lobby_music()
-			_transition.finish()
+			if not from_home:
+				_transition.finish()
 
 
 func _on_room_joined() -> void:
+	_finding_match_request = false
 	# Rejoining after a dropped connection keeps the lobby on screen, so it needs no transition.
 	if not _lobby.visible:
 		_transition.begin(JOINING_TEXT, _character)
@@ -197,9 +224,17 @@ func _connection_message() -> String:
 					return "This room is full. Try another invite code."
 				"MATCH_ALREADY_STARTED":
 					return "The match is starting or in progress. Try another invite code."
+				"INVALID_MESSAGE":
+					if _finding_match_request:
+						return "Matchmaking is not available on this server. Use Create Room or Join Room instead."
+				"INVALID_ACTION":
+					if _finding_match_request:
+						return "Could not start matchmaking. Try again."
 			return "Could not enter the lobby. Try again."
 		Connection.StopReason.REJOIN_FAILED:
 			return "Could not rejoin the room. Create a room or use a new invite code."
+		Connection.StopReason.MATCHMAKING_LOST:
+			return "Connection lost while finding a match. Try again."
 		Connection.StopReason.LOST_IN_MATCH:
 			return "Connection lost during the match."
 		Connection.StopReason.REFUSED:
