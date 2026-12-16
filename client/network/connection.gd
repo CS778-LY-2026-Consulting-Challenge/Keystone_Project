@@ -52,6 +52,8 @@ const SYNC_INTERVAL_MSEC := 750
 const RESUME_WINDOW_MSEC := 30000
 const MATCH_REPLACED_CLOSE_CODE := 4000
 const MATCH_LEFT_CLOSE_CODE := 4001
+## Sent by the server when the outgoing send buffer overflows (#445). Not in NO_RETRY_CLOSE_CODES, so the client reconnects.
+const OVERLOADED_CLOSE_CODE := 4002
 const LEAVE_CLOSE_TIMEOUT_MSEC := 1000
 ## While a web tab is hidden, room updates can queue ahead of match_start. Keep room for
 ## a full 99-player join burst, the countdown and the first snapshots until frames resume.

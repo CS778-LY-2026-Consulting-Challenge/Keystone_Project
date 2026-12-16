@@ -693,7 +693,7 @@ test('backpressure while queued disconnects the slow client cleanly without disr
 
   // B joining triggers a coalesced queue_status broadcast to A on the next tick, hitting A's buffer limit.
   b.send({ type: 'find_match', requestId: 2, displayName: 'Healthy' });
-  assert.equal((await aClosed)[0], 1008);
+  assert.equal((await aClosed)[0], 4002);
   await b.wait(m => m.type === 'queue_status' && m.queuedCount === 1);
   assert.equal(server.game.matchmakingQueue.length, 1);
   assert.equal(b.socket.readyState, WebSocket.OPEN);

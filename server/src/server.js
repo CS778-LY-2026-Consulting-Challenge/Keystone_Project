@@ -4,7 +4,7 @@ import { Game, TICK_RATE } from './game.js';
 import { EventLog } from './event-log.js';
 import { readGhostConfig, writeGhostConfig } from './ghost-config-store.js';
 import { createHttpApp } from './http-app.js';
-import { decode, MATCH_LEFT_CLOSE_CODE } from './protocol.js';
+import { decode, MATCH_LEFT_CLOSE_CODE, OVERLOADED_CLOSE_CODE } from './protocol.js';
 import { createTickScheduler } from './tick-scheduler.js';
 
 export function createGameServer({ movementSpeed = 5, countdownMs, playAgainCountdownMs, startCountdownMs,
@@ -173,12 +173,13 @@ export function createGameServer({ movementSpeed = 5, countdownMs, playAgainCoun
     };
     const client = game.connect((type, fields) => {
       if (stopping || socket.readyState !== WebSocket.OPEN) return;
-      if (socket.bufferedAmount > maxBuffered) { close(1008); return; }
+      if (socket.bufferedAmount > maxBuffered) { close(OVERLOADED_CLOSE_CODE); return; }
       const payload = Buffer.isBuffer(fields) ? fields : JSON.stringify({ v: 0, type, ...fields });
       socket.send(payload);
     }, { binarySnapshots, collapseSnapshots, rankedSnapshots, standingsSnapshots, powerUpSnapshots, bombPassSnapshots,
       fastFuseSnapshots, healSnapshots, curseSnapshots, coastlineCollapse, symmetricFinal, ghostControls, shortGhostCooldown,
-      ghostDeadline, hitFeedback, combatStats, spectatorStats, startCountdown, close });
+      ghostDeadline, hitFeedback, combatStats, spectatorStats, startCountdown,
+      getBufferedAmount: () => socket.bufferedAmount, close });
     const armAdmission = () => {
       if (stopping || admission !== null) return;
       admission = setTimeout(() => {
