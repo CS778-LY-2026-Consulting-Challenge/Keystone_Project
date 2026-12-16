@@ -2,6 +2,8 @@
 
 Node.js game service with [JSON v0 control messages](../shared/protocol-v0.md), [binary match snapshots and recovery](../shared/binary-snapshots.md), invite squads, server-owned movement and [bomb combat](../shared/bomb-rules.md) at 20 Hz. Connections without binary negotiation receive JSON snapshots.
 
+Island matches with `collapseShape=1&symmetricFinal=1` on every human connection use a centered 196-tile octagon for the last wave. See the [collapse rules](../shared/protocol-v0.md#collapse-and-results-107) for older clients.
+
 ## Run locally
 
 For playtest analysis, see [what the event log collects and how to download it](ADMIN.md#playtest-events-116). The local default is `server/data/playtest.jsonl`.

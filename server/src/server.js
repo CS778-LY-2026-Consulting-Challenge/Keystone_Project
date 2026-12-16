@@ -144,6 +144,7 @@ export function createGameServer({ movementSpeed = 5, countdownMs, playAgainCoun
     // Binary version 7 adds Mischief Skull tiles ('c') and active player curses (#322) after version 6.
     const curseSnapshots = query.get('curses') === '1' && (healSnapshots || !binarySnapshots);
     const coastlineCollapse = query.get('collapseShape') === '1';
+    const symmetricFinal = coastlineCollapse && query.get('symmetricFinal') === '1';
     const ghostControls = query.get('ghosts') === '1' && snapshotFormat !== 'binary';
     const shortGhostCooldown = query.get('ghostCooldown5s') === '1';
     const ghostDeadline = query.get('ghostDeadline') === '1';
@@ -176,7 +177,7 @@ export function createGameServer({ movementSpeed = 5, countdownMs, playAgainCoun
       const payload = Buffer.isBuffer(fields) ? fields : JSON.stringify({ v: 0, type, ...fields });
       socket.send(payload);
     }, { binarySnapshots, collapseSnapshots, rankedSnapshots, standingsSnapshots, powerUpSnapshots, bombPassSnapshots,
-      fastFuseSnapshots, healSnapshots, curseSnapshots, coastlineCollapse, ghostControls, shortGhostCooldown,
+      fastFuseSnapshots, healSnapshots, curseSnapshots, coastlineCollapse, symmetricFinal, ghostControls, shortGhostCooldown,
       ghostDeadline, hitFeedback, combatStats, spectatorStats, startCountdown, close });
     const armAdmission = () => {
       if (stopping || admission !== null) return;

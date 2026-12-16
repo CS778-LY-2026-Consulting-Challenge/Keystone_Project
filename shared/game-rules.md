@@ -46,7 +46,7 @@ Surviving squads always place ahead of eliminated squads. Among eliminated squad
 - **Two squads go out together.** The same collapse wave takes the last members of squads A and B. A had three hearts across its members just before the wave and B had two. A places above B. If those were the last two squads, A wins.
 - **Different elimination times.** A squad knocked out with three hearts left at 2:10 places below a squad knocked out with one heart left at 2:11. The earlier hearts only matter when the elimination times match.
 
-On the default schedule, the first collapse removes tiles one minute after the match starts. Each warning highlights the area that will fall five seconds later. The final warning comes 2 minutes 55 seconds after the start, and the last collapse follows at 3 minutes. Survivors continue playing on the remaining island until the match ends. [Exact timing and standings rules](protocol-v0.md#collapse-and-results-107)
+On the default schedule, the first collapse removes tiles one minute after the match starts. Each warning highlights the area that will fall five seconds later. The final warning comes 2 minutes 55 seconds after the start, and the last collapse follows at 3 minutes. With current clients, the last island wave leaves a centered octagon of 196 tiles, including 12 stone pillars arranged symmetrically around the compass. Rooms with older clients may keep the original shoreline or rectangular boundary. Survivors continue playing on the remaining island until the match ends. [Exact timing and standings rules](protocol-v0.md#collapse-and-results-107)
 
 ## Island terrain
 

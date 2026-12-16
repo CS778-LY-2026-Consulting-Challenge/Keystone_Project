@@ -118,12 +118,20 @@ export function buildIslandDistSq(width, height, tiles) {
 // Returns a 0/1 mask of island land tiles that remain safe after a wave at `inset`.
 // Prunes any walkable/breakable pockets (and detached solid walls) cut off from the center (50, 50)
 // by static '#' walls and collapsed tiles. Matches CollapseWarningView.build_island_safe_mask().
-export function buildIslandSafeMask(width, height, solid, distSq, inset) {
+export function buildIslandSafeMask(width, height, solid, distSq, inset, symmetricFinal = false) {
   const size = width * height;
   const thresholdSq = (inset * ISLAND_INSET_SCALE) * (inset * ISLAND_INSET_SCALE);
   const provSafe = new Uint8Array(size);
-  for (let i = 0; i < size; i++) {
-    if (distSq[i] > 0 && distSq[i] * 10000 > thresholdSq) provSafe[i] = 1;
+  if (symmetricFinal && inset === 45 && width === ISLAND_MAP_SIZE && height === ISLAND_MAP_SIZE) {
+    // Wave 9: cut 5+4+3+2+1 cells off each corner of the central 16 by 16.
+    for (let y = 42; y <= 57; y++) {
+      const cut = Math.max(0, 47 - y, y - 52);
+      provSafe.fill(1, y * width + 42 + cut, y * width + 58 - cut);
+    }
+  } else {
+    for (let i = 0; i < size; i++) {
+      if (distSq[i] > 0 && distSq[i] * 10000 > thresholdSq) provSafe[i] = 1;
+    }
   }
   const safe = new Uint8Array(size);
   const center = (height >> 1) * width + (width >> 1);
@@ -182,7 +190,7 @@ export function buildIslandSafeMask(width, height, solid, distSq, inset) {
 }
 
 export class Combat {
-  constructor({ width, height, tiles, name }, tickMs, { coastlineCollapse = false, powerUpShare = 0,
+  constructor({ width, height, tiles, name }, tickMs, { coastlineCollapse = false, symmetricFinal = false, powerUpShare = 0,
     enabledPowerUps = DEFAULT_ENABLED_POWER_UPS, random = Math.random, fuseMs = FUSE_MS,
     fastFuseMs = Math.min(FAST_FUSE_MS, fuseMs), defaultRange = START.range } = {}) {
     // How long a fuse burns (normally and with Fast Fuse), and the blast range of a player with no blastRange of their own.
@@ -208,6 +216,7 @@ export class Combat {
     this.initialSolid = this.islandDistSq
       ? Uint8Array.from(this.tiles, tile => (tile === '#' ? 1 : 0))
       : null;
+    this.symmetricFinal = Boolean(this.islandDistSq && symmetricFinal);
     this.safeMasks = new Map();
     this.tickMs = tickMs;
     this.bombs = new Map();
@@ -453,7 +462,7 @@ export class Combat {
     if (!this.islandDistSq) return null;
     let mask = this.safeMasks.get(inset);
     if (!mask) {
-      mask = buildIslandSafeMask(this.width, this.height, this.initialSolid, this.islandDistSq, inset);
+      mask = buildIslandSafeMask(this.width, this.height, this.initialSolid, this.islandDistSq, inset, this.symmetricFinal);
       this.safeMasks.set(inset, mask);
     }
     return mask;

@@ -23,6 +23,11 @@ enum Sound {
 	KNOCKOUT,
 	COUNTDOWN_BEEP,
 	COUNTDOWN_GO,
+	COLLAPSE_RUMBLE,
+	COLLAPSE_CRACK,
+	COLLAPSE_TICK,
+	COLLAPSE_FALL,
+	COLLAPSE_SAFE,
 }
 
 const POOL_SIZE := 8
@@ -68,6 +73,11 @@ const _STREAM_PATHS: Dictionary[Sound, String] = {
 	Sound.KNOCKOUT: "res://assets/sounds/knockout.wav",
 	Sound.COUNTDOWN_BEEP: "res://assets/sounds/countdown_beep.wav",
 	Sound.COUNTDOWN_GO: "res://assets/sounds/countdown_go.wav",
+	Sound.COLLAPSE_RUMBLE: "res://assets/sounds/collapse_rumble.wav",
+	Sound.COLLAPSE_CRACK: "res://assets/sounds/collapse_crack.wav",
+	Sound.COLLAPSE_TICK: "res://assets/sounds/collapse_tick.wav",
+	Sound.COLLAPSE_FALL: "res://assets/sounds/collapse_fall.wav",
+	Sound.COLLAPSE_SAFE: "res://assets/sounds/collapse_safe.wav",
 }
 
 const _BASE_VOLUME_DB: Dictionary[Sound, float] = {
@@ -81,6 +91,11 @@ const _BASE_VOLUME_DB: Dictionary[Sound, float] = {
 	# Plain tones carry further than the other sounds at the same level.
 	Sound.COUNTDOWN_BEEP: -9.0,
 	Sound.COUNTDOWN_GO: -7.0,
+	Sound.COLLAPSE_RUMBLE: -4.0,
+	Sound.COLLAPSE_CRACK: -7.0,
+	Sound.COLLAPSE_TICK: -8.0,
+	Sound.COLLAPSE_FALL: -3.5,
+	Sound.COLLAPSE_SAFE: -9.0,
 }
 
 ## Minimum time between two plays of the same sound so bursts in a 99-player
@@ -95,11 +110,17 @@ const _MIN_INTERVAL_MSEC: Dictionary[Sound, int] = {
 	Sound.KNOCKOUT: 150,
 	Sound.COUNTDOWN_BEEP: 300,
 	Sound.COUNTDOWN_GO: 300,
+	Sound.COLLAPSE_RUMBLE: 400,
+	Sound.COLLAPSE_CRACK: 180,
+	Sound.COLLAPSE_TICK: 250,
+	Sound.COLLAPSE_FALL: 250,
+	Sound.COLLAPSE_SAFE: 250,
 }
 
 var _streams: Dictionary[Sound, AudioStream] = {}
 var _players: Array[AudioStreamPlayer] = []
 var _player_sounds: Array[Sound] = []
+var _player_volume_offset_db: Array[float] = []
 var _player_started_msec: Array[int] = []
 var _last_played_msec: Dictionary[Sound, int] = {}
 var _muted := false
@@ -184,6 +205,36 @@ func play_countdown_beep() -> bool:
 ## GO! at the end of the start countdown: the same tone an octave higher, held longer.
 func play_countdown_go() -> bool:
 	return play(Sound.COUNTDOWN_GO)
+
+
+## Low earth rumble when a collapse warning begins, attenuated by distance to the danger band.
+func play_collapse_rumble(attenuation_db := 0.0) -> bool:
+	return play(Sound.COLLAPSE_RUMBLE, attenuation_db)
+
+
+## Rock fracture snap as cracks spread across collapsing tiles.
+func play_collapse_crack(attenuation_db := 0.0, pitch_scale := 1.0) -> bool:
+	return play(Sound.COLLAPSE_CRACK, attenuation_db, pitch_scale)
+
+
+## Escalating retro pip for the final 3, 2, 1 seconds before a collapse wave drops.
+func play_collapse_tick(seconds_left: int, attenuation_db := 0.0) -> bool:
+	var pitch := 1.0
+	if seconds_left <= 1:
+		pitch = 1.42
+	elif seconds_left == 2:
+		pitch = 1.18
+	return play(Sound.COLLAPSE_TICK, attenuation_db, pitch)
+
+
+## Short crumbling rock sound when tiles drop into the void.
+func play_collapse_fall(attenuation_db := 0.0) -> bool:
+	return play(Sound.COLLAPSE_FALL, attenuation_db)
+
+
+## Subtle ascending confirmation chime when stepping from collapsing ground onto safe ground.
+func play_collapse_safe() -> bool:
+	return play(Sound.COLLAPSE_SAFE)
 
 
 ## Starts the lobby track, looping, unless it is already playing. Fades out the match music first.
@@ -281,7 +332,7 @@ func _stop_music_now() -> void:
 ## Plays a registered sound effect. Returns true if playback started, or false
 ## if muted, not in the scene tree, throttled by the per-sound cooldown, or
 ## missing a stream.
-func play(sound: Sound) -> bool:
+func play(sound: Sound, volume_offset_db := 0.0, pitch_scale := 1.0) -> bool:
 	if _muted or not is_inside_tree():
 		return false
 
@@ -301,9 +352,11 @@ func play(sound: Sound) -> bool:
 	var player := _players[index]
 	player.stop()
 	player.stream = stream
-	player.volume_db = _effective_volume_db(sound)
+	player.pitch_scale = clampf(pitch_scale, 0.5, 2.0)
+	player.volume_db = _effective_volume_db(sound, volume_offset_db)
 	player.play()
 	_player_sounds[index] = sound
+	_player_volume_offset_db[index] = volume_offset_db
 	_player_started_msec[index] = now_msec
 	_last_played_msec[sound] = now_msec
 	return true
@@ -337,7 +390,7 @@ func set_volume_db(db: float) -> void:
 	_volume_db = clampf(db, MIN_VOLUME_DB, MAX_VOLUME_DB)
 	for i in _players.size():
 		if _players[i].playing:
-			_players[i].volume_db = _effective_volume_db(_player_sounds[i])
+			_players[i].volume_db = _effective_volume_db(_player_sounds[i], _player_volume_offset_db[i])
 	if _is_music_active() and _music_tween == null:
 		_music.volume_db = _music_volume_db()
 
@@ -432,6 +485,7 @@ func _ensure_pool() -> void:
 		add_child(player)
 		_players.append(player)
 		_player_sounds.append(Sound.BOMB_PLACE)
+		_player_volume_offset_db.append(0.0)
 		_player_started_msec.append(0)
 
 
@@ -450,8 +504,8 @@ func _pick_player_index() -> int:
 	return oldest_index
 
 
-func _effective_volume_db(sound: Sound) -> float:
-	return clampf(_volume_db + float(_BASE_VOLUME_DB.get(sound, 0.0)), MIN_VOLUME_DB, MAX_VOLUME_DB)
+func _effective_volume_db(sound: Sound, volume_offset_db := 0.0) -> float:
+	return clampf(_volume_db + float(_BASE_VOLUME_DB.get(sound, 0.0)) + volume_offset_db, MIN_VOLUME_DB, MAX_VOLUME_DB)
 
 
 func _ensure_music() -> void:
