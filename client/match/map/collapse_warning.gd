@@ -28,6 +28,9 @@ const ISLAND_WAVE_STEP := 5
 const ISLAND_LAST_INSET := 45
 
 const WARNING_DURATION_SEC := 5.0
+## The warning redraws at most this often while it animates (#446). The flash is capped at 2 Hz and arrows hop at 10 Hz,
+## so 30 Hz looks the same as redrawing every frame, at a half to a fifth of the cost on 60 to 144 Hz screens.
+const REDRAW_INTERVAL_SEC := 1.0 / 30.0
 const WALL_CRACK_PROGRESS := 0.22
 const PHASE2_FRACTURE_PROGRESS := 0.4
 const URGENT_PROGRESS := 0.6
@@ -135,11 +138,29 @@ var _progress := 0.0
 var _anim_time := 0.0
 var _flash_phase := 0.0
 var _island_band: IslandBand
+## Seconds of animation since the last redraw, and the tiles that redraw covered (#446).
+var _since_redraw := 0.0
+var _drawn_bounds := Rect2i()
+
+## Per-tile tables for the board, built once in set_board() so _draw() and map.gd look values up instead of hashing
+## and taking square roots for every visible tile on every frame (#446). The crack variants and tile hashes depend only
+## on the tile's coordinates, so every board of the same size shares them.
+var _crack_variant := PackedByteArray()
+var _tile_hash_table := PackedFloat32Array()
+## sqrt(_island_dist_sq): distance in tiles from the ocean. Empty on rectangular maps.
+var _island_dist := PackedFloat64Array()
+static var _shared_tables_size := Vector2i.ZERO
+static var _shared_crack_variant := PackedByteArray()
+static var _shared_tile_hash := PackedFloat32Array()
+static var _shared_dist_source := PackedInt32Array()
+static var _shared_dist := PackedFloat64Array()
 
 
 class IslandBand:
 	var minimap_band: ImageTexture
 	var minimap_border: ImageTexture
+	## For each tile in the band, one bit per side (as in _safe_sides()) that faces land still standing after the wave.
+	var safe_sides := PackedByteArray()
 
 
 class WarningShaderWarmup extends Node2D:
@@ -211,7 +232,12 @@ func step_animation(delta: float) -> void:
 		_progress = clampf(_anim_time / WARNING_DURATION_SEC, 0.0, 1.0)
 	var freq := _flash_frequency_hz(_progress)
 	_flash_phase = fposmod(_flash_phase + delta * freq * TAU, TAU)
-	queue_redraw()
+	# The state above advances every frame; the picture follows at REDRAW_INTERVAL_SEC, or at once when the camera has
+	# moved past the tiles the last redraw covered.
+	_since_redraw += delta
+	if _since_redraw >= REDRAW_INTERVAL_SEC or not _drawn_bounds.encloses(_visible_tile_bounds(0)):
+		_since_redraw = fmod(_since_redraw, REDRAW_INTERVAL_SEC)
+		queue_redraw()
 
 
 ## Updates the board geometry and tile data used when culling and drawing warning tiles.
@@ -245,6 +271,7 @@ func set_board(
 	_island_dist_sq = island_dist_sq
 	_island_solid = island_solid
 	_symmetric_final = symmetric_final
+	_build_tile_tables()
 	_safe_masks.clear()
 	_island_bands.clear()
 	_prepare_inset = 0
@@ -258,10 +285,9 @@ func set_board(
 
 
 ## Replaces only the tile byte buffer (e.g. after tile changes or a full-map resync) without resetting the flash.
+## An active warning shows the change on its next throttled redraw.
 func set_tile_bytes(tile_bytes: PackedByteArray) -> void:
 	_tile_bytes = tile_bytes
-	if _active:
-		queue_redraw()
 
 
 ## Activates, updates, or clears the collapse warning from a snapshot's collapseWarning field.
@@ -298,6 +324,8 @@ func set_warning(warning: Variant, elapsed_ms: int = -1) -> void:
 		_anim_time = 0.0
 		# Start on the bright half of the flash so the warning reads immediately on frame 0.
 		_flash_phase = PI * 0.5
+		_since_redraw = 0.0
+		queue_redraw()
 	elif elapsed_ms >= 0:
 		if _start_elapsed_ms < 0:
 			_start_elapsed_ms = elapsed_ms
@@ -309,9 +337,10 @@ func set_warning(warning: Variant, elapsed_ms: int = -1) -> void:
 				1.0
 			)
 
-	show()
+	if not visible:
+		show()
+		queue_redraw()
 	set_process(true)
-	queue_redraw()
 
 
 ## Hides the warning overlay and stops per-frame animation work.
@@ -329,6 +358,8 @@ func clear_warning() -> void:
 	_progress = 0.0
 	_anim_time = 0.0
 	_flash_phase = 0.0
+	_since_redraw = 0.0
+	_drawn_bounds = Rect2i()
 	_island_band = null
 	# Detach from the cached masks. Clearing them in place erases the next wave's starting land.
 	_current_safe_mask = PackedByteArray()
@@ -434,18 +465,74 @@ func distance_to_warning_band(tile: Vector2i, max_radius: int = AUDIO_SCAN_MAX_R
 		return max_radius + 1
 	if is_tile_warning(tile):
 		return 0
+	# Walk each ring's edges by index, clipped to the board, instead of testing every cell through is_tile_warning().
+	var w := _map_size.x
+	var h := _map_size.y
 	for r in range(1, max_radius + 1):
-		var y_top := tile.y - r
-		var y_bot := tile.y + r
-		for x in range(tile.x - r, tile.x + r + 1):
-			if is_tile_warning(Vector2i(x, y_top)) or is_tile_warning(Vector2i(x, y_bot)):
-				return r
-		var x_left := tile.x - r
-		var x_right := tile.x + r
-		for y in range(tile.y - r + 1, tile.y + r):
-			if is_tile_warning(Vector2i(x_left, y)) or is_tile_warning(Vector2i(x_right, y)):
-				return r
+		var x0 := tile.x - r
+		var x1 := tile.x + r
+		var y0 := tile.y - r
+		var y1 := tile.y + r
+		if x0 < 0 and y0 < 0 and x1 >= w and y1 >= h:
+			break
+		var cx0 := maxi(x0, 0)
+		var cx1 := mini(x1, w - 1)
+		if y0 >= 0 and y0 < h and _row_has_warning(y0, cx0, cx1):
+			return r
+		if y1 >= 0 and y1 < h and _row_has_warning(y1, cx0, cx1):
+			return r
+		var cy0 := maxi(y0 + 1, 0)
+		var cy1 := mini(y1 - 1, h - 1)
+		if x0 >= 0 and x0 < w and _column_has_warning(x0, cy0, cy1):
+			return r
+		if x1 >= 0 and x1 < w and _column_has_warning(x1, cy0, cy1):
+			return r
 	return max_radius + 1
+
+
+func _row_has_warning(y: int, x0: int, x1: int) -> bool:
+	var row := y * _map_size.x
+	if _has_island_masks():
+		return _island_span_has_warning(row + x0, row + x1, 1)
+	for x in range(x0, x1 + 1):
+		if _is_warning_index(x, y, row + x):
+			return true
+	return false
+
+
+func _column_has_warning(x: int, y0: int, y1: int) -> bool:
+	if _has_island_masks():
+		return _island_span_has_warning(y0 * _map_size.x + x, y1 * _map_size.x + x, _map_size.x)
+	for y in range(y0, y1 + 1):
+		if _is_warning_index(x, y, y * _map_size.x + x):
+			return true
+	return false
+
+
+func _has_island_masks() -> bool:
+	var total := _map_size.x * _map_size.y
+	return (
+		is_island_shaped() and _tile_bytes.size() == total
+		and _current_safe_mask.size() == total and _next_safe_mask.size() == total
+	)
+
+
+# Whether any tile index from first to last, stepping by step, is a warning tile on the island.
+func _island_span_has_warning(first: int, last: int, step: int) -> bool:
+	var current := _current_safe_mask
+	var next := _next_safe_mask
+	var bytes := _tile_bytes
+	for idx in range(first, last + 1, step):
+		if current[idx] == 1 and next[idx] == 0 and bytes[idx] != BYTE_HOLE:
+			return true
+	return false
+
+
+# is_tile_warning() for a tile already known to be on the board.
+func _is_warning_index(x: int, y: int, idx: int) -> bool:
+	if idx >= _tile_bytes.size() or _tile_bytes[idx] == BYTE_HOLE:
+		return false
+	return _is_index_in_band(x, y, idx)
 
 
 ## Finds the best escape direction from start_tile to the nearest safe walkable tile.
@@ -592,20 +679,32 @@ func _draw() -> void:
 	var flash := get_flash_strength()
 	var ts := _tile_size
 	var art_scale := ts.y / float(ArtStyle.TILE_SIZE)
+	var w := _map_size.x
+	var total := w * _map_size.y
 
 	var bounds := _visible_tile_bounds(1)
+	_drawn_bounds = bounds
 	var x_start := bounds.position.x
 	var x_end := bounds.end.x
 	var y_start := bounds.position.y
 	var y_end := bounds.end.y
 	var island_shaped := is_island_shaped()
-	if not island_shaped:
+	var current_mask := _current_safe_mask
+	var next_mask := _next_safe_mask
+	if island_shaped:
+		if current_mask.size() != total or next_mask.size() != total:
+			return
+	else:
 		x_start = maxi(x_start, _current_inset)
 		x_end = mini(x_end, _map_size.x - _current_inset)
 		y_start = maxi(y_start, _current_inset)
 		y_end = mini(y_end, _map_size.y - _current_inset)
 	if x_start >= x_end or y_start >= y_end:
 		return
+	_ensure_tile_tables()
+	var band_sides := PackedByteArray()
+	if island_shaped and _island_band != null and _island_band.safe_sides.size() == total:
+		band_sides = _island_band.safe_sides
 
 	var crack_tex := _ensure_crack_texture()
 	var cell_px := float(ArtStyle.TILE_SIZE)
@@ -624,66 +723,88 @@ func _draw() -> void:
 	# 1) untextured tint + shear edges, 2) crack_tex fractures, 3) _markers edges/arrows/signs, 4) untextured pebbles/dust.
 	var vis_x := PackedInt32Array()
 	var vis_y := PackedInt32Array()
+	var vis_idx := PackedInt32Array()
 	var vis_walkable := PackedByteArray()
 	var vis_stage := PackedInt32Array()
 	var vis_shift := PackedVector2Array()
 	var vis_hash := PackedFloat32Array()
+	var vis_drop := PackedFloat32Array()
 
-	# Pass 1: untextured danger tint and Phase 3 shear-edge drops.
+	# Pass 1: untextured danger tint, merged into one rectangle per horizontal run of warning tiles.
 	for y in range(y_start, y_end):
-		var row_offset := y * _map_size.x
+		var row_offset := y * w
 		var py := _origin.y + y * ts.y
-		for x in range(x_start, x_end):
+		var run_start := -1
+		for x in range(x_start, x_end + 1):
+			var in_band := false
 			var idx := row_offset + x
-			var b := _tile_bytes[idx]
-			if b == BYTE_HOLE or not _is_index_in_band(x, y, idx):
+			if x < x_end and _tile_bytes[idx] != BYTE_HOLE:
+				if island_shaped:
+					in_band = current_mask[idx] == 1 and next_mask[idx] == 0
+				else:
+					in_band = _is_index_in_band(x, y, idx)
+			if not in_band:
+				if run_start >= 0:
+					draw_rect(Rect2(_origin.x + run_start * ts.x, py, (x - run_start) * ts.x, ts.y), combined_tint, true)
+					run_start = -1
 				continue
-			var px := _origin.x + x * ts.x
-			draw_rect(Rect2(px, py, ts.x, ts.y), combined_tint, true)
+			if run_start < 0:
+				run_start = x
+			var b := _tile_bytes[idx]
 			var inward := _band_inward_ratio(x, y, idx)
-			var th := _tile_hash(x, y)
+			var th := _tile_hash_table[idx]
 			var slab_shift := Vector2.ZERO
+			var drop_px := 0.0
 			if phase3:
 				var subside := clampf((progress - PHASE3_SUBSIDE_PROGRESS - inward * 0.1) / 0.12, 0.0, 1.0)
 				if subside > 0.0:
 					slab_shift.y += art_scale * floorf(subside * 3.0)
 					# Expose a rocky cliff drop only along real shear edges (below safe ground or where outer slabs sink faster).
-					var above_in_band := y > 0 and _tile_bytes[idx - _map_size.x] != BYTE_HOLE and _is_index_in_band(x, y - 1, idx - _map_size.x)
+					var above_in_band := y > 0 and _tile_bytes[idx - w] != BYTE_HOLE and _is_index_in_band(x, y - 1, idx - w)
 					var shear := subside
 					if above_in_band:
-						var above_inward := _band_inward_ratio(x, y - 1, idx - _map_size.x)
+						var above_inward := _band_inward_ratio(x, y - 1, idx - w)
 						var above_subside := clampf((progress - PHASE3_SUBSIDE_PROGRESS - above_inward * 0.1) / 0.12, 0.0, 1.0)
 						shear = maxf(0.0, subside - above_subside)
 					if shear >= 0.25 or (not above_in_band and y > 0 and is_tile_safe_after_wave(Vector2i(x, y - 1))):
-						var drop_px := art_scale * clampf(ceilf(shear * 3.0), 1.0, 3.0)
-						draw_rect(Rect2(px, py, ts.x, drop_px), ABYSS_GAP_COLOR, true)
-						draw_rect(Rect2(px, py + drop_px, ts.x, art_scale), Color(CLIFF_LIP_COLOR, 0.78), true)
+						drop_px = art_scale * clampf(ceilf(shear * 3.0), 1.0, 3.0)
 			elif phase2 > 0.0 and th > 0.45:
 				# Subtle tectonic height step between fracturing tiles.
 				var settle := 1.0 if sin(_anim_time * 6.0 + th * TAU) > 0.25 else 0.0
 				slab_shift.y += art_scale * settle * (1.0 if th > 0.7 else -0.5)
 			var walkable := _is_walkable_byte(b)
-			var stage := crack_stage_for(progress, x, y, inward) if (walkable or show_wall_cracks) else -1
+			var stage := _crack_stage_from_hash(progress, th, inward) if (walkable or show_wall_cracks) else -1
 			vis_x.append(x)
 			vis_y.append(y)
+			vis_idx.append(idx)
 			vis_walkable.append(1 if walkable else 0)
 			vis_stage.append(stage)
 			vis_shift.append(slab_shift)
 			vis_hash.append(th)
+			vis_drop.append(drop_px)
 
 	var vis_count := vis_x.size()
 	if vis_count == 0:
 		return
+
+	# Phase 3 shear-edge drops, over the tint and still in the untextured batch.
+	if phase3:
+		for i in range(vis_count):
+			var drop_px := vis_drop[i]
+			if drop_px <= 0.0:
+				continue
+			var px := _origin.x + vis_x[i] * ts.x
+			var py := _origin.y + vis_y[i] * ts.y
+			draw_rect(Rect2(px, py, ts.x, drop_px), ABYSS_GAP_COLOR, true)
+			draw_rect(Rect2(px, py + drop_px, ts.x, art_scale), Color(CLIFF_LIP_COLOR, 0.78), true)
 
 	# Pass 2: fracture atlas (single texture batch).
 	for i in range(vis_count):
 		var stage := vis_stage[i]
 		if stage < 0:
 			continue
-		var x := vis_x[i]
-		var y := vis_y[i]
-		var pos := _origin + Vector2(x, y) * ts + vis_shift[i]
-		var col := crack_variant_for(x, y)
+		var pos := _origin + Vector2(vis_x[i], vis_y[i]) * ts + vis_shift[i]
+		var col := _crack_variant[vis_idx[i]]
 		var src := Rect2(col * cell_px, stage * cell_px, cell_px, cell_px)
 		draw_texture_rect_region(crack_tex, Rect2(pos, ts), src)
 
@@ -695,11 +816,12 @@ func _draw() -> void:
 		var y := vis_y[i]
 		var pos := _origin + Vector2(x, y) * ts
 		var tile := Vector2i(x, y)
-		var sides := _safe_sides(tile)
-		for dir_i in range(DIRECTIONS.size()):
-			if sides & (1 << dir_i):
-				var edge := Rect2((5 + dir_i) * cell_px, 0, cell_px, cell_px)
-				draw_texture_rect_region(_markers, Rect2(pos, ts), edge, Color(1, 1, 1, 0.72))
+		var sides := band_sides[vis_idx[i]] if not band_sides.is_empty() else _safe_sides(tile)
+		if sides:
+			for dir_i in range(DIRECTIONS.size()):
+				if sides & (1 << dir_i):
+					var edge := Rect2((5 + dir_i) * cell_px, 0, cell_px, cell_px)
+					draw_texture_rect_region(_markers, Rect2(pos, ts), edge, Color(1, 1, 1, 0.72))
 		if vis_walkable[i] == 1:
 			var direction := _exit_direction(tile, sides) if sides else -1
 			if direction >= 0:
@@ -727,6 +849,10 @@ func _draw() -> void:
 
 # Each bit represents one side of a warning tile, clockwise from the top.
 func _safe_sides(tile: Vector2i) -> int:
+	if _island_band != null and _active and tile.x >= 0 and tile.y >= 0 and tile.x < _map_size.x and tile.y < _map_size.y:
+		var idx := tile.y * _map_size.x + tile.x
+		if idx < _island_band.safe_sides.size() and _is_index_in_band(tile.x, tile.y, idx):
+			return _island_band.safe_sides[idx]
 	var sides := 0
 	for i in range(DIRECTIONS.size()):
 		if is_tile_safe_after_wave(tile + DIRECTIONS[i]):
@@ -807,7 +933,7 @@ func _update_warning_geometry() -> void:
 func _band_inward_ratio(x: int, y: int, idx: int) -> float:
 	var dist := 0.0
 	if is_island_shaped():
-		dist = sqrt(float(_island_dist_sq[idx]))
+		dist = _island_dist[idx] if idx < _island_dist.size() else sqrt(float(_island_dist_sq[idx]))
 	else:
 		dist = float(mini(mini(x, _map_size.x - 1 - x), mini(y, _map_size.y - 1 - y)))
 	return clampf((dist - _band_outer_dist) / maxf(1.0, _band_inner_dist - _band_outer_dist), 0.0, 1.0)
@@ -861,6 +987,8 @@ func _get_island_band(current: int, next: int) -> IslandBand:
 	var border_pixels := PackedByteArray()
 	band_pixels.resize(w * h * 2)
 	border_pixels.resize(w * h * 2)
+	var safe_sides := PackedByteArray()
+	safe_sides.resize(w * h)
 	for y in range(h):
 		var row := y * w
 		for x in range(w):
@@ -869,6 +997,13 @@ func _get_island_band(current: int, next: int) -> IslandBand:
 				if current_mask[idx] != 0:
 					band_pixels[idx * 2] = 255
 					band_pixels[idx * 2 + 1] = 255
+					# Sides in DIRECTIONS order: up, right, down, left.
+					safe_sides[idx] = (
+						(1 if y > 0 and next_mask[idx - w] == 1 else 0)
+						| (2 if x + 1 < w and next_mask[idx + 1] == 1 else 0)
+						| (4 if y + 1 < h and next_mask[idx + w] == 1 else 0)
+						| (8 if x > 0 and next_mask[idx - 1] == 1 else 0)
+					)
 				continue
 			var top := y == 0 or next_mask[idx - w] == 0
 			var bottom := y + 1 == h or next_mask[idx + w] == 0
@@ -880,6 +1015,7 @@ func _get_island_band(current: int, next: int) -> IslandBand:
 			border_pixels[idx * 2 + 1] = 255
 	band.minimap_band = ImageTexture.create_from_image(Image.create_from_data(w, h, false, Image.FORMAT_LA8, band_pixels))
 	band.minimap_border = ImageTexture.create_from_image(Image.create_from_data(w, h, false, Image.FORMAT_LA8, border_pixels))
+	band.safe_sides = safe_sides
 	_island_bands[key] = band
 	return band
 
@@ -921,8 +1057,12 @@ func _ensure_crack_texture() -> Texture2D:
 
 
 static func crack_stage_for(progress: float, x: int, y: int, inward_ratio: float = 0.5) -> int:
+	return _crack_stage_from_hash(progress, _tile_hash(x, y), inward_ratio)
+
+
+static func _crack_stage_from_hash(progress: float, tile_hash: float, inward_ratio: float) -> int:
 	# Outer tiles begin fracturing earlier so cracks creep inward from the coast, while all tiles finish before the drop.
-	var delay := inward_ratio * 0.18 + _tile_hash(x, y) * 0.16 - 0.06
+	var delay := inward_ratio * 0.18 + tile_hash * 0.16 - 0.06
 	return clampi(floori((progress - delay) * 8.0), -1, CRACK_STAGES - 1)
 
 
@@ -932,6 +1072,82 @@ static func crack_variant_for(x: int, y: int) -> int:
 	var right := hash(Vector2i(x + 1, y)) >> 12
 	var below := hash(Vector2i(x, y + 1)) >> 12
 	return (here & 1) | (right & 2) | ((below & 1) << 2) | ((here & 2) << 2) | (here & 16)
+
+
+## crack_variant_for() for every tile of a board, row by row. Hashes each corner once instead of three times.
+static func build_crack_variants(map_size: Vector2i) -> PackedByteArray:
+	var w := map_size.x
+	var h := map_size.y
+	var variants := PackedByteArray()
+	if w <= 0 or h <= 0:
+		return variants
+	variants.resize(w * h)
+	# One extra column and row: each tile also reads its right and lower neighbour.
+	var stride := w + 1
+	var hashes := PackedInt32Array()
+	hashes.resize(stride * (h + 1))
+	for y in range(h + 1):
+		for x in range(stride):
+			hashes[y * stride + x] = hash(Vector2i(x, y)) >> 12
+	for y in range(h):
+		for x in range(w):
+			var here := hashes[y * stride + x]
+			var right := hashes[y * stride + x + 1]
+			var below := hashes[(y + 1) * stride + x]
+			variants[y * w + x] = (here & 1) | (right & 2) | ((below & 1) << 2) | ((here & 2) << 2) | (here & 16)
+	return variants
+
+
+## _tile_hash() for every tile of a board, row by row.
+static func build_tile_hashes(map_size: Vector2i) -> PackedFloat32Array:
+	var hashes := PackedFloat32Array()
+	if map_size.x <= 0 or map_size.y <= 0:
+		return hashes
+	hashes.resize(map_size.x * map_size.y)
+	for y in range(map_size.y):
+		var row := y * map_size.x
+		for x in range(map_size.x):
+			hashes[row + x] = _tile_hash(x, y)
+	return hashes
+
+
+## The crack variant of each tile (crack_variant_for()), by tile index, for the current board.
+func get_crack_variants() -> PackedByteArray:
+	_ensure_tile_tables()
+	return _crack_variant
+
+
+## The distance in tiles from the ocean of each island tile, by tile index, or an empty array on a rectangular board.
+func get_island_dist() -> PackedFloat64Array:
+	_ensure_tile_tables()
+	return _island_dist
+
+
+func _build_tile_tables() -> void:
+	if _map_size != _shared_tables_size:
+		_shared_tables_size = _map_size
+		_shared_crack_variant = build_crack_variants(_map_size)
+		_shared_tile_hash = build_tile_hashes(_map_size)
+	_crack_variant = _shared_crack_variant
+	_tile_hash_table = _shared_tile_hash
+	if _island_dist_sq.is_empty():
+		_island_dist = PackedFloat64Array()
+		return
+	if _island_dist_sq != _shared_dist_source:
+		var dist := PackedFloat64Array()
+		dist.resize(_island_dist_sq.size())
+		for i in range(_island_dist_sq.size()):
+			dist[i] = sqrt(float(_island_dist_sq[i]))
+		_shared_dist_source = _island_dist_sq
+		_shared_dist = dist
+	_island_dist = _shared_dist
+
+
+func _ensure_tile_tables() -> void:
+	var total := _map_size.x * _map_size.y
+	if _crack_variant.size() != total or _tile_hash_table.size() != total \
+			or _island_dist.size() != (0 if _island_dist_sq.is_empty() else _island_dist_sq.size()):
+		_build_tile_tables()
 
 
 static func build_crack_texture() -> Texture2D:
