@@ -50,6 +50,7 @@ Add rules here as the team agrees on them.
 ## Testing
 
 - Run every part the change touches on your own machine, from the same branch. If it touches both `client/` and `server/`, run both, so anything the two sides disagree on shows up at once. Use the live server or a preview scene only when the person you are working with asks for it. [TESTING.md](TESTING.md) has the steps.
+- Do not run the 3-minute Chrome lag test in [TESTING.md](TESTING.md#measuring-lag) unless the person you are working with or the issue explicitly asks for it.
 - Do not send test traffic to the live server, `cs778.gaoharry.com`, unless you are asked to. This includes scripted clients and the fake players in `loadtest/`.
 - Run the checks for what you changed: `npm test --prefix server` for the server, the scripts in `client/tools/checks/` for the parts of the client they cover, and `client/tools/sprites/check_sprites.gd` for art. The first lines of each script say how to run it.
 - When you hand the work back, say what you tested, how, and what you could not test.

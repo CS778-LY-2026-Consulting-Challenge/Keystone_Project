@@ -75,9 +75,11 @@ The other scenes in `client/sandbox/` are previews too, for the HUD, bombs and s
 
 ## Measuring lag
 
-Each lag fix shows how much it helped, with numbers from before and after (#365). So that everyone's numbers can be compared, everyone runs the same test (#441): the web build and the local server from the same commit, a 99-player island match (you plus 98 bots) and 3 minutes of play, once as is and once with Chrome's CPU slowed down 4 times. During the match the client reports its frame rate and snapshot gaps to the server's event log, and `server/lag-report.js` turns that log into a table.
+**Run this test only when an issue, PR, or the person you are working with explicitly asks for a lag measurement.** Do not run it routinely on commits or pull requests.
 
-For a fix, run the whole test on the same computer, at the same window size, twice: on `main` for the numbers before and on your branch for the numbers after.
+When a lag benchmark is requested (#365, #441), everyone runs the same procedure so the numbers can be compared: the web build and the local server from the same commit, a 99-player island match (you plus 98 bots) and 3 minutes of play, once as is and once with Chrome's CPU slowed down 4 times. During the match the client reports its frame rate and snapshot gaps to the server's event log, and `server/lag-report.js` turns that log into a table.
+
+For a before-and-after comparison, run the whole test on the same computer, at the same window size, twice: on `main` for the numbers before and on your branch for the numbers after.
 
 ### Set up
 
