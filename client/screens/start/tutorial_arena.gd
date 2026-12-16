@@ -86,8 +86,7 @@ var _safe_zone_reached := false
 var _completed := false
 var _anim_time := 0.0
 var _held_dirs: Array[String] = []
-var _crack_textures_early: Array[ImageTexture] = []
-var _crack_textures_deep: Array[ImageTexture] = []
+var _crack_texture: Texture2D
 
 
 func _init() -> void:
@@ -749,25 +748,25 @@ func _draw() -> void:
 		draw_rect(safe_rect, UiArt.palette.green, false, 4.0)
 		_draw_pill(safe_rect.position + Vector2(safe_rect.size.x * 0.5, 24.0), "SAFE · COMPASS ARENA", UiArt.palette.green, UiArt.palette.ink)
 		if not _warning_tiles.is_empty():
-			_ensure_crack_textures()
+			if _crack_texture == null:
+				_crack_texture = CollapseWarning.build_crack_texture()
 			var progress := clampf(1.0 - _warning_timer / COLLAPSE_WARNING_SEC, 0.0, 1.0)
 			var urgent := progress >= CollapseWarning.URGENT_PROGRESS
 			var freq := lerpf(CollapseWarning.FLASH_FREQ_START_HZ, CollapseWarning.FLASH_FREQ_END_HZ, progress)
 			var pulse := 0.5 + 0.5 * sin(_anim_time * freq * TAU)
 			var flash_color := CollapseWarning.FLASH_COLOR_URGENT if urgent else CollapseWarning.FLASH_COLOR_EARLY
-			var highlight := CollapseWarning.FLASH_HIGHLIGHT_URGENT if urgent else CollapseWarning.FLASH_HIGHLIGHT_EARLY
-			var flash_alpha := lerpf(0.22, 0.56 if urgent else 0.44, pulse)
-			var deep := progress >= CollapseWarning.DEEP_CRACK_PROGRESS
-			var cracks: Array[ImageTexture] = _crack_textures_deep if deep else _crack_textures_early
-			var tremor := 1.6 * sin(_anim_time * 38.0) if progress >= CollapseWarning.TREMOR_START_PROGRESS else 0.0
+			var flash_alpha := lerpf(0.22, 0.52 if urgent else 0.40, pulse)
+			var subside_px := 3.0 * clampf((progress - CollapseWarning.PHASE3_SUBSIDE_PROGRESS) / (1.0 - CollapseWarning.PHASE3_SUBSIDE_PROGRESS), 0.0, 1.0)
+			var tile_px := float(ArtStyle.TILE_SIZE)
 			for cell: Vector2i in _warning_tiles:
-				var jitter := Vector2(tremor if (cell.x + cell.y) % 2 == 0 else -tremor, 0.0)
 				var rect := _cell_rect(origin, cell)
-				rect.position += jitter
+				rect.position.y += subside_px
 				draw_rect(rect, Color(flash_color, flash_alpha))
-				draw_rect(rect.grow(-4.0), Color(highlight, flash_alpha * 0.45), false, 2.0)
-				var variant := (cell.x * 7 + cell.y * 13) % cracks.size()
-				draw_texture_rect(cracks[variant], rect, false, Color(1.0, 1.0, 1.0, 0.92 if deep else 0.78))
+				var stage := CollapseWarning.crack_stage_for(progress, cell.x, cell.y)
+				if stage >= 0:
+					var col := CollapseWarning.crack_variant_for(cell.x, cell.y)
+					var src := Rect2(float(col) * tile_px, float(stage) * tile_px, tile_px, tile_px)
+					draw_texture_rect_region(_crack_texture, rect, src, Color(1.0, 1.0, 1.0, 0.92))
 			var border_color := CollapseWarning.SAFE_BORDER_URGENT if urgent else CollapseWarning.SAFE_BORDER_EARLY
 			var border_alpha := lerpf(0.55, 1.0, pulse)
 			draw_rect(safe_rect.grow(5.0), Color(border_color, border_alpha), false, 4.0)
@@ -882,25 +881,6 @@ func _draw() -> void:
 		var pos := _cell_center(origin, word.pos as Vector2) + Vector2(0.0, -CELL * 0.7 - progress * 34.0)
 		var color := Color(word.color as Color, 1.0 - maxf(0.0, (progress - 0.6) / 0.4))
 		_draw_centered_label(str(word.text), pos, 22, color)
-
-
-func _ensure_crack_textures() -> void:
-	if not _crack_textures_early.is_empty():
-		return
-	for pattern: Array in CollapseWarning.CRACK_PATTERNS:
-		for deep: bool in [false, true]:
-			var img := Image.create(16, 16, false, Image.FORMAT_RGBA8)
-			for y in 16:
-				var row_str: String = pattern[y]
-				for x in 16:
-					var ch := row_str[x]
-					if ch == "1" or (deep and ch == "2"):
-						img.set_pixel(x, y, CollapseWarning.WALL_CRACK_COLOR)
-			var tex := ImageTexture.create_from_image(img)
-			if deep:
-				_crack_textures_deep.append(tex)
-			else:
-				_crack_textures_early.append(tex)
 
 
 func _cell_rect(origin: Vector2, cell: Vector2i) -> Rect2:

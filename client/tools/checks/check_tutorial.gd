@@ -67,7 +67,8 @@ func _check_all_six_playable_chapters() -> void:
 	arena.set_move_direction("")
 	_check(arena.is_step_completed(), "step 1 (move): walking to the golden beacon completes the step")
 	var step1_btn := panel.step_pills.get_child(0) as Button
-	_check(step1_btn.text.begins_with("✓ "), "progress: completed chapter tab shows a checkmark")
+	_check(step1_btn.icon != null and not step1_btn.text.contains("✓"),
+		"progress: completed chapter tab shows a pixel check icon without relying on Unicode glyphs")
 
 	# Step 2: Drop bomb beside crate and step clear.
 	panel.go_to_step(1)

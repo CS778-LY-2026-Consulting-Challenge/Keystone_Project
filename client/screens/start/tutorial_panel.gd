@@ -76,6 +76,8 @@ const CHAPTERS: Array[Dictionary] = [
 var _step := 0
 var _step_base_labels: PackedStringArray = PackedStringArray()
 var _completed_steps: Dictionary[int, bool] = {}
+var _check_icon_green: ImageTexture
+var _check_icon_ink: ImageTexture
 var _closing := false
 var _tween: Tween
 var _advance_tween: Tween
@@ -219,13 +221,17 @@ func _apply_chapter(index: int) -> void:
 
 
 func _refresh_step_pills() -> void:
+	if _check_icon_green == null:
+		_check_icon_green = _make_check_icon(UiArt.palette.green)
+		_check_icon_ink = _make_check_icon(UiArt.palette.ink)
 	for i in step_pills.get_child_count():
 		var pill := step_pills.get_child(i) as Button
 		if pill == null:
 			continue
 		var base_label := _step_base_labels[i] if i < _step_base_labels.size() else pill.text
 		var done := _completed_steps.has(i)
-		pill.text = ("✓ " + base_label) if done else base_label
+		pill.text = base_label
+		pill.icon = (_check_icon_ink if i == _step else _check_icon_green) if done else null
 		pill.set_pressed_no_signal(i == _step)
 		if done and i != _step:
 			pill.add_theme_color_override("font_color", UiArt.palette.green)
@@ -235,6 +241,20 @@ func _refresh_step_pills() -> void:
 			pill.remove_theme_color_override("font_color")
 			pill.remove_theme_color_override("font_hover_color")
 			pill.remove_theme_color_override("font_focus_color")
+
+
+## Builds a crisp pixel check icon from UiArt.ICONS["check"] so completed tabs need no Unicode glyph on Web.
+static func _make_check_icon(color: Color, scale := 2) -> ImageTexture:
+	var rows: Array = UiArt.ICONS["check"]
+	var w := (rows[0] as String).length()
+	var h := rows.size()
+	var img := Image.create(w * scale, h * scale, false, Image.FORMAT_RGBA8)
+	for y in h:
+		var row_str: String = rows[y]
+		for x in w:
+			if row_str[x] != ".":
+				img.fill_rect(Rect2i(x * scale, y * scale, scale, scale), color)
+	return ImageTexture.create_from_image(img)
 
 
 func _on_arena_status_changed(message: String) -> void:
