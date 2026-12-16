@@ -7,7 +7,8 @@
 	loading screen differs: a title, a bar and a percentage in place of the Godot
 	logo, and a line at the bottom that credits the Godot logo and links to the
 	licence notices, licences.txt, which deploy-web.yml writes next to the build
-	(#222). Godot fills in the $GODOT_... placeholders when it exports.
+	(#222). It also caps the canvas resolution on high-DPI screens (#429). Godot
+	fills in the $GODOT_... placeholders when it exports.
 -->
 <html lang="en">
 	<head>
@@ -139,6 +140,31 @@ body {
 
 		<script src="$GODOT_URL"></script>
 		<script>
+// Caps the canvas resolution on high-DPI screens (#429). With canvas_resize_policy=2 Godot sizes the canvas to the
+// window times window.devicePixelRatio, so a 1920×1080 window at a ratio of 2 draws 8.3 million pixels a frame.
+// Godot reads the ratio from window.devicePixelRatio and offers no limit of its own, so the page caps what that
+// returns. Screens at a ratio of 1.5 or less, such as most Windows laptops, keep their full resolution; the browser
+// scales the canvas up on sharper screens. Godot maps the mouse with the canvas's real size against its size on the
+// page, so clicks still land where they should. window.keystoneScreenPixelRatio keeps the screen's own ratio.
+const MAX_PIXEL_RATIO = 1.5;
+(function () {
+	const owner = [window, Window.prototype].find((o) => Object.getOwnPropertyDescriptor(o, 'devicePixelRatio')?.get);
+	if (!owner) {
+		return;
+	}
+	const screenRatio = Object.getOwnPropertyDescriptor(owner, 'devicePixelRatio').get;
+	const read = () => screenRatio.call(window) || 1;
+	try {
+		Object.defineProperty(window, 'devicePixelRatio', {
+			configurable: true,
+			get: () => Math.min(read(), MAX_PIXEL_RATIO),
+		});
+		Object.defineProperty(window, 'keystoneScreenPixelRatio', { configurable: true, get: read });
+	} catch (err) {
+		console.warn('Could not cap the canvas resolution:', err);
+	}
+}());
+
 const GODOT_CONFIG = $GODOT_CONFIG;
 const GODOT_THREADS_ENABLED = $GODOT_THREADS_ENABLED;
 const engine = new Engine(GODOT_CONFIG);

@@ -1,11 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
 import { adminState } from '../src/admin.js';
+import { EventLog } from '../src/event-log.js';
 import { Game, HEAL_COOLDOWN_MS, TICK_RATE } from '../src/game.js';
 import { decode } from '../src/protocol.js';
 
 function match({ enabled = true, movementSpeed = 5, ghostControls = true, guestGhostDeadline = true,
-  opponents = false, binary = false, terrain, onEvent } = {}) {
+  opponents = false, binary = false, ghostDelta = false, terrain, onEvent } = {}) {
   let now = 0;
   const map = { width: 100, height: 100, tiles: '.'.repeat(10_000), terrain };
   const game = new Game({ map, now: () => now, movementSpeed, onEvent });
@@ -21,7 +23,7 @@ function match({ enabled = true, movementSpeed = 5, ghostControls = true, guestG
       last: type => messages.findLast(message => message.type === type)
     };
   };
-  const first = connect({ ghostControls, binarySnapshots: binary, collapseSnapshots: binary });
+  const first = connect({ ghostControls, binarySnapshots: binary, collapseSnapshots: binary, ghostDelta });
   const second = connect({ ghostControls: true, ghostDeadline: guestGhostDeadline });
   first.send({ type: 'create_room', displayName: 'First', requestId: 1 });
   const { room } = first.client;
@@ -135,6 +137,47 @@ test('playtest log links anonymous participants, successful pickups and bounded 
   const samples = events.filter(e => e.type === 'client_sample');
   assert.deepEqual(samples.map(e => [e.playerId, e.pingMs]), [[player.playerId, 54], [player.playerId, 54]]);
   assert.doesNotMatch(JSON.stringify(events), /First|Private|displayName|userAgent/);
+});
+
+test('client frame, socket and display metrics are independently optional, bounded and preserved in JSONL', async t => {
+  const log = new EventLog(undefined, assert.fail);
+  t.after(() => log.close());
+  const { first, room, elapse } = match({ onEvent: (event, room) => log.record(event, room) });
+  const sample = { v: 0, type: 'client_sample', matchId: room.matchId, browser: 'edge',
+    width: 1280, height: 720, pingMs: 54, fps: 60 };
+  const invalid = {
+    maxFrameMs: [-1, 60001, 12.5], maxSnapshotsPerFrame: [-1, 60001, 12.5],
+    maxSocketGapMs: [-1, 60001, 12.5], dpr: [0.249, 16.01, NaN, Infinity],
+    canvasWidth: [0, 32769, 1.5], canvasHeight: [0, 32769, 1.5],
+  };
+  for (const [key, values] of Object.entries(invalid)) {
+    for (const value of [...values, '12', true, false, null]) {
+      const { error } = decode(JSON.stringify({ ...sample, [key]: value }));
+      assert.equal(error?.code, 'INVALID_MESSAGE', key + '=' + value);
+    }
+  }
+  const metrics = [{}, { maxFrameMs: 0 }, { maxSnapshotsPerFrame: 60000 },
+    { maxFrameMs: 60000, maxSnapshotsPerFrame: 0 }, { maxSocketGapMs: 0 }, { dpr: 1.25 },
+    { canvasWidth: 1 }, { canvasHeight: 1 }, { dpr: 0.25 },
+    { maxSocketGapMs: 60000, dpr: 16, canvasWidth: 32768, canvasHeight: 32768 }];
+  let sentMs = 1;
+  for (const fields of metrics) {
+    first.send({ type: 'sample_ping', matchId: room.matchId, sentMs: sentMs++ });
+    const payload = { ...sample, ...fields };
+    const { message } = decode(JSON.stringify(payload));
+    assert.deepEqual(message, payload);
+    first.send(message);
+    elapse(5000);
+  }
+  await log.flush();
+  const events = (await readFile(log.path, 'utf8')).trim().split('\n').map(JSON.parse);
+  const samples = events.filter(e => e.type === 'client_sample');
+  assert.equal(samples.length, metrics.length);
+  for (const [i, fields] of metrics.entries()) {
+    for (const key of Object.keys(invalid)) {
+      assert.equal(samples[i][key], fields[key]);
+    }
+  }
 });
 
 test('a delayed pong does not discard the next sample or allow duplicate reports', () => {
@@ -723,4 +766,54 @@ test('a ghost knocked out by a collapse gets a playable tile, plays through the 
   for (let i = 0; i < fuseTicksLeft; i++) game.tick();
   assert.ok(first.last('snapshot').explosions.some(explosion => explosion.explosionId === bomb.bombId));
   assert.equal(adminState(game, {}).totals.ghosts, 0);
+});
+
+test('with ghostDelta=1, ghost_state lists only the changed players after a full one, and in full on sync', () => {
+  const { game, room, first, second, knockOut, elapse } = match({ opponents: true, binary: true, ghostDelta: true });
+  const ghostStates = player => player.messages.filter(message => message.type === 'ghost_state');
+  // What a client with ghostDelta=1 has after each message: a full message replaces it, a delta changes its entries.
+  const merged = () => {
+    const states = new Map();
+    for (const { delta, players } of ghostStates(first)) {
+      if (!delta) states.clear();
+      for (const state of players) states.set(state.playerId, state);
+    }
+    return [...states.values()].sort((a, b) => a.playerId - b.playerId);
+  };
+  const full = () => [...second.last('ghost_state').players].sort((a, b) => a.playerId - b.playerId);
+  assert.deepEqual(ghostStates(first).map(({ delta, players }) => [delta, players]), [[undefined, []]]);
+
+  knockOut(first);
+  assert.deepEqual(first.last('ghost_state').players, [{ playerId: first.client.player.playerId, mode: 'choosing' }]);
+  assert.equal(first.last('ghost_state').delta, true);
+  assert.deepEqual(merged(), full());
+
+  knockOut(second);
+  assert.deepEqual(first.last('ghost_state').players, [{ playerId: second.client.player.playerId, mode: 'choosing' }]);
+  assert.equal(second.last('ghost_state').players.length, 2, 'a client without ghostDelta=1 gets every entry');
+  assert.deepEqual(merged(), full());
+
+  choose(first, 'ghost');
+  game.tick();
+  assert.deepEqual(first.last('ghost_state').players, [{ playerId: first.client.player.playerId, mode: 'ghost', wasGhost: true }]);
+  input(first, 1, 'none', true);
+  elapse(50);
+  game.tick();
+  assert.equal(first.last('ghost_state').players[0].lastBombAtMs, room.tick * 50);
+  assert.deepEqual(merged(), full());
+
+  // A revision with no changed entry sends nothing to a ghostDelta client.
+  const count = ghostStates(first).length;
+  room.ghostRevision++;
+  game.tick();
+  assert.equal(ghostStates(first).length, count);
+  assert.equal(second.last('ghost_state').tick, room.tick);
+
+  first.send({ type: 'snapshot_ack', tick: room.tick });
+  first.send({ type: 'snapshot_sync', tick: room.tick });
+  const sync = first.last('ghost_state');
+  assert.equal(sync.delta, undefined);
+  assert.deepEqual([...sync.players].sort((a, b) => a.playerId - b.playerId), full());
+  assert.deepEqual(decode(Buffer.from(JSON.stringify({ v: 0, type: 'spectate_target', targetPlayerId: 1 }))).message.type,
+    'spectate_target');
 });

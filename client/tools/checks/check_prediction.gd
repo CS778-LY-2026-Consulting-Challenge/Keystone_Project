@@ -36,6 +36,8 @@ func _initialize() -> void:
 	_check_grid_follower()
 	_check_local_predictor()
 	_check_remote_interpolator()
+	_check_late_snapshots()
+	_check_snapshot_gaps()
 	await _check_match_view()
 	_check_even_walk()
 	_check_simulated_matches()
@@ -791,6 +793,122 @@ func _check_remote_interpolator() -> void:
 	_check(interp.sample(2, 160.0).is_empty(), "interpolator: drops players that left")
 
 
+## Walk to (5, 2) at tick 12 and hold back tick 16. The first sample uses a one-tick buffer.
+func _walking_remote(can_enter: Callable = Callable(), last_state := {}) -> RemoteInterpolator:
+	var clock := ServerClock.new()
+	clock.reset(20)
+	var interp := RemoteInterpolator.new()
+	interp.reset(20, 5.0, clock, Callable(), can_enter)
+	for tick in range(16):
+		clock.observe(tick, tick * 50.0)
+		var state := last_state if tick == 15 and not last_state.is_empty() else _remote(2 + tick / 4, 2)
+		interp.push_snapshot(tick, [state], 1, {})
+	return interp
+
+
+func _check_late_snapshots() -> void:
+	var centre := Vector2(5, 2)
+	var interp := _walking_remote()
+	_check(interp.sample(2, 900.0).position == Vector2(5.25, 2), "late: walks another quarter tile in one tick")
+	_check(interp.sample(2, 950.0).position == Vector2(5.5, 2), "late: reaches half a tile")
+	_check(interp.sample(2, 2000.0).position == Vector2(5.5, 2), "late: stays capped after slide history expires")
+	_check(interp.sample(2, 2050.0).position == Vector2(5.5, 2), "late: holds position with empty history")
+
+	var blocked := func(tile: Vector2i) -> bool:
+		return tile != Vector2i(6, 2)
+	interp = _walking_remote(blocked)
+	_check(interp.sample(2, 950.0).position == centre, "late: stops before a wall, crate or collapsed tile")
+	var bomb := func(tile: Vector2i, bomb_pass: bool) -> bool:
+		return tile != Vector2i(6, 2) or bomb_pass
+	interp = _walking_remote(bomb)
+	_check(interp.sample(2, 950.0).position == centre, "late: stops before a bomb")
+	var powered := _remote(5, 2)
+	powered.powerUps = {"bombPass": true}
+	interp = _walking_remote(bomb, powered)
+	_check(interp.sample(2, 950.0).position == Vector2(5.5, 2), "late: Bomb Pass allows walking over a bomb")
+	interp = _walking_remote(Callable(), _remote(5, 2, "up"))
+	_check(interp.sample(2, 950.0).position == centre, "late: a turn during cooldown cancels walking")
+
+	interp = _walking_remote()
+	interp.push_snapshot(16, [_remote(5, 2, "right", 0)], 1, {})
+	_check(interp.sample(2, 1200.0).position == centre, "late: knockout cancels walking")
+	interp = _walking_remote()
+	interp.push_snapshot(16, [_remote(5, 2)], 1, {2: {"mode": "ghost"}})
+	_check(interp.sample(2, 1200.0).position == centre, "late: becoming a ghost cancels walking")
+	var ghost_clock := ServerClock.new()
+	ghost_clock.reset(20)
+	interp.reset(20, 5.0, ghost_clock)
+	for tick in range(15):
+		ghost_clock.observe(tick, tick * 50.0)
+		interp.push_snapshot(tick, [_remote(3 + tick / 5, 2, "right", 0)], 1, {2: {"mode": "ghost"}})
+	_check(interp.sample(2, 950.0).position == centre, "late: a moving ghost stops at its last confirmed tile")
+	interp = _walking_remote()
+	interp.push_snapshot(16, [_remote(8, 2)], 1, {})
+	_check(interp.sample(2, 1200.0).position == Vector2(8, 2), "late: a jump cancels walking")
+
+	interp = _walking_remote()
+	var before: Vector2 = interp.sample(2, 925.0).position
+	interp.push_snapshot(16, [_remote(6, 2)], 1, {})
+	_check(before == Vector2(5.375, 2) and interp.sample(2, 925.0).position == before,
+		"late: the real step replaces the prediction without a jump")
+	_check(interp.sample(2, 1000.0).position.x > 5.5, "late: the real step continues past half a tile")
+
+	interp = _walking_remote()
+	var follower := GridFollower.new()
+	follower.place(interp.sample(2, 950.0).position)
+	interp.push_snapshot(16, [_remote(5, 2)], 1, {})
+	var stopped := interp.sample(2, 950.0)
+	_check(stopped.position == centre, "late: a confirmed stop cancels the prediction")
+	follower.follow(stopped.position, stopped.speed, 1.0 / 60.0)
+	_check(follower.position.x > 5.0 and follower.position.x < 5.5, "late: walks back without snapping")
+	for frame in range(2):
+		follower.follow(stopped.position, stopped.speed, 1.0 / 60.0)
+	_check(follower.position == centre, "late: returns to the centre within three frames")
+
+
+func _check_snapshot_gaps() -> void:
+	for gap_ms in [200, 400]:
+		var before := _replay_gap(gap_ms, false)
+		var after := _replay_gap(gap_ms, true)
+		_check(after.still < before.still, "late: less time standing still with %d ms gaps" % gap_ms)
+		_check(after.correction < before.correction, "late: smaller corrections with %d ms gaps" % gap_ms)
+		if _verbose:
+			print("%d ms gap every 5 s | standstill (s/min) %.3f -> %.3f | max correction (tiles) %.3f -> %.3f" % [
+				gap_ms, before.still, after.still, before.correction, after.correction])
+
+
+## Replay a minute at 60 fps after one second of warmup. Delay each burst starting at a step boundary.
+## Blocking only speculative steps reproduces the old behaviour with the same clock, slides and follower.
+func _replay_gap(gap_ms: int, extrapolate: bool) -> Dictionary:
+	var clock := ServerClock.new()
+	clock.reset(20)
+	var interp := RemoteInterpolator.new()
+	interp.reset(20, 5.0, clock, Callable(), func(_tile: Vector2i) -> bool: return extrapolate)
+	var follower := GridFollower.new()
+	var still_frames := 0
+	var max_correction := 0.0
+	var next_tick := 0
+	for frame in range(61 * 60):
+		var now := frame * 1000.0 / 60.0
+		var tick := frame / 3
+		var burst := tick >= 100 and tick % 100 < gap_ms / 50 - 1
+		var releasing := not burst and next_tick < tick
+		var predicted: Vector2 = interp.sample(2, now).position if releasing else Vector2.ZERO
+		while not burst and next_tick <= tick:
+			clock.observe(next_tick, now)
+			interp.push_snapshot(next_tick, [_remote(2 + next_tick / 4, 2)], 1, {})
+			next_tick += 1
+		var target := interp.sample(2, now)
+		if releasing:
+			# Compare targets at the same instant, excluding ordinary movement during the frame.
+			max_correction = maxf(max_correction, predicted.distance_to(target.position))
+		var previous := follower.position
+		follower.follow(target.position, target.speed, 1.0 / 60.0)
+		if frame >= 60 and follower.position == previous:
+			still_frames += 1
+	return {"still": still_frames / 60.0, "correction": max_correction}
+
+
 # --- MatchView -------------------------------------------------------------------------------------------------
 
 ## A match on an open MAP_SIZE map with you (player 1) and a rival (player 2), its clock driven by hand from 0 ms.
@@ -863,6 +981,11 @@ func _check_match_view() -> void:
 		view.apply_snapshot(snapshot.call(tick, ack, Vector2i(5, 4), Vector2i(9, 4) if tick >= 4 else Vector2i(10, 4)))
 		run.call(48.0)
 	run.call(400.0)
+	# Tick 8 is the first chance to step again. Until it arrives the rival keeps walking half a tile.
+	var halfway: Vector2 = map.tile_center(Vector2i(9, 4)).lerp(map.tile_center(Vector2i(8, 4)), 0.5)
+	_check(rival.position.is_equal_approx(halfway), "match: the rival walks half a tile during the gap")
+	view.apply_snapshot(snapshot.call(8, 2, Vector2i(5, 4), Vector2i(9, 4)))
+	run.call(100.0)
 	_check(rival.position == map.tile_center(Vector2i(9, 4)) and not rival.is_sliding(), "match: the rival slid to their new tile")
 	_check(me.position == map.tile_center(Vector2i(5, 4)), "match: you end on the server's tile")
 

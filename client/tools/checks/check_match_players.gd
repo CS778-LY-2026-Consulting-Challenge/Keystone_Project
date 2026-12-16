@@ -28,6 +28,7 @@ func _initialize() -> void:
 	await _check_json_snapshot()
 	await _check_characters()
 	await _check_cover_stealth()
+	await _check_snapshot_batch()
 	if _failures == 0:
 		print("All %d match player checks passed." % _checks)
 	quit(1 if _failures > 0 else 0)
@@ -421,3 +422,130 @@ func _check(passed: bool, what: String) -> void:
 	if not passed:
 		_failures += 1
 		printerr("FAILED: " + what)
+
+
+class BatchConnection:
+	extends "res://network/connection.gd"
+
+	var applied: Array = []
+
+	func snapshot_applied(tick: int, full_map: bool, has_tile_changes: bool) -> void:
+		applied.append([tick, full_map, has_tile_changes])
+		super.snapshot_applied(tick, full_map, has_tile_changes)
+
+
+class BatchSounds:
+	extends "res://audio/sound_effects.gd"
+
+	var calls: Array[String] = []
+
+	func play(sound: Sound, _volume_offset_db := 0.0, _pitch_scale := 1.0) -> bool:
+		calls.append(Sound.keys()[sound])
+		return true
+
+
+func _check_snapshot_batch() -> void:
+	var connection := root.get_node("Connection")
+	var original: Script = connection.get_script()
+	connection.set_script(BatchConnection)
+	connection.set_process(false)
+	connection.player_id = 1
+	var main: Node = load("res://main/main.tscn").instantiate()
+	root.add_child(main)
+	await process_frame
+	var roster: Array[Dictionary] = []
+	for id in range(1, 4):
+		roster.append({"playerId": id, "squadId": _squad(id), "displayName": "p%d" % id})
+	main._on_message_received({"type": "match_start", "matchId": "batch", "tick": 0,
+		"map": {"width": 12, "height": 12}, "roster": roster})
+	var initial := {"matchId": "batch", "tick": 0, "mapBaseTick": 0, "fullTiles": ".".repeat(144),
+		"players": [_player(1, 2, 2), _player(2, 3, 3), _player(3, 5, 5)]}
+	var opening: Array[Dictionary] = [{"matchId": "batch", "tick": 0}, initial]
+	connection.snapshots_received.emit(opening)
+	var view: Node2D = main._match_view
+	_check(connection.applied == [[0, true, false]], "batch: pending match opens at the first full map")
+	_check(view._active_remote_ids.is_empty(), "batch: settled remote players do not need sampling")
+	connection.applied.clear()
+	var original_sounds := root.get_node("SoundEffects")
+	original_sounds.name = "OriginalSounds"
+	var sounds := BatchSounds.new()
+	sounds.name = "SoundEffects"
+	root.add_child(sounds)
+	var batch: Array[Dictionary] = []
+	for tick in range(1, 7):
+		var rival := _player(3, 5, 5, 0 if tick >= 4 else 3)
+		if tick >= 4:
+			rival.knockout.ownerPlayerId = 1
+		var snapshot := {"matchId": "batch", "tick": tick, "elapsedMs": tick * 50, "mapBaseTick": tick - 1,
+			"players": [_player(1, 2, 2, 2 if tick == 1 else 3), _player(2, 4 if tick < 5 else 5, 3), rival]}
+		match tick:
+			1:
+				snapshot.tileChanges = {0: "~", 64: "k"}
+			2:
+				snapshot.fullTiles = ".".repeat(64) + "k" + ".".repeat(79)
+			3:
+				snapshot.explosions = [{"explosionId": 11, "cells": [Vector2i(3, 2)]}]
+			4:
+				snapshot.tileChanges = {53: "b"}
+			5:
+				snapshot.tileChanges = {1: "~", 2: "~"}
+		batch.append(snapshot)
+	connection.snapshots_received.emit(batch)
+	_check(connection.applied == [[6, true, true]], "batch: one application at newest tick with both map flags")
+	_check(view._local_hp == 3 and sounds.calls.slice(0, 2) == ["HIT", "HEAL"], "batch: hit and heal in order")
+	for event in ["KNOCKOUT", "BOMB_EXPLODE", "POWER_UP", "COLLAPSE_FALL"]:
+		_check(sounds.calls.count(event) == 1, "batch: one " + event)
+	var map: Node2D = view.get_node("Map")
+	_check(not map.is_collapsed_at(map.tile_center(Vector2i.ZERO)) and map.is_collapsed_at(map.tile_center(Vector2i.RIGHT)),
+		"batch: full map replaces earlier deltas and keeps the later wave")
+	_check(view._player_views[3].is_knocked_out() and not map.power_up_icon(Vector2i(5, 4)).visible,
+		"batch: remote knockout and flying drop")
+	_check(not map.power_up_icon(Vector2i(4, 5)).visible, "batch: earlier drop survives a full map")
+	_check(view._map_overlay._upload_pending and view._overlaps_dirty, "batch: defer texture and overlap work")
+	_check(view._active_remote_ids == [2], "batch: sample the moving remote but skip the knockout")
+	var slides: Array = view._remote_interpolator._players[2].slides
+	_check(slides.size() == 2 and slides[0].to == slides[1].from and view._followers[2].position == Vector2(3, 3),
+		"batch: adjacent steps stay buffered without teleporting")
+	_check(not view.apply_snapshot(batch.back()), "batch: duplicate tick ignored")
+	var terminal: Dictionary = batch.back().duplicate(true)
+	terminal.tick = 7
+	terminal.result = {"winnerSquadId": 1, "reason": "last_squad"}
+	var after := {"matchId": "batch", "tick": 8, "players": []}
+	var end: Array[Dictionary] = [terminal, after]
+	connection.snapshots_received.emit(end)
+	_check(view._match_finished and connection.applied.back()[0] == 7, "batch: stop at the first result")
+	# The first burst of a match can contain a knockout before any player node exists.
+	main._close_match()
+	main._on_message_received({"type": "match_start", "matchId": "batch", "tick": 0,
+		"map": {"width": 12, "height": 12}, "roster": roster})
+	sounds.calls.clear()
+	batch.push_front(initial)
+	connection.snapshots_received.emit(batch)
+	_check(sounds.calls.count("KNOCKOUT") == 1 and sounds.calls.count("HEAL") == 1,
+		"batch: opening burst preserves a knockout and healing before the first draw")
+	# The victim first enters our AOI already knocked out, one tick before the batch ends.
+	main._close_match()
+	main._on_message_received({"type": "match_start", "matchId": "batch", "tick": 0,
+		"map": {"width": 12, "height": 12}, "roster": roster})
+	initial.players.pop_back()
+	initial.aliveIds = [1, 2, 3]
+	initial.fullEntityState = true
+	var first: Array[Dictionary] = [initial]
+	connection.snapshots_received.emit(first)
+	view = main._match_view
+	_check(not view._player_views.has(3), "AOI: the distant victim has no view")
+	sounds.calls.clear()
+	var victim := _player(3, 5, 5, 0)
+	victim.knockout.merge({"tick": 1, "ownerPlayerId": 1, "ownerSquadId": 1}, true)
+	var credited: Array[Dictionary] = []
+	for tick in [1, 2]:
+		credited.append({"matchId": "batch", "tick": tick, "elapsedMs": tick * 50, "mapBaseTick": 0,
+			"aliveIds": [1, 2], "fullEntityState": false, "players": initial.players + [victim]})
+	connection.snapshots_received.emit(credited)
+	_check(view._hud._streak == 1 and sounds.calls.count("KNOCKOUT") == 1,
+		"AOI: celebrate and sound an unseen victim's knockout once at batch end")
+	sounds.free()
+	original_sounds.name = "SoundEffects"
+	main.queue_free()
+	await process_frame
+	connection.set_script(original)

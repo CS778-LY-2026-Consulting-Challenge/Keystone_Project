@@ -67,6 +67,8 @@ const GHOST_BOB_SPEED := 3.0
 static var _warned: Dictionary[String, bool] = {}
 ## Shared by every knocked-out player. Made on first use.
 static var _grey_material: ShaderMaterial
+## Whether warm_up_shaders() has drawn the grey material once (#446).
+static var _shaders_warmed := false
 ## character name -> SpriteFrames, shared by every player with that character. Made on first use.
 static var _character_frames: Dictionary[String, SpriteFrames] = {}
 
@@ -406,6 +408,9 @@ func _ready() -> void:
 	_apply_frames()
 	# Only sliding and the walk after it need _process, so players standing still cost nothing per frame.
 	set_process(false)
+	if not Engine.is_editor_hint():
+		# The first player of a match arrives with the first snapshot, during the start countdown.
+		warm_up_shaders(self)
 
 
 ## Gives Body the animations that is_me picks.
@@ -579,6 +584,39 @@ static func _grey() -> ShaderMaterial:
 		_grey_material = ShaderMaterial.new()
 		_grey_material.shader = shader
 	return _grey_material
+
+
+## Makes the knocked-out grey material and, in the web build, draws it once in a tiny viewport nobody sees (#446).
+## A browser compiles a shader the first time something draws with it, and that freezes the page for up to 0.1 s: this
+## moves the freeze from the first knockout to match start. Only the first call does anything. host is any node in
+## the scene tree.
+static func warm_up_shaders(host: Node) -> void:
+	_grey()
+	if _shaders_warmed or host == null or not host.is_inside_tree() or not OS.has_feature("web"):
+		return
+	_shaders_warmed = true
+	var viewport := SubViewport.new()
+	viewport.name = "PlayerShaderWarmup"
+	viewport.size = Vector2i(8, 8)
+	viewport.transparent_bg = true
+	viewport.render_target_update_mode = SubViewport.UPDATE_ONCE
+	var canvas := GreyShaderWarmup.new()
+	canvas.material = _grey()
+	viewport.add_child(canvas)
+	host.get_tree().root.add_child.call_deferred(viewport)
+
+
+## Draws a textured and a plain rect with its material (the grey one) once, as a sprite draws, then frees its viewport
+## after that frame is drawn.
+class GreyShaderWarmup extends Node2D:
+	func _draw() -> void:
+		var image := Image.create(2, 2, false, Image.FORMAT_RGBA8)
+		image.fill(Color.WHITE)
+		draw_texture_rect_region(ImageTexture.create_from_image(image), Rect2(0, 0, 4, 4), Rect2(0, 0, 2, 2))
+		draw_rect(Rect2(4, 4, 4, 4), Color.WHITE)
+		var free_viewport := get_parent().queue_free
+		if not RenderingServer.frame_post_draw.is_connected(free_viewport):
+			RenderingServer.frame_post_draw.connect(free_viewport, CONNECT_ONE_SHOT | CONNECT_DEFERRED)
 
 
 static func _warn_once(message: String) -> void:

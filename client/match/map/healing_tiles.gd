@@ -5,6 +5,10 @@ extends Node2D
 ## water is drained and the heart turns grey; the water rises back until it is ready again.
 ## Drawn in code in colours of the Ninja Adventure palette, so it needs no image file.
 ## Map adds this node over its tiles, so map.tscn stays as it is.
+##
+## Each look a spring can have (water level, ready or resting, where the heart bobs and the glints drift) is painted
+## once into a 16 by 16 texture, so a spring draws as one textured rect rather than about 180 rects. The node redraws
+## only when a spring's look changes, a few times a second, not every frame (#429).
 
 const ArtStyle = preload("res://match/art_style.gd")
 
@@ -54,6 +58,12 @@ var _time := 0.0
 var _parts: Array[int] = []
 var _stone: Array[Color] = []
 var _heart_outline: Array[Vector2i] = []
+## A texture for each look, from _look(), painted the first time a spring needs it.
+var _looks: Dictionary[int, ImageTexture] = {}
+## Where each open spring draws, and the look it drew with. Collapsed springs are left out.
+var _open_cells: Array[Vector2i] = []
+var _open_origins := PackedVector2Array()
+var _drawn_looks := PackedInt32Array()
 
 
 func _ready() -> void:
@@ -70,6 +80,8 @@ func set_cooldown_ms(value: int) -> void:
 func set_cells(value: Array[Vector2i]) -> void:
 	cells = value
 	_ready_at.clear()
+	_open_cells.clear()
+	_update_open_cells()
 	set_process(not cells.is_empty())
 	queue_redraw()
 
@@ -83,7 +95,9 @@ func show_cooldowns(cooldowns: Variant) -> void:
 	for entry: Variant in cooldowns:
 		if entry is Dictionary:
 			_ready_at[Vector2i(int(entry.x), int(entry.y))] = now + int(entry.remainingMs)
-	queue_redraw()
+	# Map applies the snapshot's tile changes before this, so this is when a spring can have collapsed.
+	_update_open_cells()
+	_refresh()
 
 
 ## 0 when the tile just healed someone, 1 when it is ready.
@@ -95,7 +109,60 @@ func charge(cell: Vector2i) -> float:
 
 func _process(delta: float) -> void:
 	_time += delta
+	_refresh()
+
+
+## Redraws only when a spring would look different from how it was last drawn.
+func _refresh() -> void:
+	if _drawn_looks.size() != _open_cells.size():
+		queue_redraw()
+		return
+	var bob := _bob()
+	var drift := _drift()
+	for i in _open_cells.size():
+		if _look(_open_cells[i], bob, drift) != _drawn_looks[i]:
+			queue_redraw()
+			return
+
+
+## Works out which springs are still there, and redraws if that changed.
+func _update_open_cells() -> void:
+	var open: Array[Vector2i] = []
+	for cell in cells:
+		if not is_open.is_valid() or is_open.call(cell):
+			open.append(cell)
+	if open == _open_cells and _open_origins.size() == open.size():
+		return
+	_open_cells = open
+	_open_origins.clear()
+	if cell_origin.is_valid():
+		for cell in open:
+			_open_origins.append(cell_origin.call(cell))
+	_drawn_looks.clear()
 	queue_redraw()
+
+
+## 1 while a ready heart is up, 0 while it is down.
+func _bob() -> int:
+	return 1 if fmod(_time * BOB_HZ, 1.0) < 0.5 else 0
+
+
+## How far the glints have drifted left and right.
+func _drift() -> int:
+	return roundi(sin(fmod(_time * GLINT_HZ, 1.0) * TAU) * 1.5)
+
+
+## A number for everything that changes how a spring looks: the water level, ready or not, and, only where they
+## show, the bob and the glints.
+func _look(cell: Vector2i, bob: int, drift: int) -> int:
+	var level := charge(cell)
+	var ready := level >= 1.0
+	var surface := roundi(lerpf(WATER_BOTTOM, WATER_TOP, level))
+	if not ready:
+		bob = 0
+	if surface >= WATER_BOTTOM:
+		drift = 0
+	return surface | ((drift + 4) << 5) | (int(ready) << 9) | (bob << 10)
 
 
 ## An ellipse a little wider than tall: outline, then a ring of stones, then water.
@@ -127,49 +194,61 @@ func _in_heart(at: Vector2i) -> bool:
 
 
 func _draw() -> void:
-	if not cell_origin.is_valid() or _parts.is_empty():
+	_drawn_looks.clear()
+	if _parts.is_empty() or _open_origins.size() != _open_cells.size():
 		return
+	var bob := _bob()
+	var drift := _drift()
+	for i in _open_cells.size():
+		var look := _look(_open_cells[i], bob, drift)
+		_drawn_looks.append(look)
+		draw_texture_rect(_texture_for(look), Rect2(_open_origins[i], cell_size), false)
+
+
+func _texture_for(look: int) -> ImageTexture:
+	var texture: ImageTexture = _looks.get(look)
+	if texture == null:
+		texture = ImageTexture.create_from_image(_paint(look))
+		_looks[look] = texture
+	return texture
+
+
+## Paints one look of the spring, pixel by pixel, in the order the springs were once drawn rect by rect.
+func _paint(look: int) -> Image:
+	var surface := look & 31
+	var drift := ((look >> 5) & 15) - 4
+	var ready := ((look >> 9) & 1) == 1
+	var bob := (look >> 10) & 1
 	var size := ArtStyle.TILE_SIZE
-	var pixel := cell_size / size
-	var bob := 1 if fmod(_time * BOB_HZ, 1.0) < 0.5 else 0
-	var glint := fmod(_time * GLINT_HZ, 1.0)
-	for cell in cells:
-		if is_open.is_valid() and not is_open.call(cell):
-			continue
-		var origin: Vector2 = cell_origin.call(cell)
-		var level := charge(cell)
-		var ready := level >= 1.0
-		var surface := roundi(lerpf(WATER_BOTTOM, WATER_TOP, level))
-		for y in size:
-			for x in size:
-				var i := y * size + x
-				var color: Color
-				match _parts[i]:
-					Part.OUTLINE:
-						color = ArtStyle.MARKER_OUTLINE_COLOR
-					Part.STONE:
-						color = _stone[i]
-					Part.WATER:
-						color = DRAINED if y < surface else WATER_LIGHT if y <= 10 else WATER_DEEP
-					_:
-						continue
-				draw_rect(Rect2(origin + Vector2(x, y) * pixel, pixel), color)
-		# Glints on the surface, drifting left and right; brighter when the spring is ready.
-		if surface < WATER_BOTTOM:
-			var drift := roundi(sin(glint * TAU) * 1.5)
-			_dot(origin, pixel, Vector2i(5 + drift, surface + 1), GLINT_BRIGHT if ready else GLINT)
-			_dot(origin, pixel, Vector2i(10 - drift, surface + 2), GLINT)
-		var heart_at := HEART_AT + Vector2i(0, -bob if ready else 0)
-		for at in _heart_outline:
-			_dot(origin, pixel, heart_at + at, ArtStyle.MARKER_OUTLINE_COLOR)
-		for y in HEART_ROWS.size():
-			for x in HEART_ROWS[y].length():
-				match HEART_ROWS[y][x]:
-					"H":
-						_dot(origin, pixel, heart_at + Vector2i(x, y), HEART_SHINE if ready else HEART_RESTING_SHINE)
-					"h":
-						_dot(origin, pixel, heart_at + Vector2i(x, y), HEART if ready else HEART_RESTING)
+	var image := Image.create_empty(size, size, false, Image.FORMAT_RGBA8)
+	for y in size:
+		for x in size:
+			var i := y * size + x
+			match _parts[i]:
+				Part.OUTLINE:
+					_dot(image, Vector2i(x, y), ArtStyle.MARKER_OUTLINE_COLOR)
+				Part.STONE:
+					_dot(image, Vector2i(x, y), _stone[i])
+				Part.WATER:
+					_dot(image, Vector2i(x, y), DRAINED if y < surface else WATER_LIGHT if y <= 10 else WATER_DEEP)
+	# Glints on the surface, drifting left and right; brighter when the spring is ready.
+	if surface < WATER_BOTTOM:
+		_dot(image, Vector2i(5 + drift, surface + 1), GLINT_BRIGHT if ready else GLINT)
+		_dot(image, Vector2i(10 - drift, surface + 2), GLINT)
+	var heart_at := HEART_AT + Vector2i(0, -bob)
+	for at in _heart_outline:
+		_dot(image, heart_at + at, ArtStyle.MARKER_OUTLINE_COLOR)
+	for y in HEART_ROWS.size():
+		for x in HEART_ROWS[y].length():
+			match HEART_ROWS[y][x]:
+				"H":
+					_dot(image, heart_at + Vector2i(x, y), HEART_SHINE if ready else HEART_RESTING_SHINE)
+				"h":
+					_dot(image, heart_at + Vector2i(x, y), HEART if ready else HEART_RESTING)
+	return image
 
 
-func _dot(origin: Vector2, pixel: Vector2, at: Vector2i, color: Color) -> void:
-	draw_rect(Rect2(origin + Vector2(at) * pixel, pixel), color)
+## Lays color over one art pixel, as draw_rect() would.
+func _dot(image: Image, at: Vector2i, color: Color) -> void:
+	if at.x >= 0 and at.y >= 0 and at.x < image.get_width() and at.y < image.get_height():
+		image.set_pixelv(at, image.get_pixelv(at).blend(color))

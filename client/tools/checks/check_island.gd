@@ -1,5 +1,8 @@
 ## Checks the island map (#121) without a server: the server's files match the client's picture, crates break, a
-## full map keeps the picture, other maps still show the default tiles, and the minimap and area names work.
+## full map keeps the picture, other maps still show the default tiles, and the minimap and area names work. Also the
+## cheaper collapse and resync paths (#446): a full map changes only the tiles that differ and ends as a fresh map
+## would, debris colours come from a table, a big wave animates a limited number of tiles, and power-up icons share
+## their textures, shadows and pulse.
 ## Run from the repo root. The first command is only needed once on a fresh clone, to import the art:
 ##   godot --headless --path client --import
 ##   godot --headless --path client --script res://tools/checks/check_island.gd
@@ -59,6 +62,9 @@ func _run() -> void:
 		names[map.area_name(tile)] = true
 	_check(names.size() == 9 and map.area_name(Vector2i(78, 22)) == "Volcano", "the nine areas have their own names")
 	_check(map.minimap().get_size() == size * 2, "the minimap is the island's picture")
+	_check_debris_colors(map, size)
+	await _check_full_map_diff(view, map, tiles, terrain, size)
+	await _check_fall_limit(view, map, tiles, terrain, size)
 
 	view.start_match(_start("plain", {"width": 3, "height": 1, "tiles": ".+#"}), 1)
 	_check(layer.get_used_cells().size() == 3 and map.area_name(Vector2i.ZERO) == "", "a map without a name shows the default tiles")
@@ -72,10 +78,150 @@ func _run() -> void:
 	_check(overlay._image.get_pixel(0, 0).is_equal_approx(map.MINIMAP_COLORS["+"]) and overlay._image.get_pixel(1, 0).is_equal_approx(map.MINIMAP_COLORS["."]), "and a full map redraws it")
 	view.start_match(_start("small", {"width": 3, "height": 1, "tiles": "...", "name": Island.NAME}), 1)
 	_check(layer.get_used_cells().size() == 3, "an island of another size shows the default tiles")
+	_check_power_up_icons(view, map)
 
 	if _failures == 0:
 		print("All %d island checks passed." % _checks)
 	quit(1 if _failures else 0)
+
+
+## Collapsing island tiles shed debris in the ground's colour under them, read once into a table (#446).
+func _check_debris_colors(map: Node2D, size: Vector2i) -> void:
+	var ground := Island.GROUND.get_image()
+	var colors: PackedColorArray = map._debris_colors
+	var same := colors.size() == size.x * size.y
+	for tile: Vector2i in [Vector2i(0, 0), Vector2i(50, 50), Vector2i(99, 37), Vector2i(13, 88), Vector2i(99, 99)]:
+		@warning_ignore("integer_division")
+		var px := tile.x * ground.get_width() / size.x + ground.get_width() / (size.x * 2)
+		@warning_ignore("integer_division")
+		var py := tile.y * ground.get_height() / size.y + ground.get_height() / (size.y * 2)
+		same = same and colors[tile.y * size.x + tile.x].is_equal_approx(ground.get_pixel(px, py).darkened(0.18))
+	_check(same, "collapse debris takes the colour of the ground under each tile")
+	_check(map.get("_ground_image") == null, "the map keeps no copy of the island's picture")
+
+
+## A full map for the board already shown changes only the tiles that differ, and leaves the map as a match started
+## with that map would (#446).
+func _check_full_map_diff(view: Node2D, map: Node2D, tiles: String, terrain: String, size: Vector2i) -> void:
+	view.start_match(_start("resync", {"width": size.x, "height": size.y, "tiles": tiles, "name": Island.NAME, "terrain": terrain}), 1)
+	var crates: Array[int] = []
+	var floors: Array[int] = []
+	for i in tiles.length():
+		if tiles[i] == "+" and crates.size() < 3:
+			crates.append(i)
+		elif tiles[i] == "." and i > 5000 and floors.size() < 4:
+			floors.append(i)
+	var overhang: Vector2i = Island.Rows.OVERHANGS[0].position
+	var overhang_index := overhang.y * size.x + overhang.x
+	# Before: a broken crate, two power-ups, a strip of holes in the north and a hole under an object.
+	var before := {crates[0]: ".", floors[0]: "b", floors[1]: "d", overhang_index: "~"}
+	for x in range(40, 60):
+		before[3 * size.x + x] = "~"
+	map.apply_tile_changes(before)
+	var kept_icon: Sprite2D = map.power_up_icon(Vector2i(floors[0] % size.x, floors[0] / size.x))
+	var hidden_object: bool = not map._overhangs[overhang].visible
+	# The full map: one hole filled again, the object's tile back, a power-up changed, another taken, a crate sunk.
+	var full := PackedByteArray(map._tile_bytes)
+	full[3 * size.x + 45] = 46
+	full[overhang_index] = 46
+	full[floors[1]] = "x".unicode_at(0)
+	full[floors[2]] = "c".unicode_at(0)
+	full[crates[1]] = 126
+	var full_tiles := full.get_string_from_ascii()
+	_check(map.apply_full_tiles(full_tiles), "a full map for the same board is accepted")
+	_check(hidden_object and map._overhangs[overhang].visible, "the object over a refilled hole shows again")
+	_check(map.power_up_icon(Vector2i(floors[0] % size.x, floors[0] / size.x)) == kept_icon,
+		"a full map keeps the icons of power-ups that did not change")
+
+	var fresh: Node2D = (load(MATCH_SCENE_PATH) as PackedScene).instantiate()
+	root.add_child(fresh)
+	await process_frame
+	fresh.start_match(_start("fresh", {"width": size.x, "height": size.y, "tiles": full_tiles, "name": Island.NAME, "terrain": terrain}), 1)
+	var fresh_map: Node2D = fresh.get_node("Map")
+	_check(map._tile_bytes == fresh_map._tile_bytes and map._tile_void_visible == fresh_map._tile_void_visible
+		and map._has_holes == fresh_map._has_holes, "after a full map, tiles and holes are as on a fresh map")
+	_check(_cells(map) == _cells(fresh_map), "after a full map, the drawn tiles are as on a fresh map")
+	_check(map.power_ups() == fresh_map.power_ups(), "after a full map, the power-ups are as on a fresh map")
+	var same_objects := true
+	for tile: Vector2i in map._overhangs:
+		same_objects = same_objects and map._overhangs[tile].visible == fresh_map._overhangs[tile].visible
+	_check(same_objects, "after a full map, the objects over holes hide as on a fresh map")
+	_check(map.minimap().get_data() == fresh_map.minimap().get_data(), "after a full map, the minimap is as on a fresh map")
+	fresh.free()
+
+
+## A wave that sinks more tiles on screen than MAX_VISIBLE_FALL_TILES animates the ones nearest the middle of the
+## screen, and the others turn into holes at once (#446).
+func _check_fall_limit(view: Node2D, map: Node2D, tiles: String, terrain: String, size: Vector2i) -> void:
+	view.start_match(_start("fall", {"width": size.x, "height": size.y, "tiles": tiles, "name": Island.NAME, "terrain": terrain}), 1)
+	view.apply_snapshot(_snapshot(1, Vector2i(50, 50), 3, "fall"))
+	await process_frame
+	var bounds: Rect2i = map._visible_tile_bounds(map.FALL_CULL_PAD_TILES)
+	var wave := {}
+	for y in range(bounds.position.y, bounds.end.y):
+		for x in range(bounds.position.x, bounds.end.x):
+			wave[y * size.x + x] = "~"
+	_check(wave.size() > map.MAX_VISIBLE_FALL_TILES, "the test wave sinks more tiles on screen than are animated")
+	map.apply_tile_changes(wave)
+	var falling := {}
+	for i in map._fall_x.size():
+		falling[Vector2i(map._fall_x[i], map._fall_y[i])] = true
+	var center := bounds.get_center()
+	var farthest_falling := 0
+	var nearest_still := size.x + size.y
+	var shown_at_once := true
+	for index: int in wave:
+		var tile := Vector2i(index % size.x, index / size.x)
+		var d := maxi(absi(tile.x - center.x), absi(tile.y - center.y))
+		if falling.has(tile):
+			farthest_falling = maxi(farthest_falling, d)
+		else:
+			nearest_still = mini(nearest_still, d)
+			shown_at_once = shown_at_once and map._tile_void_visible[index] == 1
+	_check(falling.size() == map.MAX_VISIBLE_FALL_TILES, "a big wave animates %d tiles (got %d)" % [map.MAX_VISIBLE_FALL_TILES, falling.size()])
+	_check(farthest_falling <= nearest_still, "the animated tiles are the ones nearest the middle of the screen")
+	_check(shown_at_once, "the other tiles of the wave are holes at once")
+	# Deeper tiles start later: up to FALL_STEP_DELAY_SEC per tile of depth.
+	map._step_collapse_animations(5.0)
+	_check(map._fall_x.is_empty(), "and the fall ends as before")
+
+
+## Power-up icons share one texture per kind, their shadows are drawn by one layer under them, and rare ones pulse on
+## the map's clock instead of a tween each (#446). A blast can pierce crates (#329).
+func _check_power_up_icons(view: Node2D, map: Node2D) -> void:
+	view.start_match(_start("icons", {"width": 6, "height": 1, "tiles": "..+..."}), 1)
+	var tweens := get_processed_tweens().size()
+	map.apply_tile_changes({0: "b", 3: "b", 4: "d"})
+	var first: Sprite2D = map.power_up_icon(Vector2i(0, 0))
+	var second: Sprite2D = map.power_up_icon(Vector2i(3, 0))
+	var rare: Sprite2D = map.power_up_icon(Vector2i(4, 0))
+	_check(first.texture == second.texture and first.texture != rare.texture, "icons of one kind share a texture")
+	_check(first.get_child_count() == 0 and map._power_up_shadows.get_index() == 0,
+		"one layer draws every shadow, under the icons")
+	_check(rare.has_meta("pulse") and get_processed_tweens().size() == tweens, "a rare icon pulses without a tween")
+	var rest := first.scale
+	map._step_power_up_pulse(map.RARE_PULSE_SECONDS)
+	_check(rare.scale.is_equal_approx(rest * 1.12) and first.scale == rest, "a rare icon grows 12% and others stay")
+	map._step_power_up_pulse(map.RARE_PULSE_SECONDS)
+	_check(rare.scale.is_equal_approx(rest), "and shrinks back")
+	map.apply_tile_changes({4: "b"})
+	_check(not rare.has_meta("pulse") and rare.scale == rest and rare.texture == first.texture,
+		"a rare icon that turns into a common one stops pulsing")
+	var stopped: Array[Vector2i] = [Vector2i(1, 0), Vector2i(0, 0), Vector2i(2, 0)]
+	var pierced: Array[Vector2i] = [Vector2i(1, 0), Vector2i(0, 0), Vector2i(2, 0), Vector2i(3, 0), Vector2i(4, 0)]
+	_check(map.compute_blast_cells(Vector2i(1, 0), 3) == stopped, "a blast stops at a crate")
+	_check(map.compute_blast_cells(Vector2i(1, 0), 3, true) == pierced, "a piercing blast goes through it")
+
+
+## The drawn tiles that are not holes. A tile that sinks during a match keeps its cell under the opaque hole drawn over
+## it, so the tile layer never rebuilds while a wave falls.
+func _cells(map: Node2D) -> Dictionary:
+	var layer: TileMapLayer = map.get_node("Tiles")
+	var cells := {}
+	for cell in layer.get_used_cells():
+		if map.tile_at(cell) != "~":
+			cells[cell] = layer.get_cell_atlas_coords(cell)
+	return cells
 
 
 ## An object is see-through only while a player is behind it.
