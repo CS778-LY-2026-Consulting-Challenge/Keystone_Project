@@ -79,6 +79,8 @@ Version 9 carries the players, bombs, explosions and healing tiles near the reci
 
 **`fullEntityState`** is set on the first frame of a match for this connection, after a resume or `snapshot_sync`, and when the focal player changes. The frame then has every player and explosion near the focal point, every knocked-out player near it and every squadmate, with every knockout record. The client drops the knocked-out players, knockout records and explosions it kept and starts again from this frame.
 
+**The frame with the result** (`hasResult`) is the last one of the match, so it is not limited to the focal point. It has `fullEntityState` and carries every player, living, ghost or knocked out, with every knockout record, and every bomb, explosion and healing tile on the map, like version 7. The results screen can then watch any survivor, however far away, without another frame. A resume or `snapshot_sync` of a finished match gets the same frame again.
+
 A client keeps, between frames: knocked-out players who are not ghosts; squadmates, living or ghosts, while the mask lists them alive or they are ghosts; every knockout record; and explosions until they end. Other players are only there while frames carry them. `keepAoiEntities` in `snapshot-reader.js` and `SnapshotCodec.keep_aoi_entities()` in the Godot client follow these rules.
 
 ## Pause and recovery

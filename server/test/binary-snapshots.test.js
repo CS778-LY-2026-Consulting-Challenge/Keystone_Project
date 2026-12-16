@@ -999,6 +999,59 @@ test('v9 sync restores active explosions and resume preserves result flags, rank
   assert.deepEqual(read(resumed).result, read(second).result);
 });
 
+test('the v9 result frame carries every player, bomb and explosion, so the results screen can watch a distant survivor', () => {
+  const { game, room, first, second, read, ack, advance } = aoiSetup({ rivals: true, secondOptions: V9 });
+  const me = first.client.player;
+  const far = second.client.player;
+  for (const player of room.players) Object.assign(player, { x: 12, y: 12 });
+  Object.assign(me, { x: 10, y: 10 });
+  Object.assign(far, { x: 85, y: 85 });
+  const fallen = room.players.find(player => player.squadId === far.squadId && player !== far);
+  Object.assign(fallen, { x: 87, y: 86, hp: 0, knockout: { cause: 'collapse', tick: room.tick } });
+  // An explosion next to the distant survivor, then a bomb under them.
+  second.send({ type: 'input', seq: 1, move: 'none', placeBomb: true });
+  advance();
+  Object.assign(far, { x: 80, y: 85, hp: 2 });
+  room.combat.bombs.get([...room.combat.bombs.keys()][0]).detonateAtMs = (room.tick + 1) * 50;
+  advance();
+  second.send({ type: 'input', seq: 2, move: 'none', placeBomb: true });
+  advance();
+  const farBombs = [...room.combat.bombs.values()].map(bomb => bomb.bombId);
+  const farExplosions = room.combat.explosions.map(explosion => explosion.explosionId);
+  assert.equal(farBombs.length, 1);
+  assert.equal(farExplosions.length, 1);
+  assert.equal(far.hp, 2, 'the explosion missed the survivor');
+  ack(first);
+  advance();
+  const before = read();
+  assert.ok(!ids(before).includes(far.playerId), 'during the match the distant survivor is outside the area');
+  assert.deepEqual(before.bombs, []);
+  assert.deepEqual(before.explosions, []);
+
+  assert.ok(game.controlMatch(room, 'end'));
+  const final = read();
+  assert.equal(final.result.reason, 'time_limit');
+  assert.equal(final.fullEntityState, true);
+  assert.ok(final.aliveIds.includes(far.playerId));
+  assert.deepEqual(ids(final), sorted(room.players.map(player => player.playerId)), 'every player, living or not');
+  const seen = final.players.find(player => player.playerId === far.playerId);
+  assert.deepEqual([seen.x, seen.y, seen.hp], [80, 85, 2]);
+  assert.equal(final.players.find(player => player.playerId === fallen.playerId).hp, 0);
+  assert.deepEqual(final.bombs.map(bomb => [bomb.bombId, bomb.x, bomb.y]), [[farBombs[0], 80, 85]]);
+  assert.deepEqual(final.explosions.map(explosion => [explosion.explosionId, explosion.x, explosion.y]),
+    [[farExplosions[0], 85, 85]]);
+  assert.ok(ids(read(second)).includes(me.playerId), 'the distant survivor gets the other side of the map too');
+
+  // Watching the survivor after the result needs no new frame. A sync of the finished match resends everything.
+  first.send({ type: 'spectate_target', targetPlayerId: far.playerId });
+  first.send({ type: 'snapshot_sync', tick: final.tick });
+  const synced = read();
+  assert.equal(synced.tick, final.tick);
+  assert.equal(synced.fullEntityState, true);
+  assert.deepEqual(ids(synced), ids(final));
+  assert.deepEqual(synced.bombs.map(bomb => bomb.bombId), farBombs);
+});
+
 test('a full map replaces a delta that would be larger, in version 7 and version 9', () => {
   const { game, room, first, second, read, ack, advance } = aoiSetup();
   ack(first);

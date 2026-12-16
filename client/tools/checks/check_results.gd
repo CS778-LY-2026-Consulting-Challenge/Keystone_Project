@@ -27,6 +27,7 @@ func _initialize() -> void:
 	await _check_final_warning_without_becoming_a_ghost()
 	await _check_play_again_connection_reuse()
 	await _check_duplicate_name_spectator_tracking()
+	await _check_distant_survivor_after_aoi_result()
 	_check_protocol_v0_results()
 	_check_ghost_protocol()
 	_check_binary_codec()
@@ -1168,6 +1169,79 @@ func _check_duplicate_name_spectator_tracking() -> void:
 	_check(view._camera_player_id == 3 and results._watching_player_id == 3 and view._hud_subject_id == 3,
 		"duplicate names: selecting second identical-name player updates camera and HUD")
 
+	view.queue_free()
+	await process_frame
+
+
+## Version 9 (#366): frames during the match carry only what is near the local player, and the result frame
+## carries everyone. On the results screen the spectator view can switch to a survivor no earlier frame carried,
+## with the camera, the highlight and the HUD on them. The frames go through keep_aoi_entities, as in Connection.
+func _check_distant_survivor_after_aoi_result() -> void:
+	var map_size := Vector2i(64, 40)
+	var view: Node2D = (load(MATCH_SCENE_PATH) as PackedScene).instantiate()
+	root.add_child(view)
+	await process_frame
+	view.start_match({
+		"matchId": "check", "tick": 0,
+		"map": {"width": map_size.x, "height": map_size.y, "tiles": ".".repeat(map_size.x * map_size.y)},
+		"roster": [
+			{"playerId": 1, "squadId": 1, "displayName": "Me"},
+			{"playerId": 2, "squadId": 2, "displayName": "Near"},
+			{"playerId": 3, "squadId": 3, "displayName": "Far"},
+			{"playerId": 4, "squadId": 3, "displayName": "Fallen"},
+		],
+	}, 1)
+	var results: CanvasLayer = view._results
+	var connection: Node = root.get_node("Connection")
+	connection.watch_player(0)
+	var kept := {}
+	var alive_ids: Array[int] = [1, 2, 3]
+
+	var in_match: Array[Dictionary] = [_player(1, 1, 4, 4, 3), _player(2, 2, 6, 4, 3)]
+	var during := {
+		"matchId": "check", "tick": 1, "ackSeq": 0, "elapsedMs": 50, "aoi": true, "fullEntityState": true,
+		"aliveIds": alive_ids, "aliveCount": alive_ids.size(), "players": in_match, "bombs": [], "explosions": [],
+		"tileChanges": {},
+	}
+	SnapshotCodec.keep_aoi_entities(kept, during, 1, {})
+	_check(view.apply_snapshot(during), "v9 result: the in-match frame applies")
+	_check(not view._player_views.has(3) and not view._player_views.has(4),
+		"v9 result: during the match the distant survivor and the body next to them are outside the area")
+
+	var everyone: Array[Dictionary] = [
+		_player(1, 1, 4, 4, 3), _player(2, 2, 6, 4, 3), _player(3, 3, 58, 34, 2),
+		_player(4, 3, 59, 34, 0, {"cause": "collapse", "tick": 1}),
+	]
+	var bomb := {"bombId": 7, "x": 57, "y": 34, "fuseRemainingMs": 1500, "fuseDurationMs": 3000, "blastRange": 1,
+		"pierce": false}
+	var final := {
+		"matchId": "check", "tick": 2, "ackSeq": 0, "elapsedMs": 100, "aoi": true, "fullEntityState": true,
+		"aliveIds": alive_ids, "aliveCount": alive_ids.size(), "players": everyone, "bombs": [bomb], "explosions": [],
+		"tileChanges": {}, "result": {"winnerSquadId": null, "reason": "time_limit"},
+	}
+	SnapshotCodec.keep_aoi_entities(kept, final, 1, {})
+	_check(view.apply_snapshot(final), "v9 result: the result frame applies")
+	var views: Dictionary = view._player_views
+	_check(views.has(3) and not views[3].is_knocked_out() and views.has(4) and views[4].is_knocked_out(),
+		"v9 result: the result frame adds the distant survivor and the body next to them")
+	_check(view._bomb_views.has(7), "v9 result: the result frame adds the bomb next to the distant survivor")
+
+	results.get_node("%Spectate").button_pressed = true
+	view._process(0.016)
+	_check(view._spectator_candidates == [2, 3] and view._spectator_target_id == 2 and view._camera_player_id == 2,
+		"v9 result: spectating starts on the first survivor and lists the distant one")
+	view._select_spectator_target(3)
+	view._process(0.016)
+	var far: Node2D = views.get(3)
+	var focus: Node2D = view._spectator_focus
+	_check(view._spectator_target_id == 3 and results._watching_player_id == 3 and view._hud_subject_id == 3,
+		"v9 result: switching to the distant survivor selects them")
+	_check(far != null and view._camera_player_id == 3 and view._camera.global_position == far.global_position
+		and far.global_position.distance_to(views[2].global_position) > 30 * view._map.tile_size().x,
+		"v9 result: the camera moves to the distant survivor")
+	_check(far != null and focus.visible and focus.global_position == far.global_position,
+		"v9 result: the highlight moves to the distant survivor")
+	_check(connection._watched_player_id == 3, "v9 result: the server is told which player the view follows")
 	view.queue_free()
 	await process_frame
 

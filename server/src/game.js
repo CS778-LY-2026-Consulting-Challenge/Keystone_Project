@@ -1661,13 +1661,17 @@ export class Game {
     if (target?.hp > 0) return target;
     return shared.firstAlive.get(me.squadId) ?? shared.firstAliveOverall ?? me;
   }
-  // A version 9 frame (#366): the players, bombs, explosions and healing tiles around the client's focal point.
+  // A version 9 frame (#366): the players, bombs, explosions and healing tiles around the client's focal point, or
+  // everywhere once the match has a result.
   aoiSnapshot(room, client, snapshot, map, shared, resync) {
     const me = client.player;
     const focus = this.aoiFocus(room, client, shared);
+    // The frame with the result is the last one a finished match sends, apart from a resume or sync. It carries every
+    // player, bomb, explosion and healing tile, so the results screen can watch any survivor without another frame.
+    const everything = Boolean(snapshot.result);
     // A new match, a resume or sync, or another focal player: the frame has everything near the focal point, and the
     // client drops the knocked-out players, knockout records and explosions it kept.
-    const fullEntityState = resync || client.aoiMatchId !== room.matchId || client.aoiFocusId !== focus.playerId;
+    const fullEntityState = everything || resync || client.aoiMatchId !== room.matchId || client.aoiFocusId !== focus.playerId;
     client.aoiMatchId = room.matchId;
     client.aoiFocusId = focus.playerId;
     if (fullEntityState) client.aoiKnockoutsSent = new Int32Array(room.players.length).fill(-1);
@@ -1684,20 +1688,26 @@ export class Game {
     const right = Math.min(columns - 1, (fx + AOI_ENTITY_RADIUS_X) >> 4);
     const top = Math.max(0, (fy - AOI_ENTITY_RADIUS_Y) >> 4);
     const bottom = Math.min(rows - 1, (fy + AOI_ENTITY_RADIUS_Y) >> 4);
-    for (let y = top; y <= bottom; y++) {
-      for (let x = left; x <= right; x++) {
-        const cell = grid[y * columns + x];
-        for (const slot of cell.slots) {
-          const player = room.players[slot];
-          if (Math.abs(player.x - fx) <= AOI_PLAYER_RADIUS_X && Math.abs(player.y - fy) <= AOI_PLAYER_RADIUS_Y) {
-            candidates.add(slot);
+    if (everything) {
+      for (let slot = 0; slot < room.players.length; slot++) candidates.add(slot);
+      for (let i = 0; i < shared.bombs.length; i++) bombIndexes.push(i);
+      for (let i = 0; i < shared.explosions.length; i++) explosionIndexes.push(i);
+    } else {
+      for (let y = top; y <= bottom; y++) {
+        for (let x = left; x <= right; x++) {
+          const cell = grid[y * columns + x];
+          for (const slot of cell.slots) {
+            const player = room.players[slot];
+            if (Math.abs(player.x - fx) <= AOI_PLAYER_RADIUS_X && Math.abs(player.y - fy) <= AOI_PLAYER_RADIUS_Y) {
+              candidates.add(slot);
+            }
           }
-        }
-        for (const i of cell.bombs) if (near(shared.bombs[i])) bombIndexes.push(i);
-        for (const i of cell.explosions) {
-          const explosion = shared.explosions[i];
-          const spawnTick = (explosion.endsAtMs - room.explosionDurationMs) / TICK_MS;
-          if ((fullEntityState || spawnTick > baseTick) && near(explosion)) explosionIndexes.push(i);
+          for (const i of cell.bombs) if (near(shared.bombs[i])) bombIndexes.push(i);
+          for (const i of cell.explosions) {
+            const explosion = shared.explosions[i];
+            const spawnTick = (explosion.endsAtMs - room.explosionDurationMs) / TICK_MS;
+            if ((fullEntityState || spawnTick > baseTick) && near(explosion)) explosionIndexes.push(i);
+          }
         }
       }
     }
@@ -1725,7 +1735,7 @@ export class Game {
     slots.sort(numericOrder);
     bombIndexes.sort(numericOrder);
     explosionIndexes.sort(numericOrder);
-    const healCooldowns = snapshot.healCooldowns.filter(near);
+    const healCooldowns = everything ? snapshot.healCooldowns : snapshot.healCooldowns.filter(near);
     return encodeAoiSnapshot({ ...snapshot, healCooldowns }, room.rosterSlots, map, this.map.width * this.map.height, shared,
       { fullEntityState, slots, knockoutSlots, bombIndexes, explosionIndexes,
         matchSections: shared.matchSections.get(snapshot.squadRank ?? 0) });
