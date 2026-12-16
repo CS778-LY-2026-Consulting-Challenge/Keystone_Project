@@ -618,13 +618,13 @@ export class Game {
   }
   connect(send, { binarySnapshots = false, collapseSnapshots = false, rankedSnapshots = false, standingsSnapshots = false,
     powerUpSnapshots = false, bombPassSnapshots = false, fastFuseSnapshots = false, healSnapshots = false,
-    curseSnapshots = false, coastlineCollapse = false, ghostControls = false, shortGhostCooldown = false,
+    curseSnapshots = false, coastlineCollapse = false, symmetricFinal = false, ghostControls = false, shortGhostCooldown = false,
     ghostDeadline = false, hitFeedback = false, combatStats = false, spectatorStats = false, startCountdown = false,
     close } = {}) {
     const canSeeBombPass = powerUpSnapshots && bombPassSnapshots;
     const canSeeFastFuse = powerUpSnapshots && fastFuseSnapshots;
     return { send, close, binarySnapshots, collapseSnapshots, rankedSnapshots, standingsSnapshots, powerUpSnapshots,
-      bombPassSnapshots: canSeeBombPass, fastFuseSnapshots: canSeeFastFuse, healSnapshots, curseSnapshots, coastlineCollapse,
+      bombPassSnapshots: canSeeBombPass, fastFuseSnapshots: canSeeFastFuse, healSnapshots, curseSnapshots, coastlineCollapse, symmetricFinal,
       startCountdown,
       ghostControls, shortGhostCooldown, ghostDeadline, hitFeedback, lastGhostRevision: -1, combatStats, lastCombatDamage: -1,
       spectatorStats, lastSpectatorStatsRevision: -1,
@@ -1113,6 +1113,7 @@ export class Game {
       && members.length > 0
       && members.every(member => member.coastlineCollapse);
     room.combat = new Combat(this.map, TICK_MS, { coastlineCollapse: useCoastline,
+      symmetricFinal: useCoastline && members.every(member => member.symmetricFinal),
       powerUpShare: this.powerUpShare, enabledPowerUps: room.settings.enabledPowerUps,
       random: this.powerUpRandom, fuseMs: this.fuseMs, defaultRange: this.startRange });
     room.collapseShape = room.combat.islandDistSq ? 'coastline' : 'rectangle';
@@ -1167,7 +1168,7 @@ export class Game {
     room.roster = room.players.map(({ playerId, squadId, displayName, character }) => ({
       playerId, squadId, displayName, character }));
     room.rosterSlots = new Map(room.roster.map((player, index) => [player.playerId, index]));
-    const settings = { ...room.settings, collapseShape: room.collapseShape, powerUpShare: this.powerUpShare,
+    const settings = { ...room.settings, collapseShape: room.collapseShape, symmetricFinal: room.combat.symmetricFinal, powerUpShare: this.powerUpShare,
       fuseMs: this.fuseMs, startRange: this.startRange, healCooldownMs: HEAL_COOLDOWN_MS, startCountdownMs };
     room.ghostMs = new Map(humans.map(player => [player.playerId, 0]));
     startActivity(room, humans);
@@ -1214,6 +1215,7 @@ export class Game {
       ...(client.ghostDeadline && { ghostPlayEndsAtMs }),
       ...(hasMatchGhostControls(client) && { ghostControls: true }),
       ...(room.collapseShape === 'coastline' && { collapseShape: 'coastline' }),
+      ...(room.combat?.symmetricFinal && { symmetricFinal: true }),
       ...(client.resumeToken && { resumeToken: client.resumeToken }) });
   }
   resumeMatch(client, token) {

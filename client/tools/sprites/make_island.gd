@@ -468,6 +468,13 @@ func _place_pillars() -> void:
 			# The compass stays readable: one pillar in four.
 			if _zone[_index(cell)] == MID and Vector2(cell).distance_to(CENTER) < 10.5 and (x % 4 or y % 4):
 				continue
+			# Mirror the four central rows and columns about the compass (49.5, 49.5).
+			# Keep the same placement order and random draws for the rest of the island.
+			if Rect2i(44, 44, 13, 13).has_point(cell):
+				if x > CENTER.x:
+					cell.x -= 1
+				if y > CENTER.y:
+					cell.y -= 1
 			if _keep[_index(cell)] != 2 and _is_clear_around(cell):
 				_add_pillar(cell)
 
@@ -487,7 +494,11 @@ func _add_pillar(cell: Vector2i) -> void:
 		[rock, boulder, rock],
 	]
 	_tiles[_index(cell)] = "#"
-	_props.append([kinds[_zone[_index(cell)]][_rng.randi() % 3], cell * T])
+	var sprite: Image = kinds[_zone[_index(cell)]][_rng.randi() % 3]
+	if Rect2i(44, 44, 12, 12).has_point(cell):
+		var offset := (Vector2(cell) - CENTER).abs()
+		sprite = boulder if maxf(offset.x, offset.y) < 2 else rock
+	_props.append([sprite, cell * T])
 
 
 ## Takes the barriers and gates out again, and fills the gap like the ground around it.

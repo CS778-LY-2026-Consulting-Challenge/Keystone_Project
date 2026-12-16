@@ -57,6 +57,8 @@ function openSocket(request){
  seq=0;ackAt=-Infinity;
  let awaitingResume=request.type==='resume_match';
  const url=new URL($('url').value,location.href);
+ if(!url.searchParams.has('collapseShape'))url.searchParams.set('collapseShape','1');
+ if(!url.searchParams.has('symmetricFinal'))url.searchParams.set('symmetricFinal','1');
  if(!url.searchParams.has('ghostCooldown5s'))url.searchParams.set('ghostCooldown5s','1');
  if(!url.searchParams.has('ghostDeadline'))url.searchParams.set('ghostDeadline','1');
  if(!url.searchParams.has('spectatorStats'))url.searchParams.set('spectatorStats','1');

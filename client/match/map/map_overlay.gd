@@ -204,9 +204,8 @@ func _draw_dots() -> void:
 		var progress := warning_view.get_progress()
 		var board := Rect2(corner, map_size * tile_size)
 		var tint := CollapseWarningView.FLASH_COLOR_EARLY.lerp(CollapseWarningView.FLASH_COLOR_URGENT, progress)
-		tint.a = 0.28 + flash * 0.58
+		tint.a = 0.55 + flash * 0.3
 		var border := CollapseWarningView.SAFE_BORDER_EARLY.lerp(CollapseWarningView.SAFE_BORDER_URGENT, progress)
-		border.a = 0.65 + flash * 0.35
 		if warning_view.is_island_shaped():
 			var band := warning_view.get_island_band()
 			if band != null:

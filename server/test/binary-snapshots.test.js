@@ -543,13 +543,14 @@ test('real WebSocket negotiates coastline collapse only when every human in the 
     }
   }
   // Solo room with collapseShape=1 gets coastline collapse.
-  const modern = await connect('snapshot=binary-v2&squadRank=1&collapseShape=1');
+  const modern = await connect('snapshot=binary-v2&squadRank=1&collapseShape=1&symmetricFinal=1');
   modern.send('create_room', { requestId: 1, displayName: 'Modern' });
   await next(modern, 'joined');
   modern.send('client_ready', { ready: true });
   modern.send('start_match');
   const modernStart = await next(modern, 'match_start');
   assert.equal(modernStart.collapseShape, 'coastline');
+  assert.equal(modernStart.symmetricFinal, true);
 
   // Mixed room (one modern + one legacy client without collapseShape=1) falls back to rectangular collapse.
   const host = await connect('snapshot=binary-v2&squadRank=1&collapseShape=1');

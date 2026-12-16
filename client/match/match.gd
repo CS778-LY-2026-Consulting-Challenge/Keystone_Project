@@ -15,6 +15,8 @@ const GridFollower = preload("res://match/grid_follower.gd")
 const ArtStyle = preload("res://match/art_style.gd")
 const OverlapBadges = preload("res://match/overlap_badges.gd")
 const MapOverlay = preload("res://match/map/map_overlay.gd")
+const CollapseWarningView = preload("res://match/map/collapse_warning.gd")
+const CollapsePlayerCue = preload("res://match/map/collapse_player_cue.gd")
 const SpectatorFocus = preload("res://match/spectator_focus.gd")
 const SquadMarkers = preload("res://match/squad_markers/squad_markers.gd")
 const SquadMarker = preload("res://match/squad_markers/squad_marker.gd")
@@ -73,6 +75,7 @@ var _local_curse: Dictionary = {}
 var _local_curse_elapsed_ms := -1
 ## Your hearts in the latest snapshot, to notice a hit or a heal. -1 before the first snapshot.
 var _local_hp := -1
+var _local_server_tile := Vector2i(-1, -1)
 var _shake_tween: Tween
 var _punch_tween: Tween
 var _last_snapshot_tick := -1
@@ -84,7 +87,9 @@ var _characters: Dictionary[int, String] = {}
 var _player_views: Dictionary[int, PlayerView] = {}
 var _bomb_views: Dictionary[int, BombView] = {}
 var _bomb_cells: Dictionary[Vector2i, bool] = {}
+var _bomb_hazard_cells: Dictionary[Vector2i, bool] = {}
 var _explosion_views: Dictionary[int, ExplosionView] = {}
+var _explosion_hazard_cells: Dictionary[Vector2i, bool] = {}
 var _bombs: Node2D
 var _explosions: Node2D
 var _input_handler: InputHandler
@@ -117,6 +122,14 @@ var _fallen: Array[Dictionary] = []
 ## Someone was sliding or blinking last frame, so overlaps still need updating this frame.
 var _was_animating := false
 var _last_warning_inset := 0
+var _collapse_player_cue: CollapsePlayerCue
+var _was_in_collapse_danger := false
+var _last_warning_distance_tiles := 0
+var _collapse_crack_stage_played := 0
+var _collapse_last_tick_second := 4
+var _escape_route_cache_key := ""
+var _escape_route_cache: Dictionary = {}
+const COLLAPSE_CRACK_THRESHOLDS := [0.24, 0.5, 0.74]
 var _match_status: Label
 var _results: ResultsView
 var _match_menu: MatchMenu
@@ -190,6 +203,11 @@ func _ready() -> void:
 	_spectator_focus.name = "SpectatorFocus"
 	_spectator_focus.z_index = _overlap_badges.z_index + 1
 	add_child(_spectator_focus)
+	_collapse_player_cue = CollapsePlayerCue.new()
+	_collapse_player_cue.name = "CollapsePlayerCue"
+	_collapse_player_cue.z_index = ArtStyle.EXPLOSIONS_Z_INDEX + 4
+	add_child(_collapse_player_cue)
+	_map.tiles_changed.connect(_on_map_tiles_changed)
 
 	var hud := CanvasLayer.new()
 	hud.layer = 11
@@ -319,6 +337,7 @@ func _process(delta: float) -> void:
 			_camera_player_id = target_id
 		# The camera would scroll only after every _process(). Scroll now, so the squad markers use this frame's view.
 		_camera.force_update_scroll()
+	_update_collapse_personal_cue(true)
 	_update_squad_markers()
 
 
@@ -513,7 +532,7 @@ func start_match(match_start: Dictionary, local_player_id: int) -> void:
 		push_error("MatchView.start_match() requires a map dictionary.")
 		return
 	var use_coastline := str(match_start.get("collapseShape", "rectangle")) == "coastline"
-	if not _map.set_layout(layout, use_coastline):
+	if not _map.set_layout(layout, use_coastline, match_start.get("symmetricFinal", false)):
 		return
 	_map.set_heal_cooldown_ms(_optional_ms(match_start, "healCooldownMs", 1))
 
@@ -554,6 +573,7 @@ func start_match(match_start: Dictionary, local_player_id: int) -> void:
 	_local_curse = {}
 	_local_curse_elapsed_ms = -1
 	_local_hp = -1
+	_local_server_tile = Vector2i(-1, -1)
 	_bomb_cells.clear()
 	var tick_rate_hz := Connection.get_tick_rate_hz()
 	var raw_speed: Variant = match_start.get("movementSpeed", MovementSim.DEFAULT_MOVEMENT_SPEED)
@@ -582,6 +602,14 @@ func start_match(match_start: Dictionary, local_player_id: int) -> void:
 	else:
 		_release_input_if_free()
 	_last_warning_inset = 0
+	_was_in_collapse_danger = false
+	_last_warning_distance_tiles = 0
+	_collapse_crack_stage_played = 0
+	_collapse_last_tick_second = 4
+	_escape_route_cache_key = ""
+	_escape_route_cache = {}
+	_collapse_player_cue.configure(float(_map.tile_size().y))
+	_collapse_player_cue.clear()
 	_match_status.text = ""
 	_knockout_cause = ""
 	_match_finished = false
@@ -671,11 +699,12 @@ func apply_snapshot(snapshot: Dictionary, full_map_loaded: bool = false) -> bool
 	var tick := int(snapshot.tick)
 	if tick < _last_snapshot_tick:
 		return false
+	var collapsed_tiles := 0
 	if snapshot.has("fullTiles"):
 		if not full_map_loaded and not _map.apply_full_tiles(snapshot.fullTiles):
 			return false
 	elif tick > _last_snapshot_tick and snapshot.has("tileChanges"):
-		_map.apply_tile_changes(snapshot.tileChanges)
+		collapsed_tiles = _map.apply_tile_changes(snapshot.tileChanges)
 	# Apply totals before _apply_entities can open results for the final tick.
 	# These belong to the local seat regardless of which player the camera follows.
 	_combat_stats = snapshot.get("combatStats", {})
@@ -716,7 +745,8 @@ func apply_snapshot(snapshot: Dictionary, full_map_loaded: bool = false) -> bool
 	# gets the final-stage track. play_final_stage_music() does nothing once that track is playing.
 	if (final_stage_started or snapshot.get("finalStage", false)) and not _match_finished:
 		_play_sfx(&"play_final_stage_music")
-	_update_warning_cues(warning, final_stage_started)
+	_update_warning_cues(warning, final_stage_started, collapsed_tiles)
+	_update_collapse_personal_cue(false)
 	_update_map_overlay(snapshot)
 	return true
 
@@ -739,12 +769,15 @@ func _ghost_states_after_cutoff(states: Dictionary) -> Dictionary:
 ## Returns true when the HUD just showed the final-stage notice.
 func _update_hud(snapshot: Dictionary) -> bool:
 	var alive_ids: Dictionary[int, bool] = {}
+	var local_tile := Vector2i(-1, -1)
 	var tick_ms := ceili(1000.0 / float(maxi(1, Connection.get_tick_rate_hz())))
 	var elapsed_ms := int(snapshot.elapsedMs) if snapshot.has("elapsedMs") else -1
 	for state: Dictionary in snapshot.players:
 		if int(state.get("hp", HudView.ProtocolV0.MAX_HEARTS)) > 0 and not state.has("knockout"):
 			alive_ids[int(state.playerId)] = true
 		if int(state.playerId) == _local_player_id:
+			local_tile = Vector2i(int(state.x), int(state.y))
+			_local_server_tile = local_tile
 			var hp := int(state.get("hp", HudView.ProtocolV0.MAX_HEARTS))
 			var power_ups: Variant = state.get("powerUps", {})
 			if not power_ups is Dictionary:
@@ -757,6 +790,11 @@ func _update_hud(snapshot: Dictionary) -> bool:
 			_local_power_ups = power_ups
 			_local_curse = curse
 			_local_curse_elapsed_ms = elapsed_ms
+	var collapse_notice := ""
+	if not _match_finished and _map.is_collapse_warning_active():
+		var in_danger := alive_ids.has(_local_player_id) and _map.get_collapse_warning_view().is_tile_warning(local_tile)
+		collapse_notice = "Your tile is collapsing! Move inward!" if in_danger else "Outer tiles collapsing"
+	_match_status.text = collapse_notice
 	_refresh_player_hud()
 	_hud.set_player_count(alive_ids.size(), _display_names.size())
 	_hud.set_controls_visible(_can_control_player())
@@ -1401,6 +1439,8 @@ func _show_match_result(snapshot: Dictionary, result: Dictionary, was_ghost: boo
 	_input_handler.stop()
 	_match_menu.close()
 	_play_sfx(&"stop_music")
+	_collapse_player_cue.clear()
+	_was_in_collapse_danger = false
 	_match_status.text = ""
 	var members_by_squad := _result_squad_members()
 	var local_members: Array = members_by_squad.get(local_squad, [])
@@ -1441,15 +1481,137 @@ func _combat_report_rows(entries: Array) -> Array[Dictionary]:
 	return rows
 
 
-func _update_warning_cues(warning: Variant, final_stage_started: bool) -> void:
+func _update_warning_cues(warning: Variant, final_stage_started: bool, collapsed_tiles: int = 0) -> void:
 	if _match_finished:
 		return
 	var warning_inset := int(warning.get("nextInset", 0)) if warning is Dictionary else 0
 	var collapse_warning_started := warning_inset > 0 and warning_inset != _last_warning_inset
 	if final_stage_started or collapse_warning_started:
 		_play_sfx(&"play_warning")
+	if collapse_warning_started:
+		_collapse_crack_stage_played = 0
+		_collapse_last_tick_second = 4
+		_was_in_collapse_danger = false
+		_escape_route_cache_key = ""
+		var dist := _distance_to_collapse_warning()
+		_last_warning_distance_tiles = dist
+		_play_sfx(&"play_collapse_rumble", [_collapse_attenuation_db(dist)])
+	elif warning_inset == 0:
+		_was_in_collapse_danger = false
+		_collapse_crack_stage_played = 0
+		_collapse_last_tick_second = 4
+	if collapsed_tiles > 0:
+		_play_sfx(&"play_collapse_fall", [_collapse_attenuation_db(_last_warning_distance_tiles)])
 	_last_warning_inset = warning_inset
-	_match_status.text = "Tiles collapsing — move inward" if warning_inset > 0 else ""
+
+
+func _update_collapse_personal_cue(from_process: bool) -> void:
+	if _collapse_player_cue == null:
+		return
+	if _match_finished or _match_id.is_empty() or not _map.is_collapse_warning_active():
+		_collapse_player_cue.clear()
+		_was_in_collapse_danger = false
+		return
+	var warning_view := _map.get_collapse_warning_view()
+	var watching := _results != null and _results.is_spectating()
+	var me: PlayerView = _player_views.get(_local_player_id)
+	var alive_local := me != null and not me.is_knocked_out() and not watching
+	var ref_tile := _collapse_audio_reference_tile()
+	var dist := warning_view.distance_to_warning_band(ref_tile)
+	_last_warning_distance_tiles = dist
+
+	var in_danger := false
+	var route: Dictionary = {}
+	if alive_local:
+		var local_tile := _map.tile_at_position(_map.to_local(me.global_position)) if from_process else _local_server_tile
+		if not _map.is_in_bounds(local_tile):
+			local_tile = _map.tile_at_position(_map.to_local(me.global_position))
+		in_danger = warning_view.is_tile_warning(local_tile)
+		if in_danger:
+			route = _cached_escape_route(local_tile, warning_view)
+			var cue_pos := me.global_position if from_process else _map.to_global(_map.tile_center(local_tile))
+			_collapse_player_cue.update_cue(true, cue_pos, warning_view.get_remaining_seconds(), route)
+			var status := int(route.get("status", CollapseWarningView.EscapeStatus.CLEAR))
+			if status == CollapseWarningView.EscapeStatus.BLOCKED_CRATE:
+				_match_status.text = "Your tile is collapsing! Blast a crate to escape!"
+			elif status == CollapseWarningView.EscapeStatus.TRAPPED:
+				_match_status.text = "Your tile is collapsing! No clear exit!"
+			else:
+				_match_status.text = "Your tile is collapsing! Move inward!"
+		else:
+			_collapse_player_cue.clear()
+			_match_status.text = "Outer tiles collapsing"
+			if _was_in_collapse_danger and warning_view.is_tile_safe_after_wave(local_tile):
+				_play_sfx(&"play_collapse_safe")
+		_was_in_collapse_danger = in_danger
+	else:
+		_collapse_player_cue.clear()
+		_was_in_collapse_danger = false
+
+	# Staged crack snaps and final 3-2-1 pips during the 5-second warning.
+	var progress := warning_view.get_progress()
+	while _collapse_crack_stage_played < COLLAPSE_CRACK_THRESHOLDS.size() and progress >= COLLAPSE_CRACK_THRESHOLDS[_collapse_crack_stage_played]:
+		if dist <= CollapseWarningView.AUDIO_SCAN_MAX_RADIUS:
+			var pitch := 0.92 + float(_collapse_crack_stage_played) * 0.12
+			_play_sfx(&"play_collapse_crack", [_collapse_attenuation_db(dist), pitch])
+		_collapse_crack_stage_played += 1
+
+	var remaining_sec := warning_view.get_remaining_seconds()
+	if progress > 0.0 and remaining_sec > 0.0 and remaining_sec <= 3.0:
+		var sec_bucket := clampi(ceili(remaining_sec), 1, 3)
+		if sec_bucket < _collapse_last_tick_second:
+			_collapse_last_tick_second = sec_bucket
+			if in_danger:
+				_play_sfx(&"play_collapse_tick", [sec_bucket, 0.0])
+			elif dist <= 3:
+				_play_sfx(&"play_collapse_tick", [sec_bucket, -8.0])
+
+
+func _on_map_tiles_changed(_tiles: Array[Vector2i]) -> void:
+	_escape_route_cache_key = ""
+
+
+func _cached_escape_route(local_tile: Vector2i, warning_view: CollapseWarningView) -> Dictionary:
+	var key := "%d,%d:%d:%d:%d" % [
+		local_tile.x, local_tile.y, _last_snapshot_tick,
+		_bomb_hazard_cells.size(), _explosion_hazard_cells.size(),
+	]
+	if key == _escape_route_cache_key and not _escape_route_cache.is_empty():
+		return _escape_route_cache
+	var hazards: Dictionary = {}
+	for cell: Vector2i in _bomb_hazard_cells:
+		hazards[cell] = true
+	for cell: Vector2i in _explosion_hazard_cells:
+		hazards[cell] = true
+	_escape_route_cache = warning_view.find_escape_route(local_tile, hazards)
+	_escape_route_cache_key = key
+	return _escape_route_cache
+
+
+func _collapse_audio_reference_tile() -> Vector2i:
+	var target_id := _spectator_target_id if (_results != null and _results.is_spectating() and _spectator_target_id > 0) else _local_player_id
+	var player: PlayerView = _player_views.get(target_id)
+	if player != null:
+		return _map.tile_at_position(_map.to_local(player.global_position))
+	return _map.tile_at_position(_map.to_local(_camera.global_position))
+
+
+func _distance_to_collapse_warning() -> int:
+	if not _map.is_collapse_warning_active():
+		return CollapseWarningView.AUDIO_SCAN_MAX_RADIUS + 1
+	return _map.get_collapse_warning_view().distance_to_warning_band(_collapse_audio_reference_tile())
+
+
+static func _collapse_attenuation_db(tile_distance: int) -> float:
+	if tile_distance <= 0:
+		return 0.0
+	if tile_distance <= 3:
+		return -3.0
+	if tile_distance <= 8:
+		return -8.0
+	if tile_distance <= CollapseWarningView.AUDIO_SCAN_MAX_RADIUS:
+		return -14.0
+	return -18.0
 
 
 func _result_squad_members() -> Dictionary[int, Array]:
@@ -1584,6 +1746,7 @@ func apply_bombs(bombs: Variant) -> void:
 	var camera_zoom := _camera_zoom()
 	var audible_rect := _audible_rect()
 	var present_bombs: Dictionary[int, bool] = {}
+	var next_bomb_hazards: Dictionary[Vector2i, bool] = {}
 	var spawned_audible_bomb := false
 
 	for entry: Variant in bombs:
@@ -1610,6 +1773,8 @@ func apply_bombs(bombs: Variant) -> void:
 		var raw_duration: Variant = entry.get("fuseDurationMs")
 		var fuse_duration_ms := float(raw_duration) if _is_positive_number(raw_duration) else -1.0
 		var blast_cells := _resolve_bomb_blast_cells(entry, cell)
+		for blast_cell in blast_cells:
+			next_bomb_hazards[blast_cell] = true
 
 		present_bombs[bomb_id] = true
 		var bomb: BombView = _bomb_views.get(bomb_id)
@@ -1641,6 +1806,7 @@ func apply_bombs(bombs: Variant) -> void:
 			bomb.queue_free()
 			_bomb_views.erase(bomb_id)
 
+	_bomb_hazard_cells = next_bomb_hazards
 	if spawned_audible_bomb:
 		_play_sfx(&"play_bomb_place")
 
@@ -1657,6 +1823,7 @@ func apply_explosions(explosions: Variant) -> void:
 	var tile_size := float(_map.tile_size().y)
 	var audible_rect := _audible_rect()
 	var present_explosions: Dictionary[int, bool] = {}
+	var next_explosion_hazards: Dictionary[Vector2i, bool] = {}
 	var spawned_audible_explosion := false
 
 	for entry: Variant in explosions:
@@ -1669,6 +1836,8 @@ func apply_explosions(explosions: Variant) -> void:
 		var blast_cells := _resolve_explosion_cells(entry)
 		if blast_cells.is_empty():
 			continue
+		for blast_cell in blast_cells:
+			next_explosion_hazards[blast_cell] = true
 
 		var origin_cell := blast_cells[0]
 		if _is_non_negative_int(entry.get("x")) and _is_non_negative_int(entry.get("y")):
@@ -1703,6 +1872,7 @@ func apply_explosions(explosions: Variant) -> void:
 			explosion.queue_free()
 			_explosion_views.erase(explosion_id)
 
+	_explosion_hazard_cells = next_explosion_hazards
 	if spawned_audible_explosion:
 		_play_sfx(&"play_bomb_explode")
 
@@ -1712,6 +1882,7 @@ func _clear_bombs() -> void:
 		_bombs.remove_child(bomb)
 		bomb.queue_free()
 	_bomb_views.clear()
+	_bomb_hazard_cells.clear()
 
 
 func _clear_explosions() -> void:
@@ -1719,6 +1890,7 @@ func _clear_explosions() -> void:
 		_explosions.remove_child(explosion)
 		explosion.queue_free()
 	_explosion_views.clear()
+	_explosion_hazard_cells.clear()
 
 
 func _audible_rect() -> Rect2:
@@ -1741,12 +1913,15 @@ func _any_cell_in_rect(cells: Array[Vector2i], rect: Rect2) -> bool:
 	return false
 
 
-func _play_sfx(method_name: StringName) -> void:
+func _play_sfx(method_name: StringName, args: Array = []) -> void:
 	if Engine.is_editor_hint():
 		return
 	var sfx := get_node_or_null("/root/SoundEffects")
 	if sfx != null and sfx.has_method(method_name):
-		sfx.call(method_name)
+		if args.is_empty():
+			sfx.call(method_name)
+		else:
+			sfx.callv(method_name, args)
 
 
 func _resolve_bomb_blast_cells(entry: Dictionary, cell: Vector2i) -> Array[Vector2i]:

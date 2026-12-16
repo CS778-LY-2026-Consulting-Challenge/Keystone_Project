@@ -1,7 +1,7 @@
 ## Checks the collapse warning flash (#108) without a server: protocol validation, binary v2 decoding,
 ## scene instantiation inside Map without touching map.tscn, per-tile warning band bounds, flash cadence
 ## across the 5-second window, full-map resync preservation, transparent crack keying for the island map,
-## and minimap warning integration.
+## personal danger notices and minimap warning integration.
 ## Run from the repo root. The first command is only needed once on a fresh clone, to import the art:
 ##   godot --headless --path client --import
 ##   godot --headless --path client --script res://tools/checks/check_collapse_warning.gd
@@ -9,6 +9,7 @@
 extends SceneTree
 
 const CollapseWarningView = preload("res://match/map/collapse_warning.gd")
+const CollapsePlayerCue = preload("res://match/map/collapse_player_cue.gd")
 const Island = preload("res://match/map/island.gd")
 const ProtocolV0 = preload("res://network/protocol_v0.gd")
 const SnapshotCodec = preload("res://network/snapshot_codec.gd")
@@ -22,6 +23,28 @@ var _checks := 0
 var _failures := 0
 
 
+class CollapseAudioSpy extends Node:
+	var events: Array[Dictionary] = []
+
+	func play_warning() -> void:
+		events.append({"kind": "warning"})
+
+	func play_collapse_rumble(attenuation_db := 0.0) -> void:
+		events.append({"kind": "rumble", "db": attenuation_db})
+
+	func play_collapse_crack(attenuation_db := 0.0, pitch_scale := 1.0) -> void:
+		events.append({"kind": "crack", "db": attenuation_db, "pitch": pitch_scale})
+
+	func play_collapse_tick(seconds_left: int, attenuation_db := 0.0) -> void:
+		events.append({"kind": "tick", "sec": seconds_left, "db": attenuation_db})
+
+	func play_collapse_fall(attenuation_db := 0.0) -> void:
+		events.append({"kind": "fall", "db": attenuation_db})
+
+	func play_collapse_safe() -> void:
+		events.append({"kind": "safe"})
+
+
 func _initialize() -> void:
 	_run()
 
@@ -33,7 +56,10 @@ func _run() -> void:
 	_check_protocol_validation()
 	_check_binary_v2_warning_decode()
 	_check_transparent_crack_texture()
+	_check_flash_cap_and_inward_cracks()
 	await _check_warning_lifecycle()
+	await _check_smart_escape_and_player_cue()
+	await _check_staged_collapse_audio()
 	await _check_island_compatibility()
 	await process_frame
 	if _failures == 0:
@@ -85,8 +111,8 @@ func _check_transparent_crack_texture() -> void:
 	var img := tex.get_image()
 	_check(img != null and not img.is_empty(), "crack texture: image readable")
 	if img != null and not img.is_empty():
-		_check(img.get_width() == 16 * CollapseWarningView.CRACK_COLUMNS and img.get_height() == 32,
-			"crack texture: 16 pre-oriented variants x 2 stages of 16x16 pixel art")
+		_check(img.get_width() == 16 * CollapseWarningView.CRACK_COLUMNS and img.get_height() == 16 * CollapseWarningView.CRACK_STAGES,
+			"crack texture: all branch combinations and growth stages fit the atlas")
 		_check(img.get_pixel(0, 0).a == 0.0, "crack texture: background is transparent")
 		var opaque_crack_pixels := 0
 		for y in range(img.get_height()):
@@ -94,6 +120,201 @@ func _check_transparent_crack_texture() -> void:
 				if img.get_pixel(x, y).a > 0.5:
 					opaque_crack_pixels += 1
 		_check(opaque_crack_pixels > 0, "crack texture: fracture pixels drawn")
+		var joined := true
+		for y in range(16):
+			for x in range(16):
+				var col := CollapseWarningView.crack_variant_for(x, y)
+				var right := CollapseWarningView.crack_variant_for(x + 1, y)
+				var below := CollapseWarningView.crack_variant_for(x, y + 1)
+				var last := img.get_height() - 16
+				joined = joined and img.get_pixel(col * 16 + 15, last + 7).a == img.get_pixel(right * 16, last + 7).a
+				joined = joined and img.get_pixel(col * 16 + 7, last + 15).a == img.get_pixel(below * 16 + 7, last).a
+		_check(joined, "cracks meet across horizontal and vertical tile boundaries")
+
+
+func _check_flash_cap_and_inward_cracks() -> void:
+	var f0 := CollapseWarningView._flash_frequency_hz(0.0)
+	var f5 := CollapseWarningView._flash_frequency_hz(0.5)
+	var f1 := CollapseWarningView._flash_frequency_hz(1.0)
+	_check(f0 > 0.0 and f0 <= f5 and f5 <= f1 and f1 <= 2.0,
+		"flash cadence: ramps smoothly and stays <= 2.0 Hz for visual comfort (got %.2f -> %.2f -> %.2f)" % [f0, f5, f1])
+	var outer_early := CollapseWarningView.crack_stage_for(0.16, 4, 4, 0.0)
+	var inner_early := CollapseWarningView.crack_stage_for(0.16, 4, 4, 1.0)
+	_check(outer_early > inner_early,
+		"inward cracks: outer edge cracks ahead of inner edge (outer=%d, inner=%d)" % [outer_early, inner_early])
+	var outer_late := CollapseWarningView.crack_stage_for(0.95, 4, 4, 0.0)
+	var inner_late := CollapseWarningView.crack_stage_for(0.95, 4, 4, 1.0)
+	_check(outer_late == CollapseWarningView.CRACK_STAGES - 1 and inner_late == CollapseWarningView.CRACK_STAGES - 1,
+		"inward cracks: both outer and inner tiles reach full fracture before drop")
+
+
+func _check_smart_escape_and_player_cue() -> void:
+	var view: Node2D = (load(MATCH_SCENE_PATH) as PackedScene).instantiate()
+	root.add_child(view)
+	await process_frame
+
+	var map: Node2D = view.get_node("Map")
+	var warning_view: CollapseWarningView = map.get_collapse_warning_view()
+	var cue: CollapsePlayerCue = view._collapse_player_cue
+	_check(cue != null and cue.get_parent() == view, "player cue: CollapsePlayerCue instantiated by MatchView")
+
+	# Build a 12x12 arena where wave 1 warns inset 0..3 (safe inner square is 3..8).
+	var sz := Vector2i(12, 12)
+	view.start_match(_match_start("escape-bfs", sz, ".".repeat(sz.x * sz.y)), YOU)
+	# Put a solid wall directly east of (2, 5) at (3, 5) and above-east at (3, 4),
+	# leaving an open corridor south to (2, 6) -> (3, 6).
+	map.apply_tile_changes([
+		{"x": 3, "y": 5, "tile": "#"},
+		{"x": 3, "y": 4, "tile": "#"},
+	])
+	var snap := _snapshot("escape-bfs", 100, 55000, {"currentInset": 0, "nextInset": 3})
+	snap.players[0].x = 2
+	snap.players[0].y = 5
+	_check(view.apply_snapshot(snap), "escape BFS: snapshot applied")
+	_check(cue.is_cue_active(), "player cue: active while standing on collapsing ground")
+	_check(cue.get_display_digit() == 4, "player cue: shows '!' emblem at 5-4s remaining")
+	_check(cue.get_escape_status() == CollapseWarningView.EscapeStatus.CLEAR,
+		"escape BFS: finds open route around solid wall")
+	_check(cue.get_escape_direction() == Vector2i.DOWN,
+		"escape BFS: directs player DOWN around wall instead of into wall (got %s)" % cue.get_escape_direction())
+
+	# Put an active bomb blast on (2, 6) and (3, 6): BFS should reroute UP around (3, 4) to (3, 3).
+	var bomb_snap := _snapshot("escape-bfs", 101, 55050, {"currentInset": 0, "nextInset": 3})
+	bomb_snap.players[0].x = 2
+	bomb_snap.players[0].y = 5
+	bomb_snap["bombs"] = [{"bombId": 7, "x": 2, "y": 6, "fuseRemainingMs": 1200, "blastCells": [{"x": 2, "y": 6}, {"x": 3, "y": 6}]}]
+	_check(view.apply_snapshot(bomb_snap), "escape BFS: bomb hazard snapshot applied")
+	var hazard_route := warning_view.find_escape_route(Vector2i(2, 5), {Vector2i(2, 6): true, Vector2i(3, 6): true})
+	_check(hazard_route.status == CollapseWarningView.EscapeStatus.CLEAR and hazard_route.avoids_hazard
+		and hazard_route.direction == Vector2i.UP,
+		"escape BFS: avoids bomb blast corridor and routes UP (got %s)" % hazard_route)
+	_check(cue.get_escape_direction() == Vector2i.UP,
+		"player cue: live bomb hazard reroutes personal arrow UP")
+
+	# Surround (1, 5) on 3 sides with '#' and put a breakable crate '+' at (2, 5): must report BLOCKED_CRATE.
+	map.apply_tile_changes([
+		{"x": 1, "y": 4, "tile": "#"},
+		{"x": 1, "y": 6, "tile": "#"},
+		{"x": 0, "y": 5, "tile": "#"},
+		{"x": 2, "y": 5, "tile": "+"},
+	])
+	var crate_snap := _snapshot("escape-bfs", 102, 56000, {"currentInset": 0, "nextInset": 3})
+	crate_snap.players[0].x = 1
+	crate_snap.players[0].y = 5
+	_check(view.apply_snapshot(crate_snap), "escape crate: snapshot applied")
+	_check(cue.get_escape_status() == CollapseWarningView.EscapeStatus.BLOCKED_CRATE
+		and cue.get_escape_direction() == Vector2i.RIGHT,
+		"escape crate: detects crate-blocked exit and points toward crate")
+	_check(view._match_status.text == "Your tile is collapsing! Blast a crate to escape!",
+		"escape crate: HUD warns player to blast a crate")
+
+	# Replace crate with solid wall '#': must report TRAPPED.
+	map.apply_tile_changes([{"x": 2, "y": 5, "tile": "#"}])
+	var trapped_snap := _snapshot("escape-bfs", 103, 57100, {"currentInset": 0, "nextInset": 3})
+	trapped_snap.players[0].x = 1
+	trapped_snap.players[0].y = 5
+	_check(view.apply_snapshot(trapped_snap), "escape trapped: snapshot applied")
+	_check(cue.get_escape_status() == CollapseWarningView.EscapeStatus.TRAPPED
+		and cue.get_escape_direction() == Vector2i.ZERO,
+		"escape trapped: reports TRAPPED when walled in")
+
+	# Verify pixel countdown transitions 3 -> 2 -> 1 and clears immediately on safe ground.
+	warning_view.step_animation(0.6) # progress ~0.42 -> remaining ~2.9s -> digit 3
+	view._update_collapse_personal_cue(false)
+	_check(cue.get_display_digit() == 3, "player cue: switches to orange 3 at <= 3s (got %d)" % cue.get_display_digit())
+	_apply_at(view, "escape-bfs", 104, 58200, {"currentInset": 0, "nextInset": 3}, Vector2i(1, 5))
+	warning_view.step_animation(1.0) # progress ~0.64 -> remaining ~1.8s -> digit 2
+	view._update_collapse_personal_cue(false)
+	_check(cue.get_display_digit() == 2, "player cue: switches to red 2 at <= 2s (got %d)" % cue.get_display_digit())
+	_apply_at(view, "escape-bfs", 105, 59300, {"currentInset": 0, "nextInset": 3}, Vector2i(1, 5))
+	warning_view.step_animation(1.0) # progress ~0.86 -> remaining ~0.7s -> digit 1
+	view._update_collapse_personal_cue(false)
+	_check(cue.get_display_digit() == 1, "player cue: switches to urgent red 1 at <= 1s (got %d)" % cue.get_display_digit())
+
+	# Step onto safe ground (5, 5): personal cue hides immediately.
+	_apply_at(view, "escape-bfs", 106, 59350, {"currentInset": 0, "nextInset": 3}, Vector2i(5, 5))
+	_check(not cue.is_cue_active() and not cue.visible,
+		"player cue: disappears immediately when stepping onto safe ground")
+	view.free()
+
+
+func _check_staged_collapse_audio() -> void:
+	var real_sfx := root.get_node("SoundEffects")
+	real_sfx._ensure_streams()
+	for sound_id in [
+		real_sfx.Sound.COLLAPSE_RUMBLE,
+		real_sfx.Sound.COLLAPSE_CRACK,
+		real_sfx.Sound.COLLAPSE_TICK,
+		real_sfx.Sound.COLLAPSE_FALL,
+		real_sfx.Sound.COLLAPSE_SAFE,
+	]:
+		_check(real_sfx._streams.has(sound_id), "audio assets: SoundEffects loaded stream %d" % sound_id)
+
+	var view: Node2D = (load(MATCH_SCENE_PATH) as PackedScene).instantiate()
+	root.add_child(view)
+	await process_frame
+
+	real_sfx.name = "RealSoundEffects"
+	var spy := CollapseAudioSpy.new()
+	spy.name = "SoundEffects"
+	root.add_child(spy)
+
+	var big := Vector2i(40, 40)
+	view.start_match(_match_start("audio-collapse", big, ".".repeat(big.x * big.y)), YOU)
+	var map: Node2D = view.get_node("Map")
+	var warning_view: CollapseWarningView = map.get_collapse_warning_view()
+
+	# Start wave 1 while player stands in danger at (1, 20): full-volume rumble (0 dB).
+	_apply_at(view, "audio-collapse", 10, 55000, {"currentInset": 0, "nextInset": 3}, Vector2i(1, 20))
+	var rumbles := spy.events.filter(func(e: Dictionary) -> bool: return e.kind == "rumble")
+	_check(rumbles.size() == 1 and is_equal_approx(float(rumbles[0].db), 0.0),
+		"audio: rumble plays at 0 dB when player is in danger")
+
+	# Advance through cracks and 3-2-1 ticks while in danger.
+	var tick_times := [56300, 57100, 58100, 59100]
+	for idx in range(tick_times.size()):
+		_apply_at(view, "audio-collapse", 11 + idx, tick_times[idx], {"currentInset": 0, "nextInset": 3}, Vector2i(1, 20))
+		warning_view.step_animation(1.0)
+		view._update_collapse_personal_cue(false)
+	var cracks := spy.events.filter(func(e: Dictionary) -> bool: return e.kind == "crack")
+	var ticks := spy.events.filter(func(e: Dictionary) -> bool: return e.kind == "tick")
+	_check(cracks.size() == 3, "audio: three staged rock cracks fire during warning (got %d)" % cracks.size())
+	_check(ticks.size() == 3 and ticks[0].sec == 3 and ticks[1].sec == 2 and ticks[2].sec == 1,
+		"audio: final 3-2-1 countdown pips fire in order while in danger")
+
+	# Step onto safe ground (4, 20) while warning is still active: plays confirmation chime once.
+	_apply_at(view, "audio-collapse", 20, 59500, {"currentInset": 0, "nextInset": 3}, Vector2i(4, 20))
+	var safes := spy.events.filter(func(e: Dictionary) -> bool: return e.kind == "safe")
+	_check(safes.size() == 1, "audio: safe-escape confirmation chime plays when leaving danger")
+
+	# Collapse wave: plays falling crumble sound.
+	var fall_snap := _snapshot("audio-collapse", 21, 60000, null)
+	fall_snap.players[0].x = 4
+	fall_snap.players[0].y = 20
+	fall_snap["tileChanges"] = [{"x": 1, "y": 20, "tile": "~"}]
+	_check(view.apply_snapshot(fall_snap), "audio: collapse snapshot applied")
+	var falls := spy.events.filter(func(e: Dictionary) -> bool: return e.kind == "fall")
+	_check(falls.size() == 1, "audio: crumbling rock fall sound plays when tiles drop")
+
+	# Wave 2 while player stands deep inside the center (20, 20), far from inset 3..6:
+	# rumble is strongly attenuated and distant cracks are suppressed.
+	spy.events.clear()
+	_apply_at(view, "audio-collapse", 30, 70000, {"currentInset": 3, "nextInset": 6}, Vector2i(20, 20))
+	_apply_at(view, "audio-collapse", 31, 74000, {"currentInset": 3, "nextInset": 6}, Vector2i(20, 20))
+	warning_view.step_animation(2.0)
+	view._update_collapse_personal_cue(false)
+	var far_rumbles := spy.events.filter(func(e: Dictionary) -> bool: return e.kind == "rumble")
+	var far_cracks := spy.events.filter(func(e: Dictionary) -> bool: return e.kind == "crack")
+	var far_ticks := spy.events.filter(func(e: Dictionary) -> bool: return e.kind == "tick")
+	_check(far_rumbles.size() == 1 and float(far_rumbles[0].db) <= -14.0,
+		"audio: rumble is attenuated when player is far in the safe zone")
+	_check(far_cracks.is_empty() and far_ticks.is_empty(),
+		"audio: distant cracks and countdown ticks stay quiet deep in safe zone")
+
+	root.remove_child(spy)
+	spy.free()
+	real_sfx.name = "SoundEffects"
+	view.free()
 
 
 func _check_warning_lifecycle() -> void:
@@ -110,7 +331,21 @@ func _check_warning_lifecycle() -> void:
 		"idle: warning hidden and not processing at match start")
 
 	# Activate wave 1: inset 0 -> 3 at elapsedMs = 55000.
-	_apply(view, "collapse-1", 1100, 55000, {"currentInset": 0, "nextInset": 3})
+	var edge := _snapshot("collapse-1", 1100, 55000, {"currentInset": 0, "nextInset": 3})
+	edge.players[0].x = 2
+	_check(view.apply_snapshot(edge), "wave 1: local player starts on the last unsafe tile")
+	_check(view._match_status.text == "Your tile is collapsing! Move inward!", "wave 1: personal warning on unsafe ground")
+	for i in range(4):
+		var edge_tile: Vector2i = [Vector2i(10, 17), Vector2i(2, 10), Vector2i(10, 2), Vector2i(17, 10)][i]
+		var sides := warning_view._safe_sides(edge_tile)
+		_check(sides == 1 << i, "wave 1: chipped edge faces the safe side at %s" % edge_tile)
+		_check(warning_view._exit_direction(edge_tile, sides) == i, "wave 1: arrow points inward from %s" % edge_tile)
+	var narrow := Vector2i(2, 9)
+	_check(warning_view._exit_direction(narrow, 1 << 1) == -1, "wave 1: space arrows along a straight edge")
+	map.apply_tile_changes([{"x": 3, "y": 10, "tile": "+"}, {"x": 3, "y": 8, "tile": "#"}])
+	_check(warning_view._exit_direction(narrow, 1 << 1) == 1, "wave 1: isolated crossing keeps its arrow")
+	_check(warning_view._exit_direction(Vector2i(2, 10), 1 << 1) == -1, "wave 1: no arrow into a crate")
+	map.apply_tile_changes([{"x": 3, "y": 10, "tile": "."}, {"x": 3, "y": 8, "tile": "."}])
 	_check(map.is_collapse_warning_active() and warning_view.visible and warning_view.is_processing(),
 		"wave 1: warning active, visible and processing")
 	_check(warning_view.get_current_inset() == 0 and warning_view.get_next_inset() == 3,
@@ -136,6 +371,7 @@ func _check_warning_lifecycle() -> void:
 		elif saw_off:
 			saw_on_again = true
 	_check(saw_off and saw_on_again, "flash: tiles visibly flash off and back on during the warning")
+	_check(view._match_status.text == "Outer tiles collapsing", "wave 1: moving to safety clears the personal warning")
 	var mid_progress := warning_view.get_progress()
 	_check(mid_progress > 0.3 and mid_progress < 0.6, "progress: tracks 5-second server elapsedMs (got %.2f)" % mid_progress)
 
@@ -160,6 +396,7 @@ func _check_warning_lifecycle() -> void:
 	var collapse_snap := _snapshot("collapse-1", 1200, 60000, null)
 	collapse_snap["tileChanges"] = changes
 	_check(view.apply_snapshot(collapse_snap), "collapse: wave 1 collapse snapshot applied")
+	_check(view._match_status.text.is_empty(), "collapse: warning text clears when the wave ends")
 	_check(not map.is_collapse_warning_active() and not warning_view.visible and not warning_view.is_processing(),
 		"collapse: warning clears and stops processing once tiles fall")
 	_check(not view._map_overlay._warning_active and not view._map_overlay.is_processing(),
@@ -247,7 +484,7 @@ func _check_island_compatibility() -> void:
 		"island: finishes preparing standard waves and stops per-frame processing")
 	_apply(view, "island-warn", 1100, 55000, {"currentInset": 0, "nextInset": 5})
 	_check(warning_view.is_warning_active(), "island: warning activates cleanly on 100x100 island map")
-	_check(warning_view.get_island_band() == prepared, "island: first warning reuses the prepared contour and textures")
+	_check(warning_view.get_island_band() == prepared, "island: first warning reuses the prepared minimap textures")
 	if prepared != null:
 		var minimap_band := prepared.minimap_band.get_image()
 		_check(minimap_band.get_pixel(50, 6) == Color.WHITE and minimap_band.get_pixel(50, 50).a == 0.0,
@@ -258,21 +495,40 @@ func _check_island_compatibility() -> void:
 	_check(not warning_view.is_tile_warning(Vector2i(50, 50)), "island: centre of island stays safe during wave 1")
 	_check(warning_view.is_tile_warning(Vector2i(50, 6)) and warning_view.is_tile_warning(Vector2i(68, 12)),
 		"island: disconnected Wave 1 pockets (50, 6) and (68, 12) fold into Wave 1 warning")
-	_check(warning_view.get_contour_segment_count() > 0, "island: generates organic safe-zone contour border")
+	var corner_found := false
 	var wave1_warning_tiles := 0
 	for y in range(size.y):
 		for x in range(size.x):
 			if warning_view.is_tile_warning(Vector2i(x, y)):
 				wave1_warning_tiles += 1
+				var sides := warning_view._safe_sides(Vector2i(x, y))
+				if sides in [3, 6, 12, 9]:
+					corner_found = true
+	_check(corner_found, "island: coastline corners have two adjacent chipped edges")
 	_check(wave1_warning_tiles == 1236, "island: wave 1 warning matches server coastline band (got %d)" % wave1_warning_tiles)
+	var pocket := _snapshot("island-warn", 1101, 55050, {"currentInset": 0, "nextInset": 5})
+	pocket.players[0].x = 50
+	pocket.players[0].y = 6
+	_check(view.apply_snapshot(pocket) and view._match_status.text.begins_with("Your tile"),
+		"island: disconnected pockets trigger the personal warning")
+
+	# A completed wave and a preview restart both reuse masks from the previous warning.
+	_apply(view, "island-warn", 1200, 60000, null)
+	_apply(view, "island-warn", 1400, 70000, {"currentInset": 5, "nextInset": 10})
+	_check(warning_view.get_current_safe_mask().size() == size.x * size.y,
+		"island: clearing wave 1 preserves the starting mask for wave 2")
+	start.matchId = "island-restart"
+	view.start_match(start, YOU)
+	_apply(view, "island-restart", 1100, 55000, {"currentInset": 0, "nextInset": 5})
+	_check(warning_view.is_tile_warning(Vector2i(50, 6)), "island: restarting restores wave 1")
 
 	# Wave 6 folds disconnected pocket (54, 69) into Wave 6 warning.
-	_apply(view, "island-warn", 2600, 130000, {"currentInset": 25, "nextInset": 30})
+	_apply(view, "island-restart", 2600, 130000, {"currentInset": 25, "nextInset": 30})
 	_check(warning_view.is_tile_warning(Vector2i(54, 69)),
 		"island: disconnected Wave 6 pocket (54, 69) folds into Wave 6 warning")
 
-	# Wave 9 leaves the exact 99-tile central compass arena matching server/test/game.test.js.
-	_apply(view, "island-warn", 3500, 175000, {"currentInset": 40, "nextInset": 45})
+	# Legacy coastline rooms still use the original 99-tile arena.
+	_apply(view, "island-restart", 3500, 175000, {"currentInset": 40, "nextInset": 45})
 	var wave9_safe := 0
 	for y in range(size.y):
 		for x in range(size.x):
@@ -280,6 +536,32 @@ func _check_island_compatibility() -> void:
 				wave9_safe += 1
 	_check(wave9_safe == 99 and warning_view.is_tile_safe_after_wave(Vector2i(50, 50)),
 		"island: wave 9 leaves the exact 99-tile central compass arena (got %d)" % wave9_safe)
+
+	start.matchId = "octagon"
+	start.symmetricFinal = true
+	view.start_match(start, YOU)
+	_apply(view, "octagon", 3500, 175000, {"currentInset": 40, "nextInset": 45})
+	var final_mask := warning_view.get_next_safe_mask()
+	var exact := true
+	for y in range(size.y):
+		for x in range(size.x):
+			var dx := absf(x - 49.5)
+			var dy := absf(y - 49.5)
+			var inside := maxf(dx, dy) <= 7.5 and dx + dy <= 10.0
+			if inside != (final_mask[y * size.x + x] == 1):
+				exact = false
+	var pillars := 0
+	for y in range(42, 58):
+		for x in range(42, 58):
+			if final_mask[y * size.x + x] and map.tile_at(Vector2i(x, y)) == "#":
+				pillars += 1
+				_check(map.tile_at(Vector2i(99 - x, y)) == "#" and map.tile_at(Vector2i(x, 99 - y)) == "#",
+					"island: final pillar at (%d, %d) has both reflections" % [x, y])
+	_check(pillars == 12, "island: twelve pillars survive wave 9")
+	_check(exact and final_mask.count(1) == 196, "island: wave 9 leaves the centered octagon")
+	_check(warning_view.get_current_safe_mask().count(1) == 320, "island: wave 8 is unchanged")
+	_check(map.apply_full_tiles(tiles) and warning_view.get_next_safe_mask() == final_mask,
+		"island: resync keeps the negotiated final arena")
 
 	# Collapse status banner must sit clear of the area-name label (AREA_TOP = 100, height ~50).
 	var status_container: Control = view._match_status.get_parent()
@@ -313,6 +595,13 @@ func _snapshot(match_id: String, tick: int, elapsed_ms: int, warning: Variant) -
 
 func _apply(view: Node2D, match_id: String, tick: int, elapsed_ms: int, warning: Variant) -> void:
 	_check(view.apply_snapshot(_snapshot(match_id, tick, elapsed_ms, warning)), "snapshot %d applied" % tick)
+
+
+func _apply_at(view: Node2D, match_id: String, tick: int, elapsed_ms: int, warning: Variant, pos: Vector2i) -> void:
+	var snap := _snapshot(match_id, tick, elapsed_ms, warning)
+	snap.players[0].x = pos.x
+	snap.players[0].y = pos.y
+	_check(view.apply_snapshot(snap), "snapshot %d applied" % tick)
 
 
 func _json_snapshot(warning: Variant) -> Dictionary:

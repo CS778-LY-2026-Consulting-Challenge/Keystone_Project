@@ -4,7 +4,7 @@ extends Node2D
 ##
 ## Instantiated by map.gd (without editing map.tscn). Draws varied 16x16 pixel-art fractures
 ## in the shared #1B1826 ink so both the island map and plain tiles stay readable, paired with
-## a high-contrast per-tile flash and safe-zone contour border. On the island map, the warning
+## a pulsing tint and chipped edges on the falling side of the boundary. On the island map, the warning
 ## band and border follow the island's organic coastline using exact integer squared Euclidean
 ## distance matching server/src/combat.js.
 
@@ -15,6 +15,10 @@ const BYTE_SOLID := 35 # '#'
 const BYTE_BREAKABLE := 43 # '+'
 const BYTE_HOLE := 126 # '~'
 
+enum EscapeStatus { SAFE, CLEAR, BLOCKED_CRATE, TRAPPED }
+const ESCAPE_BFS_MAX_VISITED := 640
+const AUDIO_SCAN_MAX_RADIUS := 12
+
 ## Exact integer scale matching server/src/combat.js ISLAND_INSET_SCALE:
 ## land tile collapses when distSq * 10000 <= (inset * ISLAND_INSET_SCALE)^2.
 const ISLAND_INSET_SCALE := 87
@@ -24,108 +28,81 @@ const ISLAND_WAVE_STEP := 5
 const ISLAND_LAST_INSET := 45
 
 const WARNING_DURATION_SEC := 5.0
-const DEEP_CRACK_PROGRESS := 0.45
-const WALL_CRACK_PROGRESS := 0.25
-const TREMOR_START_PROGRESS := 0.55
+const WALL_CRACK_PROGRESS := 0.22
+const PHASE2_FRACTURE_PROGRESS := 0.4
 const URGENT_PROGRESS := 0.6
+const PHASE3_SUBSIDE_PROGRESS := 0.8
 
-## Flash frequency in Hz: steady warning early, faster urgent flashes in the final two seconds.
-const FLASH_FREQ_START_HZ := 1.8
-const FLASH_FREQ_URGENT_HZ := 3.2
-const FLASH_FREQ_END_HZ := 5.0
+## Flash frequency in Hz: capped at 2.0 Hz (Xbox XAG 118 comfort) while urgency shifts to cracks,
+## subsidence, personal countdown and staged audio instead of whole-map rapid flashing.
+const FLASH_FREQ_START_HZ := 1.2
+const FLASH_FREQ_URGENT_HZ := 1.7
+const FLASH_FREQ_END_HZ := 2.0
 
-## High-contrast palette that remains readable over grass, desert, ice and volcano terrain.
-const FLASH_COLOR_EARLY := Color("ff5a24")
-const FLASH_COLOR_URGENT := Color("ff241a")
-const FLASH_HIGHLIGHT_EARLY := Color("ffe680")
-const FLASH_HIGHLIGHT_URGENT := Color("fff4c2")
-const SAFE_BORDER_EARLY := Color("ffd84a")
-const SAFE_BORDER_URGENT := Color("ff3b30")
+## Keep collapse distinct from orange blast previews, even between pulses (#437).
+const FLASH_COLOR_EARLY := Color("cb1041")
+const FLASH_COLOR_URGENT := Color("eb0841")
+const SAFE_BORDER_EARLY := Color("7ee0a1")
+const SAFE_BORDER_URGENT := Color("c4ffed")
 const WALL_CRACK_COLOR := ArtStyle.MARKER_OUTLINE_COLOR
+const ABYSS_GAP_COLOR := Color("111822")
+const CLIFF_LIP_COLOR := Color("8c4a36")
 
-## Four 16x16 pixel-art fracture patterns ('1' = early hairline crack, '2' = deeper branch),
-## pre-baked across all 4 flip orientations (16 total columns) so every draw call uses a strictly
-## positive Rect2 inside the tile with zero bleed onto neighboring tiles.
-const CRACK_VARIANTS := 4
-const CRACK_ORIENTATIONS := 4
-const CRACK_COLUMNS := CRACK_VARIANTS * CRACK_ORIENTATIONS
-const CRACK_PATTERNS: Array = [
-	[
-		"................",
-		"..2.............",
-		"...2............",
-		"....1...........",
-		"....11..........",
-		".....11..2......",
-		"......1.2.......",
-		"......12........",
-		".......11.......",
-		".....22.1.......",
-		"....2...11......",
-		".........1......",
-		"..........12....",
-		"...........22...",
-		"............2...",
-		"................",
-	],
-	[
-		"................",
-		"...........2....",
-		"..........2.....",
-		".........1......",
-		"........11......",
-		".......1........",
-		".....211........",
-		"....2..1........",
-		"...2...11.......",
-		"..2.....1.......",
-		"........11......",
-		"......22.1......",
-		".....2...2......",
-		"..........2.....",
-		"...........2....",
-		"................",
-	],
-	[
-		"................",
-		"................",
-		".......2........",
-		".......2........",
-		"......2.........",
-		"..2..1..........",
-		"...1111.........",
-		"......111.......",
-		"........1111....",
-		".....2....1.2...",
-		"....2......22...",
-		"....2...........",
-		"...2............",
-		"................",
-		"................",
-		"................",
-	],
-	[
-		"................",
-		"................",
-		"....2...........",
-		".....2....2.....",
-		"......1..2......",
-		"......1.1.......",
-		".......11.......",
-		"....111112......",
-		"...2...1..22....",
-		"..2....1....2...",
-		".......1........",
-		"......2.2.......",
-		".....2...2......",
-		"..........2.....",
-		"................",
-		"................",
-	],
+# Four shared edge bits select the connected branches. Two variations keep the
+# junctions irregular. Each row grows the same fracture instead of replacing it.
+const CRACK_COLUMNS := 32
+const CRACK_STAGES := 6
+const CRACK_PATHS := [
+	[Vector2i(0, 0), Vector2i(-1, -1), Vector2i(-1, -2), Vector2i(-2, -3),
+		Vector2i(-1, -4), Vector2i(0, -4), Vector2i(1, -5), Vector2i(0, -6), Vector2i(0, -7)],
+	[Vector2i(0, 0), Vector2i(1, 0), Vector2i(2, -1), Vector2i(2, -2),
+		Vector2i(1, -3), Vector2i(1, -4), Vector2i(0, -5), Vector2i(-1, -6), Vector2i(0, -7)],
 ]
-
-## Procedural 16x16 pixel-art crack atlas: 16 pre-oriented variants (columns: 4 patterns x 4 flips) x 2 stages (rows: hairline, deep).
 var _crack_texture: Texture2D
+
+# One 16 px sign and four rotations each of the arrow and chipped edge, using the HUD palette.
+const PALETTE = preload("res://screens/ui/ui_palette.tres")
+const DIRECTIONS := [Vector2i.UP, Vector2i.RIGHT, Vector2i.DOWN, Vector2i.LEFT]
+const WARNING_SIGN := [
+	"......####......",
+	".....#HHHH#.....",
+	".....#HYYY#.....",
+	"....#HYYYYY#....",
+	"....#HY##YY#....",
+	"...#HYY##YYY#...",
+	"...#HYY##YYY#...",
+	"..#HYYY##YYYY#..",
+	"..#HYYYYYYYYY#..",
+	".#HYYYY##YYYYY#.",
+	".#YYYYY##YYYYY#.",
+	".#YYYYYYYYYYYY#.",
+	".#DDDDDDDDDDDD#.",
+	"..############..",
+]
+# A broken seam rather than a continuous outline. Rotations stay inside the unsafe cell.
+const CHIPPED_EDGE := [
+	"###..#######..##",
+	"..##..L###...##.",
+	"...L....#....L..",
+	"........L.......",
+]
+const EXIT_ARROW := [
+	".......##.......",
+	"......#HH#......",
+	".....#HWWY#.....",
+	"....#HWYYYY#....",
+	"...#HWYYYYYY#...",
+	"..#HYYYYYYYYD#..",
+	"..#DDDHYYYDDD#..",
+	"...###HYYD###...",
+	".....#HYYD#.....",
+	".....#HYYD#.....",
+	".....#DDDD#.....",
+	"......####......",
+]
+# Hold, hop two pixels toward safety, then settle back on the tile.
+const ARROW_STEPS := [0, 0, 0, 1, 2, 2, 1, 0]
+var _markers: Texture2D
 
 var _map_size := Vector2i.ZERO
 var _tile_size := Vector2(96.0, 96.0)
@@ -138,6 +115,7 @@ var _island_solid := PackedByteArray()
 var _safe_masks: Dictionary[int, PackedByteArray] = {}
 var _island_bands: Dictionary[Vector2i, IslandBand] = {}
 var _prepare_inset := 0
+var _symmetric_final := false
 var _web_warning_warmed := false
 ## Pruned safe-land masks for currentInset and nextInset when island coastline collapse is active.
 var _current_safe_mask := PackedByteArray()
@@ -148,19 +126,18 @@ var _current_inset := 0
 var _next_inset := 0
 var _current_threshold_sq := 0
 var _next_threshold_sq := 0
+var _band_outer_dist := 0.0
+var _band_inner_dist := 1.0
 var _start_elapsed_ms := -1
 var _has_server_clock := false
 var _target_progress := 0.0
 var _progress := 0.0
 var _anim_time := 0.0
 var _flash_phase := 0.0
-var _inner_rect := Rect2()
 var _island_band: IslandBand
 
 
 class IslandBand:
-	## Packed pairs of endpoints (start, end) forming the safe-zone contour.
-	var contour := PackedVector2Array()
 	var minimap_band: ImageTexture
 	var minimap_border: ImageTexture
 
@@ -177,13 +154,11 @@ class WarningShaderWarmup extends Node2D:
 		draw_texture_rect_region(cracks, Rect2(50, 8, 16, 16), Rect2(0, 0, 16, 16), Color(1, 1, 1, 0.75))
 		draw_rect(Rect2(45, 40, 24, 15), Color(1.0, 0.16, 0.08, 0.5))
 		draw_rect(Rect2(46, 41, 22, 13), Color(1.0, 0.87, 0.5, 0.3), false, 2.0)
-		var edges := PackedVector2Array([Vector2(8, 64), Vector2(37, 64), Vector2(37, 64), Vector2(49, 77)])
-		draw_multiline(edges, Color(0.1, 0.09, 0.15, 0.9), 4.0)
-		draw_multiline(edges, Color(1.0, 0.24, 0.18, 0.85), 2.0)
 		RenderingServer.frame_post_draw.connect(get_parent().queue_free, CONNECT_ONE_SHOT | CONNECT_DEFERRED)
 
 
 func _ready() -> void:
+	_markers = _build_markers()
 	hide()
 	set_process(false)
 	_ensure_crack_texture()
@@ -247,7 +222,8 @@ func set_board(
 		origin: Vector2,
 		tile_bytes: PackedByteArray,
 		island_dist_sq: PackedInt32Array = PackedInt32Array(),
-		island_solid: PackedByteArray = PackedByteArray()
+		island_solid: PackedByteArray = PackedByteArray(),
+		symmetric_final: bool = false
 ) -> void:
 	var next_tile_size := Vector2(maxf(float(tile_size.x), 1.0), maxf(float(tile_size.y), 1.0))
 	var total := map_size.x * map_size.y
@@ -256,7 +232,7 @@ func set_board(
 		island_solid = PackedByteArray()
 	var board_changed := (
 		map_size != _map_size or next_tile_size != _tile_size or origin != _origin
-		or island_dist_sq != _island_dist_sq or island_solid != _island_solid
+		or island_dist_sq != _island_dist_sq or island_solid != _island_solid or symmetric_final != _symmetric_final
 	)
 	_tile_bytes = tile_bytes
 	if not board_changed:
@@ -268,6 +244,7 @@ func set_board(
 	_origin = origin
 	_island_dist_sq = island_dist_sq
 	_island_solid = island_solid
+	_symmetric_final = symmetric_final
 	_safe_masks.clear()
 	_island_bands.clear()
 	_prepare_inset = 0
@@ -352,10 +329,10 @@ func clear_warning() -> void:
 	_progress = 0.0
 	_anim_time = 0.0
 	_flash_phase = 0.0
-	_inner_rect = Rect2()
 	_island_band = null
-	_current_safe_mask.clear()
-	_next_safe_mask.clear()
+	# Detach from the cached masks. Clearing them in place erases the next wave's starting land.
+	_current_safe_mask = PackedByteArray()
+	_next_safe_mask = PackedByteArray()
 	hide()
 	set_process(_has_pending_island_band())
 
@@ -404,13 +381,6 @@ func get_progress() -> float:
 	return _progress
 
 
-func get_contour_segment_count() -> int:
-	if _island_band == null:
-		return 0
-	@warning_ignore("integer_division")
-	return _island_band.contour.size() / 2
-
-
 ## Returns the shaped flash intensity in [0.0, 1.0] for the current animation frame.
 func get_flash_strength() -> float:
 	if not _active:
@@ -448,6 +418,153 @@ func is_tile_safe_after_wave(tile: Vector2i) -> bool:
 		and tile.x < _map_size.x - _next_inset
 		and tile.y < _map_size.y - _next_inset
 	)
+
+
+## Returns remaining seconds in [0.0, WARNING_DURATION_SEC] for the active warning wave.
+func get_remaining_seconds() -> float:
+	if not _active:
+		return 0.0
+	return maxf(0.0, (1.0 - _progress) * WARNING_DURATION_SEC)
+
+
+## Returns the nearest Chebyshev distance in tiles from tile to any active warning tile
+## (0 when tile itself is in danger, or AUDIO_SCAN_MAX_RADIUS + 1 when farther away).
+func distance_to_warning_band(tile: Vector2i, max_radius: int = AUDIO_SCAN_MAX_RADIUS) -> int:
+	if not _active or _map_size == Vector2i.ZERO:
+		return max_radius + 1
+	if is_tile_warning(tile):
+		return 0
+	for r in range(1, max_radius + 1):
+		var y_top := tile.y - r
+		var y_bot := tile.y + r
+		for x in range(tile.x - r, tile.x + r + 1):
+			if is_tile_warning(Vector2i(x, y_top)) or is_tile_warning(Vector2i(x, y_bot)):
+				return r
+		var x_left := tile.x - r
+		var x_right := tile.x + r
+		for y in range(tile.y - r + 1, tile.y + r):
+			if is_tile_warning(Vector2i(x_left, y)) or is_tile_warning(Vector2i(x_right, y)):
+				return r
+	return max_radius + 1
+
+
+## Finds the best escape direction from start_tile to the nearest safe walkable tile.
+## Pass 1 avoids solid walls, crates and active bomb/explosion hazard_cells.
+## Pass 2 relaxes hazard_cells if a bomb temporarily crosses every open corridor.
+## Pass 3 checks if blasting through a breakable crate ('+') opens a path to safety.
+func find_escape_route(start_tile: Vector2i, hazard_cells: Dictionary = {}) -> Dictionary:
+	if not _active or not is_tile_warning(start_tile):
+		return {
+			"status": EscapeStatus.SAFE,
+			"direction": Vector2i.ZERO,
+			"steps": 0,
+			"target": start_tile,
+			"avoids_hazard": true,
+		}
+	if not hazard_cells.is_empty():
+		var safe_route := _bfs_escape(start_tile, hazard_cells, false)
+		if not safe_route.is_empty():
+			return safe_route
+	var open_route := _bfs_escape(start_tile, {}, false)
+	if not open_route.is_empty():
+		open_route["avoids_hazard"] = hazard_cells.is_empty()
+		return open_route
+	var crate_route := _bfs_escape(start_tile, {}, true)
+	if not crate_route.is_empty():
+		crate_route["status"] = EscapeStatus.BLOCKED_CRATE
+		crate_route["avoids_hazard"] = false
+		return crate_route
+	return {
+		"status": EscapeStatus.TRAPPED,
+		"direction": Vector2i.ZERO,
+		"steps": -1,
+		"target": Vector2i(-1, -1),
+		"avoids_hazard": false,
+	}
+
+
+func _is_walkable_byte(tile_byte: int) -> bool:
+	return tile_byte != 0 and tile_byte != BYTE_SOLID and tile_byte != BYTE_BREAKABLE and tile_byte != BYTE_HOLE
+
+
+func _bfs_escape(start_tile: Vector2i, hazard_cells: Dictionary, allow_crates: bool) -> Dictionary:
+	var w := _map_size.x
+	var h := _map_size.y
+	if w <= 0 or h <= 0 or _tile_bytes.size() != w * h:
+		return {}
+	var start_idx := start_tile.y * w + start_tile.x
+	var visited: Dictionary[int, bool] = {start_idx: true}
+	# Queue entries: [tile_x, tile_y, first_dir_index, steps].
+	# When allow_crates is true, open floor steps expand before crate-breaking steps (0-1 style).
+	var open_q: Array[Vector4i] = []
+	var crate_q: Array[Vector4i] = []
+	for dir_i in range(DIRECTIONS.size()):
+		var next: Vector2i = start_tile + DIRECTIONS[dir_i]
+		if next.x < 0 or next.y < 0 or next.x >= w or next.y >= h:
+			continue
+		var nidx := next.y * w + next.x
+		var b := _tile_bytes[nidx]
+		if b == BYTE_SOLID or b == BYTE_HOLE:
+			continue
+		var is_crate := b == BYTE_BREAKABLE
+		if is_crate and not allow_crates:
+			continue
+		if not is_crate and not _is_walkable_byte(b):
+			continue
+		if not hazard_cells.is_empty() and hazard_cells.has(next):
+			continue
+		visited[nidx] = true
+		var node := Vector4i(next.x, next.y, dir_i, 1)
+		if is_crate:
+			crate_q.append(node)
+		else:
+			open_q.append(node)
+
+	var open_head := 0
+	var crate_head := 0
+	var expanded := 0
+	while (open_head < open_q.size() or crate_head < crate_q.size()) and expanded < ESCAPE_BFS_MAX_VISITED:
+		var cur: Vector4i
+		if open_head < open_q.size():
+			cur = open_q[open_head]
+			open_head += 1
+		else:
+			cur = crate_q[crate_head]
+			crate_head += 1
+		expanded += 1
+		var tile := Vector2i(cur.x, cur.y)
+		if is_tile_safe_after_wave(tile):
+			return {
+				"status": EscapeStatus.CLEAR,
+				"direction": DIRECTIONS[cur.z],
+				"steps": cur.w,
+				"target": tile,
+				"avoids_hazard": true,
+			}
+		for dir_i in range(DIRECTIONS.size()):
+			var next: Vector2i = tile + DIRECTIONS[dir_i]
+			if next.x < 0 or next.y < 0 or next.x >= w or next.y >= h:
+				continue
+			var nidx := next.y * w + next.x
+			if visited.has(nidx):
+				continue
+			var b := _tile_bytes[nidx]
+			if b == BYTE_SOLID or b == BYTE_HOLE:
+				continue
+			var is_crate := b == BYTE_BREAKABLE
+			if is_crate and not allow_crates:
+				continue
+			if not is_crate and not _is_walkable_byte(b):
+				continue
+			if not hazard_cells.is_empty() and hazard_cells.has(next):
+				continue
+			visited[nidx] = true
+			var node := Vector4i(next.x, next.y, cur.z, cur.w + 1)
+			if is_crate:
+				crate_q.append(node)
+			else:
+				open_q.append(node)
+	return {}
 
 
 func get_crack_texture() -> Texture2D:
@@ -488,53 +605,18 @@ func _draw() -> void:
 		y_start = maxi(y_start, _current_inset)
 		y_end = mini(y_end, _map_size.y - _current_inset)
 	if x_start >= x_end or y_start >= y_end:
-		_draw_safe_border(progress, flash, art_scale)
 		return
 
 	var crack_tex := _ensure_crack_texture()
 	var cell_px := float(ArtStyle.TILE_SIZE)
-	var stage_row := 0.0 if progress < DEEP_CRACK_PROGRESS else cell_px
-	var crack_alpha := clampf(_anim_time / 0.30, 0.40, 0.92)
-	var crack_mod := Color(1.0, 1.0, 1.0, crack_alpha)
-
-	var tremor_amp := 0.0
-	if progress >= TREMOR_START_PROGRESS:
-		var t_shake := (progress - TREMOR_START_PROGRESS) / (1.0 - TREMOR_START_PROGRESS)
-		tremor_amp = lerpf(0.15, 0.45, t_shake * t_shake) * art_scale
-
-	# Pass 1: varied 16x16 pixel-art cracks on floor and wall tiles in one GPU batch.
-	var show_wall_cracks := progress >= WALL_CRACK_PROGRESS
-	for y in range(y_start, y_end):
-		var row_offset := y * _map_size.x
-		var base_y := _origin.y + y * ts.y
-		for x in range(x_start, x_end):
-			var idx := row_offset + x
-			var b := _tile_bytes[idx]
-			if b == BYTE_HOLE or not _is_index_in_band(x, y, idx):
-				continue
-			if b != BYTE_FLOOR and not show_wall_cracks:
-				continue
-			var px := _origin.x + x * ts.x
-			var py := base_y
-			if tremor_amp > 0.0:
-				var h := _tile_hash(x, y)
-				px += sin(_anim_time * 48.0 + h * TAU) * tremor_amp
-				py += cos(_anim_time * 54.0 + h * TAU * 1.7) * tremor_amp * 0.7
-			var col := crack_variant_for(x, y)
-			var src := Rect2(float(col) * cell_px, stage_row, cell_px, cell_px)
-			draw_texture_rect_region(crack_tex, Rect2(px, py, ts.x, ts.y), src, crack_mod)
-
-	# Pass 2: per-tile danger flash tint and subtle corner/edge highlight in one untextured batch.
+	# Underlay the warning symbols with a calm, continuous danger tint (capped at 2 Hz pulse)
+	# plus gradual darkening across the three collapse phases so urgency reads without harsh strobing.
 	var fill := FLASH_COLOR_EARLY.lerp(FLASH_COLOR_URGENT, progress)
-	fill.a = lerpf(0.06, 0.14, progress) + flash * lerpf(0.30, 0.36, progress)
-
-	var show_highlight := flash > 0.45
-	var highlight := FLASH_HIGHLIGHT_EARLY.lerp(FLASH_HIGHLIGHT_URGENT, progress)
-	highlight.a = clampf((flash - 0.45) / 0.55, 0.0, 1.0) * lerpf(0.32, 0.58, progress)
-	var tile_inset := 0.5 * art_scale
-	var tile_inner_w := maxf(ts.x - tile_inset * 2.0, 1.0)
-	var tile_inner_h := maxf(ts.y - tile_inset * 2.0, 1.0)
-	var highlight_w := maxf(0.45 * art_scale, 1.0)
+	fill.a = lerpf(0.36, 0.56, progress) + flash * 0.08
+	var darken_alpha := lerpf(0.06, 0.24, smoothstep(0.0, 0.85, progress))
+	var darken := Color(PALETTE.hole.r, PALETTE.hole.g, PALETTE.hole.b, darken_alpha)
+	var phase2 := smoothstep(PHASE2_FRACTURE_PROGRESS, 0.75, progress)
+	var phase3 := progress >= PHASE3_SUBSIDE_PROGRESS
 
 	for y in range(y_start, y_end):
 		var row_offset := y * _map_size.x
@@ -545,35 +627,134 @@ func _draw() -> void:
 			if b == BYTE_HOLE or not _is_index_in_band(x, y, idx):
 				continue
 			var px := _origin.x + x * ts.x
-			draw_rect(Rect2(px, py, ts.x, ts.y), fill, true)
-			if show_highlight:
-				draw_rect(
-					Rect2(px + tile_inset, py + tile_inset, tile_inner_w, tile_inner_h),
-					highlight,
-					false,
-					highlight_w
-				)
+			var tile_rect := Rect2(px, py, ts.x, ts.y)
+			draw_rect(tile_rect, darken, true)
+			draw_rect(tile_rect, fill, true)
+			if phase3:
+				var inward := _band_inward_ratio(x, y, idx)
+				var subside := clampf((progress - PHASE3_SUBSIDE_PROGRESS - inward * 0.1) / 0.12, 0.0, 1.0)
+				if subside > 0.0:
+					# Expose a rocky cliff drop only along real shear edges (below safe ground or where outer slabs sink faster).
+					var above_in_band := y > 0 and _tile_bytes[idx - _map_size.x] != BYTE_HOLE and _is_index_in_band(x, y - 1, idx - _map_size.x)
+					var shear := subside
+					if above_in_band:
+						var above_inward := _band_inward_ratio(x, y - 1, idx - _map_size.x)
+						var above_subside := clampf((progress - PHASE3_SUBSIDE_PROGRESS - above_inward * 0.1) / 0.12, 0.0, 1.0)
+						shear = maxf(0.0, subside - above_subside)
+					if shear >= 0.25 or (not above_in_band and y > 0 and is_tile_safe_after_wave(Vector2i(x, y - 1))):
+						var drop_px := art_scale * clampf(ceilf(shear * 3.0), 1.0, 3.0)
+						draw_rect(Rect2(px, py, ts.x, drop_px), ABYSS_GAP_COLOR, true)
+						draw_rect(Rect2(px, py + drop_px, ts.x, art_scale), Color(CLIFF_LIP_COLOR, 0.78), true)
 
-	# Pass 3: high-contrast safe-zone perimeter border along nextInset.
-	_draw_safe_border(progress, flash, art_scale)
+	# Draw symbols, inward-creeping fractures, and phase micro-debris over the tint so dark outlines survive.
+	var show_wall_cracks := progress >= WALL_CRACK_PROGRESS
+	var arrow_step := art_scale * float(ARROW_STEPS[int(_anim_time * 10.0) % ARROW_STEPS.size()])
+	var sign_lift := Vector2.UP * art_scale * roundf(0.5 + 0.5 * sin(_anim_time * 5.0))
+	for y in range(y_start, y_end):
+		var row_offset := y * _map_size.x
+		for x in range(x_start, x_end):
+			var idx := row_offset + x
+			var b := _tile_bytes[idx]
+			if b == BYTE_HOLE or not _is_index_in_band(x, y, idx):
+				continue
+			var pos := _origin + Vector2(x, y) * ts
+			var inward := _band_inward_ratio(x, y, idx)
+			var th := _tile_hash(x, y)
+			var slab_shift := Vector2.ZERO
+			if phase3:
+				var subside := clampf((progress - PHASE3_SUBSIDE_PROGRESS - inward * 0.1) / 0.12, 0.0, 1.0)
+				if subside > 0.0:
+					slab_shift.y += art_scale * floorf(subside * 3.0)
+			elif phase2 > 0.0 and th > 0.45:
+				# Subtle tectonic height step between fracturing tiles.
+				var settle := 1.0 if sin(_anim_time * 6.0 + th * TAU) > 0.25 else 0.0
+				slab_shift.y += art_scale * settle * (1.0 if th > 0.7 else -0.5)
+			if b == BYTE_FLOOR or show_wall_cracks:
+				var stage := crack_stage_for(progress, x, y, inward)
+				if stage >= 0:
+					var col := crack_variant_for(x, y)
+					var src := Rect2(col * cell_px, stage * cell_px, cell_px, cell_px)
+					draw_texture_rect_region(crack_tex, Rect2(pos + slab_shift, ts), src)
+					# Phase 1+: occasional tiny bouncing pebbles on cracked tiles.
+					if stage >= 1 and ((x * 7 + y * 13) & 3) == 0:
+						_draw_warning_pebble(pos + slab_shift, ts, art_scale, th, progress)
+					# Phase 2+: gentle pixel dust puff rising off deep fractures.
+					if phase2 > 0.0 and stage >= 3 and ((x * 5 + y * 11) % 5) == 0:
+						_draw_warning_dust(pos + slab_shift, ts, art_scale, th, phase2)
+			var tile := Vector2i(x, y)
+			var sides := _safe_sides(tile)
+			for i in range(DIRECTIONS.size()):
+				if sides & (1 << i):
+					var edge := Rect2((5 + i) * cell_px, 0, cell_px, cell_px)
+					draw_texture_rect_region(_markers, Rect2(pos, ts), edge, Color(1, 1, 1, 0.72))
+			if b == BYTE_FLOOR:
+				var direction := _exit_direction(tile, sides) if sides else -1
+				if direction >= 0:
+					var offset := Vector2(DIRECTIONS[direction]) * arrow_step
+					var arrow := Rect2((direction + 1) * cell_px, 0, cell_px, cell_px)
+					draw_texture_rect_region(_markers, Rect2(pos + offset, ts), arrow, Color(1, 1, 1, 0.88))
+					continue
+				if not sides and (x + 3 * y) % 16 == 0:
+					draw_texture_rect_region(_markers, Rect2(pos + sign_lift, ts), Rect2(0, 0, cell_px, cell_px), Color(1, 1, 1, 0.85))
+					continue
 
 
-func _draw_safe_border(progress: float, flash: float, art_scale: float) -> void:
-	var outer_w := maxf(1.6 * art_scale, 2.0)
-	var inner_w := maxf(0.95 * art_scale, 1.0)
-	var casing := Color(WALL_CRACK_COLOR, 0.72 + 0.22 * flash)
-	var border := SAFE_BORDER_EARLY.lerp(SAFE_BORDER_URGENT, progress)
-	border.a = 0.62 + 0.38 * flash
-	if is_island_shaped():
-		if _island_band == null or _island_band.contour.is_empty():
-			return
-		draw_multiline(_island_band.contour, casing, outer_w)
-		draw_multiline(_island_band.contour, border, inner_w)
-		return
-	if _inner_rect.size.x <= 0.0 or _inner_rect.size.y <= 0.0:
-		return
-	draw_rect(_inner_rect, casing, false, outer_w)
-	draw_rect(_inner_rect, border, false, inner_w)
+# Each bit represents one side of a warning tile, clockwise from the top.
+func _safe_sides(tile: Vector2i) -> int:
+	var sides := 0
+	for i in range(DIRECTIONS.size()):
+		if is_tile_safe_after_wave(tile + DIRECTIONS[i]):
+			sides |= 1 << i
+	return sides
+
+
+# Mark only crossings between open floor tiles. A safe wall is not an exit.
+func _exit_direction(tile: Vector2i, sides: int) -> int:
+	for i in range(DIRECTIONS.size()):
+		if not (sides & (1 << i)):
+			continue
+		var next: Vector2i = tile + DIRECTIONS[i]
+		if _tile_bytes[next.y * _map_size.x + next.x] != BYTE_FLOOR:
+			continue
+		# Space arrows along long shores, but keep a marker at isolated crossings.
+		var along: Vector2i = DIRECTIONS[(i + 1) % 4]
+		var lane := tile.x if along.x != 0 else tile.y
+		if lane % 2 == 1 and (
+			_has_crossing(tile + along, i) or _has_crossing(tile - along, i)
+		):
+			continue
+		return i
+	return -1
+
+
+func _has_crossing(tile: Vector2i, direction: int) -> bool:
+	var next: Vector2i = tile + DIRECTIONS[direction]
+	return is_tile_warning(tile) and is_tile_safe_after_wave(next) \
+		and _tile_bytes[tile.y * _map_size.x + tile.x] == BYTE_FLOOR \
+		and _tile_bytes[next.y * _map_size.x + next.x] == BYTE_FLOOR
+
+
+static func _build_markers() -> ImageTexture:
+	var cell := ArtStyle.TILE_SIZE
+	var atlas := Image.create(cell * 9, cell, false, Image.FORMAT_RGBA8)
+	var colors := {"#": PALETTE.ink, "H": PALETTE.yellow_light, "Y": PALETTE.yellow,
+		"D": PALETTE.yellow_dark, "W": PALETTE.text, "L": PALETTE.yellow_light}
+	for pattern in [WARNING_SIGN, EXIT_ARROW, CHIPPED_EDGE]:
+		var icon := Image.create(cell, cell, false, Image.FORMAT_RGBA8)
+		var top := 0 if pattern == CHIPPED_EDGE else (cell - int(pattern.size())) >> 1
+		for y in range(pattern.size()):
+			for x in range(cell):
+				var pixel: String = pattern[y][x]
+				if pixel != ".":
+					icon.set_pixel(x, y + top, colors[pixel])
+		if pattern == WARNING_SIGN:
+			atlas.blit_rect(icon, Rect2i(0, 0, cell, cell), Vector2i.ZERO)
+		else:
+			var first := 1 if pattern == EXIT_ARROW else 5
+			for i in range(4):
+				atlas.blit_rect(icon, Rect2i(0, 0, cell, cell), Vector2i((i + first) * cell, 0))
+				icon.rotate_90(CLOCKWISE)
+	return ImageTexture.create_from_image(atlas)
 
 
 func _update_warning_geometry() -> void:
@@ -582,22 +763,61 @@ func _update_warning_geometry() -> void:
 	_current_threshold_sq = cur * cur
 	_next_threshold_sq = nxt * nxt
 	if is_island_shaped():
-		_inner_rect = Rect2()
+		_band_outer_dist = float(cur) / 100.0
+		_band_inner_dist = maxf(_band_outer_dist + 1.0, float(nxt) / 100.0)
 		_island_band = _get_island_band(_current_inset, _next_inset)
 		_current_safe_mask = _safe_mask(_current_inset)
 		_next_safe_mask = _safe_mask(_next_inset)
 		return
+	_band_outer_dist = float(_current_inset)
+	_band_inner_dist = maxf(_band_outer_dist + 1.0, float(_next_inset - 1))
 	_island_band = null
-	_current_safe_mask.clear()
-	_next_safe_mask.clear()
-	var board := Rect2(_origin, Vector2(_map_size) * _tile_size)
-	var inset_px := Vector2(_next_inset * _tile_size.x, _next_inset * _tile_size.y)
-	_inner_rect = Rect2(board.position + inset_px, board.size - inset_px * 2.0)
+	# Detach from the cached masks. Clearing them in place erases the next wave's starting land.
+	_current_safe_mask = PackedByteArray()
+	_next_safe_mask = PackedByteArray()
+
+
+## Normalized inward position of a warning tile: 0.0 at the outer coast/edge, 1.0 next to safe ground.
+func _band_inward_ratio(x: int, y: int, idx: int) -> float:
+	var dist := 0.0
+	if is_island_shaped():
+		dist = sqrt(float(_island_dist_sq[idx]))
+	else:
+		dist = float(mini(mini(x, _map_size.x - 1 - x), mini(y, _map_size.y - 1 - y)))
+	return clampf((dist - _band_outer_dist) / maxf(1.0, _band_inner_dist - _band_outer_dist), 0.0, 1.0)
+
+
+func _draw_warning_pebble(pos: Vector2, ts: Vector2, art_scale: float, th: float, progress: float) -> void:
+	var cycle := fposmod(_anim_time * (1.35 + th * 0.7) + th * 3.7, 1.0)
+	if cycle > 0.42:
+		return
+	var u := cycle / 0.42
+	var hop := 4.0 * u * (1.0 - u)
+	var px := pos.x + (ts.x * (0.25 + th * 0.5) + (th - 0.5) * art_scale * 4.0 * u)
+	var py := pos.y + ts.y * (0.35 + fposmod(th * 5.3, 0.45)) - hop * art_scale * (2.0 + progress * 2.5)
+	var at := Vector2(px, py).snapped(Vector2.ONE * art_scale)
+	var pebble_size := art_scale * (2.0 if progress >= PHASE2_FRACTURE_PROGRESS else 1.0)
+	var alpha := (1.0 - u * 0.5) * (0.55 + progress * 0.35)
+	draw_rect(Rect2(at, Vector2(pebble_size, pebble_size)), Color(PALETTE.ink, alpha), true)
+	draw_rect(Rect2(at, Vector2(art_scale, art_scale)), Color(PALETTE.key_dark, alpha), true)
+
+
+func _draw_warning_dust(pos: Vector2, ts: Vector2, art_scale: float, th: float, phase2: float) -> void:
+	var cycle := fposmod(_anim_time * (0.85 + th * 0.45) + th * 5.1, 1.0)
+	var at := (pos + Vector2(
+		ts.x * (0.3 + th * 0.4) + (th - 0.5) * art_scale * 3.0 * cycle,
+		ts.y * (0.65 - 0.42 * cycle)
+	)).snapped(Vector2.ONE * art_scale)
+	var radius := art_scale * (1.0 if cycle < 0.5 else 2.0)
+	var alpha := phase2 * 0.42 * sin(cycle * PI)
+	if alpha <= 0.02:
+		return
+	draw_rect(Rect2(at - Vector2(radius, art_scale * 0.5), Vector2(radius * 2.0, art_scale)), Color(PALETTE.key, alpha), true)
 
 
 func _safe_mask(inset: int) -> PackedByteArray:
 	if not _safe_masks.has(inset):
-		_safe_masks[inset] = build_island_safe_mask(_map_size, _island_solid, _island_dist_sq, inset)
+		_safe_masks[inset] = build_island_safe_mask(_map_size, _island_solid, _island_dist_sq, inset, _symmetric_final)
 	return _safe_masks[inset]
 
 
@@ -610,7 +830,6 @@ func _get_island_band(current: int, next: int) -> IslandBand:
 	var band := IslandBand.new()
 	var w := _map_size.x
 	var h := _map_size.y
-	var ts := _tile_size
 	# White luminance plus alpha for the tinted minimap overlays.
 	var band_pixels := PackedByteArray()
 	var border_pixels := PackedByteArray()
@@ -618,7 +837,6 @@ func _get_island_band(current: int, next: int) -> IslandBand:
 	border_pixels.resize(w * h * 2)
 	for y in range(h):
 		var row := y * w
-		var py := _origin.y + y * ts.y
 		for x in range(w):
 			var idx := row + x
 			if next_mask[idx] == 0:
@@ -634,19 +852,6 @@ func _get_island_band(current: int, next: int) -> IslandBand:
 				continue
 			border_pixels[idx * 2] = 255
 			border_pixels[idx * 2 + 1] = 255
-			var px := _origin.x + x * ts.x
-			if top:
-				band.contour.append(Vector2(px, py))
-				band.contour.append(Vector2(px + ts.x, py))
-			if bottom:
-				band.contour.append(Vector2(px, py + ts.y))
-				band.contour.append(Vector2(px + ts.x, py + ts.y))
-			if left:
-				band.contour.append(Vector2(px, py))
-				band.contour.append(Vector2(px, py + ts.y))
-			if right:
-				band.contour.append(Vector2(px + ts.x, py))
-				band.contour.append(Vector2(px + ts.x, py + ts.y))
 	band.minimap_band = ImageTexture.create_from_image(Image.create_from_data(w, h, false, Image.FORMAT_LA8, band_pixels))
 	band.minimap_border = ImageTexture.create_from_image(Image.create_from_data(w, h, false, Image.FORMAT_LA8, border_pixels))
 	_island_bands[key] = band
@@ -689,45 +894,51 @@ func _ensure_crack_texture() -> Texture2D:
 	return _crack_texture
 
 
+static func crack_stage_for(progress: float, x: int, y: int, inward_ratio: float = 0.5) -> int:
+	# Outer tiles begin fracturing earlier so cracks creep inward from the coast, while all tiles finish before the drop.
+	var delay := inward_ratio * 0.18 + _tile_hash(x, y) * 0.16 - 0.06
+	return clampi(floori((progress - delay) * 8.0), -1, CRACK_STAGES - 1)
+
+
 static func crack_variant_for(x: int, y: int) -> int:
-	var pattern := posmod((x * 37) ^ (y * 17), CRACK_VARIANTS)
-	var orient := (((x * 13 + y * 29) & 1) | (((x * 31 + y * 7) & 2)))
-	return pattern * CRACK_ORIENTATIONS + orient
+	# Each shared side has a single owner, so adjacent tiles agree on where to split.
+	var here := hash(Vector2i(x, y)) >> 12
+	var right := hash(Vector2i(x + 1, y)) >> 12
+	var below := hash(Vector2i(x, y + 1)) >> 12
+	return (here & 1) | (right & 2) | ((below & 1) << 2) | ((here & 2) << 2) | (here & 16)
 
 
 static func build_crack_texture() -> Texture2D:
 	var cell := ArtStyle.TILE_SIZE
-	var img := Image.create(cell * CRACK_COLUMNS, cell * 2, false, Image.FORMAT_RGBA8)
-	var ink_early := Color(WALL_CRACK_COLOR, 0.78)
-	var ink_deep := Color(WALL_CRACK_COLOR, 0.94)
-	var bevel := Color(1.0, 0.98, 0.92, 0.26)
-	for variant in range(CRACK_VARIANTS):
-		var rows: Array = CRACK_PATTERNS[variant]
-		for orient in range(CRACK_ORIENTATIONS):
-			var flip_h := (orient & 1) != 0
-			var flip_v := (orient & 2) != 0
-			var ox := (variant * CRACK_ORIENTATIONS + orient) * cell
-			for stage in range(2):
-				var oy := stage * cell
-				var ink := ink_early if stage == 0 else ink_deep
-				# Subtle 1 px chipped bevel on the bottom-right so fissures stay legible on dark biomes too.
-				for y in range(cell):
-					var sy := cell - 1 - y if flip_v else y
-					var row: String = rows[sy]
-					for x in range(cell):
-						var sx := cell - 1 - x if flip_h else x
-						var ch := row[sx]
-						if ch == "1" or (stage == 1 and ch == "2"):
-							if x + 1 < cell and y + 1 < cell:
-								img.set_pixel(ox + x + 1, oy + y + 1, bevel)
-				for y in range(cell):
-					var sy := cell - 1 - y if flip_v else y
-					var row: String = rows[sy]
-					for x in range(cell):
-						var sx := cell - 1 - x if flip_h else x
-						var ch := row[sx]
-						if ch == "1" or (stage == 1 and ch == "2"):
-							img.set_pixel(ox + x, oy + y, ink)
+	var img := Image.create(cell * CRACK_COLUMNS, cell * CRACK_STAGES, false, Image.FORMAT_RGBA8)
+	for col in range(CRACK_COLUMNS):
+		for stage in range(CRACK_STAGES):
+			var origin := Vector2i(col * cell, stage * cell)
+			var pixels: Array[Vector2i] = []
+			for side in range(4):
+				if not (col & (1 << side)):
+					continue
+				var path: Array = CRACK_PATHS[((col >> 4) + side) % 2]
+				for step in range(mini(3 + stage * 2, path.size())):
+					var point: Vector2i = Vector2i(7, 7) + path[step]
+					for turn in range(side):
+						point = Vector2i(cell - 1 - point.y, point.x)
+					# Opposite sides meet at pixel 7 on both sides of a shared edge.
+					if step == path.size() - 1:
+						if side == 2:
+							point.x = 7
+						elif side == 3:
+							point.y = 7
+					pixels.append(point)
+					# Open the seam from the junction outwards in the last two frames.
+					if stage >= 4 and step < (stage - 3) * 3:
+						pixels.append(point + Vector2i.RIGHT)
+			for point in pixels:
+				if point.y + 1 < cell and (point.x + point.y + col) % 3 != 0:
+					img.set_pixelv(origin + point + Vector2i.DOWN, Color(PALETTE.yellow_light, 0.35 + stage * 0.08))
+			for point in pixels:
+				var seam_color := PALETTE.hole if stage >= 4 and point.x > 1 and point.x < cell - 2 and point.y > 1 and point.y < cell - 2 else WALL_CRACK_COLOR
+				img.set_pixelv(origin + point, Color(seam_color, minf(1.0, 0.52 + stage * 0.13)))
 	return ImageTexture.create_from_image(img)
 
 
@@ -870,7 +1081,8 @@ static func build_island_safe_mask(
 		map_size: Vector2i,
 		solid: PackedByteArray,
 		dist_sq: PackedInt32Array,
-		inset: int
+		inset: int,
+		symmetric_final: bool = false
 ) -> PackedByteArray:
 	var w := map_size.x
 	var h := map_size.y
@@ -883,9 +1095,16 @@ static func build_island_safe_mask(
 	var thr_sq := thr * thr
 	var prov_safe := PackedByteArray()
 	prov_safe.resize(total)
-	for i in range(total):
-		if dist_sq[i] > 0 and dist_sq[i] * 10000 > thr_sq:
-			prov_safe[i] = 1
+	if symmetric_final and inset == ISLAND_LAST_INSET and map_size == Vector2i(100, 100):
+		# Wave 9 clips fifteen cells from each corner of the central 16 by 16.
+		for y in range(42, 58):
+			var cut := maxi(0, maxi(47 - y, y - 52))
+			for x in range(42 + cut, 58 - cut):
+				prov_safe[y * w + x] = 1
+	else:
+		for i in range(total):
+			if dist_sq[i] > 0 and dist_sq[i] * 10000 > thr_sq:
+				prov_safe[i] = 1
 
 	var queue := PackedInt32Array()
 	@warning_ignore("integer_division")

@@ -30,6 +30,7 @@ const DEFAULT_SNAPSHOT_PARAMS = [
   ['squadRank', '1'],
   ['standings', '1'],
   ['collapseShape', '1'],
+  ['symmetricFinal', '1'],
   ['powerUps', '1'],
   ['heal', '1'],
   ['bombPass', '1'],
