@@ -74,6 +74,7 @@ const CHAPTERS: Array[Dictionary] = [
 @onready var step_pills: HBoxContainer = %StepPills
 
 var _step := 0
+var _step_base_labels: PackedStringArray = PackedStringArray()
 var _completed_steps: Dictionary[int, bool] = {}
 var _closing := false
 var _tween: Tween
@@ -89,6 +90,7 @@ func _ready() -> void:
 	for i in step_pills.get_child_count():
 		var pill := step_pills.get_child(i) as Button
 		if pill != null:
+			_step_base_labels.append(pill.text)
 			pill.pressed.connect(go_to_step.bind(i))
 	arena.step_completed.connect(_on_arena_step_completed)
 	arena.status_changed.connect(_on_arena_status_changed)
@@ -221,7 +223,18 @@ func _refresh_step_pills() -> void:
 		var pill := step_pills.get_child(i) as Button
 		if pill == null:
 			continue
+		var base_label := _step_base_labels[i] if i < _step_base_labels.size() else pill.text
+		var done := _completed_steps.has(i)
+		pill.text = ("✓ " + base_label) if done else base_label
 		pill.set_pressed_no_signal(i == _step)
+		if done and i != _step:
+			pill.add_theme_color_override("font_color", UiArt.palette.green)
+			pill.add_theme_color_override("font_hover_color", UiArt.palette.green)
+			pill.add_theme_color_override("font_focus_color", UiArt.palette.green)
+		else:
+			pill.remove_theme_color_override("font_color")
+			pill.remove_theme_color_override("font_hover_color")
+			pill.remove_theme_color_override("font_focus_color")
 
 
 func _on_arena_status_changed(message: String) -> void:

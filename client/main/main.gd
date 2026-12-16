@@ -116,7 +116,7 @@ func _open_tutorial(finish_override := "") -> void:
 		finish_label = "Continue to Room" if not _pending_invite_code.is_empty() else "Enter the Island"
 	_home.set_tutorial_open(true)
 	if _lobby != null:
-		_lobby.focus_behavior_recursive = Control.FOCUS_BEHAVIOR_DISABLED
+		_lobby.set_tutorial_open(true)
 	_tutorial.open(_home.current_character(), finish_label)
 	if _transition != null:
 		move_child(_transition, -1)
@@ -129,14 +129,14 @@ func _dismiss_tutorial() -> void:
 	if _home != null:
 		_home.set_tutorial_open(false)
 	if _lobby != null:
-		_lobby.focus_behavior_recursive = Control.FOCUS_BEHAVIOR_INHERITED
+		_lobby.set_tutorial_open(false)
 
 
 func _on_tutorial_finished(_skipped: bool) -> void:
 	Profile.mark_tutorial_seen(true)
 	_home.set_tutorial_open(false)
 	if _lobby != null:
-		_lobby.focus_behavior_recursive = Control.FOCUS_BEHAVIOR_INHERITED
+		_lobby.set_tutorial_open(false)
 	var invite_code := _pending_invite_code
 	_pending_invite_code = ""
 	if not invite_code.is_empty():
@@ -235,10 +235,12 @@ func _on_status_changed(status: Connection.Status) -> void:
 
 
 func _on_room_joined() -> void:
-	_dismiss_tutorial()
+	var rejoining := _lobby.visible
+	# Rejoining after a dropped connection keeps the lobby (and any open tutorial over it) intact.
+	if not rejoining:
+		_dismiss_tutorial()
 	_finding_match_request = false
-	# Rejoining after a dropped connection keeps the lobby on screen, so it needs no transition.
-	if not _lobby.visible:
+	if not rejoining:
 		_transition.begin(PLAYTEST_JOINING_TEXT if Connection.is_playtest else JOINING_TEXT, _character)
 	_close_match()
 	_home.hide()

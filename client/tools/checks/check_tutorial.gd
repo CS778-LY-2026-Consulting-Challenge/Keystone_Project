@@ -66,6 +66,8 @@ func _check_all_six_playable_chapters() -> void:
 	_step(arena, 2.0)
 	arena.set_move_direction("")
 	_check(arena.is_step_completed(), "step 1 (move): walking to the golden beacon completes the step")
+	var step1_btn := panel.step_pills.get_child(0) as Button
+	_check(step1_btn.text.begins_with("✓ "), "progress: completed chapter tab shows a checkmark")
 
 	# Step 2: Drop bomb beside crate and step clear.
 	panel.go_to_step(1)
@@ -238,16 +240,29 @@ func _check_main_first_time_flows() -> void:
 	_check(main_pt._home.playtest_button.visible and connection.is_playtest
 		and connection.status != connection.Status.OFFLINE and not main_pt._tutorial.is_open(),
 		"main (playtest first visit): joins the playtest lobby immediately before opening the tutorial")
+	connection.invite_code = ""
+	connection.invite_url = "https://cs778.gaoharry.com/dev/?room=playtest"
 	connection.status = connection.Status.ONLINE
 	connection.room_joined.emit()
 	await process_frame
 	_check(main_pt._lobby.visible and main_pt._tutorial.is_open()
 		and main_pt._tutorial._finish_label == "Return to Lobby",
 		"main (playtest first visit): tutorial opens over the playtest lobby once joined")
+	# Simulate a lobby disconnect + reconnect while the player is on chapter 3: tutorial must stay open.
+	main_pt._tutorial.go_to_step(2)
+	connection._set_status(connection.Status.RECONNECTING)
+	connection.status = connection.Status.ONLINE
+	connection.room_joined.emit()
+	await process_frame
+	_check(main_pt._lobby.visible and main_pt._tutorial.is_open() and main_pt._tutorial.current_step() == 2,
+		"main (playtest lobby reconnect): rejoining keeps the tutorial open on its current chapter")
 	main_pt._tutorial.skip()
 	await create_timer(0.25).timeout
 	_check(Profile.is_tutorial_seen() and main_pt._lobby.visible and not main_pt._tutorial.visible,
 		"main (playtest first visit): finishing/skipping tutorial returns straight to the lobby")
+	var lobby_focus := root.gui_get_focus_owner()
+	_check(lobby_focus != null and main_pt._lobby.is_ancestor_of(lobby_focus),
+		"main (playtest lobby focus): closing the tutorial restores keyboard focus to the lobby")
 	connection.leave()
 	main_pt.queue_free()
 	await process_frame
