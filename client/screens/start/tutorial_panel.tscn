@@ -30,6 +30,8 @@ region = Rect2(384, 0, 96, 96)
 atlas = ExtResource("5_power_ups")
 region = Rect2(576, 0, 96, 96)
 
+[sub_resource type="ButtonGroup" id="StepGroup"]
+
 [node name="TutorialPanel" type="Control"]
 layout_mode = 3
 anchors_preset = 15
@@ -112,7 +114,7 @@ theme_override_constants/margin_bottom = 12
 unique_name_in_owner = true
 layout_mode = 2
 theme_type_variation = &"TipText"
-text = "Keystone Island is a volcanic archipelago sinking into the sea. Each match, 33 squads land on the outer shores to claim the Compass Arena at the centre."
+text = "33 squads land on sinking Keystone Island to claim the Compass Arena at its centre."
 autowrap_mode = 3
 
 [node name="Body" type="HBoxContainer" parent="Center/Card/Column"]
@@ -159,9 +161,9 @@ autowrap_mode = 3
 
 [node name="StatusText" type="Label" parent="Center/Card/Column/Body/Sidebar/ObjectiveCard/Column"]
 unique_name_in_owner = true
+visible = false
 layout_mode = 2
 theme_type_variation = &"StatusText"
-text = "Use W A S D or Arrow keys to reach the golden beacon."
 autowrap_mode = 3
 
 [node name="ControlsCard" type="PanelContainer" parent="Center/Card/Column/Body/Sidebar"]
@@ -362,38 +364,75 @@ script = ExtResource("4_action_button")
 unique_name_in_owner = true
 layout_mode = 2
 size_flags_horizontal = 3
-theme_override_constants/separation = 10
+theme_override_constants/separation = 8
 alignment = 1
 
-[node name="Step1" type="Label" parent="Center/Card/Column/Footer/StepPills"]
+[node name="Step1" type="Button" parent="Center/Card/Column/Footer/StepPills"]
 layout_mode = 2
-theme_type_variation = &"ChipYellow"
+focus_mode = 0
+mouse_default_cursor_shape = 2
+theme_type_variation = &"TabButton"
+theme_override_font_sizes/font_size = 18
+toggle_mode = true
+button_pressed = true
+button_group = SubResource("StepGroup")
 text = "1. Move"
+script = ExtResource("4_action_button")
 
-[node name="Step2" type="Label" parent="Center/Card/Column/Footer/StepPills"]
+[node name="Step2" type="Button" parent="Center/Card/Column/Footer/StepPills"]
 layout_mode = 2
-theme_type_variation = &"ChipDark"
+focus_mode = 0
+mouse_default_cursor_shape = 2
+theme_type_variation = &"TabButton"
+theme_override_font_sizes/font_size = 18
+toggle_mode = true
+button_group = SubResource("StepGroup")
 text = "2. Bombs"
+script = ExtResource("4_action_button")
 
-[node name="Step3" type="Label" parent="Center/Card/Column/Footer/StepPills"]
+[node name="Step3" type="Button" parent="Center/Card/Column/Footer/StepPills"]
 layout_mode = 2
-theme_type_variation = &"ChipDark"
+focus_mode = 0
+mouse_default_cursor_shape = 2
+theme_type_variation = &"TabButton"
+theme_override_font_sizes/font_size = 18
+toggle_mode = true
+button_group = SubResource("StepGroup")
 text = "3. Kick"
+script = ExtResource("4_action_button")
 
-[node name="Step4" type="Label" parent="Center/Card/Column/Footer/StepPills"]
+[node name="Step4" type="Button" parent="Center/Card/Column/Footer/StepPills"]
 layout_mode = 2
-theme_type_variation = &"ChipDark"
+focus_mode = 0
+mouse_default_cursor_shape = 2
+theme_type_variation = &"TabButton"
+theme_override_font_sizes/font_size = 18
+toggle_mode = true
+button_group = SubResource("StepGroup")
 text = "4. Remote"
+script = ExtResource("4_action_button")
 
-[node name="Step5" type="Label" parent="Center/Card/Column/Footer/StepPills"]
+[node name="Step5" type="Button" parent="Center/Card/Column/Footer/StepPills"]
 layout_mode = 2
-theme_type_variation = &"ChipDark"
+focus_mode = 0
+mouse_default_cursor_shape = 2
+theme_type_variation = &"TabButton"
+theme_override_font_sizes/font_size = 18
+toggle_mode = true
+button_group = SubResource("StepGroup")
 text = "5. Collapse"
+script = ExtResource("4_action_button")
 
-[node name="Step6" type="Label" parent="Center/Card/Column/Footer/StepPills"]
+[node name="Step6" type="Button" parent="Center/Card/Column/Footer/StepPills"]
 layout_mode = 2
-theme_type_variation = &"ChipDark"
+focus_mode = 0
+mouse_default_cursor_shape = 2
+theme_type_variation = &"TabButton"
+theme_override_font_sizes/font_size = 18
+toggle_mode = true
+button_group = SubResource("StepGroup")
 text = "6. Ghost"
+script = ExtResource("4_action_button")
 
 [node name="NextButton" type="Button" parent="Center/Card/Column/Footer"]
 unique_name_in_owner = true

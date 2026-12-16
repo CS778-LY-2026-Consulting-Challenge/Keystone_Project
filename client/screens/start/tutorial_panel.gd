@@ -16,45 +16,45 @@ const AUTO_ADVANCE_SECONDS := 1.05
 const CHAPTERS: Array[Dictionary] = [
 	{
 		"title": "1. Arrive on Keystone Island",
-		"story": "Keystone Island is a volcanic archipelago sinking into the sea. Each match, 33 squads land on the outer shores to claim the Compass Arena at the centre.",
+		"story": "33 squads land on sinking Keystone Island to claim the Compass Arena at its centre.",
 		"objective": "Walk across the shore to the golden beacon.",
 		"keys": ["W A S D", "Arrows"],
 		"key_hint": "Move smoothly through the lanes",
 	},
 	{
 		"title": "2. Blast Open Supply Crates",
-		"story": "Ancient supply crates block the island paths and hide vital relics. Your bombs explode in a cross after 2 seconds — step around a corner before they blow!",
-		"objective": "Press Space beside a crate to drop a bomb, then dodge the red blast preview.",
+		"story": "Ancient crates hide relics — bombs explode in a cross after 2 seconds.",
+		"objective": "Press Space beside a crate to drop a bomb, then dodge the red preview.",
 		"keys": ["Space"],
 		"key_hint": "Drop a bomb on your tile",
 	},
 	{
 		"title": "3. Kick Bombs Across Lanes",
-		"story": "Rival explorers guard the narrow passes. With the Kick boots, walk straight into a resting bomb to send it sliding down the lane into rivals!",
-		"objective": "Pick up the Kick boots, then walk right into the bomb to kick it into the rival.",
+		"story": "With Kick boots, walk straight into a resting bomb to slide it into rivals.",
+		"objective": "Pick up the Kick boots, then walk right into the bomb to kick it at the rival.",
 		"keys": ["W A S D"],
 		"key_hint": "Walk into a bomb to kick it",
 	},
 	{
 		"title": "4. Power-Ups & Remote Detonator",
-		"story": "Crates hold relics: extra Bombs, Range, Speed, Shield, and rare Remote Detonators. Remote lets you detonate all your bombs on command.",
-		"objective": "Pick up the Remote Detonator, drop a bomb (Space), step clear, and press E to blow it up!",
+		"story": "Crates hold Bombs, Range, Speed, Shield, and rare Remote Detonators you trigger on demand.",
+		"objective": "Grab Remote, drop a bomb (Space), step clear, and press E to blow it up.",
 		"keys": ["Space", "E"],
 		"key_hint": "Space drops a bomb · E detonates Remote bombs",
 	},
 	{
 		"title": "5. Outrun the Shrinking Zone",
-		"story": "The volcano stirs and Keystone Island crumbles from the coast inward. Flashing ground collapses into the ocean after 5 seconds — stay inside Compass Arena!",
-		"objective": "Run into the green Compass Arena in the centre before the flashing coast falls.",
+		"story": "As the volcano stirs, flashing cracked coast collapses into the sea after 5 seconds.",
+		"objective": "Run into the green Compass Arena in the centre before the coast falls.",
 		"keys": ["W A S D"],
 		"key_hint": "Leave flashing tiles before they fall",
 	},
 	{
 		"title": "6. Haunt Rivals as a Ghost",
-		"story": "Knocked out? When ghost play is enabled, you can return as a Ghost until 1:00 remains! Ghosts move at 80% speed, shrug off blasts, can kick bombs, and drop bombs on a cooldown to help their squad.",
-		"objective": "As a Ghost, move near the rival and press Space to drop a bomb (or kick it) to knock them out!",
+		"story": "When ghost play is enabled, knocked-out players return as Ghosts until 1:00 left to kick and drop bombs.",
+		"objective": "As a Ghost, move near the rival and drop a bomb with Space (or kick it).",
 		"keys": ["W A S D", "Space"],
-		"key_hint": "Move at 80% speed · Space drops a ghost bomb",
+		"key_hint": "80% speed · Space drops a ghost bomb",
 	},
 ]
 
@@ -86,6 +86,10 @@ func _ready() -> void:
 	skip_button.pressed.connect(skip)
 	back_button.pressed.connect(previous_step)
 	next_button.pressed.connect(next_step)
+	for i in step_pills.get_child_count():
+		var pill := step_pills.get_child(i) as Button
+		if pill != null:
+			pill.pressed.connect(go_to_step.bind(i))
 	arena.step_completed.connect(_on_arena_step_completed)
 	arena.status_changed.connect(_on_arena_status_changed)
 	_apply_chapter(0)
@@ -204,6 +208,7 @@ func _apply_chapter(index: int) -> void:
 	back_button.visible = _step > 0
 	var is_last := _step == CHAPTERS.size() - 1
 	next_button.text = _finish_label if is_last else "Next Step"
+	_on_arena_status_changed("")
 	_refresh_step_pills()
 	arena.start_step(_step)
 	var focused := get_viewport().gui_get_focus_owner()
@@ -213,28 +218,24 @@ func _apply_chapter(index: int) -> void:
 
 func _refresh_step_pills() -> void:
 	for i in step_pills.get_child_count():
-		var pill := step_pills.get_child(i) as Label
+		var pill := step_pills.get_child(i) as Button
 		if pill == null:
 			continue
-		if i == _step:
-			pill.theme_type_variation = &"ChipYellow"
-		elif _completed_steps.has(i):
-			pill.theme_type_variation = &"ChipOrange"
-		else:
-			pill.theme_type_variation = &"ChipDark"
+		pill.set_pressed_no_signal(i == _step)
 
 
 func _on_arena_status_changed(message: String) -> void:
 	status_label.text = message
+	status_label.visible = not message.is_empty()
 
 
 func _on_arena_step_completed(completed_step: int) -> void:
 	_completed_steps[completed_step] = true
 	_refresh_step_pills()
 	if completed_step == CHAPTERS.size() - 1:
-		status_label.text = "Training complete! Click \"%s\" or press Enter." % _finish_label
+		_on_arena_status_changed("Training complete! Click \"%s\" or press Enter." % _finish_label)
 		return
-	status_label.text = "Step complete! Moving to the next lesson…"
+	_on_arena_status_changed("Step complete! Moving to the next lesson…")
 	if _auto_advance and is_open():
 		_cancel_advance()
 		_advance_tween = create_tween()

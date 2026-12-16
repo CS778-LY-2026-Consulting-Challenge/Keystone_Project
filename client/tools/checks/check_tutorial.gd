@@ -137,15 +137,22 @@ func _check_skip_and_navigation() -> void:
 	var events: Array[bool] = []
 	panel.finished.connect(func(skipped: bool) -> void: events.append(skipped))
 
-	panel.open("knight", "Join Playtest")
+	panel.open("knight", "Return to Lobby")
 	_check(panel.is_open() and panel.current_step() == 0 and not panel.back_button.visible,
 		"nav: opens on step 1 with Back hidden")
+	_check(not panel.status_label.visible and panel.status_label.text.is_empty(),
+		"text: status line stays empty on chapter start instead of repeating the objective")
 	panel.next_button.pressed.emit()
 	_check(panel.current_step() == 1 and panel.back_button.visible, "nav: Next advances and reveals Back")
 	panel.back_button.pressed.emit()
 	_check(panel.current_step() == 0, "nav: Back returns to step 1")
+	var step4_btn := panel.step_pills.get_child(3) as Button
+	_check(step4_btn != null, "nav: chapter pills are clickable buttons")
+	step4_btn.pressed.emit()
+	_check(panel.current_step() == 3 and step4_btn.button_pressed,
+		"nav: clicking a chapter button jumps straight to that chapter")
 	panel.go_to_step(5)
-	_check(panel.next_button.text == "Join Playtest", "nav: final step shows the entry-specific button label")
+	_check(panel.next_button.text == "Return to Lobby", "nav: final step shows the entry-specific button label")
 
 	# Esc skips once cleanly.
 	_press(KEY_ESCAPE)
@@ -218,7 +225,8 @@ func _check_main_first_time_flows() -> void:
 	main_inv.free()
 	await process_frame
 
-	# 4. Playtest link on first visit: tutorial shows FIRST with 'Join Playtest', defers connecting until done.
+	# 4. Playtest link on first visit: joins the playtest lobby immediately so the player claims a seat,
+	# then opens the tutorial over the lobby while waiting for the organiser to start.
 	Profile.mark_tutorial_seen(false)
 	connection.status = connection.Status.OFFLINE
 	connection.is_playtest = false
@@ -227,16 +235,39 @@ func _check_main_first_time_flows() -> void:
 	await process_frame
 	main_pt._dismiss_tutorial()
 	main_pt.start_entry(true, "")
-	_check(main_pt._tutorial.is_open() and main_pt._home.playtest_button.visible
-		and main_pt._tutorial._finish_label == "Join Playtest"
-		and connection.status == connection.Status.OFFLINE,
-		"main (playtest first visit): tutorial opens first and defers playtest connection")
-	main_pt._tutorial.skip()
+	_check(main_pt._home.playtest_button.visible and connection.is_playtest
+		and connection.status != connection.Status.OFFLINE and not main_pt._tutorial.is_open(),
+		"main (playtest first visit): joins the playtest lobby immediately before opening the tutorial")
+	connection.status = connection.Status.ONLINE
+	connection.room_joined.emit()
 	await process_frame
-	_check(Profile.is_tutorial_seen() and connection.is_playtest and connection.status != connection.Status.OFFLINE,
-		"main (playtest first visit): finishing/skipping tutorial immediately joins the playtest lobby")
+	_check(main_pt._lobby.visible and main_pt._tutorial.is_open()
+		and main_pt._tutorial._finish_label == "Return to Lobby",
+		"main (playtest first visit): tutorial opens over the playtest lobby once joined")
+	main_pt._tutorial.skip()
+	await create_timer(0.25).timeout
+	_check(Profile.is_tutorial_seen() and main_pt._lobby.visible and not main_pt._tutorial.visible,
+		"main (playtest first visit): finishing/skipping tutorial returns straight to the lobby")
 	connection.leave()
-	main_pt.free()
+	main_pt.queue_free()
+	await process_frame
+
+	# 5. Playtest link join failure on first visit: still shows the tutorial over the start screen.
+	Profile.mark_tutorial_seen(false)
+	connection.status = connection.Status.OFFLINE
+	connection.is_playtest = false
+	var main_pt_fail: Node = (load(MAIN_SCENE_PATH) as PackedScene).instantiate()
+	root.add_child(main_pt_fail)
+	await process_frame
+	main_pt_fail._dismiss_tutorial()
+	main_pt_fail.start_entry(true, "")
+	connection.error_code = "MATCH_ALREADY_STARTED"
+	connection._stop(connection.StopReason.JOIN_FAILED)
+	await process_frame
+	_check(main_pt_fail._home.visible and main_pt_fail._tutorial.is_open(),
+		"main (playtest join failed): tutorial still opens over the start screen while waiting")
+	main_pt_fail._dismiss_tutorial()
+	main_pt_fail.queue_free()
 	await process_frame
 
 

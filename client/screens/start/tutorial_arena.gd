@@ -295,7 +295,7 @@ func _setup_step(index: int) -> void:
 			])
 			_player_pos = Vector2(2.0, 3.0)
 			_beacon_tile = Vector2i(8, 3)
-			_emit_status("Use W A S D or Arrow keys to reach the golden beacon.")
+			_emit_status("")
 		STEP_BOMB:
 			_load_rows([
 				"###########",
@@ -308,7 +308,7 @@ func _setup_step(index: int) -> void:
 			])
 			_player_pos = Vector2(2.0, 3.0)
 			_bomb_range = 2
-			_emit_status("Walk beside a crate and press Space to drop a bomb.")
+			_emit_status("")
 		STEP_KICK:
 			_load_rows([
 				"###########",
@@ -336,7 +336,7 @@ func _setup_step(index: int) -> void:
 				"remote_armed": false,
 				"slide_dir": Vector2i.ZERO,
 			})
-			_emit_status("Grab the Kick boots, then walk right into the bomb!")
+			_emit_status("")
 		STEP_REMOTE:
 			_load_rows([
 				"###########",
@@ -353,7 +353,7 @@ func _setup_step(index: int) -> void:
 			_rival_alive = true
 			_rival_tile = Vector2i(8, 3)
 			_max_bombs = 2
-			_emit_status("Pick up the glowing Remote Detonator ahead.")
+			_emit_status("")
 		STEP_COLLAPSE:
 			_load_rows([
 				"...........",
@@ -370,7 +370,7 @@ func _setup_step(index: int) -> void:
 				for x in COLS:
 					if x <= 2 or x >= COLS - 3 or y == 0 or y == ROWS - 1:
 						_warning_tiles[Vector2i(x, y)] = true
-			_emit_status("Run into the safe green Compass Arena in the centre!")
+			_emit_status("")
 			_play_sfx(&"play_warning")
 		STEP_GHOST:
 			_load_rows([
@@ -388,7 +388,7 @@ func _setup_step(index: int) -> void:
 			_bomb_range = 1
 			_rival_alive = true
 			_rival_tile = Vector2i(8, 3)
-			_emit_status("You're a Ghost! Drop a bomb with Space near the rival (or kick it).")
+			_emit_status("")
 
 
 func _load_rows(rows: Array[String]) -> void:
@@ -781,7 +781,7 @@ func _draw() -> void:
 		draw_circle(rect.get_center(), ring_r * 0.45, UiArt.palette.yellow_light)
 		_draw_centered_label("GOAL", rect.get_center() + Vector2(0.0, -CELL * 0.58), 18, UiArt.palette.yellow)
 
-	# 4. Power-ups on floor (with contrast pad + pulse for rare).
+	# 4. Power-ups on floor (with a small soft shadow + pulse for rare).
 	for cell: Vector2i in _power_ups:
 		var code: String = _power_ups[cell]
 		var idx := MapView.POWER_UP_TILES.find(code)
@@ -790,8 +790,9 @@ func _draw() -> void:
 		var center := _cell_center(origin, Vector2(cell))
 		var is_rare := MapView.RARE_POWER_UPS.contains(code)
 		var scale := 1.0 + (0.09 * sin(_anim_time * 5.5) if is_rare else 0.0)
-		draw_circle(center + Vector2(0, 3), CELL * 0.42, Color(UiArt.palette.ink, 0.55))
-		draw_circle(center + Vector2(0, 3), CELL * 0.37, Color(UiArt.palette.yellow if is_rare else UiArt.palette.text, 0.38))
+		draw_set_transform(center + Vector2(0.0, CELL * 0.29), 0.0, Vector2(1.0, 0.44))
+		draw_circle(Vector2.ZERO, CELL * 0.28, Color(0.06, 0.05, 0.10, 0.34))
+		draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 		var icon_size := CELL * 0.88 * scale
 		_draw_atlas(MapView.POWER_UPS_TEX, Rect2(center - Vector2.ONE * (icon_size * 0.5), Vector2.ONE * icon_size), Vector2i(idx, 0))
 

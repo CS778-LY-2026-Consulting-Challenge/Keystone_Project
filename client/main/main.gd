@@ -30,7 +30,8 @@ var _transition: ScreenTransition
 var _character := ""
 var _finding_match_request := false
 ## Deferred startup entry while the first-time tutorial runs (#432).
-var _pending_playtest := false
+## Playtest links (?room=playtest) join the lobby immediately and open the tutorial over the lobby while waiting.
+var _pending_playtest_tutorial := false
 var _pending_invite_code := ""
 
 
@@ -57,11 +58,6 @@ func _ready() -> void:
 	_home.cancel_matchmaking_requested.connect(Connection.cancel_matchmaking)
 	_home.tutorial_requested.connect(_open_tutorial)
 
-	_tutorial = TUTORIAL_SCENE.instantiate() as TutorialPanel
-	_tutorial.hide()
-	add_child(_tutorial)
-	_tutorial.finished.connect(_on_tutorial_finished)
-
 	_lobby = LOBBY_SCENE.instantiate()
 	_lobby.hide()
 	add_child(_lobby)
@@ -69,6 +65,12 @@ func _ready() -> void:
 	_lobby.start_requested.connect(_on_start_requested)
 	_lobby.switch_requested.connect(func(squad_id: int) -> void:
 		Connection.send({"type": "switch_squad", "squadId": squad_id}))
+
+	# Added after _lobby so the tutorial can display over either the start screen or the playtest lobby.
+	_tutorial = TUTORIAL_SCENE.instantiate() as TutorialPanel
+	_tutorial.hide()
+	add_child(_tutorial)
+	_tutorial.finished.connect(_on_tutorial_finished)
 
 	_reconnecting = RECONNECTING_SCENE.instantiate()
 	add_child(_reconnecting)
@@ -92,49 +94,53 @@ func _ready() -> void:
 
 
 ## Runs the initial start-screen routing for normal, playtest (?room=playtest) and invite (?invite=CODE) links (#432).
-## On a player's first visit, opens the ~1-minute interactive tutorial before joining or opening the invite card.
+## Normal and invite first-time visits open the tutorial before creating/joining a room; playtest links join the
+## playtest lobby immediately so players claim their seat, then open the tutorial over the lobby while waiting.
 func start_entry(is_playtest: bool, invite_code: String) -> void:
 	if is_playtest:
 		_home.open_playtest()
-	if not Profile.is_tutorial_seen():
-		_pending_playtest = is_playtest
+		_pending_playtest_tutorial = not Profile.is_tutorial_seen()
+		_apply_startup_route(true, "")
+	elif not Profile.is_tutorial_seen():
 		_pending_invite_code = invite_code
 		_open_tutorial()
 	else:
-		_apply_startup_route(is_playtest, invite_code)
+		_apply_startup_route(false, invite_code)
 
 
-func _open_tutorial() -> void:
+func _open_tutorial(finish_override := "") -> void:
 	if _tutorial == null:
 		return
-	var finish_label := "Enter the Island"
-	if _pending_playtest:
-		finish_label = "Join Playtest"
-	elif not _pending_invite_code.is_empty():
-		finish_label = "Continue to Room"
+	var finish_label := finish_override
+	if finish_label.is_empty():
+		finish_label = "Continue to Room" if not _pending_invite_code.is_empty() else "Enter the Island"
 	_home.set_tutorial_open(true)
+	if _lobby != null:
+		_lobby.focus_behavior_recursive = Control.FOCUS_BEHAVIOR_DISABLED
 	_tutorial.open(_home.current_character(), finish_label)
 	if _transition != null:
 		move_child(_transition, -1)
 
 
 func _dismiss_tutorial() -> void:
-	_pending_playtest = false
 	_pending_invite_code = ""
 	if _tutorial != null and _tutorial.visible:
 		_tutorial.dismiss()
 	if _home != null:
 		_home.set_tutorial_open(false)
+	if _lobby != null:
+		_lobby.focus_behavior_recursive = Control.FOCUS_BEHAVIOR_INHERITED
 
 
 func _on_tutorial_finished(_skipped: bool) -> void:
 	Profile.mark_tutorial_seen(true)
 	_home.set_tutorial_open(false)
-	var is_playtest := _pending_playtest
+	if _lobby != null:
+		_lobby.focus_behavior_recursive = Control.FOCUS_BEHAVIOR_INHERITED
 	var invite_code := _pending_invite_code
-	_pending_playtest = false
 	_pending_invite_code = ""
-	_apply_startup_route(is_playtest, invite_code)
+	if not invite_code.is_empty():
+		_apply_startup_route(false, invite_code)
 
 
 func _apply_startup_route(is_playtest: bool, invite_code: String) -> void:
@@ -221,6 +227,9 @@ func _on_status_changed(status: Connection.Status) -> void:
 			_finding_match_request = false
 			_home.show_with_status(message)
 			SoundEffects.play_lobby_music()
+			if _pending_playtest_tutorial and not Profile.is_tutorial_seen():
+				_pending_playtest_tutorial = false
+				_open_tutorial("Enter the Island")
 			if not from_home:
 				_transition.finish()
 
@@ -236,6 +245,9 @@ func _on_room_joined() -> void:
 	_lobby.open(Connection.invite_code, Connection.invite_url, Connection.is_playtest)
 	Connection.send({"type": "client_ready", "ready": true})
 	SoundEffects.play_lobby_music()
+	if _pending_playtest_tutorial and not Profile.is_tutorial_seen():
+		_pending_playtest_tutorial = false
+		_open_tutorial("Return to Lobby")
 	_transition.finish()
 
 
@@ -259,6 +271,7 @@ func _apply_snapshot(snapshot: Dictionary) -> void:
 
 
 func _show_match(match_start: Dictionary) -> void:
+	_pending_playtest_tutorial = false
 	_dismiss_tutorial()
 	_transition.begin(MATCH_LOADING_TEXT, _character)
 	_close_match()
