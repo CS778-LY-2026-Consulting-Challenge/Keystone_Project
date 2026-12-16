@@ -209,6 +209,134 @@ test('recovery steps up one level at a time after 3 s of keeping up and resets o
   assert.equal(slow.snapshots().length - before, 10, 'full 20 Hz stream restored');
 });
 
+test('stable 600 ms latency recovers to 20 Hz after a brief send-buffer spike', () => {
+  const { room, slow, advance } = setup();
+  const slowStart = slow.last('match_start');
+  const sentTicks = [0];
+  const recordSent = () => {
+    const frames = slow.snapshots();
+    const latestTick = readSnapshot(frames.at(-1), slowStart).tick;
+    if (latestTick > sentTicks.at(-1)) sentTicks.push(latestTick);
+  };
+  // Deliver ACKs for the latest snapshot available at (room.tick - 12), every 150 ms (3 ticks).
+  const ackDelayed = () => {
+    if (room.tick < 12 || room.tick % 3 !== 0) return;
+    const target = room.tick - 12;
+    let ackTick = -1;
+    for (const tick of sentTicks) {
+      if (tick <= target) ackTick = tick;
+    }
+    if (ackTick >= 0) slow.send({ type: 'snapshot_ack', tick: ackTick });
+  };
+
+  // Run 59 ticks with steady 600 ms delay and empty buffer: must stay at 20 Hz.
+  for (let tick = 1; tick < 60; tick++) {
+    advance(50);
+    recordSent();
+    ackDelayed();
+  }
+  assert.equal(slow.client.snapshotRateIndex, 0, 'steady 600 ms delay stays at 20 Hz without congestion');
+
+  // Tick 60: brief 1-tick send-buffer spike at 32 KiB steps down to 10 Hz, then drains immediately.
+  slow.setBuffered(BACKPRESSURE_HIGH_BYTES);
+  advance(50);
+  recordSent();
+  ackDelayed();
+  assert.equal(slow.client.snapshotRateIndex, 1, 'brief 32 KiB spike steps down to 10 Hz');
+  slow.setBuffered(0);
+
+  // Keep acknowledging at steady 600 ms delay: must recover to 20 Hz within a little over 3 s (well before tick 240).
+  for (let tick = 61; tick <= 130; tick++) {
+    advance(50);
+    recordSent();
+    ackDelayed();
+  }
+  assert.equal(slow.client.snapshotRateIndex, 0, 'stable 600 ms latency recovers back to 20 Hz after spike drains');
+});
+
+test('drifting ACK lag resets the recovery timer so a degrading link does not step up', () => {
+  const { room, slow, advance } = setup();
+  slow.send({ type: 'snapshot_ack', tick: 0 });
+  slow.setBuffered(BACKPRESSURE_HIGH_BYTES);
+  advance(50);
+  assert.equal(slow.client.snapshotRateIndex, 1);
+  slow.setBuffered(0);
+
+  // Reach 10-tick lag, hold 1.1 s at 10, drift +2 to 12 for 1.1 s, then drift +2 to 14.
+  // Never grows by >= 4 within any 1 s window (so it stays at 10 Hz rather than dropping to 5 Hz),
+  // but reaching +4 over the recovery baseline resets the 3 s recovery window so it does not step up to 20 Hz.
+  for (let i = 0; i < 10; i++) advance(50);
+  for (let i = 0; i < 22; i++) {
+    slow.send({ type: 'snapshot_ack', tick: room.tick - 10 });
+    advance(50);
+  }
+  for (let i = 0; i < 2; i++) advance(50);
+  for (let i = 0; i < 22; i++) {
+    slow.send({ type: 'snapshot_ack', tick: room.tick - 12 });
+    advance(50);
+  }
+  for (let i = 0; i < 2; i++) advance(50);
+  for (let i = 0; i < 22; i++) {
+    slow.send({ type: 'snapshot_ack', tick: room.tick - 14 });
+    advance(50);
+  }
+  assert.equal(slow.client.snapshotRateIndex, 1, 'upward lag drift resets the 3 s recovery window');
+});
+
+test('ACK timeout preserves bomb_hits queued on a prior throttled tick and delivers them once on sync', () => {
+  const { room, slow, fast, advance } = setup();
+  const slowStart = slow.last('match_start');
+  slow.send({ type: 'snapshot_ack', tick: 0 });
+  fast.send({ type: 'snapshot_ack', tick: 0 });
+
+  // Step slow client to 10 Hz (stride 2) on tick 1 without advancing its ACK past tick 0.
+  slow.setBuffered(BACKPRESSURE_HIGH_BYTES);
+  advance(50); // tick 1 (now = 50, skipped)
+  assert.equal(slow.client.snapshotRateIndex, 1);
+  slow.setBuffered(BACKPRESSURE_LOW_BYTES + 1024);
+
+  // Advance to tick 18 (now = 900, even tick sent so lastSentTick = 18; lastAckAt still 0).
+  for (let tick = 2; tick <= 18; tick++) advance(50);
+  assert.equal(room.tick, 18);
+  assert.equal(slow.client.lastSentTick, 18);
+
+  const me = slow.client.player;
+  const victim = fast.client.player;
+  Object.assign(me, { x: 10, y: 10 });
+  Object.assign(victim, { x: 11, y: 10, hp: 3 });
+
+  const hitsBefore = slow.ofType('bomb_hits').length;
+  // Tick 19 (now = 950 < 1000): throttled/skipped, hit is queued in pendingBombHits.
+  assert.ok(room.combat.placeBomb(me, room.tick));
+  for (const bomb of room.combat.bombs.values()) bomb.detonateAtMs = 0;
+  advance(50); // tick 19
+  assert.equal(room.tick, 19);
+  assert.equal(victim.hp, 2);
+  assert.equal(slow.client.lastSentTick, 18, 'tick 19 was skipped at 10 Hz');
+  assert.equal(slow.ofType('bomb_hits').length, hitsBefore, 'hit waits for next snapshot');
+
+  // Tick 20 (now = 1000 >= ACK_TIMEOUT_MS): ACK timeout pauses stream without clearing queued hit.
+  advance(50); // tick 20
+  assert.equal(room.tick, 20);
+  assert.equal(slow.client.lastSentTick, 18, 'tick 20 was paused by ACK timeout');
+  assert.equal(slow.ofType('bomb_hits').length, hitsBefore, 'paused tick does not send bomb_hits');
+
+  // Client sends snapshot_sync(18): receives tick-20 snapshot preceded by the queued bomb_hits.
+  slow.send({ type: 'snapshot_sync', tick: 18 });
+  const syncHits = slow.ofType('bomb_hits').slice(hitsBefore);
+  assert.equal(syncHits.length, 1, 'queued hit delivered on snapshot_sync');
+  assert.equal(syncHits[0].tick, 20);
+  assert.deepEqual(syncHits[0].hits, [{ playerId: victim.playerId, hp: 2 }]);
+  const syncFrame = readSnapshot(slow.last(), slowStart);
+  assert.equal(syncFrame.tick, 20);
+
+  // Acknowledging the sync and advancing further must not duplicate the hit.
+  slow.send({ type: 'snapshot_ack', tick: 20 });
+  advance(50);
+  advance(50);
+  assert.equal(slow.ofType('bomb_hits').slice(hitsBefore).length, 1, 'queued hit is delivered exactly once');
+});
+
 test('throttled binary client never loses map changes, bomb_hits, combat_stats, knockouts or final result', () => {
   const { game, room, slow, fast, advance } = setup({ ghosts: true });
   const slowStart = slow.last('match_start');

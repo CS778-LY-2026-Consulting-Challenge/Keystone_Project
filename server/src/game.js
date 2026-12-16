@@ -45,7 +45,6 @@ export const RATE_UP_STABLE_MS = 3000;
 export const ACK_LAG_MIN_TICKS = 8;
 export const ACK_LAG_GROWTH_TICKS = 4;
 export const ACK_LAG_SEVERE_TICKS = 20;
-export const ACK_LAG_RECOVER_TICKS = 8;
 const DISCONNECT_GRACE_MS = 10_000;
 const RESUME_WINDOW_MS = 30_000;
 const MATCH_REPLACED_CLOSE_CODE = 4000;
@@ -418,6 +417,7 @@ function resetSnapshotRate(client) {
   client.lagBaselineTicks = 0;
   client.rateChangedAt = -RATE_DOWN_COOLDOWN_MS;
   client.rateHealthySince = null;
+  client.rateHealthyBaselineTicks = null;
   client.pendingBombHits = null;
   client.pendingTileChanges = null;
 }
@@ -709,6 +709,7 @@ export class Game {
         client.lagGrowingSince = null;
         client.lagBaselineTicks = 0;
         client.rateHealthySince = null;
+        client.rateHealthyBaselineTicks = null;
         const forceFull = tick < client.fullMapTick || tick < client.lastAckTick;
         this.snapshot(client.room, [client], { forceFull, sync: true });
       }
@@ -1376,21 +1377,30 @@ export class Game {
         client.lagGrowingSince = null;
         client.lagBaselineTicks = 0;
         client.rateHealthySince = null;
+        client.rateHealthyBaselineTicks = null;
         return;
       }
     }
     if (client.snapshotRateIndex > 0) {
-      const ackHealthy = !client.binarySnapshots || (hasAck && ackLag <= ACK_LAG_RECOVER_TICKS + stride - 1);
+      let ackHealthy = !client.binarySnapshots;
+      if (client.binarySnapshots && hasAck && ackLag < ACK_LAG_SEVERE_TICKS) {
+        if (client.rateHealthyBaselineTicks === null || ackLag < client.rateHealthyBaselineTicks) {
+          client.rateHealthyBaselineTicks = ackLag;
+        }
+        ackHealthy = ackLag - client.rateHealthyBaselineTicks < ACK_LAG_GROWTH_TICKS;
+      }
       if (bufferHealthy && ackHealthy && !lagFallingBehind) {
         client.rateHealthySince ??= now;
         if (now - client.rateHealthySince >= RATE_UP_STABLE_MS) {
           client.snapshotRateIndex--;
           client.rateHealthySince = client.snapshotRateIndex > 0 ? now : null;
+          client.rateHealthyBaselineTicks = client.snapshotRateIndex > 0 && hasAck ? ackLag : null;
           client.lagGrowingSince = null;
           client.lagBaselineTicks = 0;
         }
       } else {
         client.rateHealthySince = null;
+        client.rateHealthyBaselineTicks = null;
       }
     }
   }
@@ -1487,7 +1497,7 @@ export class Game {
     for (const client of clients) {
       if (!client.connected) continue;
       if (!sync && !room.result && client.binarySnapshots && now - client.lastAckAt >= ACK_TIMEOUT_MS) {
-        client.pendingBombHits = null;
+        // Keep any hits already queued from throttled ticks before the pause so the next snapshot or sync delivers them.
         continue;
       }
       if (!sync && !forceFull && !room.result && room.tick > 0) {
@@ -1895,6 +1905,7 @@ export class Game {
           client.lagGrowingSince = null;
           client.lagBaselineTicks = 0;
           client.rateHealthySince = null;
+          client.rateHealthyBaselineTicks = null;
         }
       }
       const elapsedMs = room.tick * TICK_MS;
