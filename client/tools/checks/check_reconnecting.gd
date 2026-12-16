@@ -30,6 +30,7 @@ class SampleConnection:
 
 func _initialize() -> void:
 	_check_samples()
+	_check_overloaded_reconnect()
 	_check_frame_peaks()
 	await _check_batches()
 	var connection: Node = root.get_node("Connection")
@@ -340,6 +341,36 @@ func _check_samples() -> void:
 		and connection._last_sample_tick == -1 and connection._skipped_ticks == 0
 		and connection._last_socket_msec == -1 and connection._max_socket_gap == 0,
 		"samples: a new match clears state and requires opt-in")
+	connection.free()
+
+
+## Overloaded connections close with 4002 (#445): the client must automatically reconnect, unlike 1008.
+func _check_overloaded_reconnect() -> void:
+	var connection := SampleConnection.new()
+	connection._in_room = true
+	connection._in_match = true
+	connection._joined_on_socket = true
+	connection._resume_token = "00000000-0000-4000-8000-000000000002"
+	connection.status = connection.Status.ONLINE
+	connection._on_closed(connection.OVERLOADED_CLOSE_CODE)
+	_check(connection._in_match and connection._resume_deadline_msec > 0 and connection._retry_at_msec >= 0
+		and connection.stop_reason == connection.StopReason.NONE,
+		"overloaded (4002) in match: schedules automatic resume_match reconnect")
+
+	connection._on_closed(1008)
+	_check(not connection._in_match and connection.status == connection.Status.OFFLINE
+		and connection.stop_reason == connection.StopReason.REFUSED,
+		"policy close (1008) in match: stops with REFUSED and does not reconnect")
+
+	connection._in_room = true
+	connection._in_match = false
+	connection._joined_on_socket = true
+	connection.stop_reason = connection.StopReason.NONE
+	connection.status = connection.Status.ONLINE
+	connection._on_closed(connection.OVERLOADED_CLOSE_CODE)
+	_check(connection.status == connection.Status.RECONNECTING and connection._retry_at_msec >= 0
+		and connection.stop_reason == connection.StopReason.NONE,
+		"overloaded (4002) in lobby: enters RECONNECTING and schedules rejoin")
 	connection.free()
 
 

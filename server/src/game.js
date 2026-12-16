@@ -38,6 +38,16 @@ export const START_COUNTDOWN_MS = 4_000;
 const ACK_TIMEOUT_MS = 1000;
 const SYNC_COOLDOWN_MS = 250;
 const MAP_HISTORY_TICKS = 100;
+// Adaptive snapshot throttling (#445): step down from 20 Hz -> 10 Hz -> 5 Hz when a client falls behind.
+export const SNAPSHOT_STRIDES = Object.freeze([1, 2, 4]);
+export const BACKPRESSURE_HIGH_BYTES = 32 * 1024;
+export const BACKPRESSURE_LOW_BYTES = 8 * 1024;
+export const RATE_DOWN_WINDOW_MS = 1000;
+export const RATE_DOWN_COOLDOWN_MS = 1000;
+export const RATE_UP_STABLE_MS = 3000;
+export const ACK_LAG_MIN_TICKS = 8;
+export const ACK_LAG_GROWTH_TICKS = 4;
+export const ACK_LAG_SEVERE_TICKS = 20;
 // Version 9 (#366) sends squadmates outside the area around the focal point on every fifth tick (4 Hz), for the
 // minimap and the squad markers.
 const AOI_SQUAD_INTERVAL_TICKS = 5;
@@ -416,6 +426,18 @@ function holdsSeat(client) {
   return client.connected || client.resumeToken || client.disconnectKnockoutAt !== null;
 }
 
+function resetSnapshotRate(client) {
+  client.snapshotRateIndex = 0;
+  client.lastAckLagTicks = 0;
+  client.lagGrowingSince = null;
+  client.lagBaselineTicks = 0;
+  client.rateChangedAt = -RATE_DOWN_COOLDOWN_MS;
+  client.rateHealthySince = null;
+  client.rateHealthyBaselineTicks = null;
+  client.pendingBombHits = null;
+  client.pendingTileChanges = null;
+}
+
 function resetSnapshotPeaks(client) {
   client.serverMaxSendGapMs = 0;
   client.serverMaxBufferedBytes = 0;
@@ -647,7 +669,7 @@ export class Game {
     aoiSnapshots = false, ghostDelta = false, bufferedAmount = () => 0, close } = {}) {
     const canSeeBombPass = powerUpSnapshots && bombPassSnapshots;
     const canSeeFastFuse = powerUpSnapshots && fastFuseSnapshots;
-    return { send, close, bufferedAmount, binarySnapshots, collapseSnapshots, rankedSnapshots, standingsSnapshots, powerUpSnapshots,
+    const client = { send, close, bufferedAmount, binarySnapshots, collapseSnapshots, rankedSnapshots, standingsSnapshots, powerUpSnapshots,
       bombPassSnapshots: canSeeBombPass, fastFuseSnapshots: canSeeFastFuse, healSnapshots, curseSnapshots, coastlineCollapse, symmetricFinal,
       startCountdown,
       // Version 9 needs binary-v2. aoi* fields track what this client was sent (#366).
@@ -659,6 +681,8 @@ export class Game {
       pending: null, pendingGhostReturnTargetId: undefined, move: 'none', lastInput: 0, nextMoveTick: 1,
       connected: true, disconnectKnockoutAt: null, resumeToken: null, resumeUntil: 0,
       lastAckTick: -1, lastSentTick: -1, fullMapTick: -1, lastAckAt: 0, lastSyncAt: -SYNC_COOLDOWN_MS };
+    resetSnapshotRate(client);
+    return client;
   }
   error(client, code, requestId) {
     client.send('error', { code, message: code.replaceAll('_', ' ').toLowerCase(), fatal: false,
@@ -715,10 +739,15 @@ export class Game {
       if (tick > client.lastAckTick) {
         client.lastAckTick = tick;
         client.lastAckAt = now;
+        client.lastAckLagTicks = Math.max(0, client.room.tick - tick);
       }
       if (type === 'snapshot_sync') {
         if (now - client.lastSyncAt < SYNC_COOLDOWN_MS) return;
         client.lastSyncAt = now;
+        client.lagGrowingSince = null;
+        client.lagBaselineTicks = 0;
+        client.rateHealthySince = null;
+        client.rateHealthyBaselineTicks = null;
         const forceFull = tick < client.fullMapTick || tick < client.lastAckTick;
         this.snapshot(client.room, [client], { forceFull, sync: true });
       }
@@ -1026,6 +1055,7 @@ export class Game {
       lastAckAt: 0,
       lastSyncAt: -SYNC_COOLDOWN_MS
     });
+    resetSnapshotRate(client);
     nextRoom.members.add(client);
     nextRoom.squads.get(squadId).add(client);
     nextRoom.startRequested = false;
@@ -1226,6 +1256,7 @@ export class Game {
         move: 'none', nextMoveTick: 1, ackSeq: client.highestSeq, lastGhostRevision: -1, lastCombatDamage: -1,
         lastSpectatorStatsRevision: -1,
         resumeUntil: 0, lastAckTick: -1, lastSentTick: -1, fullMapTick: -1, lastSyncAt: -SYNC_COOLDOWN_MS });
+      resetSnapshotRate(client);
       if (client.binarySnapshots) {
         client.resumeToken = randomUUID();
         client.lastAckAt = this.now();
@@ -1353,6 +1384,67 @@ export class Game {
         x < 0 || x >= this.map.width || y < 0 || y >= this.map.height || !['.', '#', '+'].includes(tile)) return false;
     room.pendingTiles.set(y * this.map.width + x, tile);
     return true;
+  }
+  // Steps a client's snapshot stride down fast (20 -> 10 -> 5 Hz) when its send buffer builds up
+  // or its binary ACKs fall further behind for a second, and rises one level at a time after keeping up (#445).
+  updateSnapshotRate(client, room, now) {
+    const buffered = client.bufferedAmount?.() ?? 0;
+    const bufferHigh = buffered >= BACKPRESSURE_HIGH_BYTES;
+    const bufferHealthy = buffered <= BACKPRESSURE_LOW_BYTES;
+    const stride = SNAPSHOT_STRIDES[client.snapshotRateIndex];
+    const hasAck = client.binarySnapshots && client.lastAckTick >= 0;
+    // Measure ACK lag without the normal 150 ms (3-tick) client ACK cadence sawtooth, while still
+    // reflecting an overdue ACK that has not arrived yet.
+    const ackLag = hasAck ? Math.max(client.lastAckLagTicks, room.tick - client.lastAckTick - Math.max(3, stride)) : 0;
+    if (hasAck) {
+      if (ackLag < ACK_LAG_MIN_TICKS) {
+        client.lagGrowingSince = null;
+        client.lagBaselineTicks = 0;
+      } else if (client.lagGrowingSince === null || ackLag < client.lagBaselineTicks) {
+        client.lagGrowingSince = now;
+        client.lagBaselineTicks = ackLag;
+      }
+    }
+    const windowElapsed = hasAck && client.lagGrowingSince !== null && now - client.lagGrowingSince >= RATE_DOWN_WINDOW_MS;
+    const lagFallingBehind = windowElapsed
+      && (ackLag - client.lagBaselineTicks >= ACK_LAG_GROWTH_TICKS || ackLag >= ACK_LAG_SEVERE_TICKS);
+    if (windowElapsed && !lagFallingBehind) {
+      client.lagGrowingSince = now;
+      client.lagBaselineTicks = ackLag;
+    }
+    if ((bufferHigh || lagFallingBehind) && now - client.rateChangedAt >= RATE_DOWN_COOLDOWN_MS) {
+      if (client.snapshotRateIndex < SNAPSHOT_STRIDES.length - 1) {
+        client.snapshotRateIndex++;
+        client.rateChangedAt = now;
+        client.lagGrowingSince = null;
+        client.lagBaselineTicks = 0;
+        client.rateHealthySince = null;
+        client.rateHealthyBaselineTicks = null;
+        return;
+      }
+    }
+    if (client.snapshotRateIndex > 0) {
+      let ackHealthy = !client.binarySnapshots;
+      if (client.binarySnapshots && hasAck && ackLag < ACK_LAG_SEVERE_TICKS) {
+        if (client.rateHealthyBaselineTicks === null || ackLag < client.rateHealthyBaselineTicks) {
+          client.rateHealthyBaselineTicks = ackLag;
+        }
+        ackHealthy = ackLag - client.rateHealthyBaselineTicks < ACK_LAG_GROWTH_TICKS;
+      }
+      if (bufferHealthy && ackHealthy && !lagFallingBehind) {
+        client.rateHealthySince ??= now;
+        if (now - client.rateHealthySince >= RATE_UP_STABLE_MS) {
+          client.snapshotRateIndex--;
+          client.rateHealthySince = client.snapshotRateIndex > 0 ? now : null;
+          client.rateHealthyBaselineTicks = client.snapshotRateIndex > 0 && hasAck ? ackLag : null;
+          client.lagGrowingSince = null;
+          client.lagBaselineTicks = 0;
+        }
+      } else {
+        client.rateHealthySince = null;
+        client.rateHealthyBaselineTicks = null;
+      }
+    }
   }
   sendSnapshot(client, room, payload) {
     const now = this.now();
@@ -1528,7 +1620,31 @@ export class Game {
     };
     let playerBytes, combatBytes, legacyPlayers, legacyPlayerBytes, legacyCombatBytes, spectatorStats, aoiShared;
     for (const client of clients) {
-      if (!client.connected || (!sync && !room.result && client.binarySnapshots && now - client.lastAckAt >= ACK_TIMEOUT_MS)) continue;
+      if (!client.connected) continue;
+      if (!sync && !room.result && client.binarySnapshots && now - client.lastAckAt >= ACK_TIMEOUT_MS) {
+        // Keep any hits already queued from throttled ticks before the pause so the next snapshot or sync delivers them.
+        continue;
+      }
+      if (!sync && !forceFull && !room.result && room.tick > 0) {
+        this.updateSnapshotRate(client, room, now);
+        const stride = SNAPSHOT_STRIDES[client.snapshotRateIndex];
+        if (client.lastSentTick >= 0 && room.tick - client.lastSentTick < stride) {
+          if (client.hitFeedback) {
+            const hits = hitsByAttacker?.get(client.player.playerId);
+            if (hits) {
+              client.pendingBombHits ??= new Map();
+              for (const [playerId, hp] of hits) client.pendingBombHits.set(playerId, hp);
+            }
+          }
+          if (!client.binarySnapshots && tileChanges.length) {
+            client.pendingTileChanges ??= new Map();
+            for (const change of tileChanges) {
+              client.pendingTileChanges.set(change.y * this.map.width + change.x, change);
+            }
+          }
+          continue;
+        }
+      }
       if (needsGhostState(client)) {
         // With ghostDelta=1, after a full ghost_state only the entries changed since the client's last one (#366).
         const sinceRevision = client.ghostDelta && !forceFull && !sync ? client.lastGhostRevision : -1;
@@ -1583,11 +1699,20 @@ export class Game {
         }
       }
       // Hearts taken from other players and credited to this client this tick (#238), only to clients that asked with hits=1, and
-      // like ghost_state not to the paused ones skipped above.
-      const hits = client.hitFeedback && hitsByAttacker?.get(client.player.playerId);
-      if (hits) {
+      // like ghost_state not to the paused ones skipped above. Hits from throttled ticks flush with the next sent snapshot (#445).
+      const tickHits = client.hitFeedback ? hitsByAttacker?.get(client.player.playerId) : null;
+      let mergedHits = client.pendingBombHits;
+      client.pendingBombHits = null;
+      if (tickHits) {
+        if (mergedHits) {
+          for (const [playerId, hp] of tickHits) mergedHits.set(playerId, hp);
+        } else {
+          mergedHits = tickHits;
+        }
+      }
+      if (mergedHits?.size) {
         client.send('bomb_hits', { matchId: room.matchId, tick: room.tick,
-          hits: [...hits].map(([playerId, hp]) => ({ playerId, hp })) });
+          hits: [...mergedHits].map(([playerId, hp]) => ({ playerId, hp })) });
         if (!client.connected) continue;
       }
       const shown = playersForClient(client);
@@ -1608,7 +1733,18 @@ export class Game {
         healCooldowns,
       };
       if (!client.binarySnapshots) {
-        this.sendSnapshot(client, room, { ...snapshot, ...combatState(), tileChanges: changesForClient(client) });
+        let jsonChanges = changesForClient(client);
+        if (client.pendingTileChanges?.size) {
+          const merged = new Map(client.pendingTileChanges);
+          client.pendingTileChanges = null;
+          for (const change of tileChanges) merged.set(change.y * this.map.width + change.x, change);
+          jsonChanges = [...merged.values()].map(change => {
+            const tile = tileForClient(change.tile, client);
+            return tile === change.tile ? change : { ...change, tile };
+          });
+        }
+        client.lastSentTick = room.tick;
+        this.sendSnapshot(client, room, { ...snapshot, ...combatState(), tileChanges: jsonChanges });
         continue;
       }
       // Delta entries take 5 bytes, or 3 in version 9 on maps of up to 65,535 cells.
@@ -2000,7 +2136,13 @@ export class Game {
       if (room.startCountdownEndsAt !== null) {
         room.startCountdownEndsAt = null;
         // Binary clients had no snapshot to acknowledge during the countdown. Don't take that for a stalled client.
-        for (const client of room.members) client.lastAckAt = now;
+        for (const client of room.members) {
+          client.lastAckAt = now;
+          client.lagGrowingSince = null;
+          client.lagBaselineTicks = 0;
+          client.rateHealthySince = null;
+          client.rateHealthyBaselineTicks = null;
+        }
       }
       const elapsedMs = room.tick * TICK_MS;
       const ghostEndsAtMs = room.settings.ghostPlayEndsAtMs;

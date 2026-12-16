@@ -5,7 +5,7 @@ import { Game, TICK_RATE } from './game.js';
 import { EventLog } from './event-log.js';
 import { readGhostConfig, writeGhostConfig } from './ghost-config-store.js';
 import { createHttpApp } from './http-app.js';
-import { decode, MATCH_LEFT_CLOSE_CODE } from './protocol.js';
+import { decode, MATCH_LEFT_CLOSE_CODE, OVERLOADED_CLOSE_CODE } from './protocol.js';
 import { createTickScheduler } from './tick-scheduler.js';
 
 export function createGameServer({ movementSpeed = 5, countdownMs, playAgainCountdownMs, startCountdownMs,
@@ -197,7 +197,7 @@ export function createGameServer({ movementSpeed = 5, countdownMs, playAgainCoun
     };
     const client = game.connect((type, fields) => {
       if (stopping || socket.readyState !== WebSocket.OPEN) return 0;
-      if (socket.bufferedAmount > maxBuffered) { close(1008); return 0; }
+      if (socket.bufferedAmount > maxBuffered) { close(OVERLOADED_CLOSE_CODE); return 0; }
       const payload = Buffer.isBuffer(fields) ? fields : JSON.stringify({ v: 0, type, ...fields });
       socket.send(payload);
       // The payload bytes sent. Game adds up the snapshot ones for each match (matchSnapshots in server_sample).
