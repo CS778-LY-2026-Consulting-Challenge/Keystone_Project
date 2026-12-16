@@ -126,6 +126,12 @@ var _next_sample_msec := 0
 var _fps_min := 1000
 var _fps_ready_msec := -1
 var _low_fps_msec := 0
+var _max_frame_msec := 0
+var _frame_snapshots := 0
+var _max_snapshots_per_frame := 0
+var _draining_packets := false
+var _pending_sample_pong: Dictionary = {}
+var _pending_sample_ping := -1
 var _last_frame_msec := -1
 var _last_snapshot_msec := -1
 var _last_sample_tick := -1
@@ -181,6 +187,9 @@ func _on_visibility_changed(_args: Array) -> void:
 func _set_page_visible(visible: bool) -> void:
 	_page_visible = visible
 	_sample_sent_msec = -1
+	_pending_sample_pong = {}
+	_pending_sample_ping = -1
+	_frame_snapshots = 0
 	_last_frame_msec = -1
 	_last_snapshot_msec = -1
 	_last_sample_tick = -1
@@ -411,12 +420,15 @@ func _process(_delta: float) -> void:
 
 
 func _sample_frame(now: int) -> void:
-	if not _client_samples or now < _fps_ready_msec:
+	if not _client_samples or now < _fps_ready_msec or now < _quiet_until_msec:
 		return
 	var fps := clampi(roundi(Engine.get_frames_per_second()), 0, 1000)
 	_fps_min = mini(_fps_min, fps)
-	if fps < 30 and _last_frame_msec >= 0:
-		_low_fps_msec += now - _last_frame_msec
+	if _last_frame_msec >= 0:
+		var frame_ms := maxi(0, now - _last_frame_msec)
+		_max_frame_msec = maxi(_max_frame_msec, frame_ms)
+		if fps < 30:
+			_low_fps_msec += frame_ms
 	_last_frame_msec = now
 	if now >= _next_sample_msec:
 		_next_sample_msec = now + 5000
@@ -439,14 +451,14 @@ static func _browser_family(agent: String) -> String:
 	return "other"
 
 
-func _report_sample(message: Dictionary) -> void:
+func _report_sample(message: Dictionary, measured_ping: int = -1) -> void:
 	if not _client_samples or not _in_match or _match_finished or not _page_visible:
 		return
 	if message.matchId != _match_id or message.sentMs != _sample_sent_msec:
 		return
 	var sent_ms := _sample_sent_msec
 	_sample_sent_msec = -1
-	var ping := Time.get_ticks_msec() - sent_ms
+	var ping := measured_ping if measured_ping >= 0 else maxi(0, Time.get_ticks_msec() - sent_ms)
 	var size := DisplayServer.screen_get_size()
 	var browser := "native"
 	if OS.has_feature("web"):
@@ -455,6 +467,8 @@ func _report_sample(message: Dictionary) -> void:
 		size = Vector2i(int(screen.width), int(screen.height))
 	var sent := send({"type": "client_sample", "matchId": _match_id, "sentMs": sent_ms, "pingMs": mini(ping, 60000),
 		"minFps": _fps_min, "lowFpsMs": mini(_low_fps_msec, 60000),
+		"maxFrameMs": mini(_max_frame_msec, 60000),
+		"maxSnapshotsPerFrame": mini(_max_snapshots_per_frame, 60000),
 		"maxSnapshotGapMs": mini(_max_snapshot_gap, 60000), "skippedTicks": mini(_skipped_ticks, 60000),
 		"snapshots": mini(_received_snapshots, 60000),
 		"fps": clampi(roundi(Engine.get_frames_per_second()), 0, 1000), "browser": browser,
@@ -466,16 +480,23 @@ func _report_sample(message: Dictionary) -> void:
 func _reset_sample_window() -> void:
 	_fps_min = 1000
 	_low_fps_msec = 0
+	_max_frame_msec = 0
+	_frame_snapshots = 0
+	_max_snapshots_per_frame = 0
 	_max_snapshot_gap = 0
 	_skipped_ticks = 0
 	_received_snapshots = 0
 
 
 func _drain_socket_packets(drop_binary: bool = false) -> bool:
+	_frame_snapshots = 0
+	_pending_sample_pong = {}
+	_pending_sample_ping = -1
 	if _socket == null:
 		return false
 	var socket := _socket
 	socket.poll()
+	_draining_packets = true
 	# Read packets in every state: an error and the close after it can arrive in the same poll.
 	# The web build keeps those packets after the close. The desktop build drops them (Godot 4.7).
 	while _socket == socket and socket.get_available_packet_count() > 0:
@@ -484,7 +505,15 @@ func _drain_socket_packets(drop_binary: bool = false) -> bool:
 			_handle_text(packet.get_string_from_utf8())
 		elif not drop_binary:
 			_handle_binary(packet)
-	return _socket == socket
+	_draining_packets = false
+	var still_same_socket := _socket == socket
+	if still_same_socket and not _pending_sample_pong.is_empty():
+		var pong := _pending_sample_pong
+		var ping := _pending_sample_ping
+		_pending_sample_pong = {}
+		_pending_sample_ping = -1
+		_report_sample(pong, ping)
+	return still_same_socket
 
 
 func _handle_binary(packet: PackedByteArray) -> void:
@@ -679,7 +708,13 @@ func _handle_text(text: String) -> void:
 		_stop(StopReason.LEFT)
 		return
 	if type == "sample_pong":
-		_report_sample(message)
+		if _draining_packets:
+			if _client_samples and _in_match and not _match_finished and _page_visible \
+					and message.matchId == _match_id and message.sentMs == _sample_sent_msec:
+				_pending_sample_pong = message
+				_pending_sample_ping = maxi(0, Time.get_ticks_msec() - _sample_sent_msec)
+		else:
+			_report_sample(message)
 		return
 	if type == "ghost_state":
 		if _in_match and _ghost_controls and message.matchId == _match_id and message.tick >= _ghost_state_tick:
@@ -794,6 +829,8 @@ func _on_match_start(message: Dictionary) -> void:
 	_match_id = match_id
 	_client_samples = message.get("clientSamples") == true
 	_sample_sent_msec = -1
+	_pending_sample_pong = {}
+	_pending_sample_ping = -1
 	_next_sample_msec = 0
 	_reset_sample_window()
 	_last_frame_msec = -1
@@ -835,6 +872,8 @@ func _attach_match_state(snapshot: Dictionary) -> void:
 		_last_sample_tick = int(snapshot.tick)
 		_last_snapshot_msec = now
 		_received_snapshots += 1
+		_frame_snapshots += 1
+		_max_snapshots_per_frame = maxi(_max_snapshots_per_frame, _frame_snapshots)
 	snapshot.erase("ghostStates") # This is a client-side field, filled only from validated ghost_state messages.
 	if _ghost_controls and _ghost_state_tick >= 0 and _ghost_state_tick <= snapshot.tick:
 		snapshot["ghostStates"] = _ghost_states

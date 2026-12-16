@@ -71,6 +71,26 @@ test('human activity skips the lobby, idle heartbeats, disconnected time and spe
   assert.doesNotMatch(JSON.stringify(events), /Private|resumeToken/);
 });
 
+test('offline reports keep each frame maximum only when sampled', async () => {
+  const participants = [1, 2, 3].map(playerId => ({ playerId, playerKind: 'human' }));
+  const sample = { type: 'client_sample', pingMs: 10, fps: 60 };
+  const events = [
+    { type: 'match_start', participants },
+    { ...sample, playerId: 1, maxFrameMs: 45, maxSnapshotsPerFrame: 2 },
+    { ...sample, playerId: 1, maxFrameMs: 18, maxSnapshotsPerFrame: 5 },
+    { ...sample, playerId: 2, maxFrameMs: 0 },
+    { ...sample, playerId: 3 },
+  ].map(event => ({ matchId: 'first', roomId: 'a', ...event }));
+  const { matches } = await report(events);
+  const [both, partial, legacy] = matches[0].players;
+  assert.equal(both.maxFrameMs, 45);
+  assert.equal(both.maxSnapshotsPerFrame, 5);
+  assert.equal(partial.maxFrameMs, 0);
+  assert.ok(!('maxSnapshotsPerFrame' in partial));
+  assert.ok(!('maxFrameMs' in legacy));
+  assert.ok(!('maxSnapshotsPerFrame' in legacy));
+});
+
 test('offline analysis separates placement from credit, handles multiple hits and links confirmed replay starts', async () => {
   const human = { playerId: 1, playerKind: 'human' };
   const bot = { playerId: 2, playerKind: 'bot', difficulty: 'regular' };

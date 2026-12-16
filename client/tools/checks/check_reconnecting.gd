@@ -30,6 +30,7 @@ class SampleConnection:
 
 func _initialize() -> void:
 	_check_samples()
+	_check_frame_peaks()
 	var connection: Node = root.get_node("Connection")
 	connection.set_process(false) # The checks call _update_match_stalled() themselves.
 	connection.match_stalled_changed.connect(func(stalled: bool) -> void: _reports.append(stalled))
@@ -98,6 +99,67 @@ func _initialize() -> void:
 	quit(1 if _failures > 0 else 0)
 
 
+func _check_frame_peaks() -> void:
+	var connection := SampleConnection.new()
+	var start := {"matchId": "peaks", "map": {"width": 5, "height": 5}, "clientSamples": true,
+		"resumeToken": "test", "roster": [{"playerId": 1, "squadId": 1}], "startCountdownMs": 4000}
+	connection._on_match_start(start)
+	connection._fps_ready_msec = 100
+	var go_at := connection._quiet_until_msec
+	# Countdown frames (including initial map/shader load) must not pollute frame peaks.
+	for now in [100, 150, go_at - 1]:
+		connection._sample_frame(now)
+	_check(connection._max_frame_msec == 0 and connection._last_frame_msec == -1,
+		"samples: countdown frames are excluded from frame peaks")
+	for now in [go_at, go_at + 16, go_at + 90, go_at + 100]:
+		connection._sample_frame(now)
+	_check(connection._max_frame_msec == 74, "samples: longest frame after countdown and warm-up")
+
+	# Simulate one drain with a sample_pong arriving mid-frame between snapshots.
+	connection._last_applied_tick = 0
+	connection._draining_packets = true
+	connection._frame_snapshots = 0
+	connection._pending_sample_pong = {}
+	connection._pending_sample_ping = -1
+	connection._handle_text('{"v":0,"type":"snapshot","matchId":"peaks","tick":1,"ackSeq":0,"elapsedMs":50,"players":[]}')
+	connection._handle_binary(_encode_delta_packet(2, 0))
+	connection._handle_text('{"v":0,"type":"sample_pong","matchId":"peaks","sentMs":%d}' % go_at)
+	for tick in [2, 1, 3, 4, 5]:
+		connection._handle_binary(_encode_delta_packet(tick, 0))
+	connection._draining_packets = false
+	_check(not connection._pending_sample_pong.is_empty(), "samples: mid-drain pong waits for the full frame")
+	connection._report_sample(connection._pending_sample_pong, connection._pending_sample_ping)
+	connection._pending_sample_pong = {}
+	connection._pending_sample_ping = -1
+	var report: Dictionary = connection.sent.back()
+	_check(report.type == "client_sample" and report.get("maxFrameMs") == 74
+		and report.get("maxSnapshotsPerFrame") == 5,
+		"samples: mid-drain pong still reports the full 5 advancing snapshots in one frame")
+	_check(connection._max_frame_msec == 0 and connection._frame_snapshots == 0
+		and connection._max_snapshots_per_frame == 0, "samples: report clears both peaks and the partial frame")
+
+	for tick in range(6, 11):
+		connection._drain_socket_packets() # Start a new frame, then supply its packet by hand.
+		connection._handle_binary(_encode_delta_packet(tick, 0))
+	_check(connection._received_snapshots == 5 and connection._max_snapshots_per_frame == 1,
+		"samples: five separate frames each received one snapshot")
+	connection._sample_frame(go_at + 61000)
+	connection._max_snapshots_per_frame = 60001
+	connection._report_sample({"matchId": "peaks", "sentMs": go_at + 61000})
+	report = connection.sent.back()
+	_check(report.get("maxFrameMs") == 60000 and report.get("maxSnapshotsPerFrame") == 60000,
+		"samples: both peaks respect the protocol limit")
+
+	connection._sample_frame(go_at + 61050)
+	connection._attach_match_state({"tick": 11})
+	connection._resume_deadline_msec = Time.get_ticks_msec() + 1000
+	connection._on_match_start(start)
+	connection._sample_frame(connection._quiet_until_msec + 100)
+	_check(connection._max_frame_msec == 0 and connection._max_snapshots_per_frame == 0
+		and connection._frame_snapshots == 0, "samples: resumed match excludes the disconnect and earlier peaks")
+	connection.free()
+
+
 func _check_samples() -> void:
 	var connection := SampleConnection.new()
 	var agents := {
@@ -145,7 +207,11 @@ func _check_samples() -> void:
 	connection._fps_ready_msec = 0
 	connection._fps_min = 48
 	connection._low_fps_msec = 120
+	connection._last_frame_msec = 0
+	connection._max_frame_msec = 80
 	connection._set_page_visible(false)
+	_check(connection._max_frame_msec == 80 and connection._frame_snapshots == 0,
+		"samples: hiding keeps earlier visible frame peak and clears only partial frame count")
 	connection._attach_match_state({"tick": 100})
 	var returned_at := Time.get_ticks_msec()
 	connection._set_page_visible(true)
@@ -157,13 +223,19 @@ func _check_samples() -> void:
 	connection._sample_frame(returned_at)
 	connection._sample_frame(returned_at + 2099)
 	_check(connection.sent.size() == 1 and connection._last_frame_msec == -1
-		and connection._fps_min == 48 and connection._low_fps_msec == 120,
+		and connection._fps_min == 48 and connection._low_fps_msec == 120
+		and connection._max_frame_msec == 80,
 		"samples: tab return delays FPS and overdue pings without discarding earlier measurements")
 	var ready_at := connection._fps_ready_msec
 	connection._sample_frame(ready_at)
+	_check(connection._max_frame_msec == 80, "samples: hidden time does not inflate the frame peak")
 	_check(connection.sent.size() == 2 and connection.sent[1].type == "sample_ping"
 		and connection._last_frame_msec == ready_at and connection._low_fps_msec == 120,
 		"samples: the first fresh frame resumes reporting without counting the pause")
+	connection._sample_frame(ready_at + 17)
+	_check(connection._max_frame_msec == 80, "samples: shorter fresh frame keeps the earlier 80 ms peak")
+	connection._sample_frame(ready_at + 117)
+	_check(connection._max_frame_msec == 100, "samples: longer fresh frame updates the peak")
 	connection._on_match_start({"matchId": "two", "map": start.map})
 	connection._attach_match_state({"tick": 1})
 	_check(not connection._client_samples and connection._received_snapshots == 0

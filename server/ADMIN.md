@@ -186,7 +186,7 @@ The log uses anonymous seat IDs. It excludes real names, nicknames, IP addresses
 | `join`, `leave` | Player ID, squad ID and player kind. A resumed join has `resumed: true`. A join from Play again has `playAgain: true`. A join from the matchmaking queue has `matchmaking: true`. A leave includes `voluntary` and `midMatch`. |
 | `play_again` | Departure from the old match with `midMatch`, `nextRoomId` and `nextPlayerId`. This replaces the old seat's `leave` event. |
 | `pickup` | Successful collection with the [power-up tile code](../shared/power-ups.md) in `powerUp` and position `x`, `y`. |
-| `client_sample` | Optional self-reported `pingMs`, `fps`, `browser`, `width` and `height`. Hidden pages skip reports. Missing samples can also mean a stalled connection or an older client. |
+| `client_sample` | Optional self-reported `pingMs`, `fps`, `browser`, `width` and `height`, plus the [optional counters](../shared/protocol-v0.md#optional-playtest-samples-415) such as `maxFrameMs` and `maxSnapshotsPerFrame`. Hidden pages skip reports. Missing samples can also mean a stalled connection or an older client. |
 | `hit` | Victim and credited attacker IDs, bomb ID, damage and remaining hearts. A shielded hit has `damage: 0`. |
 | `knockout` | Player and cause (`bomb`, `vent`, `collapse` or `disconnect`). Bomb knockouts identify the bomb and the attacker credited for it. After a dropped connection, a `disconnect` knockout is recorded only if the player is still alive when the 10-second grace period expires. |
 | `bomb`, `ghost_bomb` | Successful placement with `bombId`, player, and tile `x`, `y`. Match hits to placements by match and bomb ID. |
@@ -206,6 +206,8 @@ After downloading the complete file, run this command from the repository root w
 ```sh
 node server/playtest-report.js events.jsonl > report.json
 ```
+
+For a quick lag check of one match, `node server/lag-report.js server/data/playtest.jsonl` prints a summary table. [TESTING.md](../TESTING.md) describes the standard lag test.
 
 The report groups seats by match and includes tile counts keyed by `"x,y"` for movement, ghost movement, placements, pickups and deaths. Movement samples cover humans. The other maps include bots. Use `match_start` for the map, server build SHA (`unknown` without a valid `GIT_SHA`), spawn coordinates, starting bot difficulty and lobby wait in wall-clock milliseconds. Admin resets have no lobby wait. A lobby exit without a start can be timed from the original join and leave rows.
 

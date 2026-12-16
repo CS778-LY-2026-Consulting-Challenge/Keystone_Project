@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
 import { adminState } from '../src/admin.js';
+import { EventLog } from '../src/event-log.js';
 import { Game, HEAL_COOLDOWN_MS, TICK_RATE } from '../src/game.js';
 import { decode } from '../src/protocol.js';
 
@@ -135,6 +137,40 @@ test('playtest log links anonymous participants, successful pickups and bounded 
   const samples = events.filter(e => e.type === 'client_sample');
   assert.deepEqual(samples.map(e => [e.playerId, e.pingMs]), [[player.playerId, 54], [player.playerId, 54]]);
   assert.doesNotMatch(JSON.stringify(events), /First|Private|displayName|userAgent/);
+});
+
+test('client frame metrics are independently optional, bounded and preserved in JSONL', async t => {
+  const log = new EventLog(undefined, assert.fail);
+  t.after(() => log.close());
+  const { first, room, elapse } = match({ onEvent: (event, room) => log.record(event, room) });
+  const sample = { v: 0, type: 'client_sample', matchId: room.matchId, browser: 'edge',
+    width: 1280, height: 720, pingMs: 54, fps: 60 };
+  for (const key of ['maxFrameMs', 'maxSnapshotsPerFrame']) {
+    for (const value of [-1, 60001, 12.5, '12', true, false, null]) {
+      const { error } = decode(JSON.stringify({ ...sample, [key]: value }));
+      assert.equal(error?.code, 'INVALID_MESSAGE', key + '=' + value);
+    }
+  }
+  const metrics = [{}, { maxFrameMs: 0 }, { maxSnapshotsPerFrame: 60000 },
+    { maxFrameMs: 60000, maxSnapshotsPerFrame: 0 }];
+  let sentMs = 1;
+  for (const fields of metrics) {
+    first.send({ type: 'sample_ping', matchId: room.matchId, sentMs: sentMs++ });
+    const payload = { ...sample, ...fields };
+    const { message } = decode(JSON.stringify(payload));
+    assert.deepEqual(message, payload);
+    first.send(message);
+    elapse(5000);
+  }
+  await log.flush();
+  const events = (await readFile(log.path, 'utf8')).trim().split('\n').map(JSON.parse);
+  const samples = events.filter(e => e.type === 'client_sample');
+  assert.equal(samples.length, metrics.length);
+  for (const [i, fields] of metrics.entries()) {
+    for (const key of ['maxFrameMs', 'maxSnapshotsPerFrame']) {
+      assert.equal(samples[i][key], fields[key]);
+    }
+  }
 });
 
 test('a delayed pong does not discard the next sample or allow duplicate reports', () => {

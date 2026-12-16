@@ -657,10 +657,12 @@ export class Game {
             (message.sentMs !== undefined && message.sentMs !== pending.sentMs)) return;
         client.pendingSample = null;
         const { pingMs, fps, browser, width, height } = message;
-        const { minFps, lowFpsMs, maxSnapshotGapMs, skippedTicks, snapshots } = message;
+        const { minFps, lowFpsMs, maxSnapshotGapMs, skippedTicks, snapshots,
+          maxFrameMs, maxSnapshotsPerFrame } = message;
         const ackLagTicks = client.lastAckTick >= 0 ? room.tick - client.lastAckTick : null;
         this.recordPlayerEvent(room, type, player, { pingMs, fps, browser, width, height,
-          minFps, lowFpsMs, maxSnapshotGapMs, skippedTicks, snapshots, ackLagTicks });
+          minFps, lowFpsMs, maxSnapshotGapMs, skippedTicks, snapshots,
+          maxFrameMs, maxSnapshotsPerFrame, ackLagTicks });
       }
       return;
     }
