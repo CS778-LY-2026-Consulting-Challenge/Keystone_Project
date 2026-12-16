@@ -106,6 +106,9 @@ const REMOTE_PROMPT_SCENE := preload("res://match/hud/remote_prompt.tscn")
 var _match_duration_ms := -1
 var _final_stage_at_ms := -1
 var _in_final_stage := false
+var _last_alive := -1
+var _last_total := -1
+var _last_timer_text := ""
 var _notice_tween: Tween
 var _start_tween: Tween
 var _remote_prompt: RemotePrompt
@@ -200,6 +203,10 @@ func _label(text: String, type: StringName) -> Label:
 
 
 func set_player_count(alive: int, total: int) -> void:
+	if alive == _last_alive and total == _last_total:
+		return
+	_last_alive = alive
+	_last_total = total
 	_player_count.text = "Alive %d / %d" % [alive, total]
 	_player_count.visible = total > 0
 
@@ -231,7 +238,11 @@ func start(match_duration_ms: int, final_stage_at_ms: int) -> void:
 	hide_start_countdown()
 	hide_remote_pickup_hint()
 	_timer.theme_type_variation = &"HudTimer"
-	_timer.text = _format_time(0)
+	_last_alive = -1
+	_last_total = -1
+	_last_timer_text = _format_time(0)
+	_timer.text = _last_timer_text
+	_warm_notice_font()
 	_hearts.show()
 	_hearts.reset()
 	clear_combat_feedback()
@@ -243,6 +254,23 @@ func start(match_duration_ms: int, final_stage_at_ms: int) -> void:
 	_player_count.hide()
 	# Hidden, and the next match's first totals don't bump.
 	_combat_stats.show_totals({})
+
+
+## Populate the dynamic font atlas while the match transition still covers the HUD.
+func _warm_notice_font() -> void:
+	var server := TextServerManager.get_primary_interface()
+	var font := _final_stage.get_theme_font("font")
+	var size_px := _final_stage.get_theme_font_size("font_size")
+	var outline := _final_stage.get_theme_constant("outline_size")
+	var faces := font.get_rids()
+	for i in _final_stage.text.length():
+		for rid in faces:
+			var glyph := server.font_get_glyph_index(rid, size_px, _final_stage.text.unicode_at(i), 0)
+			if glyph > 0:
+				server.font_render_glyph(rid, Vector2i(size_px, 0), glyph)
+				if outline > 0:
+					server.font_render_glyph(rid, Vector2i(size_px, outline), glyph)
+				break
 
 
 ## Your power-ups and optional active curse (#322) from the latest snapshot.
@@ -462,7 +490,10 @@ func set_hearts(hearts: int, animate := true) -> void:
 ## The snapshot's elapsedMs: the timer shows the time left, or the time since the start when match_start gave no
 ## matchDurationMs. Returns true only when this update starts showing the final-stage notice.
 func set_elapsed(elapsed_ms: int) -> bool:
-	_timer.text = _format_time(elapsed_ms)
+	var timer_text := _format_time(elapsed_ms)
+	if timer_text != _last_timer_text:
+		_last_timer_text = timer_text
+		_timer.text = timer_text
 	if _final_stage_at_ms < 0 or _in_final_stage or elapsed_ms < _final_stage_at_ms:
 		return false
 	_in_final_stage = true

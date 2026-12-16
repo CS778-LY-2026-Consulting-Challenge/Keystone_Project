@@ -20,27 +20,35 @@ const BUFFER_MARGIN := 0.3
 const BUFFER_SLEW := 2.0
 ## Slides and turns kept after they end, in ticks.
 const HISTORY_TICKS := 8.0
+## Limit how far a player may need to walk back if a late snapshot reveals a stop.
+const MAX_EXTRAPOLATE_TILES := 0.5
 
 var _clock: ServerClock
 var _tick_rate_hz := MovementSim.DEFAULT_TICK_RATE_HZ
 var _move_interval := float(MovementSim.DEFAULT_TICK_RATE_HZ) / MovementSim.DEFAULT_MOVEMENT_SPEED
 var _terrain_at: Callable = Callable()
+var _can_enter: Callable = Callable()
 var _buffer := 1.0
 var _buffer_target := 1.0
 var _buffer_at_ms := -1.0
 var _render_tick := 0.0
 
 ## player_id -> {tile: Vector2i (latest), knocked_out, is_ghost, speed: int, slow_until_tick: int, step_ticks: float,
-## slides: Array[{start, end, from: Vector2i, to: Vector2i}], turns: Array[{tick, facing}], facing (shown)}
+## last_step_dir, last_step_end, last_seen_tick, bomb_pass, slides: Array[{start, end, from: Vector2i, to: Vector2i}],
+## turns: Array[{tick, facing}], facing (shown)}
 var _players: Dictionary[int, Dictionary] = {}
 
 
-func reset(tick_rate_hz: int, movement_speed: float, clock: ServerClock, terrain_at: Callable = Callable()) -> void:
+func reset(
+	tick_rate_hz: int, movement_speed: float, clock: ServerClock,
+	terrain_at: Callable = Callable(), can_enter: Callable = Callable()
+) -> void:
 	_clock = clock
 	_tick_rate_hz = maxi(1, tick_rate_hz)
 	var speed := movement_speed if is_finite(movement_speed) and movement_speed > 0.0 else MovementSim.DEFAULT_MOVEMENT_SPEED
 	_move_interval = float(_tick_rate_hz) / speed
 	_terrain_at = terrain_at
+	_can_enter = can_enter
 	_buffer = 1.0
 	_buffer_target = 1.0
 	_buffer_at_ms = -1.0
@@ -77,6 +85,7 @@ func push_snapshot(tick: int, players: Array, local_player_id: int, ghost_states
 		var is_ghost := ghost_state is Dictionary and str(ghost_state.get("mode", "")) == "ghost"
 		var power_ups: Variant = state.get("powerUps", {})
 		var speed := int(power_ups.get("speed", 0)) if power_ups is Dictionary else 0
+		var bomb_pass := not knocked_out and not is_ghost and power_ups is Dictionary and bool(power_ups.get("bombPass", false))
 		var curse: Variant = state.get("curse", {})
 		var curse_type := str(curse.get("type", "")) if curse is Dictionary else ""
 		var curse_remaining_ms := int(curse.get("remainingMs", 0)) if curse is Dictionary else 0
@@ -92,10 +101,13 @@ func push_snapshot(tick: int, players: Array, local_player_id: int, ghost_states
 					or bool(known.is_ghost) != is_ghost:
 				placed[player_id] = {"tile": tile, "facing": facing}
 			_players[player_id] = {"tile": tile, "knocked_out": knocked_out, "is_ghost": is_ghost, "speed": speed,
-				"slow_until_tick": slow_until_tick, "step_ticks": step_ticks, "slides": [], "turns": [], "facing": facing}
+				"slow_until_tick": slow_until_tick, "step_ticks": step_ticks, "slides": [], "turns": [], "facing": facing,
+				"last_step_dir": Vector2i.ZERO, "last_step_end": -1.0, "last_seen_tick": tick, "bomb_pass": bomb_pass}
 			continue
 
 		var player: Dictionary = known
+		player.last_seen_tick = tick
+		player.bomb_pass = bomb_pass
 		if tile != Vector2i(player.tile):
 			var slides: Array = player.slides
 			if not slides.is_empty() and float(slides.back().end) > float(tick):
@@ -110,6 +122,12 @@ func push_snapshot(tick: int, players: Array, local_player_id: int, ghost_states
 			slides.append({"start": float(tick), "end": float(tick) + slide_ticks,
 				"duration": slide_ticks, "from": Vector2i(player.tile), "to": tile})
 			player.tile = tile
+			player.last_step_dir = offset
+			player.last_step_end = float(tick) + slide_ticks
+		elif player.last_step_dir != Vector2i.ZERO:
+			# Repeated tiles are normal during cooldown. A turn or a missed step confirms a stop.
+			if float(tick) >= float(player.last_step_end) or MovementSim.direction_vector(facing) != player.last_step_dir:
+				player.last_step_dir = Vector2i.ZERO
 		var turns: Array = player.turns
 		var last_facing: String = turns.back().facing if not turns.is_empty() else str(player.facing)
 		if facing != last_facing:
@@ -147,10 +165,26 @@ func sample(player_id: int, now_ms: float) -> Dictionary:
 			slides.pop_front()
 		if slides.size() == 1 and float(slides[0].end) < render - HISTORY_TICKS:
 			slides.clear()
+	# Keep the prediction separate from slide history so an arriving step replaces it at the same render tick.
+	var dir: Vector2i = player.last_step_dir
+	if dir != Vector2i.ZERO and (not player.knocked_out or player.is_ghost):
+		var end_tick := float(player.last_step_end)
+		if render > end_tick and int(player.last_seen_tick) < ceili(end_tick):
+			var next_tile := Vector2i(player.tile) + dir
+			if _may_enter(next_tile, player.bomb_pass):
+				position += Vector2(dir) * clampf((render - end_tick) / maxf(step_ticks, 0.001), 0.0, MAX_EXTRAPOLATE_TILES)
 	var turns: Array = player.turns
 	while not turns.is_empty() and float(turns[0].tick) <= render:
 		player.facing = turns.pop_front().facing
 	return {"position": position, "facing": str(player.facing), "speed": float(_tick_rate_hz) / step_ticks}
+
+
+func _may_enter(tile: Vector2i, bomb_pass: bool) -> bool:
+	if not _can_enter.is_valid():
+		return true
+	if _can_enter.get_argument_count() == 1:
+		return bool(_can_enter.call(tile))
+	return bool(_can_enter.call(tile, bomb_pass))
 
 
 func _terrain_of(tile: Vector2i) -> String:
