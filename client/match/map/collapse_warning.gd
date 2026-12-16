@@ -615,9 +615,21 @@ func _draw() -> void:
 	fill.a = lerpf(0.36, 0.56, progress) + flash * 0.08
 	var darken_alpha := lerpf(0.06, 0.24, smoothstep(0.0, 0.85, progress))
 	var darken := Color(PALETTE.hole.r, PALETTE.hole.g, PALETTE.hole.b, darken_alpha)
+	var combined_tint := darken.blend(fill)
 	var phase2 := smoothstep(PHASE2_FRACTURE_PROGRESS, 0.75, progress)
 	var phase3 := progress >= PHASE3_SUBSIDE_PROGRESS
+	var show_wall_cracks := progress >= WALL_CRACK_PROGRESS
 
+	# Collect visible warning tiles once, then draw in separate single-state passes to preserve 2D GPU batching:
+	# 1) untextured tint + shear edges, 2) crack_tex fractures, 3) _markers edges/arrows/signs, 4) untextured pebbles/dust.
+	var vis_x := PackedInt32Array()
+	var vis_y := PackedInt32Array()
+	var vis_walkable := PackedByteArray()
+	var vis_stage := PackedInt32Array()
+	var vis_shift := PackedVector2Array()
+	var vis_hash := PackedFloat32Array()
+
+	# Pass 1: untextured danger tint and Phase 3 shear-edge drops.
 	for y in range(y_start, y_end):
 		var row_offset := y * _map_size.x
 		var py := _origin.y + y * ts.y
@@ -627,13 +639,14 @@ func _draw() -> void:
 			if b == BYTE_HOLE or not _is_index_in_band(x, y, idx):
 				continue
 			var px := _origin.x + x * ts.x
-			var tile_rect := Rect2(px, py, ts.x, ts.y)
-			draw_rect(tile_rect, darken, true)
-			draw_rect(tile_rect, fill, true)
+			draw_rect(Rect2(px, py, ts.x, ts.y), combined_tint, true)
+			var inward := _band_inward_ratio(x, y, idx)
+			var th := _tile_hash(x, y)
+			var slab_shift := Vector2.ZERO
 			if phase3:
-				var inward := _band_inward_ratio(x, y, idx)
 				var subside := clampf((progress - PHASE3_SUBSIDE_PROGRESS - inward * 0.1) / 0.12, 0.0, 1.0)
 				if subside > 0.0:
+					slab_shift.y += art_scale * floorf(subside * 3.0)
 					# Expose a rocky cliff drop only along real shear edges (below safe ground or where outer slabs sink faster).
 					var above_in_band := y > 0 and _tile_bytes[idx - _map_size.x] != BYTE_HOLE and _is_index_in_band(x, y - 1, idx - _map_size.x)
 					var shear := subside
@@ -645,58 +658,71 @@ func _draw() -> void:
 						var drop_px := art_scale * clampf(ceilf(shear * 3.0), 1.0, 3.0)
 						draw_rect(Rect2(px, py, ts.x, drop_px), ABYSS_GAP_COLOR, true)
 						draw_rect(Rect2(px, py + drop_px, ts.x, art_scale), Color(CLIFF_LIP_COLOR, 0.78), true)
-
-	# Draw symbols, inward-creeping fractures, and phase micro-debris over the tint so dark outlines survive.
-	var show_wall_cracks := progress >= WALL_CRACK_PROGRESS
-	var arrow_step := art_scale * float(ARROW_STEPS[int(_anim_time * 10.0) % ARROW_STEPS.size()])
-	var sign_lift := Vector2.UP * art_scale * roundf(0.5 + 0.5 * sin(_anim_time * 5.0))
-	for y in range(y_start, y_end):
-		var row_offset := y * _map_size.x
-		for x in range(x_start, x_end):
-			var idx := row_offset + x
-			var b := _tile_bytes[idx]
-			if b == BYTE_HOLE or not _is_index_in_band(x, y, idx):
-				continue
-			var pos := _origin + Vector2(x, y) * ts
-			var inward := _band_inward_ratio(x, y, idx)
-			var th := _tile_hash(x, y)
-			var slab_shift := Vector2.ZERO
-			if phase3:
-				var subside := clampf((progress - PHASE3_SUBSIDE_PROGRESS - inward * 0.1) / 0.12, 0.0, 1.0)
-				if subside > 0.0:
-					slab_shift.y += art_scale * floorf(subside * 3.0)
 			elif phase2 > 0.0 and th > 0.45:
 				# Subtle tectonic height step between fracturing tiles.
 				var settle := 1.0 if sin(_anim_time * 6.0 + th * TAU) > 0.25 else 0.0
 				slab_shift.y += art_scale * settle * (1.0 if th > 0.7 else -0.5)
-			if b == BYTE_FLOOR or show_wall_cracks:
-				var stage := crack_stage_for(progress, x, y, inward)
-				if stage >= 0:
-					var col := crack_variant_for(x, y)
-					var src := Rect2(col * cell_px, stage * cell_px, cell_px, cell_px)
-					draw_texture_rect_region(crack_tex, Rect2(pos + slab_shift, ts), src)
-					# Phase 1+: occasional tiny bouncing pebbles on cracked tiles.
-					if stage >= 1 and ((x * 7 + y * 13) & 3) == 0:
-						_draw_warning_pebble(pos + slab_shift, ts, art_scale, th, progress)
-					# Phase 2+: gentle pixel dust puff rising off deep fractures.
-					if phase2 > 0.0 and stage >= 3 and ((x * 5 + y * 11) % 5) == 0:
-						_draw_warning_dust(pos + slab_shift, ts, art_scale, th, phase2)
-			var tile := Vector2i(x, y)
-			var sides := _safe_sides(tile)
-			for i in range(DIRECTIONS.size()):
-				if sides & (1 << i):
-					var edge := Rect2((5 + i) * cell_px, 0, cell_px, cell_px)
-					draw_texture_rect_region(_markers, Rect2(pos, ts), edge, Color(1, 1, 1, 0.72))
-			if b == BYTE_FLOOR:
-				var direction := _exit_direction(tile, sides) if sides else -1
-				if direction >= 0:
-					var offset := Vector2(DIRECTIONS[direction]) * arrow_step
-					var arrow := Rect2((direction + 1) * cell_px, 0, cell_px, cell_px)
-					draw_texture_rect_region(_markers, Rect2(pos + offset, ts), arrow, Color(1, 1, 1, 0.88))
-					continue
-				if not sides and (x + 3 * y) % 16 == 0:
-					draw_texture_rect_region(_markers, Rect2(pos + sign_lift, ts), Rect2(0, 0, cell_px, cell_px), Color(1, 1, 1, 0.85))
-					continue
+			var walkable := _is_walkable_byte(b)
+			var stage := crack_stage_for(progress, x, y, inward) if (walkable or show_wall_cracks) else -1
+			vis_x.append(x)
+			vis_y.append(y)
+			vis_walkable.append(1 if walkable else 0)
+			vis_stage.append(stage)
+			vis_shift.append(slab_shift)
+			vis_hash.append(th)
+
+	var vis_count := vis_x.size()
+	if vis_count == 0:
+		return
+
+	# Pass 2: fracture atlas (single texture batch).
+	for i in range(vis_count):
+		var stage := vis_stage[i]
+		if stage < 0:
+			continue
+		var x := vis_x[i]
+		var y := vis_y[i]
+		var pos := _origin + Vector2(x, y) * ts + vis_shift[i]
+		var col := crack_variant_for(x, y)
+		var src := Rect2(col * cell_px, stage * cell_px, cell_px, cell_px)
+		draw_texture_rect_region(crack_tex, Rect2(pos, ts), src)
+
+	# Pass 3: chipped boundaries, exit arrows, and warning signs (single texture batch).
+	var arrow_step := art_scale * float(ARROW_STEPS[int(_anim_time * 10.0) % ARROW_STEPS.size()])
+	var sign_lift := Vector2.UP * art_scale * roundf(0.5 + 0.5 * sin(_anim_time * 5.0))
+	for i in range(vis_count):
+		var x := vis_x[i]
+		var y := vis_y[i]
+		var pos := _origin + Vector2(x, y) * ts
+		var tile := Vector2i(x, y)
+		var sides := _safe_sides(tile)
+		for dir_i in range(DIRECTIONS.size()):
+			if sides & (1 << dir_i):
+				var edge := Rect2((5 + dir_i) * cell_px, 0, cell_px, cell_px)
+				draw_texture_rect_region(_markers, Rect2(pos, ts), edge, Color(1, 1, 1, 0.72))
+		if vis_walkable[i] == 1:
+			var direction := _exit_direction(tile, sides) if sides else -1
+			if direction >= 0:
+				var offset := Vector2(DIRECTIONS[direction]) * arrow_step
+				var arrow := Rect2((direction + 1) * cell_px, 0, cell_px, cell_px)
+				draw_texture_rect_region(_markers, Rect2(pos + offset, ts), arrow, Color(1, 1, 1, 0.88))
+				continue
+			if not sides and (x + 3 * y) % 16 == 0:
+				draw_texture_rect_region(_markers, Rect2(pos + sign_lift, ts), Rect2(0, 0, cell_px, cell_px), Color(1, 1, 1, 0.85))
+
+	# Pass 4: untextured localized pebbles and dust wisps (single untextured batch).
+	for i in range(vis_count):
+		var stage := vis_stage[i]
+		if stage < 1:
+			continue
+		var x := vis_x[i]
+		var y := vis_y[i]
+		var pos := _origin + Vector2(x, y) * ts + vis_shift[i]
+		var th := vis_hash[i]
+		if ((x * 7 + y * 13) & 3) == 0:
+			_draw_warning_pebble(pos, ts, art_scale, th, progress)
+		if phase2 > 0.0 and stage >= 3 and ((x * 5 + y * 11) % 5) == 0:
+			_draw_warning_dust(pos, ts, art_scale, th, phase2)
 
 
 # Each bit represents one side of a warning tile, clockwise from the top.
@@ -708,13 +734,13 @@ func _safe_sides(tile: Vector2i) -> int:
 	return sides
 
 
-# Mark only crossings between open floor tiles. A safe wall is not an exit.
+# Mark only crossings between open walkable floor tiles (including uncovered power-ups). A safe wall is not an exit.
 func _exit_direction(tile: Vector2i, sides: int) -> int:
 	for i in range(DIRECTIONS.size()):
 		if not (sides & (1 << i)):
 			continue
 		var next: Vector2i = tile + DIRECTIONS[i]
-		if _tile_bytes[next.y * _map_size.x + next.x] != BYTE_FLOOR:
+		if not _is_walkable_byte(_tile_bytes[next.y * _map_size.x + next.x]):
 			continue
 		# Space arrows along long shores, but keep a marker at isolated crossings.
 		var along: Vector2i = DIRECTIONS[(i + 1) % 4]
@@ -730,8 +756,8 @@ func _exit_direction(tile: Vector2i, sides: int) -> int:
 func _has_crossing(tile: Vector2i, direction: int) -> bool:
 	var next: Vector2i = tile + DIRECTIONS[direction]
 	return is_tile_warning(tile) and is_tile_safe_after_wave(next) \
-		and _tile_bytes[tile.y * _map_size.x + tile.x] == BYTE_FLOOR \
-		and _tile_bytes[next.y * _map_size.x + next.x] == BYTE_FLOOR
+		and _is_walkable_byte(_tile_bytes[tile.y * _map_size.x + tile.x]) \
+		and _is_walkable_byte(_tile_bytes[next.y * _map_size.x + next.x])
 
 
 static func _build_markers() -> ImageTexture:

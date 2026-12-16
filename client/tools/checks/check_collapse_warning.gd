@@ -191,16 +191,35 @@ func _check_smart_escape_and_player_cue() -> void:
 	_check(cue.get_escape_direction() == Vector2i.UP,
 		"player cue: live bomb hazard reroutes personal arrow UP")
 
-	# Surround (1, 5) on 3 sides with '#' and put a breakable crate '+' at (2, 5): must report BLOCKED_CRATE.
+	# Verify mid-slide cue consistency (P1): moving sprite partway through a step stays glued to
+	# me.global_position even when a snapshot arrives with the server tile center.
+	var me: Node2D = view._player_views[YOU]
+	var mid_slide_pos := map.to_global(map.tile_center(Vector2i(2, 5))) + Vector2(12.0, -8.0)
+	me.global_position = mid_slide_pos
+	_check(view.apply_snapshot(_snapshot_at("escape-bfs", 102, 55100, {"currentInset": 0, "nextInset": 3}, Vector2i(2, 5))),
+		"mid-slide: snapshot applied")
+	_check(cue.global_position.is_equal_approx(mid_slide_pos),
+		"mid-slide: personal cue stays anchored to live player position instead of snapping back to server tile")
+
+	# Crossing onto safe ground (3, 3) on the live sprite must NOT flip-flop back to danger when
+	# an in-flight snapshot still reports the old unsafe server tile (2, 5).
+	me.global_position = map.to_global(map.tile_center(Vector2i(3, 3)))
+	view._update_collapse_personal_cue()
+	_check(not cue.is_cue_active() and view._match_status.text == "Outer tiles collapsing",
+		"boundary cross: stepping onto safe ground clears cue and danger banner")
+	_check(view.apply_snapshot(_snapshot_at("escape-bfs", 103, 55150, {"currentInset": 0, "nextInset": 3}, Vector2i(2, 5))),
+		"boundary cross: in-flight unsafe snapshot applied")
+	_check(not cue.is_cue_active() and view._match_status.text == "Outer tiles collapsing",
+		"boundary cross: in-flight unsafe snapshot does not reopen cue or flip banner back to danger")
+
+	# Surround (1, 8) on 3 sides with '#' and put a breakable crate '+' at (2, 8): must report BLOCKED_CRATE.
 	map.apply_tile_changes([
-		{"x": 1, "y": 4, "tile": "#"},
-		{"x": 1, "y": 6, "tile": "#"},
-		{"x": 0, "y": 5, "tile": "#"},
-		{"x": 2, "y": 5, "tile": "+"},
+		{"x": 1, "y": 7, "tile": "#"},
+		{"x": 1, "y": 9, "tile": "#"},
+		{"x": 0, "y": 8, "tile": "#"},
+		{"x": 2, "y": 8, "tile": "+"},
 	])
-	var crate_snap := _snapshot("escape-bfs", 102, 56000, {"currentInset": 0, "nextInset": 3})
-	crate_snap.players[0].x = 1
-	crate_snap.players[0].y = 5
+	var crate_snap := _snapshot_at("escape-bfs", 104, 56000, {"currentInset": 0, "nextInset": 3}, Vector2i(1, 8))
 	_check(view.apply_snapshot(crate_snap), "escape crate: snapshot applied")
 	_check(cue.get_escape_status() == CollapseWarningView.EscapeStatus.BLOCKED_CRATE
 		and cue.get_escape_direction() == Vector2i.RIGHT,
@@ -209,10 +228,8 @@ func _check_smart_escape_and_player_cue() -> void:
 		"escape crate: HUD warns player to blast a crate")
 
 	# Replace crate with solid wall '#': must report TRAPPED.
-	map.apply_tile_changes([{"x": 2, "y": 5, "tile": "#"}])
-	var trapped_snap := _snapshot("escape-bfs", 103, 57100, {"currentInset": 0, "nextInset": 3})
-	trapped_snap.players[0].x = 1
-	trapped_snap.players[0].y = 5
+	map.apply_tile_changes([{"x": 2, "y": 8, "tile": "#"}])
+	var trapped_snap := _snapshot_at("escape-bfs", 105, 57100, {"currentInset": 0, "nextInset": 3}, Vector2i(1, 8))
 	_check(view.apply_snapshot(trapped_snap), "escape trapped: snapshot applied")
 	_check(cue.get_escape_status() == CollapseWarningView.EscapeStatus.TRAPPED
 		and cue.get_escape_direction() == Vector2i.ZERO,
@@ -220,19 +237,19 @@ func _check_smart_escape_and_player_cue() -> void:
 
 	# Verify pixel countdown transitions 3 -> 2 -> 1 and clears immediately on safe ground.
 	warning_view.step_animation(0.6) # progress ~0.42 -> remaining ~2.9s -> digit 3
-	view._update_collapse_personal_cue(false)
+	view._update_collapse_personal_cue()
 	_check(cue.get_display_digit() == 3, "player cue: switches to orange 3 at <= 3s (got %d)" % cue.get_display_digit())
-	_apply_at(view, "escape-bfs", 104, 58200, {"currentInset": 0, "nextInset": 3}, Vector2i(1, 5))
+	_apply_at(view, "escape-bfs", 106, 58200, {"currentInset": 0, "nextInset": 3}, Vector2i(1, 8))
 	warning_view.step_animation(1.0) # progress ~0.64 -> remaining ~1.8s -> digit 2
-	view._update_collapse_personal_cue(false)
+	view._update_collapse_personal_cue()
 	_check(cue.get_display_digit() == 2, "player cue: switches to red 2 at <= 2s (got %d)" % cue.get_display_digit())
-	_apply_at(view, "escape-bfs", 105, 59300, {"currentInset": 0, "nextInset": 3}, Vector2i(1, 5))
+	_apply_at(view, "escape-bfs", 107, 59300, {"currentInset": 0, "nextInset": 3}, Vector2i(1, 8))
 	warning_view.step_animation(1.0) # progress ~0.86 -> remaining ~0.7s -> digit 1
-	view._update_collapse_personal_cue(false)
+	view._update_collapse_personal_cue()
 	_check(cue.get_display_digit() == 1, "player cue: switches to urgent red 1 at <= 1s (got %d)" % cue.get_display_digit())
 
 	# Step onto safe ground (5, 5): personal cue hides immediately.
-	_apply_at(view, "escape-bfs", 106, 59350, {"currentInset": 0, "nextInset": 3}, Vector2i(5, 5))
+	_apply_at(view, "escape-bfs", 108, 59350, {"currentInset": 0, "nextInset": 3}, Vector2i(5, 5))
 	_check(not cue.is_cue_active() and not cue.visible,
 		"player cue: disappears immediately when stepping onto safe ground")
 	view.free()
@@ -275,21 +292,27 @@ func _check_staged_collapse_audio() -> void:
 	for idx in range(tick_times.size()):
 		_apply_at(view, "audio-collapse", 11 + idx, tick_times[idx], {"currentInset": 0, "nextInset": 3}, Vector2i(1, 20))
 		warning_view.step_animation(1.0)
-		view._update_collapse_personal_cue(false)
+		view._update_collapse_personal_cue()
 	var cracks := spy.events.filter(func(e: Dictionary) -> bool: return e.kind == "crack")
 	var ticks := spy.events.filter(func(e: Dictionary) -> bool: return e.kind == "tick")
 	_check(cracks.size() == 3, "audio: three staged rock cracks fire during warning (got %d)" % cracks.size())
 	_check(ticks.size() == 3 and ticks[0].sec == 3 and ticks[1].sec == 2 and ticks[2].sec == 1,
 		"audio: final 3-2-1 countdown pips fire in order while in danger")
 
-	# Step onto safe ground (4, 20) while warning is still active: plays confirmation chime once.
-	_apply_at(view, "audio-collapse", 20, 59500, {"currentInset": 0, "nextInset": 3}, Vector2i(4, 20))
+	# Step onto safe ground (3, 20) while warning is still active: plays confirmation chime once.
+	_apply_at(view, "audio-collapse", 20, 59500, {"currentInset": 0, "nextInset": 3}, Vector2i(3, 20))
 	var safes := spy.events.filter(func(e: Dictionary) -> bool: return e.kind == "safe")
 	_check(safes.size() == 1, "audio: safe-escape confirmation chime plays when leaving danger")
+	# An in-flight snapshot with the adjacent unsafe server tile (2, 20) while sprite is safe on (3, 20)
+	# must not reopen danger or replay the chime.
+	_apply_at(view, "audio-collapse", 21, 59520, {"currentInset": 0, "nextInset": 3}, Vector2i(2, 20))
+	view._update_collapse_personal_cue()
+	var safes_after := spy.events.filter(func(e: Dictionary) -> bool: return e.kind == "safe")
+	_check(safes_after.size() == 1, "audio: safe-escape chime does not replay on stale unsafe snapshot")
 
 	# Collapse wave: plays falling crumble sound.
-	var fall_snap := _snapshot("audio-collapse", 21, 60000, null)
-	fall_snap.players[0].x = 4
+	var fall_snap := _snapshot("audio-collapse", 22, 60000, null)
+	fall_snap.players[0].x = 3
 	fall_snap.players[0].y = 20
 	fall_snap["tileChanges"] = [{"x": 1, "y": 20, "tile": "~"}]
 	_check(view.apply_snapshot(fall_snap), "audio: collapse snapshot applied")
@@ -302,7 +325,7 @@ func _check_staged_collapse_audio() -> void:
 	_apply_at(view, "audio-collapse", 30, 70000, {"currentInset": 3, "nextInset": 6}, Vector2i(20, 20))
 	_apply_at(view, "audio-collapse", 31, 74000, {"currentInset": 3, "nextInset": 6}, Vector2i(20, 20))
 	warning_view.step_animation(2.0)
-	view._update_collapse_personal_cue(false)
+	view._update_collapse_personal_cue()
 	var far_rumbles := spy.events.filter(func(e: Dictionary) -> bool: return e.kind == "rumble")
 	var far_cracks := spy.events.filter(func(e: Dictionary) -> bool: return e.kind == "crack")
 	var far_ticks := spy.events.filter(func(e: Dictionary) -> bool: return e.kind == "tick")
@@ -345,7 +368,12 @@ func _check_warning_lifecycle() -> void:
 	map.apply_tile_changes([{"x": 3, "y": 10, "tile": "+"}, {"x": 3, "y": 8, "tile": "#"}])
 	_check(warning_view._exit_direction(narrow, 1 << 1) == 1, "wave 1: isolated crossing keeps its arrow")
 	_check(warning_view._exit_direction(Vector2i(2, 10), 1 << 1) == -1, "wave 1: no arrow into a crate")
-	map.apply_tile_changes([{"x": 3, "y": 10, "tile": "."}, {"x": 3, "y": 8, "tile": "."}])
+	# Uncovered power-up tiles on either side of the safe boundary remain walkable exits (P2).
+	map.apply_tile_changes([{"x": 2, "y": 10, "tile": "b"}, {"x": 3, "y": 10, "tile": "s"}])
+	_check(warning_view._exit_direction(Vector2i(2, 10), 1 << 1) == 1
+		and warning_view._has_crossing(Vector2i(2, 10), 1),
+		"wave 1: power-up tiles on boundary count as walkable shore exits")
+	map.apply_tile_changes([{"x": 2, "y": 10, "tile": "."}, {"x": 3, "y": 10, "tile": "."}, {"x": 3, "y": 8, "tile": "."}])
 	_check(map.is_collapse_warning_active() and warning_view.visible and warning_view.is_processing(),
 		"wave 1: warning active, visible and processing")
 	_check(warning_view.get_current_inset() == 0 and warning_view.get_next_inset() == 3,
@@ -597,11 +625,15 @@ func _apply(view: Node2D, match_id: String, tick: int, elapsed_ms: int, warning:
 	_check(view.apply_snapshot(_snapshot(match_id, tick, elapsed_ms, warning)), "snapshot %d applied" % tick)
 
 
-func _apply_at(view: Node2D, match_id: String, tick: int, elapsed_ms: int, warning: Variant, pos: Vector2i) -> void:
+func _snapshot_at(match_id: String, tick: int, elapsed_ms: int, warning: Variant, pos: Vector2i) -> Dictionary:
 	var snap := _snapshot(match_id, tick, elapsed_ms, warning)
 	snap.players[0].x = pos.x
 	snap.players[0].y = pos.y
-	_check(view.apply_snapshot(snap), "snapshot %d applied" % tick)
+	return snap
+
+
+func _apply_at(view: Node2D, match_id: String, tick: int, elapsed_ms: int, warning: Variant, pos: Vector2i) -> void:
+	_check(view.apply_snapshot(_snapshot_at(match_id, tick, elapsed_ms, warning, pos)), "snapshot %d applied" % tick)
 
 
 func _json_snapshot(warning: Variant) -> Dictionary:

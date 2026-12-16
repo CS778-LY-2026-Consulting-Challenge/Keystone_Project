@@ -337,7 +337,7 @@ func _process(delta: float) -> void:
 			_camera_player_id = target_id
 		# The camera would scroll only after every _process(). Scroll now, so the squad markers use this frame's view.
 		_camera.force_update_scroll()
-	_update_collapse_personal_cue(true)
+	_update_collapse_personal_cue()
 	_update_squad_markers()
 
 
@@ -726,6 +726,7 @@ func apply_snapshot(snapshot: Dictionary, full_map_loaded: bool = false) -> bool
 		_refresh_player_hud()
 		if snapshot.has("fullTiles"):
 			_map.show_collapse_warning(snapshot.get("collapseWarning"), elapsed_ms)
+			_update_collapse_personal_cue()
 			_update_overlaps()
 			_update_map_overlay(snapshot)
 		return snapshot.has("fullTiles")
@@ -746,7 +747,7 @@ func apply_snapshot(snapshot: Dictionary, full_map_loaded: bool = false) -> bool
 	if (final_stage_started or snapshot.get("finalStage", false)) and not _match_finished:
 		_play_sfx(&"play_final_stage_music")
 	_update_warning_cues(warning, final_stage_started, collapsed_tiles)
-	_update_collapse_personal_cue(false)
+	_update_collapse_personal_cue()
 	_update_map_overlay(snapshot)
 	return true
 
@@ -769,15 +770,13 @@ func _ghost_states_after_cutoff(states: Dictionary) -> Dictionary:
 ## Returns true when the HUD just showed the final-stage notice.
 func _update_hud(snapshot: Dictionary) -> bool:
 	var alive_ids: Dictionary[int, bool] = {}
-	var local_tile := Vector2i(-1, -1)
 	var tick_ms := ceili(1000.0 / float(maxi(1, Connection.get_tick_rate_hz())))
 	var elapsed_ms := int(snapshot.elapsedMs) if snapshot.has("elapsedMs") else -1
 	for state: Dictionary in snapshot.players:
 		if int(state.get("hp", HudView.ProtocolV0.MAX_HEARTS)) > 0 and not state.has("knockout"):
 			alive_ids[int(state.playerId)] = true
 		if int(state.playerId) == _local_player_id:
-			local_tile = Vector2i(int(state.x), int(state.y))
-			_local_server_tile = local_tile
+			_local_server_tile = Vector2i(int(state.x), int(state.y))
 			var hp := int(state.get("hp", HudView.ProtocolV0.MAX_HEARTS))
 			var power_ups: Variant = state.get("powerUps", {})
 			if not power_ups is Dictionary:
@@ -790,11 +789,6 @@ func _update_hud(snapshot: Dictionary) -> bool:
 			_local_power_ups = power_ups
 			_local_curse = curse
 			_local_curse_elapsed_ms = elapsed_ms
-	var collapse_notice := ""
-	if not _match_finished and _map.is_collapse_warning_active():
-		var in_danger := alive_ids.has(_local_player_id) and _map.get_collapse_warning_view().is_tile_warning(local_tile)
-		collapse_notice = "Your tile is collapsing! Move inward!" if in_danger else "Outer tiles collapsing"
-	_match_status.text = collapse_notice
 	_refresh_player_hud()
 	_hud.set_player_count(alive_ids.size(), _display_names.size())
 	_hud.set_controls_visible(_can_control_player())
@@ -1505,12 +1499,14 @@ func _update_warning_cues(warning: Variant, final_stage_started: bool, collapsed
 	_last_warning_inset = warning_inset
 
 
-func _update_collapse_personal_cue(from_process: bool) -> void:
+func _update_collapse_personal_cue() -> void:
 	if _collapse_player_cue == null:
 		return
 	if _match_finished or _match_id.is_empty() or not _map.is_collapse_warning_active():
 		_collapse_player_cue.clear()
 		_was_in_collapse_danger = false
+		if _match_status != null:
+			_match_status.text = ""
 		return
 	var warning_view := _map.get_collapse_warning_view()
 	var watching := _results != null and _results.is_spectating()
@@ -1523,13 +1519,16 @@ func _update_collapse_personal_cue(from_process: bool) -> void:
 	var in_danger := false
 	var route: Dictionary = {}
 	if alive_local:
-		var local_tile := _map.tile_at_position(_map.to_local(me.global_position)) if from_process else _local_server_tile
-		if not _map.is_in_bounds(local_tile):
-			local_tile = _map.tile_at_position(_map.to_local(me.global_position))
+		# Use the player sprite's live position consistently across both _process() and
+		# apply_snapshot() so the cue, status banner and safe chime never flip-flop mid-slide.
+		var cue_pos := me.global_position
+		var local_tile := _map.tile_at_position(_map.to_local(cue_pos))
+		if not _map.is_in_bounds(local_tile) and _map.is_in_bounds(_local_server_tile):
+			local_tile = _local_server_tile
+			cue_pos = _map.to_global(_map.tile_center(local_tile))
 		in_danger = warning_view.is_tile_warning(local_tile)
 		if in_danger:
 			route = _cached_escape_route(local_tile, warning_view)
-			var cue_pos := me.global_position if from_process else _map.to_global(_map.tile_center(local_tile))
 			_collapse_player_cue.update_cue(true, cue_pos, warning_view.get_remaining_seconds(), route)
 			var status := int(route.get("status", CollapseWarningView.EscapeStatus.CLEAR))
 			if status == CollapseWarningView.EscapeStatus.BLOCKED_CRATE:
@@ -1547,6 +1546,7 @@ func _update_collapse_personal_cue(from_process: bool) -> void:
 	else:
 		_collapse_player_cue.clear()
 		_was_in_collapse_danger = false
+		_match_status.text = "Outer tiles collapsing"
 
 	# Staged crack snaps and final 3-2-1 pips during the 5-second warning.
 	var progress := warning_view.get_progress()
