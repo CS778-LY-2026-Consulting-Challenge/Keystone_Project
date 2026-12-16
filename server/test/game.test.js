@@ -1164,11 +1164,13 @@ test('island collapse follows the island coastline, keeps every surviving tile c
   };
 
   // When every human advertises coastlineCollapse, match_start declares collapseShape: 'coastline'.
-  const s = connectAll({ map: island }, [{ coastlineCollapse: true }, { coastlineCollapse: true }]);
+  const modern = { coastlineCollapse: true, symmetricFinal: true };
+  const s = connectAll({ map: island }, [modern, modern]);
   s.start();
   const room = s.clients[0].client.room;
   const matchStart = s.clients[0].messages.find(m => m.type === 'match_start');
   assert.equal(matchStart.collapseShape, 'coastline');
+  assert.equal(matchStart.symmetricFinal, true);
 
   const centerIdx = 50 * island.width + 50;
   const oceanCornerIdx = 0;
@@ -1224,7 +1226,34 @@ test('island collapse follows the island coastline, keeps every surviving tile c
     }
   }
   const remainingLand = room.combat.tiles.reduce((acc, tile, i) => acc + (tile !== '~' && room.combat.islandDistSq[i] > 0 ? 1 : 0), 0);
-  assert.equal(remainingLand, 99, 'Wave 9 leaves the 99-tile central showdown arena');
+  assert.equal(remainingLand, 196);
+  const pillars = [];
+  for (let y = 42; y <= 57; y++) {
+    for (let x = 42; x <= 57; x++) {
+      if (room.combat.tiles[y * 100 + x] === '#') pillars.push([x, y]);
+    }
+  }
+  assert.equal(pillars.length, 12);
+  for (const [x, y] of pillars) {
+    assert.equal(room.combat.tiles[y * 100 + (99 - x)], '#');
+    assert.equal(room.combat.tiles[(99 - y) * 100 + x], '#');
+    assert.equal(room.combat.tiles[x * 100 + y], '#');
+  }
+  for (let i = 0; i < island.tiles.length; i++) {
+    if (!room.combat.islandDistSq[i]) continue;
+    const dx = Math.abs(i % 100 - 49.5), dy = Math.abs(Math.floor(i / 100) - 49.5);
+    const inside = Math.max(dx, dy) <= 7.5 && dx + dy <= 10;
+    assert.equal(room.combat.tiles[i] !== '~', inside, `final arena tile ${i}`);
+  }
+  const legacy = connectAll({ map: island }, [modern, { coastlineCollapse: true }]);
+  legacy.start();
+  const oldStart = legacy.clients[0].messages.find(m => m.type === 'match_start');
+  assert.equal(oldStart.symmetricFinal, undefined);
+  const oldCombat = legacy.clients[0].client.room.combat;
+  assert.equal(oldCombat.collapseSafeMask(45).reduce((a, b) => a + b), 99);
+  for (let inset = 0; inset <= 40; inset += 5) {
+    assert.deepEqual(room.combat.collapseSafeMask(inset), oldCombat.collapseSafeMask(inset));
+  }
 
   // Mixed room (one new client + one older client without coastlineCollapse) falls back to rectangular collapse.
   const mixed = connectAll({ map: island }, [{ coastlineCollapse: true }, { coastlineCollapse: false }]);

@@ -217,6 +217,8 @@ static func _read_match_start(message: Dictionary) -> bool:
 		not message.collapseShape is String or message.collapseShape not in ["rectangle", "coastline"]
 	):
 		return false
+	if message.has("symmetricFinal") and not message.symmetricFinal is bool:
+		return false
 	# Optional look and special ground of the map (#121).
 	if layout.has("name") and not _non_empty_string(layout.name):
 		return false

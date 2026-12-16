@@ -1,7 +1,12 @@
-## Builds the start countdown sounds in assets/sounds/ from plain tones, so they need no recording or sample pack:
-## countdown_beep.wav for 3, 2 and 1, and countdown_go.wav for GO!, an octave higher and longer. Each tone is a soft
-## square wave: its odd harmonics, each quieter than a true square's, and none above HARMONIC_LIMIT_HZ, so it sounds
-## like an old game console without hurting. The output is the same on every run.
+## Builds the start countdown and staged collapse warning sounds in assets/sounds/ from synthesized waveforms, so
+## they need no recording or sample pack:
+## - countdown_beep.wav / countdown_go.wav: 3, 2, 1 and GO! of the start countdown
+## - collapse_rumble.wav: low earth rumble when a collapse warning begins
+## - collapse_crack.wav: crisp rock fracture snap as cracks spread
+## - collapse_tick.wav: urgent retro arcade countdown pip for the final 3-2-1 seconds
+## - collapse_fall.wav: short crumbling rock cascade when tiles drop
+## - collapse_safe.wav: subtle ascending chime when stepping from danger onto safe ground
+## Each sound is deterministic (identical on every run).
 ## Run from the repo root:
 ##   godot --headless --path client --script res://tools/sounds/make_sounds.gd
 ## Then import the new files once (godot --headless --path client --import) and commit them with their .import files.
@@ -10,6 +15,11 @@ extends SceneTree
 const RATE := 44100
 const BEEP_PATH := "res://assets/sounds/countdown_beep.wav"
 const GO_PATH := "res://assets/sounds/countdown_go.wav"
+const COLLAPSE_RUMBLE_PATH := "res://assets/sounds/collapse_rumble.wav"
+const COLLAPSE_CRACK_PATH := "res://assets/sounds/collapse_crack.wav"
+const COLLAPSE_TICK_PATH := "res://assets/sounds/collapse_tick.wav"
+const COLLAPSE_FALL_PATH := "res://assets/sounds/collapse_fall.wav"
+const COLLAPSE_SAFE_PATH := "res://assets/sounds/collapse_safe.wav"
 ## A5 for the beeps and A6 for GO!.
 const BEEP_HZ := 880.0
 const GO_HZ := 1760.0
@@ -28,8 +38,21 @@ func _initialize() -> void:
 	var beep := _tone(0.16, BEEP_HZ, 0.04, 0.05)
 	# GO! rings longer, with the beep's note under it and a little vibrato once it has started.
 	var go := _mix(_tone(0.6, GO_HZ, 0.18, 0.16, 6.0, 0.004), _tone(0.6, BEEP_HZ, 0.18, 0.16), 0.35)
+	var collapse_rumble := _build_collapse_rumble()
+	var collapse_crack := _build_collapse_crack()
+	var collapse_tick := _build_collapse_tick()
+	var collapse_fall := _build_collapse_fall()
+	var collapse_safe := _build_collapse_safe()
 	var failed := false
-	for entry: Array in [[BEEP_PATH, beep], [GO_PATH, go]]:
+	for entry: Array in [
+		[BEEP_PATH, beep],
+		[GO_PATH, go],
+		[COLLAPSE_RUMBLE_PATH, collapse_rumble],
+		[COLLAPSE_CRACK_PATH, collapse_crack],
+		[COLLAPSE_TICK_PATH, collapse_tick],
+		[COLLAPSE_FALL_PATH, collapse_fall],
+		[COLLAPSE_SAFE_PATH, collapse_safe],
+	]:
 		var error := _save(entry[0], entry[1])
 		if error != OK:
 			printerr("Could not write %s (error %d)." % [entry[0], error])
@@ -78,6 +101,8 @@ func _save(path: String, samples: PackedFloat32Array) -> Error:
 	var loudest := 0.0
 	for sample in samples:
 		loudest = maxf(loudest, absf(sample))
+	if loudest <= 0.0:
+		loudest = 1.0
 	var data := PackedByteArray()
 	data.resize(samples.size() * 2)
 	for i in samples.size():
@@ -88,3 +113,135 @@ func _save(path: String, samples: PackedFloat32Array) -> Error:
 	stream.stereo = false
 	stream.data = data
 	return stream.save_to_wav(ProjectSettings.globalize_path(path))
+
+
+## Deterministic pseudo-random noise in [-1.0, 1.0] for rock cracks and rumbles.
+func _noise(seed_value: int, count: int) -> PackedFloat32Array:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = seed_value
+	var out := PackedFloat32Array()
+	out.resize(count)
+	for i in count:
+		out[i] = rng.randf_range(-1.0, 1.0)
+	return out
+
+
+## Low earth rumble when a collapse warning begins (~0.52 s).
+func _build_collapse_rumble() -> PackedFloat32Array:
+	var seconds := 0.52
+	var count := int(seconds * RATE)
+	var raw := _noise(43701, count)
+	var out := PackedFloat32Array()
+	out.resize(count)
+	var lp := 0.0
+	var lp2 := 0.0
+	var phase1 := 0.0
+	var phase2 := 0.0
+	for i in count:
+		var t := float(i) / RATE
+		# Two-pole low-pass on noise for deep earth texture.
+		lp += 0.025 * (raw[i] - lp)
+		lp2 += 0.018 * (lp - lp2)
+		var f1 := lerpf(82.0, 52.0, t / seconds)
+		var f2 := lerpf(123.0, 74.0, t / seconds)
+		phase1 = fmod(phase1 + TAU * f1 / RATE, TAU)
+		phase2 = fmod(phase2 + TAU * f2 / RATE, TAU)
+		var tremor := 0.72 + 0.28 * sin(TAU * 11.0 * t)
+		var sub := sin(phase1) * 0.55 + sin(phase2) * 0.25 + lp2 * 3.8
+		var env := minf(1.0, t / 0.045) * exp(-maxf(0.0, t - 0.14) / 0.18)
+		env *= clampf((seconds - t) / 0.03, 0.0, 1.0)
+		out[i] = sub * tremor * env
+	return out
+
+
+## Crisp rock fracture snap as cracks spread (~0.18 s).
+func _build_collapse_crack() -> PackedFloat32Array:
+	var seconds := 0.18
+	var count := int(seconds * RATE)
+	var raw := _noise(43702, count)
+	var out := PackedFloat32Array()
+	out.resize(count)
+	var lp := 0.0
+	var hp := 0.0
+	var prev := 0.0
+	var phase := 0.0
+	for i in count:
+		var t := float(i) / RATE
+		# Band-pass grit for crisp stone fracture.
+		hp = 0.88 * (hp + raw[i] - prev)
+		prev = raw[i]
+		lp += 0.22 * (hp - lp)
+		var snap1 := exp(-t / 0.016)
+		var snap2 := exp(-maxf(0.0, t - 0.048) / 0.022) if t >= 0.048 else 0.0
+		var freq := lerpf(360.0, 150.0, minf(1.0, t / 0.09))
+		phase = fmod(phase + TAU * freq / RATE, TAU)
+		var knock := sin(phase) * exp(-t / 0.025) * 0.42
+		var env := minf(1.0, t / 0.002) * clampf((seconds - t) / 0.015, 0.0, 1.0)
+		out[i] = (lp * (snap1 * 1.1 + snap2 * 0.75) + knock) * env
+	return out
+
+
+## Crisp retro arcade pip for the final 3-2-1 collapse countdown (~0.11 s, pitch-shifted per second).
+func _build_collapse_tick() -> PackedFloat32Array:
+	var seconds := 0.11
+	var count := int(seconds * RATE)
+	var out := PackedFloat32Array()
+	out.resize(count)
+	var phase := 0.0
+	var hz := 660.0
+	for i in count:
+		var t := float(i) / RATE
+		phase = fmod(phase + TAU * hz / RATE, TAU)
+		var wave := sin(phase) + sin(3.0 * phase) / 4.2 + sin(5.0 * phase) / 10.0
+		var env := minf(1.0, t / 0.003) * exp(-maxf(0.0, t - 0.025) / 0.032)
+		env *= clampf((seconds - t) / 0.008, 0.0, 1.0)
+		out[i] = wave * env
+	return out
+
+
+## Short cascading stone crumble when collapsing tiles drop (~0.46 s).
+func _build_collapse_fall() -> PackedFloat32Array:
+	var seconds := 0.46
+	var count := int(seconds * RATE)
+	var raw := _noise(43704, count)
+	var out := PackedFloat32Array()
+	out.resize(count)
+	var lp_low := 0.0
+	var lp_mid := 0.0
+	var phase := 0.0
+	for i in count:
+		var t := float(i) / RATE
+		lp_low += 0.035 * (raw[i] - lp_low)
+		lp_mid += 0.16 * (raw[i] - lp_mid)
+		var grit := lp_mid - lp_low
+		var thud_hz := lerpf(135.0, 44.0, minf(1.0, t / 0.28))
+		phase = fmod(phase + TAU * thud_hz / RATE, TAU)
+		var cascade := 0.55 + 0.45 * absf(sin(TAU * 13.5 * t))
+		var pebbles := grit * cascade * exp(-maxf(0.0, t - 0.03) / 0.17)
+		var thud := (sin(phase) * 0.5 + lp_low * 3.0) * exp(-t / 0.19)
+		var env := minf(1.0, t / 0.006) * clampf((seconds - t) / 0.035, 0.0, 1.0)
+		out[i] = (thud + pebbles * 1.15) * env
+	return out
+
+
+## Subtle two-note ascending chime when stepping from collapsing ground onto safe ground (~0.18 s).
+func _build_collapse_safe() -> PackedFloat32Array:
+	var seconds := 0.18
+	var count := int(seconds * RATE)
+	var out := PackedFloat32Array()
+	out.resize(count)
+	var phase1 := 0.0
+	var phase2 := 0.0
+	for i in count:
+		var t := float(i) / RATE
+		# Quick soft E5 (659.25 Hz) -> B5 (987.77 Hz) confirmation chime.
+		phase1 = fmod(phase1 + TAU * 659.25 / RATE, TAU)
+		phase2 = fmod(phase2 + TAU * 987.77 / RATE, TAU)
+		var n1 := (sin(phase1) + 0.18 * sin(3.0 * phase1)) * minf(1.0, t / 0.004) * exp(-t / 0.048)
+		var t2 := t - 0.055
+		var n2 := 0.0
+		if t2 >= 0.0:
+			n2 = (sin(phase2) + 0.16 * sin(3.0 * phase2)) * minf(1.0, t2 / 0.004) * exp(-t2 / 0.065)
+		var tail := clampf((seconds - t) / 0.015, 0.0, 1.0)
+		out[i] = (n1 * 0.72 + n2 * 0.9) * tail
+	return out
