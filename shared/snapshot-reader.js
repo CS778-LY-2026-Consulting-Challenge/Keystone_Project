@@ -63,14 +63,107 @@ function readPlayerStates(view, offset, end, tick, roster, playersBySlot, collap
   return offset === end;
 }
 
+// Version 9 (#366) bombs: 13 bytes each, with the blast range and pierce flag instead of the blast cells.
+function readAoiBombs(view, section, end, map) {
+  if (section.offset + 2 > end) return null;
+  const count = view.getUint16(section.offset, true);
+  section.offset += 2;
+  const bombs = [];
+  for (let i = 0; i < count; i++) {
+    const offset = section.offset;
+    if (offset + 13 > end) return null;
+    const bombId = view.getUint32(offset, true);
+    const x = view.getUint16(offset + 4, true), y = view.getUint16(offset + 6, true);
+    const fuseRemainingMs = view.getUint16(offset + 8, true), fuseDurationMs = view.getUint16(offset + 10, true);
+    const rangeAndFlags = view.getUint8(offset + 12);
+    if (!bombId || x >= map.width || y >= map.height || !fuseRemainingMs || fuseRemainingMs > fuseDurationMs ||
+        (rangeAndFlags & 0x80)) return null;
+    bombs.push({ bombId, x, y, fuseRemainingMs, fuseDurationMs, blastRange: rangeAndFlags & 0x3f,
+      pierce: (rangeAndFlags & 0x40) !== 0 });
+    section.offset += 13;
+  }
+  return bombs;
+}
+
+// Version 9 explosions: the cells are signed byte offsets from the origin.
+function readAoiExplosions(view, section, end, map) {
+  if (section.offset + 2 > end) return null;
+  const count = view.getUint16(section.offset, true);
+  section.offset += 2;
+  const explosions = [];
+  for (let i = 0; i < count; i++) {
+    const offset = section.offset;
+    if (offset + 13 > end) return null;
+    const explosionId = view.getUint32(offset, true);
+    const x = view.getUint16(offset + 4, true), y = view.getUint16(offset + 6, true);
+    const remainingMs = view.getUint16(offset + 8, true), durationMs = view.getUint16(offset + 10, true);
+    const cellCount = view.getUint8(offset + 12);
+    section.offset += 13;
+    if (!explosionId || x >= map.width || y >= map.height || !remainingMs || remainingMs > durationMs || !cellCount ||
+        section.offset + cellCount * 2 > end) return null;
+    const cells = [];
+    for (let j = 0; j < cellCount; j++) {
+      const cellX = x + view.getInt8(section.offset), cellY = y + view.getInt8(section.offset + 1);
+      if (cellX < 0 || cellY < 0 || cellX >= map.width || cellY >= map.height) return null;
+      cells.push({ x: cellX, y: cellY });
+      section.offset += 2;
+    }
+    explosions.push({ explosionId, x, y, remainingMs, durationMs, cells });
+  }
+  return explosions;
+}
+
+// Version 9 player combat states: 4 bytes, with the invulnerability left in ms instead of its deadline. Carried players
+// already have their hearts from the alive mask: 3, or 0 for the knocked out. An entry with zero hearts carries the
+// knockout record, and only a knocked-out player can have one.
+function readAoiPlayerStates(view, offset, end, tick, elapsedMs, roster, playersBySlot, aliveSlots) {
+  if (offset + 2 > end) return false;
+  const count = view.getUint16(offset, true);
+  offset += 2;
+  const seen = new Set();
+  for (let i = 0; i < count; i++) {
+    if (offset + 4 > end) return false;
+    const slot = view.getUint8(offset);
+    const player = playersBySlot.get(slot);
+    const hp = view.getUint8(offset + 1);
+    const invulnerableMs = view.getUint16(offset + 2, true);
+    if (!player || seen.has(slot) || hp > 3 || (hp > 0) !== aliveSlots.has(slot)) return false;
+    seen.add(slot);
+    Object.assign(player, { hp, invulnerableUntilMs: invulnerableMs ? elapsedMs + invulnerableMs : 0 });
+    offset += 4;
+    if (hp === 0) {
+      if (offset + 9 > end || invulnerableMs) return false;
+      const knockoutTick = view.getUint32(offset, true), bombId = view.getUint32(offset + 4, true);
+      const owner = roster[view.getUint8(offset + 8)];
+      if (knockoutTick > tick) return false;
+      if (!bombId && view.getUint8(offset + 8) === 255) {
+        player.knockout = { cause: 'collapse', tick: knockoutTick };
+      } else {
+        if (!owner || !bombId) return false;
+        player.knockout = { cause: 'bomb', tick: knockoutTick, bombId,
+          ownerPlayerId: owner.playerId, ownerSquadId: owner.squadId };
+      }
+      offset += 9;
+    }
+  }
+  return offset === end;
+}
+
 function decodeBinarySnapshot(bytes, match) {
   const { matchId, roster, map } = match;
   const view = new DataView(bytes);
   const facings = ['up', 'down', 'left', 'right'];
-  const headerBytes = 14, playerBytes = 6, mapHeaderBytes = 9, entityBytes = 6;
-  if (view.byteLength < headerBytes + mapHeaderBytes + entityBytes) return null;
+  if (!view.byteLength) return null;
   const version = view.getUint8(0);
-  if (version < 1 || version > 7) return null;
+  if ((version < 1 || version > 7) && version !== 9) return null;
+  // Version 9 (#366) adds a flags byte and the alive mask to the header, and on maps of up to 65,535 cells
+  // shortens the tile count to a u16 and each delta entry to 3 bytes.
+  const aoi = version === 9;
+  const maskBytes = aoi ? Math.ceil(roster.length / 8) : 0;
+  const wide = map.width * map.height > 0xffff;
+  const headerBytes = aoi ? 15 + maskBytes : 14, playerBytes = 6, entityBytes = 6;
+  const mapHeaderBytes = aoi && !wide ? 7 : 9, deltaBytes = aoi && !wide ? 3 : 5;
+  if (view.byteLength < headerBytes + mapHeaderBytes + entityBytes) return null;
   const collapse = version >= 2;
   const ranked = version >= 3;
   const hasStandings = version >= 4;
@@ -93,17 +186,29 @@ function decodeBinarySnapshot(bytes, match) {
   const standingCount = hasStandings ? view.getUint8(powerUpStart - 1) : 0;
   const combatEnd = powerUpStart - (hasStandings ? 13 + standingCount * 2 : ranked ? 12 : collapse ? 11 : 0);
   if (combatEnd < headerBytes + mapHeaderBytes + entityBytes) return null;
-  const count = view.getUint8(13);
+  const count = view.getUint8(aoi ? 14 : 13);
   const tick = view.getUint32(1, true);
   const ackSeq = Number(view.getBigUint64(5, true));
   const mapOffset = headerBytes + count * playerBytes;
   const dataOffset = mapOffset + mapHeaderBytes;
   if (!Number.isSafeInteger(ackSeq) || count > roster.length || dataOffset + entityBytes > combatEnd) return null;
+  const flags = aoi ? view.getUint8(13) : 0;
+  const aliveIds = [], aliveSlots = new Set();
+  if (aoi) {
+    // Bits 0 and 1 are fullEntityState and hasResult, the others are reserved, as are the mask bits past the roster.
+    if (flags & ~3) return null;
+    for (let slot = 0; slot < maskBytes * 8; slot++) {
+      if (!(view.getUint8(15 + (slot >> 3)) & (1 << (slot & 7)))) continue;
+      if (slot >= roster.length) return null;
+      aliveIds.push(roster[slot].playerId);
+      aliveSlots.add(slot);
+    }
+  }
   const mode = view.getUint8(mapOffset);
   const mapBaseTick = view.getUint32(mapOffset + 1, true);
-  const tileCount = view.getUint32(mapOffset + 5, true);
+  const tileCount = mapHeaderBytes === 7 ? view.getUint16(mapOffset + 5, true) : view.getUint32(mapOffset + 5, true);
   const cells = map.width * map.height;
-  const entityOffset = dataOffset + tileCount * (mode === 1 ? 1 : 5);
+  const entityOffset = dataOffset + tileCount * (mode === 1 ? 1 : deltaBytes);
   if (mode > 1 || mapBaseTick > tick || tileCount > cells || entityOffset + entityBytes > combatEnd) return null;
 
   const players = [], playersBySlot = new Map();
@@ -114,16 +219,21 @@ function decodeBinarySnapshot(bytes, match) {
     const facing = facings[view.getUint8(offset + 5)];
     if (!roster[slot] || playersBySlot.has(slot) || x >= map.width || y >= map.height || !facing) return null;
     const { playerId, squadId } = roster[slot];
-    const player = { playerId, squadId, x, y, facing, hp: 3, invulnerableUntilMs: 0 };
+    const player = { playerId, squadId, x, y, facing, hp: !aoi || aliveSlots.has(slot) ? 3 : 0, invulnerableUntilMs: 0 };
     players.push(player);
     playersBySlot.set(slot, player);
   }
 
   const section = { offset: entityOffset };
-  const bombs = readBlasts(view, section, combatEnd, map, true);
-  const explosions = readBlasts(view, section, combatEnd, map, false);
-  if (!bombs || !explosions || !readPlayerStates(view, section.offset, combatEnd, tick, roster, playersBySlot, collapse)) return null;
+  // The JSON elapsedMs of this tick, for version 9's invulnerability times.
+  const elapsedMs = Math.floor(tick * 1000 / (match.tickRateHz ?? 20));
+  const bombs = aoi ? readAoiBombs(view, section, combatEnd, map) : readBlasts(view, section, combatEnd, map, true);
+  const explosions = aoi ? readAoiExplosions(view, section, combatEnd, map) : readBlasts(view, section, combatEnd, map, false);
+  if (!bombs || !explosions || !(aoi
+    ? readAoiPlayerStates(view, section.offset, combatEnd, tick, elapsedMs, roster, playersBySlot, aliveSlots)
+    : readPlayerStates(view, section.offset, combatEnd, tick, roster, playersBySlot, collapse))) return null;
   const snapshot = { type: 'snapshot', matchId, tick, ackSeq, players, bombs, explosions, mapBaseTick };
+  if (aoi) Object.assign(snapshot, { aoi: true, fullEntityState: (flags & 1) === 1, aliveMask: new Uint8Array(bytes, 15, maskBytes).slice(), aliveIds, aliveCount: aliveIds.length });
   if (mode === 1) {
     const tiles = new TextDecoder().decode(new Uint8Array(bytes, dataOffset, tileCount));
     if (tileCount !== cells || mapBaseTick !== tick || tiles.length !== tileCount ||
@@ -133,9 +243,9 @@ function decodeBinarySnapshot(bytes, match) {
     const changes = new Map();
     const allowedTiles = hasCurses ? '.#+~brskphdxtwfc' : hasPowerUps ? '.#+~brskphdxtwf' : collapse ? '.#+~' : '.#+';
     for (let i = 0; i < tileCount; i++) {
-      const offset = dataOffset + i * 5;
-      const index = view.getUint32(offset, true);
-      const tile = String.fromCharCode(view.getUint8(offset + 4));
+      const offset = dataOffset + i * deltaBytes;
+      const index = deltaBytes === 3 ? view.getUint16(offset, true) : view.getUint32(offset, true);
+      const tile = String.fromCharCode(view.getUint8(offset + deltaBytes - 1));
       if (index >= cells || changes.has(index) || !allowedTiles.includes(tile)) return null;
       changes.set(index, tile);
     }
@@ -147,6 +257,7 @@ function decodeBinarySnapshot(bytes, match) {
   const finalStage = view.getUint8(combatEnd + 8);
   const reason = view.getUint8(combatEnd + 9);
   const slot = view.getUint8(combatEnd + 10);
+  if (aoi && Boolean(flags & 2) !== Boolean(reason)) return null;
   if (finalStage > 1 || reason > 3 || (slot === 255 ? reason === 1 : !roster[slot] || !reason || (!ranked && reason !== 1)) ||
       (nextInset === 0 ? currentInset !== 0 : currentInset >= nextInset || nextInset * 2 >= Math.min(map.width, map.height))) return null;
   snapshot.remainingMs = view.getUint32(combatEnd, true);
@@ -224,5 +335,60 @@ function applySnapshotMap(map, snapshot, appliedTick) {
   return true;
 }
 
-if (typeof module === 'undefined') globalThis.KeystoneSnapshots = { decodeBinarySnapshot, applySnapshotMap };
-else module.exports = { decodeBinarySnapshot, applySnapshotMap };
+// Version 9 (#366) leaves out what a client already has. This keeps it between frames, as the Godot client does
+// (SnapshotCodec.keep_aoi_entities), and fills it back into a decoded version 9 snapshot:
+// - knocked-out players who are not ghosts stay where they fell, so they are kept;
+// - squadmates, living or ghosts, are kept between their updates while the alive mask lists them or they are ghosts;
+// - every other player is only there while the frame carries them;
+// - each knockout record arrives until acknowledged, and is kept for the frames that carry the player without it;
+// - explosions arrive once and are kept until their time runs out.
+// kept starts as {} for each match. squadId is the recipient's squad. ghostModes maps playerId to the mode in the latest
+// ghost_state. Frames with fullEntityState replace what was kept. Returns the snapshot with players and explosions filled in.
+function keepAoiEntities(kept, snapshot, { squadId, ghostModes = new Map(), elapsedMs } = {}) {
+  if (!snapshot.aoi) return snapshot;
+  const nowMs = elapsedMs ?? snapshot.elapsedMs ?? snapshot.tick * 50;
+  if (snapshot.fullEntityState || !kept.players) {
+    kept.players = new Map();
+    kept.knockouts = new Map();
+    kept.explosions = new Map();
+  }
+  const alive = new Set(snapshot.aliveIds);
+  const present = new Set();
+  const players = snapshot.players.map(player => {
+    if (player.knockout) kept.knockouts.set(player.playerId, player.knockout);
+    else if (player.hp === 0 && kept.knockouts.has(player.playerId)) player = { ...player, knockout: kept.knockouts.get(player.playerId) };
+    present.add(player.playerId);
+    kept.players.set(player.playerId, { ...player, keptAtMs: nowMs });
+    return player;
+  });
+  for (const [playerId, record] of kept.players) {
+    if (present.has(playerId)) continue;
+    const ghost = ghostModes.get(playerId) === 'ghost';
+    const squadmate = record.squadId === squadId;
+    const keep = record.hp > 0 ? squadmate && alive.has(playerId) : !ghost || squadmate;
+    if (!keep) {
+      kept.players.delete(playerId);
+      continue;
+    }
+    const { keptAtMs, ...player } = record;
+    // A kept curse keeps counting down.
+    if (player.curse) {
+      const remainingMs = player.curse.remainingMs - (nowMs - keptAtMs);
+      if (remainingMs > 0) player.curse = { ...player.curse, remainingMs };
+      else delete player.curse;
+    }
+    players.push(player);
+  }
+  for (const explosion of snapshot.explosions) {
+    kept.explosions.set(explosion.explosionId, { ...explosion, endsAtMs: nowMs + explosion.remainingMs });
+  }
+  const explosions = [];
+  for (const [explosionId, { endsAtMs, ...explosion }] of kept.explosions) {
+    if (endsAtMs <= nowMs) kept.explosions.delete(explosionId);
+    else explosions.push({ ...explosion, remainingMs: endsAtMs - nowMs });
+  }
+  return { ...snapshot, players, explosions, knockedOutPlayers: players.filter(player => !player.hp) };
+}
+
+if (typeof module === 'undefined') globalThis.KeystoneSnapshots = { decodeBinarySnapshot, applySnapshotMap, keepAoiEntities };
+else module.exports = { decodeBinarySnapshot, applySnapshotMap, keepAoiEntities };

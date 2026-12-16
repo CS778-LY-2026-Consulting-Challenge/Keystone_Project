@@ -6,7 +6,7 @@ body{font:16px system-ui;background:#17212b;color:#eef3f7;max-width:850px;margin
 </style>
 <h1>Room and movement smoke test</h1>
 <p>Open in two browser windows. Create a room in one and join its code in the other. Both become ready automatically. Use arrow keys or WASD; click outside or switch tabs to stop. <b>Playtest</b> joins the one playtest lobby (#417), which has no host: start it from the admin page.</p>
-<label>URL <input id="url" value="ws://localhost:3000/ws?snapshot=binary" size="44"></label>
+<label>URL <input id="url" value="ws://localhost:3000/ws?snapshot=binary-v2&amp;squadRank=1&amp;standings=1&amp;powerUps=1&amp;heal=1&amp;bombPass=1&amp;fastFuse=1&amp;curses=1&amp;aoi=1&amp;ghosts=1&amp;ghostDelta=1" size="44"></label>
 <label>Name <input id="name" value="Player" maxlength="24"></label><br>
 <label>Code <input id="code" maxlength="6" size="8"></label>
 <button id="create">Create</button><button id="join">Join</button><button id="playtest">Playtest</button>
@@ -14,7 +14,8 @@ body{font:16px system-ui;background:#17212b;color:#eef3f7;max-width:850px;margin
 <pre id="status">Disconnected</pre><canvas id="board" width="640" height="480"></canvas>
 <script src="../../shared/snapshot-reader.js"></script>
 <script>
-let socket, map, match, ownId, playing=false, seq=0, keys=[], appliedTick=-1, ackAt=-Infinity;
+let socket, map, match, ownId, playing=false, seq=0, keys=[], appliedTick=-1, ackAt=-Infinity, kept={};
+const ghostModes=new Map();
 const $=id=>document.getElementById(id), ctx=$('board').getContext('2d');
 const dirs={ArrowUp:'up',w:'up',ArrowDown:'down',s:'down',ArrowLeft:'left',a:'left',ArrowRight:'right',d:'right'};
 function send(m){if(socket?.readyState===WebSocket.OPEN)socket.send(JSON.stringify({v:0,...m}));}
@@ -76,11 +77,18 @@ function openSocket(request){
    !(m.squads?.flatMap(squad=>squad.members) ?? m.squadMembers).every(member=>member.ready) || m.countdownMs===0;
   if(m.type==='match_start'){
    // Ignore clientSamples so this diagnostic canvas doesn't contribute Godot performance data.
-   $('start').disabled=true;match=m;map=m.map;appliedTick=-1;ackAt=0;playing=true;awaitingResume=false;input();
+   $('start').disabled=true;match=m;map=m.map;appliedTick=-1;ackAt=0;playing=true;awaitingResume=false;kept={};ghostModes.clear();input();
+  }
+  if(m.type==='ghost_state'&&m.matchId===match?.matchId){
+   if(!m.delta)ghostModes.clear();
+   for(const state of m.players)ghostModes.set(state.playerId,state.mode);
+   return;
   }
   if(m.type==='snapshot'){
    if(!map||(!binary&&m.matchId!==match.matchId)||m.tick<appliedTick)return;
    if(binary&&!KeystoneSnapshots.applySnapshotMap(map,m,appliedTick)){send({type:'snapshot_sync',tick:-1});return;}
+   // Binary version 9 (&aoi=1 with the version 7 options, #366) sends only what is near you: keep the rest.
+   if(m.aoi)Object.assign(m,KeystoneSnapshots.keepAoiEntities(kept,m,{ghostModes,squadId:match.roster?.find(p=>p.playerId===ownId)?.squadId}));
    const size=Math.min(640/map.width,480/map.height);ctx.clearRect(0,0,640,480);
    [...map.tiles].forEach((tile,i)=>{ctx.fillStyle=tile==='#'?'#708090':tile==='+'?'#ad773e':'#273746';ctx.fillRect(i%map.width*size,Math.floor(i/map.width)*size,size-1,size-1);});
    drawPlayers(m.players,size);

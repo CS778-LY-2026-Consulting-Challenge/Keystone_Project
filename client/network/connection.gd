@@ -150,6 +150,13 @@ var _match_roster: Array[Dictionary] = []
 var _ghost_controls := false
 var _ghost_state_tick := -1
 var _ghost_states: Dictionary = {}
+## Binary version 9 (#366) leaves out what the client already has: SnapshotCodec.keep_aoi_entities() keeps it here
+## between snapshots. Reset for each match and connection.
+var _aoi_kept: Dictionary = {}
+## The local player's squad in the current match, for the version 9 squadmates.
+var _match_squad_id := 0
+## The player the spectator view follows, sent to the server for version 9 snapshots (#366). 0 for none.
+var _watched_player_id := 0
 ## Latest personal totals from a validated combat_stats message for this match.
 ## Start and resume both reset this cache so the next snapshot uses the server's baseline.
 var _combat_stats_tick := -1
@@ -374,6 +381,18 @@ func get_tick_rate_hz() -> int:
 	return _tick_rate_hz
 
 
+## Tells the server which player the spectator view follows, so version 9 snapshots carry what is near them (#366).
+## Call it whenever the view switches. It sends only changes, and sends the player again after a resume. Until the
+## first call, and once the player is knocked out, the server follows the first living squadmate, or else the first
+## living player, by ID: the spectator view's default. 0 sends nothing.
+func watch_player(target_player_id: int) -> void:
+	if target_player_id == _watched_player_id:
+		return
+	_watched_player_id = target_player_id
+	if target_player_id > 0 and _in_match:
+		send({"type": "spectate_target", "targetPlayerId": target_player_id})
+
+
 func _process(_delta: float) -> void:
 	if _fps_ready_msec < 0:
 		_fps_ready_msec = Time.get_ticks_msec() + 1100
@@ -584,7 +603,7 @@ func _deliver_snapshot(snapshot: Dictionary) -> void:
 func _handle_binary(packet: PackedByteArray, read_now: int = Time.get_ticks_msec()) -> void:
 	if _resume_token.is_empty() or not _page_visible:
 		return
-	var snapshot := SnapshotCodec.decode(packet, _match_roster, _match_map_size)
+	var snapshot := SnapshotCodec.decode(packet, _match_roster, _match_map_size, _tick_rate_hz)
 	if snapshot.is_empty():
 		return
 	# A batch listener applies the earlier maps in order, after the drain.
@@ -603,6 +622,8 @@ func _handle_binary(packet: PackedByteArray, read_now: int = Time.get_ticks_msec
 	snapshot["matchId"] = _match_id
 	snapshot["elapsedMs"] = floori(int(snapshot.tick) * 1000.0 / _tick_rate_hz)
 	_attach_match_state(snapshot, read_now)
+	# Version 9 (#366): add back the knocked-out players, squadmates and explosions this client already has.
+	SnapshotCodec.keep_aoi_entities(_aoi_kept, snapshot, _match_squad_id, snapshot.get("ghostStates", {}))
 	if snapshot.has("result"):
 		_match_finished = true
 	_deliver_snapshot(snapshot)
@@ -690,13 +711,16 @@ func _open_socket() -> void:
 	_socket_opened_msec = Time.get_ticks_msec()
 	var url := server_url
 	if not url.contains("snapshot="):
-		url += ("&" if url.contains("?") else "?") + "snapshot=binary-v2&squadRank=1&standings=1&collapseShape=1&symmetricFinal=1&powerUps=1&heal=1&bombPass=1&fastFuse=1&curses=1"
+		url += ("&" if url.contains("?") else "?") + "snapshot=binary-v2&squadRank=1&standings=1&collapseShape=1&symmetricFinal=1&powerUps=1&heal=1&bombPass=1&fastFuse=1&curses=1&aoi=1"
 	if not url.contains("ghosts="):
 		url += ("&" if url.contains("?") else "?") + "ghosts=1"
 	if not url.contains("ghostCooldown5s="):
 		url += ("&" if url.contains("?") else "?") + "ghostCooldown5s=1"
 	if not url.contains("ghostDeadline="):
 		url += ("&" if url.contains("?") else "?") + "ghostDeadline=1"
+	# After the first ghost_state, the server sends only the entries that changed (#366).
+	if not url.contains("ghostDelta="):
+		url += ("&" if url.contains("?") else "?") + "ghostDelta=1"
 	# bomb_hits messages report hits on other players credited to you (#238).
 	if not url.contains("hits="):
 		url += ("&" if url.contains("?") else "?") + "hits=1"
@@ -798,7 +822,9 @@ func _handle_text(text: String, read_now: int = Time.get_ticks_msec()) -> void:
 		return
 	if type == "ghost_state":
 		if _in_match and _ghost_controls and message.matchId == _match_id and message.tick >= _ghost_state_tick:
-			var states: Dictionary = {}
+			# With ghostDelta=1, a message with delta: true has only the players that changed (#366). Copy rather than
+			# change the dictionary that snapshots already delivered refer to.
+			var states: Dictionary = _ghost_states.duplicate() if message.get("delta") == true else {}
 			for state: Dictionary in message.players:
 				states[state.playerId] = state
 			_ghost_states = states
@@ -880,6 +906,9 @@ func _on_joined(message: Dictionary) -> void:
 	_ghost_controls = false
 	_ghost_state_tick = -1
 	_ghost_states = {}
+	_aoi_kept = {}
+	_match_squad_id = 0
+	_watched_player_id = 0
 	_combat_stats_tick = -1
 	_combat_stats = {}
 	_spectator_stats_tick = -1
@@ -909,6 +938,7 @@ func _on_match_start(message: Dictionary) -> void:
 		_last_applied_tick = -1
 		_last_ack_tick = -1
 		_last_json_snapshot_tick = -1
+		_watched_player_id = 0
 	else:
 		match_input_suspended.emit()
 	_match_id = match_id
@@ -930,6 +960,9 @@ func _on_match_start(message: Dictionary) -> void:
 	_ghost_controls = message.get("ghostControls") == true
 	_ghost_state_tick = -1
 	_ghost_states = {}
+	# The first version 9 snapshot after match_start has the full entity state.
+	_aoi_kept = {}
+	_match_squad_id = 0
 	_combat_stats_tick = -1
 	_combat_stats = {}
 	_spectator_stats_tick = -1
@@ -946,6 +979,11 @@ func _on_match_start(message: Dictionary) -> void:
 		_set_waiting_for_full_map(true)
 	for member: Dictionary in message.roster:
 		_match_roster.append({"playerId": member.playerId, "squadId": member.squadId})
+		if int(member.playerId) == player_id:
+			_match_squad_id = int(member.squadId)
+	# A resumed connection starts without the watched player: send it again.
+	if _watched_player_id > 0:
+		send({"type": "spectate_target", "targetPlayerId": _watched_player_id})
 
 
 func _attach_match_state(snapshot: Dictionary, read_now: int = Time.get_ticks_msec()) -> void:
@@ -1110,6 +1148,8 @@ func _stop(reason: StopReason) -> void:
 	queue_status = {}
 	_match_map_size = Vector2i.ZERO
 	_last_json_snapshot_tick = -1
+	_aoi_kept = {}
+	_watched_player_id = 0
 	_resume_token = ""
 	_resume_deadline_msec = 0
 	stop_reason = reason

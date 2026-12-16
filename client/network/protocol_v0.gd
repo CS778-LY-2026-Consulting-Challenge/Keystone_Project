@@ -260,8 +260,10 @@ static func _read_bomb_hits(message: Dictionary) -> bool:
 	return true
 
 
+## With ghostDelta=1, `delta: true` marks a message that lists only the players whose entries changed (#366).
 static func _read_ghost_state(message: Dictionary) -> bool:
-	if not _non_empty_string(message.get("matchId")) or not _read_ints(message, ["tick"]) or not message.get("players") is Array:
+	if not _non_empty_string(message.get("matchId")) or not _read_ints(message, ["tick"]) or not message.get("players") is Array \
+			or (message.has("delta") and not message.delta is bool):
 		return false
 	var seen: Dictionary[int, bool] = {}
 	for state: Variant in message.players:

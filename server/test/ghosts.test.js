@@ -7,7 +7,7 @@ import { Game, HEAL_COOLDOWN_MS, TICK_RATE } from '../src/game.js';
 import { decode } from '../src/protocol.js';
 
 function match({ enabled = true, movementSpeed = 5, ghostControls = true, guestGhostDeadline = true,
-  opponents = false, binary = false, terrain, onEvent } = {}) {
+  opponents = false, binary = false, ghostDelta = false, terrain, onEvent } = {}) {
   let now = 0;
   const map = { width: 100, height: 100, tiles: '.'.repeat(10_000), terrain };
   const game = new Game({ map, now: () => now, movementSpeed, onEvent });
@@ -23,7 +23,7 @@ function match({ enabled = true, movementSpeed = 5, ghostControls = true, guestG
       last: type => messages.findLast(message => message.type === type)
     };
   };
-  const first = connect({ ghostControls, binarySnapshots: binary, collapseSnapshots: binary });
+  const first = connect({ ghostControls, binarySnapshots: binary, collapseSnapshots: binary, ghostDelta });
   const second = connect({ ghostControls: true, ghostDeadline: guestGhostDeadline });
   first.send({ type: 'create_room', displayName: 'First', requestId: 1 });
   const { room } = first.client;
@@ -766,4 +766,54 @@ test('a ghost knocked out by a collapse gets a playable tile, plays through the 
   for (let i = 0; i < fuseTicksLeft; i++) game.tick();
   assert.ok(first.last('snapshot').explosions.some(explosion => explosion.explosionId === bomb.bombId));
   assert.equal(adminState(game, {}).totals.ghosts, 0);
+});
+
+test('with ghostDelta=1, ghost_state lists only the changed players after a full one, and in full on sync', () => {
+  const { game, room, first, second, knockOut, elapse } = match({ opponents: true, binary: true, ghostDelta: true });
+  const ghostStates = player => player.messages.filter(message => message.type === 'ghost_state');
+  // What a client with ghostDelta=1 has after each message: a full message replaces it, a delta changes its entries.
+  const merged = () => {
+    const states = new Map();
+    for (const { delta, players } of ghostStates(first)) {
+      if (!delta) states.clear();
+      for (const state of players) states.set(state.playerId, state);
+    }
+    return [...states.values()].sort((a, b) => a.playerId - b.playerId);
+  };
+  const full = () => [...second.last('ghost_state').players].sort((a, b) => a.playerId - b.playerId);
+  assert.deepEqual(ghostStates(first).map(({ delta, players }) => [delta, players]), [[undefined, []]]);
+
+  knockOut(first);
+  assert.deepEqual(first.last('ghost_state').players, [{ playerId: first.client.player.playerId, mode: 'choosing' }]);
+  assert.equal(first.last('ghost_state').delta, true);
+  assert.deepEqual(merged(), full());
+
+  knockOut(second);
+  assert.deepEqual(first.last('ghost_state').players, [{ playerId: second.client.player.playerId, mode: 'choosing' }]);
+  assert.equal(second.last('ghost_state').players.length, 2, 'a client without ghostDelta=1 gets every entry');
+  assert.deepEqual(merged(), full());
+
+  choose(first, 'ghost');
+  game.tick();
+  assert.deepEqual(first.last('ghost_state').players, [{ playerId: first.client.player.playerId, mode: 'ghost', wasGhost: true }]);
+  input(first, 1, 'none', true);
+  elapse(50);
+  game.tick();
+  assert.equal(first.last('ghost_state').players[0].lastBombAtMs, room.tick * 50);
+  assert.deepEqual(merged(), full());
+
+  // A revision with no changed entry sends nothing to a ghostDelta client.
+  const count = ghostStates(first).length;
+  room.ghostRevision++;
+  game.tick();
+  assert.equal(ghostStates(first).length, count);
+  assert.equal(second.last('ghost_state').tick, room.tick);
+
+  first.send({ type: 'snapshot_ack', tick: room.tick });
+  first.send({ type: 'snapshot_sync', tick: room.tick });
+  const sync = first.last('ghost_state');
+  assert.equal(sync.delta, undefined);
+  assert.deepEqual([...sync.players].sort((a, b) => a.playerId - b.playerId), full());
+  assert.deepEqual(decode(Buffer.from(JSON.stringify({ v: 0, type: 'spectate_target', targetPlayerId: 1 }))).message.type,
+    'spectate_target');
 });

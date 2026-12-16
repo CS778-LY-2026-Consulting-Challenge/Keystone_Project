@@ -149,6 +149,7 @@ var _match_finished := false
 var _combat_stats: Dictionary = {}
 ## The HUD follows the camera while spectating. Keep local totals separate for results and feedback.
 var _hud_players: Dictionary[int, Dictionary] = {}
+var _aoi_alive_ids: Variant = null
 var _spectator_pool_dirty := true
 var _spectator_stats: Variant
 var _hud_subject_id := -1
@@ -384,8 +385,8 @@ func _update_spectator_camera_target() -> int:
 func _spectator_pool() -> Array[int]:
 	var squadmates: Array[int] = []
 	var others: Array[int] = []
-	for player_id: int in _player_views:
-		if player_id == _local_player_id or _player_views[player_id].is_knocked_out():
+	for player_id: int in (_aoi_alive_ids if _aoi_alive_ids != null else _player_views):
+		if player_id == _local_player_id or (_aoi_alive_ids == null and _player_views[player_id].is_knocked_out()):
 			continue
 		if _side_of(player_id) == ArtStyle.Side.SQUAD:
 			squadmates.append(player_id)
@@ -447,6 +448,10 @@ func _update_watched_player(index: int) -> void:
 	if _spectator_target_id != previous_target:
 		_overlaps_dirty = true
 	if _spectator_target_id != previous_target or not _spectator_focus.visible:
+		if _aoi_alive_ids != null:
+			Connection.watch_player(_spectator_target_id)
+		if not _player_views.has(_spectator_target_id):
+			return
 		var player: PlayerView = _player_views[_spectator_target_id]
 		_spectator_focus.highlight(player.global_position, float(_map.tile_size().y))
 
@@ -554,6 +559,7 @@ func start_match(match_start: Dictionary, local_player_id: int) -> void:
 	_match_id = match_id
 	_local_player_id = local_player_id
 	_last_snapshot_tick = -1
+	_aoi_alive_ids = null
 	_camera_player_id = 0
 	_spectator_target_id = 0
 	_spectator_candidates.clear()
@@ -784,6 +790,10 @@ func _consume_snapshot(snapshot: Dictionary, pending: SnapshotBatch, now: float,
 	# Apply totals before _apply_entities can open results for the final tick.
 	# These belong to the local seat regardless of which player the camera follows.
 	_combat_stats = snapshot.get("combatStats", {})
+	var next_alive_ids: Variant = snapshot.get("aliveIds")
+	if next_alive_ids != _aoi_alive_ids:
+		_aoi_alive_ids = next_alive_ids
+		_spectator_pool_dirty = true
 	_spectator_stats = snapshot.get("spectatorStats")
 	var elapsed_ms := int(snapshot.elapsedMs) if snapshot.has("elapsedMs") else -1
 	var final_warning: bool = _final_warning_started or snapshot.get("finalStage") == true \
@@ -935,7 +945,7 @@ func _apply_local_feedback(state: Dictionary, elapsed_ms: int) -> void:
 
 func _update_hud(snapshot: Dictionary) -> bool:
 	_refresh_player_hud()
-	_hud.set_player_count(_alive_count, _display_names.size())
+	_hud.set_player_count(int(snapshot.get("aliveCount", _alive_count)), _display_names.size())
 	_hud.set_controls_visible(_can_control_player())
 	if snapshot.has("elapsedMs"):
 		return _hud.set_elapsed(int(snapshot.elapsedMs))
@@ -1360,8 +1370,10 @@ func _apply_entities(snapshot: Dictionary, ghost_play_ended: bool, pending: Snap
 		var curse_type := str(curse.get("type", "")) if curse is Dictionary else ""
 		var curse_remaining_ms := int(curse.get("remainingMs", 0)) if curse is Dictionary else 0
 		if knocked_out != player.is_knocked_out():
-			var fell := knocked_out and (not is_new or pending.initially_alive.has(player_id))
-			var by_you := fell and player_id != _local_player_id \
+			var fell: bool = knocked_out and (not is_new or pending.initially_alive.has(player_id)
+				or (_aoi_alive_ids != null and snapshot.get("fullEntityState") == false
+					and int(state.get("knockout", {}).get("tick", -1)) == tick))
+			var by_you: bool = fell and player_id != _local_player_id \
 					and int(state.get("knockout", {}).get("ownerPlayerId", 0)) == _local_player_id
 			# Before the celebration: set_knocked_out snaps the player onto their tile, so the burst is where they
 			# fell, not where they were still sliding from.
@@ -2109,7 +2121,7 @@ func _resolve_bomb_blast_cells(entry: Dictionary, cell: Vector2i) -> Array[Vecto
 		if not parsed.is_empty():
 			return parsed
 	if _is_non_negative_int(entry.get("blastRange")):
-		return _map.compute_blast_cells(cell, int(entry.get("blastRange")))
+		return _map.compute_blast_cells(cell, int(entry.get("blastRange")), entry.get("pierce") == true)
 	return [cell]
 
 

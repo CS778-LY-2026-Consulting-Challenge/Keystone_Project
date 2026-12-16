@@ -47,6 +47,7 @@ export function decode(data, binary = false) {
     if (message.targetPlayerId !== undefined && (message.choice !== 'ghost' || !positive(message.targetPlayerId))) return fail();
     return { message };
   }
+  if (type === 'spectate_target') return positive(message.targetPlayerId) ? { message } : fail();
   if (type === 'snapshot_ack' || type === 'snapshot_sync') {
     const minimum = type === 'snapshot_ack' ? 0 : -1;
     return Number.isSafeInteger(message.tick) && message.tick >= minimum ? { message } : fail();
