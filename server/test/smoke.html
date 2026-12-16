@@ -69,7 +69,7 @@ function openSocket(request){
  socket.onmessage=event=>{
   const binary=typeof event.data!=='string';
   if(binary&&(!match||document.hidden))return;
-  const m=binary?KeystoneSnapshots.decodeBinarySnapshot(event.data,match):JSON.parse(event.data);
+  const m=binary?KeystoneSnapshots.decodeBinarySnapshot(event.data,match,ownId):JSON.parse(event.data);
   if(!m||m.type==='spectator_stats')return;
   if(m.type==='joined'){ownId=m.playerId;$('code').value=m.inviteCode;send({type:'client_ready',ready:true});}
   // A playtest lobby has no host (hostPlayerId null), so Start stays disabled there.

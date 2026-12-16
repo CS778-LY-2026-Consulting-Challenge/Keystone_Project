@@ -195,7 +195,7 @@ class FakePlayer {
         if (singleRoom && message.type === 'lobby_state') recordLobbyPayload(Buffer.byteLength(data));
         this.receive(message);
       } else if (this.match) {
-        const snapshot = snapshotReader.decodeBinarySnapshot(data, this.match);
+        const snapshot = snapshotReader.decodeBinarySnapshot(data, this.match, this.playerId);
         if (snapshot) this.onSnapshot(snapshot);
         else this.giveUp('invalid binary snapshot');
       }
