@@ -648,7 +648,7 @@ const V7 = { binarySnapshots: true, collapseSnapshots: true, rankedSnapshots: tr
 const V9 = { ...V7, aoiSnapshots: true };
 
 // Two humans in one squad, then bots. first gets version 9, second whatever secondOptions ask for.
-function aoiSetup({ rivals = false, secondOptions = V7, gameOptions = {}, matchMap = map } = {}) {
+function aoiSetup({ rivals = false, secondOptions = V7, gameOptions = {}, matchMap = map, ghostsEnabled } = {}) {
   let now = 0;
   const game = new Game({ map: matchMap, now: () => now, powerUpShare: 0, fuseMs: 3000, startRange: 1, ...gameOptions });
   function connect(options) {
@@ -658,7 +658,8 @@ function aoiSetup({ rivals = false, secondOptions = V7, gameOptions = {}, matchM
       last: (type = 'snapshot') => messages.findLast(message => message[0] === type)?.[1],
       all: (type = 'snapshot') => messages.filter(message => message[0] === type).map(message => message[1]) };
   }
-  const first = connect(V9);
+  if (ghostsEnabled !== undefined) game.configureGhosts({ ghostsEnabled });
+  const first = connect(ghostsEnabled === undefined ? V9 : { ...V9, ghostControls: true, ghostDeadline: true });
   first.send({ type: 'create_room', requestId: 1, displayName: 'First' });
   const second = connect(secondOptions);
   second.send({ type: 'join_room', requestId: 1, displayName: 'Second', inviteCode: first.last('joined').inviteCode });
@@ -924,16 +925,29 @@ test('binary v9 sends explosions as they start, bombs with range and pierce, and
   assert.deepEqual(view(read()).explosions, [], 'gone once its time runs out');
 });
 
-test('binary v9 spectators follow spectate_target with a full entity state', () => {
-  const { room, first, second, read, ack, advance } = aoiSetup();
+test('binary v9 follows a living squadmate immediately when ghosts are disabled', () => {
+  const { room, first, read, advance } = aoiSetup({ ghostsEnabled: false });
+  const me = first.client.player;
+  Object.assign(me, { hp: 0, knockout: { cause: 'collapse', tick: room.tick } });
+  advance();
+  assert.equal(first.last('ghost_state').players.find(player => player.playerId === me.playerId).mode, 'spectating');
+  const mates = room.players.filter(player => player.squadId === me.squadId && player.hp > 0);
+  assert.equal(first.client.aoiFocusId, Math.min(...mates.map(player => player.playerId)));
+  assert.equal(read().fullEntityState, true);
+});
+
+test('binary v9 keeps local focus while choosing, then follows the default spectator view and spectate_target', () => {
+  const { room, first, second, read, ack, advance } = aoiSetup({ ghostsEnabled: true });
   const me = first.client.player;
   const mate = second.client.player;
-  const [rival, nearMate] = room.players.filter(player => player.squadId !== me.squadId);
+  const [rival, nearMate, nearby] = room.players.filter(player => player.squadId !== me.squadId);
   for (const player of room.players) Object.assign(player, { x: 90, y: 90 });
   Object.assign(me, { x: 10, y: 10 });
   Object.assign(mate, { x: 50, y: 50 });
   Object.assign(nearMate, { x: 53, y: 50 });
   Object.assign(rival, { x: 10, y: 80 });
+  Object.assign(nearby, { x: 11, y: 10 });
+  room.combat.placeBomb(nearby, room.tick);
   const squadBot = room.players.find(player => player.squadId === me.squadId && player !== me && player !== mate);
   // Either squadmate can have the lower ID, so both stand next to nearMate.
   Object.assign(squadBot, { x: 52, y: 50 });
@@ -941,10 +955,24 @@ test('binary v9 spectators follow spectate_target with a full entity state', () 
   advance();
   Object.assign(me, { hp: 0, knockout: { cause: 'collapse', tick: room.tick } });
   advance();
+  const choosing = read();
+  assert.equal(me.ghostMode, 'choosing');
+  assert.equal(first.client.aoiFocusId, me.playerId);
+  assert.equal(choosing.fullEntityState, false);
+  assert.ok(ids(choosing).includes(nearby.playerId));
+  assert.deepEqual(choosing.bombs.map(bomb => bomb.x), [nearby.x]);
+  assert.ok(!ids(choosing).includes(nearMate.playerId));
+  ack(first);
+  first.send({ type: 'knockout_choice', choice: 'spectate' });
+  advance();
   // The view moves to the first living squadmate by ID.
   const focus = [mate, squadBot].sort((a, b) => a.playerId - b.playerId)[0];
   const moved = read();
+  assert.equal(me.ghostMode, 'spectating');
+  assert.equal(first.client.aoiFocusId, focus.playerId);
   assert.equal(moved.fullEntityState, true);
+  assert.ok(!ids(moved).includes(nearby.playerId));
+  assert.deepEqual(moved.bombs, []);
   assert.ok(ids(moved).includes(focus.playerId));
   assert.ok(ids(moved).includes(me.playerId), 'the local knockout is in the frame');
   assert.ok(ids(moved).includes(nearMate.playerId));

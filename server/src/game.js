@@ -1649,12 +1649,11 @@ export class Game {
       grid, columns, rows, squads, credits, candidates: new Set(), slots: [], knockoutSlots: [], bombIndexes: [], explosionIndexes: [],
       ...encodeAoiTick(players, room.rosterSlots, bombs, explosions, elapsedMs, room.explosionDurationMs) };
   }
-  // The player whose surroundings a version 9 client receives (#366): its own player while alive or a ghost, otherwise
-  // the player it watches, then the first living squadmate and then the first living player by ID, as the client picks.
-  // shared comes from aoiTick.
+  // The camera stays local through the knockout choice. Once spectating, follow the watched player
+  // or use the client's default order: living squadmates first, then other survivors, by player ID.
   aoiFocus(room, client, shared) {
     const me = client.player;
-    if (me.hp > 0 || me.ghostMode === 'ghost') return me;
+    if (me.ghostMode !== 'spectating') return me;
     const { spectateTarget } = client;
     const target = spectateTarget?.matchId === room.matchId
       ? room.players[room.rosterSlots.get(spectateTarget.playerId)] : undefined;
