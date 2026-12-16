@@ -648,7 +648,7 @@ const V7 = { binarySnapshots: true, collapseSnapshots: true, rankedSnapshots: tr
 const V9 = { ...V7, aoiSnapshots: true };
 
 // Two humans in one squad, then bots. first gets version 9, second whatever secondOptions ask for.
-function aoiSetup({ secondOptions = V7, gameOptions = {}, matchMap = map } = {}) {
+function aoiSetup({ rivals = false, secondOptions = V7, gameOptions = {}, matchMap = map } = {}) {
   let now = 0;
   const game = new Game({ map: matchMap, now: () => now, powerUpShare: 0, fuseMs: 3000, startRange: 1, ...gameOptions });
   function connect(options) {
@@ -662,6 +662,7 @@ function aoiSetup({ secondOptions = V7, gameOptions = {}, matchMap = map } = {})
   first.send({ type: 'create_room', requestId: 1, displayName: 'First' });
   const second = connect(secondOptions);
   second.send({ type: 'join_room', requestId: 1, displayName: 'Second', inviteCode: first.last('joined').inviteCode });
+  if (rivals) second.send({ type: 'switch_squad', squadId: [...first.client.room.squads.keys()][1] });
   for (const member of [first, second]) member.send({ type: 'client_ready', ready: true });
   first.send({ type: 'start_match' });
   game.tick();
@@ -737,6 +738,47 @@ test('binary v9 round trip: alive mask, compact bombs, relative explosion cells,
   assert.equal(lone.length, 64);
 });
 
+test('binary v9 rejects empty and missing-recipient frames before replacing cached entities', () => {
+  const match = { map, roster: [{ playerId: 10, squadId: 1 }, { playerId: 11, squadId: 2 }] };
+  // One mask byte, empty map delta and combat sections, no winner or optional records.
+  const empty = new Uint8Array(46);
+  empty[0] = 9;
+  empty[13] = 1;
+  empty[15] = 3;
+  empty[39] = 255;
+  assert.equal(snapshotReader.decodeBinarySnapshot(empty.buffer, match), null);
+
+  const frame = new Uint8Array(52);
+  frame.set(empty.subarray(0, 16));
+  frame[14] = 1;
+  frame.set(empty.subarray(16), 22);
+  const kept = {};
+  const local = snapshotReader.decodeBinarySnapshot(frame.buffer, match, 10);
+  assert.ok(snapshotReader.keepAoiEntities(kept, local, { localPlayerId: 10 }));
+  const before = structuredClone(kept);
+  frame[16] = 1; // The mask still lists both, but only the rival has a record.
+  assert.equal(snapshotReader.decodeBinarySnapshot(frame.buffer, match, 10), null);
+  const rival = snapshotReader.decodeBinarySnapshot(frame.buffer, match);
+  assert.deepEqual(ids(rival), [11]);
+  assert.equal(snapshotReader.keepAoiEntities(kept, rival, { localPlayerId: 10 }), null);
+  assert.equal(snapshotReader.keepAoiEntities(kept, { ...rival, players: [] }), null);
+  assert.deepEqual(kept, before);
+});
+
+test('binary v9 includes both rivals when the island camera clamps to the left edge', () => {
+  const { first, second, read, advance } = aoiSetup({ rivals: true, secondOptions: V9, matchMap: getMap('island') });
+  const a = first.client.player, b = second.client.player;
+  assert.notEqual(a.squadId, b.squadId);
+  Object.assign(a, { x: 4, y: 50 });
+  Object.assign(b, { x: 27, y: 50 });
+  advance();
+  for (const member of [first, second]) {
+    const frame = read(member);
+    assert.ok(frame.aoi);
+    assert.ok(ids(frame).includes(a.playerId) && ids(frame).includes(b.playerId));
+  }
+});
+
 test('binary v9 sends the players near the focal point, squadmates at 4 Hz and the local player always', () => {
   const { room, first, second, read, ack, advance } = aoiSetup();
   const me = first.client.player;
@@ -746,8 +788,8 @@ test('binary v9 sends the players near the focal point, squadmates at 4 Hz and t
   for (const player of room.players) Object.assign(player, { x: 90, y: 90 });
   Object.assign(me, { x: 10, y: 10 });
   Object.assign(near, { x: 12, y: 11 });
-  Object.assign(edge, { x: 32, y: 25 }); // 22 and 15 tiles away: the corner of the area.
-  Object.assign(far, { x: 33, y: 10 }); // 23 tiles away.
+  Object.assign(edge, { x: 39, y: 26 }); // 24 and 16 tiles from the clamped center (15, 10).
+  Object.assign(far, { x: 40, y: 10 }); // One tile beyond the right edge.
   Object.assign(mate, { x: 80, y: 80 });
   assert.equal(read().fullEntityState, true);
   assert.ok(ids(read()).includes(mate.playerId) && ids(read()).includes(squadBot.playerId),
@@ -1030,15 +1072,17 @@ test('version 9 matches the server state near the player through a whole bot mat
     ack(second);
     const merged = snapshotReader.keepAoiEntities(kept, frame, { squadId: me.squadId });
     const focus = game.aoiFocus(room, first.client, game.aoiTick(room, room.players, room.tick * 50));
+    const fx = Math.max(15, Math.min(84, focus.x));
+    const fy = Math.max(9, Math.min(90, focus.y));
     const byId = new Map(merged.players.map(player => [player.playerId, player]));
     assert.equal(merged.aliveCount, room.players.filter(player => player.hp > 0).length);
     for (const player of room.players) {
-      if (Math.abs(player.x - focus.x) > 22 || Math.abs(player.y - focus.y) > 15) continue;
+      if (Math.abs(player.x - fx) > 24 || Math.abs(player.y - fy) > 16) continue;
       const seen = byId.get(player.playerId);
       assert.ok(seen, `tick ${frame.tick}: player ${player.playerId} near the focal point`);
       assert.deepEqual([seen.x, seen.y, seen.hp], [player.x, player.y, player.hp]);
     }
-    const bombs = [...room.combat.bombs.values()].filter(bomb => Math.abs(bomb.x - focus.x) <= 26 && Math.abs(bomb.y - focus.y) <= 19);
+    const bombs = [...room.combat.bombs.values()].filter(bomb => Math.abs(bomb.x - fx) <= 28 && Math.abs(bomb.y - fy) <= 20);
     assert.deepEqual(merged.bombs.map(bomb => bomb.bombId), bombs.map(bomb => bomb.bombId));
     for (const explosion of merged.explosions) {
       const live = room.combat.explosions.find(entry => entry.explosionId === explosion.explosionId);

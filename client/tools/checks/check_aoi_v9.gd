@@ -36,6 +36,7 @@ func _initialize() -> void:
 	_check_golden_frames()
 	_check_malformed_frames()
 	_check_kept_entities()
+	_check_missing_recipient()
 	_check_connection()
 	if _failures == 0:
 		print("All %d version 9 checks passed." % _checks)
@@ -125,6 +126,36 @@ func _check_kept_entities() -> void:
 	var legacy := {"tick": 16, "elapsedMs": 800, "players": [rival.duplicate()], "explosions": []}
 	SnapshotCodec.keep_aoi_entities(kept, legacy, squad, {})
 	_check(_ids(legacy.players) == [3], "kept: other versions are left alone")
+
+
+func _check_missing_recipient() -> void:
+	var connection := SampleConnection.new()
+	var delivered: Array[Dictionary] = []
+	connection.message_received.connect(func(message: Dictionary) -> void: delivered.append(message))
+	connection.player_id = 7
+	var roster := _roster([[7, 1], [8, 1]])
+	connection._on_match_start({"matchId": "wide", "map": {"width": 300, "height": 300},
+		"resumeToken": "token", "roster": roster})
+	connection._last_applied_tick = 9
+	var frame := WIDE_HEX.hex_decode()
+	connection._handle_binary(frame)
+	_check(delivered.size() == 1 and connection._aoi_kept.players.has(7), "recipient: seed the cache")
+	var kept := connection._aoi_kept.duplicate(true)
+	connection._last_message_msec = -1
+	frame.encode_u32(1, 11)
+	# Remove the six-byte player record after the header and one-byte alive mask.
+	var empty := frame.slice(0, 16) + frame.slice(22)
+	empty[14] = 0
+	_check(SnapshotCodec.decode(empty, roster, Vector2i(300, 300)).is_empty(), "recipient: reject zero records")
+	frame[15] = 3
+	frame[16] = 1
+	_check(not SnapshotCodec.decode(frame, roster, Vector2i(300, 300)).is_empty(),
+		"recipient: another player's record alone is structurally valid")
+	for packet in [empty, frame]:
+		connection._handle_binary(packet)
+		_check(delivered.size() == 1 and connection._last_message_msec == -1 and connection.sent.is_empty()
+			and connection._aoi_kept == kept, "recipient: drop invalid frame without changing connection state")
+	connection.free()
 
 
 func _check_connection() -> void:

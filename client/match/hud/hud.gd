@@ -258,14 +258,32 @@ func start(match_duration_ms: int, final_stage_at_ms: int) -> void:
 
 ## Populate the dynamic font atlas while the match transition still covers the HUD.
 func _warm_notice_font() -> void:
+	_warm_glyphs(_final_stage, _final_stage.theme_type_variation, _final_stage.text)
+	_warm_glyphs(_timer, &"HudTimerFinal", "0123456789:")
+	if _final_stage_at_ms < 0 or DisplayServer.get_name() == "headless":
+		return
+	# Submit the notice atlas to the GPU once. Fully transparent items may be culled.
+	_final_stage.modulate.a = 0.004
+	_final_stage.show()
+	await RenderingServer.frame_post_draw
+	if not is_inside_tree():
+		return
+	await get_tree().process_frame
+	# A resume may have started the actual notice during warmup.
+	if not _in_final_stage:
+		_final_stage.hide()
+		_final_stage.modulate.a = 1.0
+
+
+func _warm_glyphs(label: Label, variation: StringName, characters: String) -> void:
 	var server := TextServerManager.get_primary_interface()
-	var font := _final_stage.get_theme_font("font")
-	var size_px := _final_stage.get_theme_font_size("font_size")
-	var outline := _final_stage.get_theme_constant("outline_size")
+	var font := label.get_theme_font("font", variation)
+	var size_px := label.get_theme_font_size("font_size", variation)
+	var outline := label.get_theme_constant("outline_size", variation)
 	var faces := font.get_rids()
-	for i in _final_stage.text.length():
+	for i in characters.length():
 		for rid in faces:
-			var glyph := server.font_get_glyph_index(rid, size_px, _final_stage.text.unicode_at(i), 0)
+			var glyph := server.font_get_glyph_index(rid, size_px, characters.unicode_at(i), 0)
 			if glyph > 0:
 				server.font_render_glyph(rid, Vector2i(size_px, 0), glyph)
 				if outline > 0:
@@ -501,6 +519,7 @@ func set_elapsed(elapsed_ms: int) -> bool:
 	# A client that comes in late, for example after a resume, shows only what is left of the notice.
 	var notice_left := FINAL_STAGE_NOTICE_TIME - (elapsed_ms - _final_stage_at_ms) / 1000.0
 	if notice_left <= 0.0:
+		_final_stage.hide()
 		return false
 	_show_final_stage_notice(notice_left)
 	return true

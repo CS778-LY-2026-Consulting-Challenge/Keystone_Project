@@ -102,7 +102,8 @@ export function createGameServer({ movementSpeed = 5, countdownMs, playAgainCoun
 
     const memory = process.memoryUsage();
     metrics.cpuPercent = 100 * cpuMicros / (elapsedMs * 1000);
-    metrics.outgoingBytesPerSecond = 1000 * Math.max(0, bytes - previousBytes) / elapsedMs;
+    const outgoingBytes = Math.max(0, bytes - previousBytes);
+    metrics.outgoingBytesPerSecond = 1000 * outgoingBytes / elapsedMs;
     metrics.memoryRssBytes = memory.rss;
     metrics.memoryHeapUsedBytes = memory.heapUsed;
 
@@ -116,6 +117,7 @@ export function createGameServer({ movementSpeed = 5, countdownMs, playAgainCoun
         eventLoopDelayMaxMs: delay.count ? Math.round(delay.max / 1000) / 1000 : null,
         tickMaxMs: tickDurations.at(-1) ?? null, cpuPercent: metrics.cpuPercent,
         memoryRssBytes: memory.rss, memoryHeapUsedBytes: memory.heapUsed,
+        outgoingBytes: Math.round(outgoingBytes),
         outgoingBytesPerSecond: Math.round(metrics.outgoingBytesPerSecond) });
     } else {
       lastTickStartAt = null;

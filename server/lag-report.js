@@ -192,10 +192,12 @@ export async function analyzeLag(events, options = {}) {
   let totalOutgoingBytes = 0;
   let totalSnapshotsSent = 0;
   for (const s of byteSamples) {
-    if (typeof s.outgoingBytesPerSecond === 'number' && Number.isFinite(s.outgoingBytesPerSecond) &&
+    // Legacy samples only have a rate, so assume a one-second interval for those.
+    const bytes = s.outgoingBytes === undefined ? s.outgoingBytesPerSecond : s.outgoingBytes;
+    if (Number.isFinite(bytes) &&
         typeof s.ticks === 'number' && s.ticks > 0 &&
         typeof s.connections === 'number' && s.connections > 0) {
-      totalOutgoingBytes += s.outgoingBytesPerSecond;
+      totalOutgoingBytes += bytes;
       totalSnapshotsSent += s.ticks * s.connections;
     }
   }

@@ -149,7 +149,7 @@ function readAoiPlayerStates(view, offset, end, tick, elapsedMs, roster, players
   return offset === end;
 }
 
-function decodeBinarySnapshot(bytes, match) {
+function decodeBinarySnapshot(bytes, match, localPlayerId = match.localPlayerId) {
   const { matchId, roster, map } = match;
   const view = new DataView(bytes);
   const facings = ['up', 'down', 'left', 'right'];
@@ -196,7 +196,7 @@ function decodeBinarySnapshot(bytes, match) {
   const aliveIds = [], aliveSlots = new Set();
   if (aoi) {
     // Bits 0 and 1 are fullEntityState and hasResult, the others are reserved, as are the mask bits past the roster.
-    if (flags & ~3) return null;
+    if (!count || flags & ~3) return null;
     for (let slot = 0; slot < maskBytes * 8; slot++) {
       if (!(view.getUint8(15 + (slot >> 3)) & (1 << (slot & 7)))) continue;
       if (slot >= roster.length) return null;
@@ -223,6 +223,8 @@ function decodeBinarySnapshot(bytes, match) {
     players.push(player);
     playersBySlot.set(slot, player);
   }
+
+  if (aoi && localPlayerId !== undefined && !players.some(player => player.playerId === localPlayerId)) return null;
 
   const section = { offset: entityOffset };
   // The JSON elapsedMs of this tick, for version 9's invulnerability times.
@@ -344,8 +346,10 @@ function applySnapshotMap(map, snapshot, appliedTick) {
 // - explosions arrive once and are kept until their time runs out.
 // kept starts as {} for each match. squadId is the recipient's squad. ghostModes maps playerId to the mode in the latest
 // ghost_state. Frames with fullEntityState replace what was kept. Returns the snapshot with players and explosions filled in.
-function keepAoiEntities(kept, snapshot, { squadId, ghostModes = new Map(), elapsedMs } = {}) {
+function keepAoiEntities(kept, snapshot, { localPlayerId, squadId, ghostModes = new Map(), elapsedMs } = {}) {
   if (!snapshot.aoi) return snapshot;
+  if (!snapshot.players.length ||
+      (localPlayerId !== undefined && !snapshot.players.some(player => player.playerId === localPlayerId))) return null;
   const nowMs = elapsedMs ?? snapshot.elapsedMs ?? snapshot.tick * 50;
   if (snapshot.fullEntityState || !kept.players) {
     kept.players = new Map();

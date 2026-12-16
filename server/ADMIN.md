@@ -193,7 +193,7 @@ The log uses anonymous seat IDs. It excludes real names, nicknames, IP addresses
 | `ghost_choice` | Accepted explicit choice (`ghost` or `spectate`) and previous mode in `from`. Automatic changes on disconnect or timeout are excluded. |
 | `heal` | A heart restored on a healing tile and its coordinates. Pickup hearts use `pickup` with code `h`. |
 | `positions` | Once per simulation second, `points` contains `[playerId, x, y, ghostFlag]` for connected human seats that are alive or playing as ghosts. |
-| `server_sample` | Once per wall-clock second while any match is active, process CPU, RSS and heap bytes, outgoing bytes/s, connection count, tick count, P95 and maximum tick time in ms. Room, match and tick are null. Correlate via UTC timestamps. |
+| `server_sample` | Once per wall-clock second while any match is active, process CPU, RSS and heap bytes, bytes written during the sample interval (`outgoingBytes`), outgoing bytes/s (`outgoingBytesPerSecond`), connection count, tick count, P95 and maximum tick time in ms. Room, match and tick are null. Correlate via UTC timestamps. |
 | `bot_difficulty` | `difficulty` and the number of `bots` changed through the admin API. `playerId` names the selected bot for individual edits. |
 | `bot_mix` | The `beginner`, `regular` and `advanced` counts set through `POST /admin/api/bots/mix`. |
 | `match_start` | Start reason (`lobby`, `play_again`, `matchmaking`, `admin_start` or `admin_reset`), `playtest: true` for a [playtest](#running-a-playtest-417) match, effective settings, human and bot counts, and `participants` with `playerId`, `squadId` and `playerKind` for each seat. |

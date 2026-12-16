@@ -84,6 +84,19 @@ test('holds six snapshots together, counting JSON and binary but not control mes
   assert.ok(frames[6].at - frames[0].at < 40);
 });
 
+test('a partial six-snapshot burst releases two snapshots and the following result after 600 ms', async t => {
+  const { remote, receive } = await connect(t, { burstCount: 6, burstEveryMs: 50 });
+  await delay(60);
+  const start = performance.now();
+  remote.send(Buffer.from([1]));
+  remote.send(Buffer.from([2]));
+  remote.send('{"type":"result"}');
+  const frames = await receive(3);
+  assert.deepEqual(frames.map(frame => frame.binary ? frame.data[0] : JSON.parse(frame.data).type), [1, 2, 'result']);
+  assert.ok(frames[0].at - start >= 590);
+  assert.ok(frames[2].at - start < 1000);
+});
+
 test('periodic hold pauses all downstream traffic', async t => {
   const { remote, receive } = await connect(t, { holdMs: 140, holdEveryMs: 200 });
   const start = performance.now();
@@ -107,8 +120,10 @@ test('paces bytes in kilobits per second', async t => {
 });
 
 test('shutdown cancels pending timers and closes both sockets', async t => {
-  const { client, remote, relay } = await connect(t, { delayMs: 60000 });
+  const { client, remote, relay } = await connect(t, { delayMs: 60000, burstCount: 600, burstEveryMs: 1 });
   remote.send('pending');
+  await delay(10);
+  remote.send(Buffer.from([1]));
   await delay(10);
   await Promise.all([once(client, 'close'), once(remote, 'close'), relay.shutdown()]);
   assert.equal(relay.address(), null);

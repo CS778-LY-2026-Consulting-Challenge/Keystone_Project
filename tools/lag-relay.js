@@ -27,7 +27,9 @@ function downstream(client, options) {
   const { delayMs, jitterMs, burstCount, burstEveryMs, holdMs, holdEveryMs, kbps } = options;
   const start = performance.now();
   let nextBurst = start + burstEveryMs;
+  const flushMs = Math.max(500, burstCount * 100);
   let burst;
+  let flushTimer;
   let timer;
   let closing;
   const queue = [];
@@ -35,6 +37,13 @@ function downstream(client, options) {
   const bytesPerMs = kbps / 8;
   let credit = 0;
   let refilledAt = start;
+
+  function releaseBurst() {
+    clearTimeout(flushTimer);
+    flushTimer = undefined;
+    if (burst) burst.remaining = 0;
+    burst = undefined;
+  }
 
   function pump() {
     timer = undefined;
@@ -68,27 +77,34 @@ function downstream(client, options) {
 
   return {
     push(data, binary) {
+      if (client.readyState !== WebSocket.OPEN) return;
       const now = performance.now();
       const due = now + Math.max(0, delayMs + (2 * Math.random() - 1) * jitterMs);
       const snapshot = burstCount && isSnapshot(data, binary);
       if (snapshot && !burst && now >= nextBurst) {
         burst = { remaining: burstCount, due };
+        // Periodic snapshots can stop before the gate fills, especially at match end.
+        flushTimer = setTimeout(() => {
+          releaseBurst();
+          if (!timer) pump();
+        }, flushMs);
         nextBurst = now + burstEveryMs;
       }
       // Control frames between snapshots share the gate to preserve wire order.
       queue.push({ data, binary, due, burst });
       if (burst) {
         burst.due = Math.max(burst.due, due);
-        if (snapshot && --burst.remaining === 0) burst = undefined;
+        if (snapshot && --burst.remaining === 0) releaseBurst();
       }
       if (!timer && !burst) pump();
     },
     finish(code, reason) {
       closing = [code, reason];
-      if (burst) burst.remaining = 0;
+      releaseBurst();
       if (!timer) pump();
     },
     stop() {
+      releaseBurst();
       clearTimeout(timer);
       queue.length = 0;
     },
@@ -139,14 +155,16 @@ function createLagRelay(options = {}) {
       closePeer(remote, code, reason);
     });
   });
-  server.shutdown = () => new Promise(resolve => {
-    server.close(resolve);
+  const close = server.close.bind(server);
+  server.close = callback => {
+    close(callback);
     for (const { client, remote, output } of connections) {
       output.stop();
       client.terminate();
       remote.terminate();
     }
-  });
+  };
+  server.shutdown = () => new Promise(resolve => server.close(resolve));
   return server;
 }
 

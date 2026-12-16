@@ -606,6 +606,15 @@ func _handle_binary(packet: PackedByteArray, read_now: int = Time.get_ticks_msec
 	var snapshot := SnapshotCodec.decode(packet, _match_roster, _match_map_size, _tick_rate_hz)
 	if snapshot.is_empty():
 		return
+	# A retained squadmate record must never stand in for the recipient on the wire.
+	if snapshot.get("aoi") == true and player_id > 0:
+		var found_recipient := false
+		for player: Dictionary in snapshot.players:
+			if int(player.playerId) == player_id:
+				found_recipient = true
+				break
+		if not found_recipient:
+			return
 	# A batch listener applies the earlier maps in order, after the drain.
 	var needs_full_map := _waiting_for_full_map and not _queued_full_map
 	var available_tick := _last_applied_tick

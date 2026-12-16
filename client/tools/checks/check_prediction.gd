@@ -835,6 +835,13 @@ func _check_late_snapshots() -> void:
 	interp = _walking_remote()
 	interp.push_snapshot(16, [_remote(5, 2)], 1, {2: {"mode": "ghost"}})
 	_check(interp.sample(2, 1200.0).position == centre, "late: becoming a ghost cancels walking")
+	var ghost_clock := ServerClock.new()
+	ghost_clock.reset(20)
+	interp.reset(20, 5.0, ghost_clock)
+	for tick in range(15):
+		ghost_clock.observe(tick, tick * 50.0)
+		interp.push_snapshot(tick, [_remote(3 + tick / 5, 2, "right", 0)], 1, {2: {"mode": "ghost"}})
+	_check(interp.sample(2, 950.0).position == centre, "late: a moving ghost stops at its last confirmed tile")
 	interp = _walking_remote()
 	interp.push_snapshot(16, [_remote(8, 2)], 1, {})
 	_check(interp.sample(2, 1200.0).position == Vector2(8, 2), "late: a jump cancels walking")

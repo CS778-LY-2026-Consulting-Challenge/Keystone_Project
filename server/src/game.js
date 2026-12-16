@@ -41,6 +41,10 @@ const MAP_HISTORY_TICKS = 100;
 // Version 9 (#366) sends squadmates outside the area around the focal point on every fifth tick (4 Hz), for the
 // minimap and the squad markers.
 const AOI_SQUAD_INTERVAL_TICKS = 5;
+const AOI_PLAYER_RADIUS_X = Math.max(24, AOI_PLAYERS.x);
+const AOI_PLAYER_RADIUS_Y = Math.max(16, AOI_PLAYERS.y);
+const AOI_ENTITY_RADIUS_X = Math.max(28, AOI_ENTITIES.x);
+const AOI_ENTITY_RADIUS_Y = Math.max(20, AOI_ENTITIES.y);
 const numericOrder = (a, b) => a - b;
 const DISCONNECT_GRACE_MS = 10_000;
 const RESUME_WINDOW_MS = 30_000;
@@ -75,6 +79,11 @@ export const VENT_CALM_MS = 8_000;
 export const VENT_WARNING_MS = 2_000;
 export const VENT_ERUPT_MS = 2_000;
 export const VENT_CYCLE_MS = VENT_CALM_MS + VENT_WARNING_MS + VENT_ERUPT_MS;
+
+function cameraCenter(position, size, halfView) {
+  if (size <= 2 * halfView) return Math.floor(size / 2);
+  return Math.max(halfView, Math.min(position, size - halfView - 1));
+}
 
 export function ventPhaseAt(elapsedMs) {
   if (elapsedMs < 0) return 'calm';
@@ -1667,17 +1676,20 @@ export class Game {
     const { grid, columns, rows, candidates, slots, knockoutSlots, bombIndexes, explosionIndexes } = shared;
     candidates.clear();
     slots.length = knockoutSlots.length = bombIndexes.length = explosionIndexes.length = 0;
-    const near = ({ x, y }) => Math.abs(x - focus.x) <= AOI_ENTITIES.x && Math.abs(y - focus.y) <= AOI_ENTITIES.y;
-    const left = Math.max(0, (focus.x - AOI_ENTITIES.x) >> 4);
-    const right = Math.min(columns - 1, (focus.x + AOI_ENTITIES.x) >> 4);
-    const top = Math.max(0, (focus.y - AOI_ENTITIES.y) >> 4);
-    const bottom = Math.min(rows - 1, (focus.y + AOI_ENTITIES.y) >> 4);
+    // The 30 × 18 camera stops at map edges while its target keeps moving.
+    const fx = cameraCenter(focus.x, this.map.width, 15);
+    const fy = cameraCenter(focus.y, this.map.height, 9);
+    const near = ({ x, y }) => Math.abs(x - fx) <= AOI_ENTITY_RADIUS_X && Math.abs(y - fy) <= AOI_ENTITY_RADIUS_Y;
+    const left = Math.max(0, (fx - AOI_ENTITY_RADIUS_X) >> 4);
+    const right = Math.min(columns - 1, (fx + AOI_ENTITY_RADIUS_X) >> 4);
+    const top = Math.max(0, (fy - AOI_ENTITY_RADIUS_Y) >> 4);
+    const bottom = Math.min(rows - 1, (fy + AOI_ENTITY_RADIUS_Y) >> 4);
     for (let y = top; y <= bottom; y++) {
       for (let x = left; x <= right; x++) {
         const cell = grid[y * columns + x];
         for (const slot of cell.slots) {
           const player = room.players[slot];
-          if (Math.abs(player.x - focus.x) <= AOI_PLAYERS.x && Math.abs(player.y - focus.y) <= AOI_PLAYERS.y) {
+          if (Math.abs(player.x - fx) <= AOI_PLAYER_RADIUS_X && Math.abs(player.y - fy) <= AOI_PLAYER_RADIUS_Y) {
             candidates.add(slot);
           }
         }

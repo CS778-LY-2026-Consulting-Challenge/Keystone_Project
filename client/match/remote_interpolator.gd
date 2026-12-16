@@ -167,7 +167,7 @@ func sample(player_id: int, now_ms: float) -> Dictionary:
 			slides.clear()
 	# Keep the prediction separate from slide history so an arriving step replaces it at the same render tick.
 	var dir: Vector2i = player.last_step_dir
-	if dir != Vector2i.ZERO and (not player.knocked_out or player.is_ghost):
+	if dir != Vector2i.ZERO and not bool(player.knocked_out) and not bool(player.is_ghost):
 		var end_tick := float(player.last_step_end)
 		if render > end_tick and int(player.last_seen_tick) < ceili(end_tick):
 			var next_tile := Vector2i(player.tile) + dir

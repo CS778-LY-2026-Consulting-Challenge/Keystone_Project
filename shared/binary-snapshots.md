@@ -55,7 +55,7 @@ Version 9 carries the players, bombs, explosions and healing tiles near the reci
 
 | Section | Version 9 |
 |---|---|
-| Header (15 bytes) | `version: u8` (9), `tick: u32`, `ackSeq: u64`, `flags: u8`, `playerCount: u8`. `flags` bit 0 is `fullEntityState`; bit 1 is `hasResult` and must agree with the match state. Bits 2 to 7 are `0`. |
+| Header (15 bytes) | `version: u8` (9), `tick: u32`, `ackSeq: u64`, `flags: u8`, `playerCount: u8`. `playerCount >= 1` and the recipient’s own record is mandatory. `flags` bit 0 is `fullEntityState`; bit 1 is `hasResult` and must agree with the match state. Bits 2 to 7 are `0`. |
 | Alive mask | `ceil(rosterLength / 8)` bytes, 13 for 99 players. Bit `i % 8` of byte `floor(i / 8)` is `1` when the player at roster index `i` has `hp > 0`. Bits past the roster are `0`. Clients count the living players and list the ones they can watch from the mask, including those the frame leaves out. |
 | Players (6 bytes each) | The version 7 record, for the players this frame carries (below). A carried player has 3 hearts when the mask lists them alive and 0 otherwise, unless a combat state says more. |
 | Map header | `mode: u8`, `baseTick: u32`, `tileCount: u16` (7 bytes). On a map of more than 65,535 cells `tileCount` is a `u32` (9 bytes). |
@@ -66,7 +66,7 @@ Version 9 carries the players, bombs, explosions and healing tiles near the reci
 | Power-ups, curses | As in version 7, for the carried players only. |
 | Healing tiles | As in version 7, for the tiles near the focal point only. |
 
-**The focal point** is the recipient's player while they are alive or a ghost. After a knockout it is the player they watch, set with the JSON [`spectate_target`](protocol-v0.md#client--server) message, while that player is alive. Otherwise it is the living squadmate with the lowest `playerId`, then the living player with the lowest `playerId`, as the spectator view picks by default. "Near" means at most 22 tiles across and 15 tiles up or down from the focal point for players, and 26 and 19 tiles for bombs, explosions and healing tiles, so a blast that reaches the edge of the screen arrives before it does.
+**The focal point** is the recipient's player while they are alive or a ghost. After a knockout it is the player they watch, set with the JSON [`spectate_target`](protocol-v0.md#client--server) message, while that player is alive. Otherwise it is the living squadmate with the lowest `playerId`, then the living player with the lowest `playerId`, as the spectator view picks by default. The server centers the 30 × 18 tile camera on that player and clamps its center to the map limits (x from 15 to width − 16, y from 9 to height − 10). On an axis no larger than the viewport it uses half the map size rounded down. "Near" means within 24 tiles horizontally and 16 vertically of this center for players, or 28 and 20 for bombs, explosions and healing tiles.
 
 **Players in a frame:**
 

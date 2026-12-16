@@ -182,7 +182,8 @@ static func _decode_aoi(packet: PackedByteArray, roster: Array[Dictionary], map_
 	var player_count := packet[14]
 	var tick := packet.decode_u32(1)
 	var ack_seq := packet.decode_u64(5)
-	if flags & ~(AOI_FULL_ENTITY_STATE | AOI_HAS_RESULT) != 0 or player_count > roster.size() or ack_seq < 0 or ack_seq > 9007199254740991:
+	if flags & ~(AOI_FULL_ENTITY_STATE | AOI_HAS_RESULT) != 0 or player_count == 0 \
+			or player_count > roster.size() or ack_seq < 0 or ack_seq > 9007199254740991:
 		return {}
 	var alive_ids: Array[int] = []
 	var alive_slots := {}

@@ -733,6 +733,7 @@ class SnapshotBatch:
 	var advanced := false
 	var full_map := false
 	var earlier_drops: Array[Vector2i] = []
+	var credited_knockouts: Dictionary = {}
 	# Only needed if a match opens with a burst before any player nodes exist.
 	var initially_alive: Dictionary[int, bool] = {}
 	var opening_feedback: Array[Dictionary] = []
@@ -846,7 +847,10 @@ func _consume_snapshot(snapshot: Dictionary, pending: SnapshotBatch, now: float,
 						_apply_local_feedback(state, elapsed_ms)
 					else:
 						pending.opening_feedback.append({"state": state, "elapsed": elapsed_ms})
-					break
+				elif state.has("knockout"):
+					var knockout: Dictionary = state.knockout
+					if int(knockout.get("tick", -1)) == tick and int(knockout.get("ownerPlayerId", 0)) == _local_player_id:
+						pending.credited_knockouts[int(state.playerId)] = true
 			_collect_batch_sounds(snapshot, pending)
 		return {}
 
@@ -1371,6 +1375,7 @@ func _apply_entities(snapshot: Dictionary, ghost_play_ended: bool, pending: Snap
 		var curse_remaining_ms := int(curse.get("remainingMs", 0)) if curse is Dictionary else 0
 		if knocked_out != player.is_knocked_out():
 			var fell: bool = knocked_out and (not is_new or pending.initially_alive.has(player_id)
+				or pending.credited_knockouts.has(player_id)
 				or (_aoi_alive_ids != null and snapshot.get("fullEntityState") == false
 					and int(state.get("knockout", {}).get("tick", -1)) == tick))
 			var by_you: bool = fell and player_id != _local_player_id \

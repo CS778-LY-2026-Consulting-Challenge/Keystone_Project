@@ -185,6 +185,14 @@ test('analyzeLag handles pre-#441 logs without maxFrameMs or maxSnapshotsPerFram
   assert.match(table, /\| Most snapshots in one frame \| n\/a \|/);
 });
 
+test('analyzeLag uses interval bytes for a two-second server sample', async () => {
+  const events = makeSyntheticMatch({ durationSec: 2 });
+  const samples = events.filter(event => event.type === 'server_sample');
+  events.splice(events.indexOf(samples[0]), 1);
+  Object.assign(samples[1], { outgoingBytes: 20_000, outgoingBytesPerSecond: 10_000, ticks: 20, connections: 1 });
+  assert.equal((await analyzeLag(events)).bytesPerSnapshot, 1000);
+});
+
 test('analyzeLag handles unfinished matches without match_end and missing server_sample rows', async () => {
   const events = makeSyntheticMatch({ finished: false, durationSec: 40 })
     .filter(e => e.type !== 'server_sample');

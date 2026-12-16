@@ -523,6 +523,27 @@ func _check_snapshot_batch() -> void:
 	connection.snapshots_received.emit(batch)
 	_check(sounds.calls.count("KNOCKOUT") == 1 and sounds.calls.count("HEAL") == 1,
 		"batch: opening burst preserves a knockout and healing before the first draw")
+	# The victim first enters our AOI already knocked out, one tick before the batch ends.
+	main._close_match()
+	main._on_message_received({"type": "match_start", "matchId": "batch", "tick": 0,
+		"map": {"width": 12, "height": 12}, "roster": roster})
+	initial.players.pop_back()
+	initial.aliveIds = [1, 2, 3]
+	initial.fullEntityState = true
+	var first: Array[Dictionary] = [initial]
+	connection.snapshots_received.emit(first)
+	view = main._match_view
+	_check(not view._player_views.has(3), "AOI: the distant victim has no view")
+	sounds.calls.clear()
+	var victim := _player(3, 5, 5, 0)
+	victim.knockout.merge({"tick": 1, "ownerPlayerId": 1, "ownerSquadId": 1}, true)
+	var credited: Array[Dictionary] = []
+	for tick in [1, 2]:
+		credited.append({"matchId": "batch", "tick": tick, "elapsedMs": tick * 50, "mapBaseTick": 0,
+			"aliveIds": [1, 2], "fullEntityState": false, "players": initial.players + [victim]})
+	connection.snapshots_received.emit(credited)
+	_check(view._hud._streak == 1 and sounds.calls.count("KNOCKOUT") == 1,
+		"AOI: celebrate and sound an unseen victim's knockout once at batch end")
 	sounds.free()
 	original_sounds.name = "SoundEffects"
 	main.queue_free()
