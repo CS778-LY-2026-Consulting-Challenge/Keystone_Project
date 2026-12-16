@@ -89,6 +89,7 @@ Zero JS/WASM `pageerror` or `console.error` events occurred in Chrome, Edge, Fir
 
 ### Failure 1 (P1 / AC3 Failure): Truncated usernames cannot be read in full on touch devices
 
+- **Follow-up issue:** #449
 - **Affected:** Chrome Mobile (`360×800`, `800×360`), WebKit Mobile (`390×844`, `844×390`), WebKit Tablet (`768×1024`).
 - **Root cause:** `client/screens/lobby/seat.gd:25` (`name_label.tooltip_text = name_label.text`) and `client/screens/lobby/pinned_lobby.gd:57` (`_readiness.tooltip_text = summary`) rely solely on Godot's mouse-hover tooltip. On Godot Web builds, neither tapping nor long-pressing (1.5 s hold) activates `tooltip_text`.
 - **Impact:** Duplicate long usernames whose server-added `(2)` / `(3)` suffix is clipped off in compact squad cards (`WWWWWW...`, `DuplicateT...`) cannot be read in full or distinguished on touchscreens.
@@ -104,6 +105,7 @@ Zero JS/WASM `pageerror` or `console.error` events occurred in Chrome, Edge, Fir
 
 ### Finding 2 (P2 / Mobile Usability): Portrait mobile viewports have heavy letterboxing and tiny touch targets
 
+- **Follow-up issue:** #450
 - **Affected:** Portrait phones (`360×800`, `390×844`) and to a lesser degree landscape phones (`800×360`, `844×390`) and portrait tablets (`768×1024`).
 - **Root cause:** `client/project.godot` uses a fixed `1920×1080` canvas with `window/stretch/mode = "canvas_items"` and default `aspect = "keep"`.
 - **Measurements:**
