@@ -5,6 +5,7 @@ const MAX_LENGTH := 24
 const SECTION := "player"
 const KEY := "display_name"
 const CHARACTER_KEY := "character"
+const TUTORIAL_KEY := "tutorial_seen"
 
 const ADJECTIVES: Array[String] = [
 	"Brave", "Swift", "Sneaky", "Lucky", "Fuzzy", "Mighty", "Jolly", "Rusty", "Zippy", "Bold",
@@ -80,4 +81,19 @@ static func save_character(character: String) -> void:
 	var config := ConfigFile.new()
 	config.load(path)
 	config.set_value(SECTION, CHARACTER_KEY, character)
+	config.save(path)
+
+
+## True once the player has completed or skipped the first-time tutorial (#432).
+static func is_tutorial_seen() -> bool:
+	var config := ConfigFile.new()
+	if config.load(path) == OK:
+		return bool(config.get_value(SECTION, TUTORIAL_KEY, false))
+	return false
+
+
+static func mark_tutorial_seen(seen := true) -> void:
+	var config := ConfigFile.new()
+	config.load(path)
+	config.set_value(SECTION, TUTORIAL_KEY, seen)
 	config.save(path)

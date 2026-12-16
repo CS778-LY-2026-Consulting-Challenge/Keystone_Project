@@ -1,0 +1,442 @@
+[gd_scene format=3]
+
+[ext_resource type="Theme" path="res://screens/ui/ui_theme.tres" id="1_theme"]
+[ext_resource type="Script" path="res://screens/start/tutorial_panel.gd" id="2_tutorial_panel"]
+[ext_resource type="Script" path="res://screens/start/tutorial_arena.gd" id="3_tutorial_arena"]
+[ext_resource type="Script" path="res://screens/ui/action_button.gd" id="4_action_button"]
+[ext_resource type="Texture2D" path="res://assets/power_ups/power_ups.png" id="5_power_ups"]
+
+[sub_resource type="AtlasTexture" id="BombIcon"]
+atlas = ExtResource("5_power_ups")
+region = Rect2(0, 0, 96, 96)
+
+[sub_resource type="AtlasTexture" id="RangeIcon"]
+atlas = ExtResource("5_power_ups")
+region = Rect2(96, 0, 96, 96)
+
+[sub_resource type="AtlasTexture" id="SpeedIcon"]
+atlas = ExtResource("5_power_ups")
+region = Rect2(192, 0, 96, 96)
+
+[sub_resource type="AtlasTexture" id="KickIcon"]
+atlas = ExtResource("5_power_ups")
+region = Rect2(288, 0, 96, 96)
+
+[sub_resource type="AtlasTexture" id="ShieldIcon"]
+atlas = ExtResource("5_power_ups")
+region = Rect2(384, 0, 96, 96)
+
+[sub_resource type="AtlasTexture" id="RemoteIcon"]
+atlas = ExtResource("5_power_ups")
+region = Rect2(576, 0, 96, 96)
+
+[sub_resource type="ButtonGroup" id="StepGroup"]
+
+[sub_resource type="Theme" id="StepTabTheme"]
+TabButton/font_sizes/font_size = 18
+
+[node name="TutorialPanel" type="Control"]
+layout_mode = 3
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+theme = ExtResource("1_theme")
+script = ExtResource("2_tutorial_panel")
+
+[node name="Backdrop" type="ColorRect" parent="."]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+color = Color(0.105882354, 0.09411765, 0.14901961, 0.86)
+
+[node name="Center" type="CenterContainer" parent="."]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+
+[node name="Card" type="PanelContainer" parent="Center"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(1280, 0)
+layout_mode = 2
+theme_type_variation = &"GuideWindow"
+
+[node name="Column" type="VBoxContainer" parent="Center/Card"]
+layout_mode = 2
+theme_override_constants/separation = 16
+
+[node name="Header" type="HBoxContainer" parent="Center/Card/Column"]
+layout_mode = 2
+theme_override_constants/separation = 14
+
+[node name="StepBadge" type="Label" parent="Center/Card/Column/Header"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_vertical = 4
+theme_type_variation = &"ChipYellow"
+text = "STEP 1 / 6"
+
+[node name="Title" type="Label" parent="Center/Card/Column/Header"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
+theme_type_variation = &"WindowTitle"
+theme_override_font_sizes/font_size = 40
+text = "1. Arrive on Keystone Island"
+
+[node name="SkipButton" type="Button" parent="Center/Card/Column/Header"]
+unique_name_in_owner = true
+layout_mode = 2
+tooltip_text = "Skip tutorial (Esc)"
+focus_mode = 0
+mouse_default_cursor_shape = 2
+theme_type_variation = &"SecondaryButton"
+text = "Skip Tutorial"
+script = ExtResource("4_action_button")
+
+[node name="StoryBanner" type="PanelContainer" parent="Center/Card/Column"]
+layout_mode = 2
+theme_type_variation = &"Inset"
+
+[node name="Margin" type="MarginContainer" parent="Center/Card/Column/StoryBanner"]
+layout_mode = 2
+theme_override_constants/margin_left = 18
+theme_override_constants/margin_top = 12
+theme_override_constants/margin_right = 18
+theme_override_constants/margin_bottom = 12
+
+[node name="StoryText" type="Label" parent="Center/Card/Column/StoryBanner/Margin"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_type_variation = &"TipText"
+text = "33 squads land on sinking Keystone Island to claim the Compass Arena at its centre."
+autowrap_mode = 3
+
+[node name="Body" type="HBoxContainer" parent="Center/Card/Column"]
+layout_mode = 2
+theme_override_constants/separation = 18
+
+[node name="ArenaCard" type="PanelContainer" parent="Center/Card/Column/Body"]
+layout_mode = 2
+size_flags_horizontal = 3
+theme_type_variation = &"PreviewCard"
+
+[node name="TutorialArena" type="Control" parent="Center/Card/Column/Body/ArenaCard"]
+unique_name_in_owner = true
+texture_filter = 1
+custom_minimum_size = Vector2(748, 476)
+layout_mode = 2
+mouse_filter = 2
+script = ExtResource("3_tutorial_arena")
+
+[node name="Sidebar" type="VBoxContainer" parent="Center/Card/Column/Body"]
+custom_minimum_size = Vector2(420, 0)
+layout_mode = 2
+theme_override_constants/separation = 12
+
+[node name="ObjectiveCard" type="PanelContainer" parent="Center/Card/Column/Body/Sidebar"]
+layout_mode = 2
+theme_type_variation = &"TipGold"
+
+[node name="Column" type="VBoxContainer" parent="Center/Card/Column/Body/Sidebar/ObjectiveCard"]
+layout_mode = 2
+theme_override_constants/separation = 6
+
+[node name="Heading" type="Label" parent="Center/Card/Column/Body/Sidebar/ObjectiveCard/Column"]
+layout_mode = 2
+theme_type_variation = &"TipGoldTitle"
+text = "Your Objective"
+
+[node name="ObjectiveText" type="Label" parent="Center/Card/Column/Body/Sidebar/ObjectiveCard/Column"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_type_variation = &"TipText"
+text = "Walk across the shore to the golden beacon."
+autowrap_mode = 3
+
+[node name="StatusText" type="Label" parent="Center/Card/Column/Body/Sidebar/ObjectiveCard/Column"]
+unique_name_in_owner = true
+visible = false
+layout_mode = 2
+theme_type_variation = &"StatusText"
+autowrap_mode = 3
+
+[node name="ControlsCard" type="PanelContainer" parent="Center/Card/Column/Body/Sidebar"]
+layout_mode = 2
+theme_type_variation = &"KeyWell"
+
+[node name="Column" type="VBoxContainer" parent="Center/Card/Column/Body/Sidebar/ControlsCard"]
+layout_mode = 2
+theme_override_constants/separation = 8
+
+[node name="Heading" type="Label" parent="Center/Card/Column/Body/Sidebar/ControlsCard/Column"]
+layout_mode = 2
+theme_type_variation = &"FieldLabel"
+text = "CONTROLS"
+horizontal_alignment = 1
+
+[node name="KeyRow" type="HBoxContainer" parent="Center/Card/Column/Body/Sidebar/ControlsCard/Column"]
+layout_mode = 2
+theme_override_constants/separation = 10
+alignment = 1
+
+[node name="KeyCap1" type="Label" parent="Center/Card/Column/Body/Sidebar/ControlsCard/Column/KeyRow"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(64, 46)
+layout_mode = 2
+theme_type_variation = &"KeyCap"
+text = "W A S D"
+horizontal_alignment = 1
+vertical_alignment = 1
+
+[node name="KeyCap2" type="Label" parent="Center/Card/Column/Body/Sidebar/ControlsCard/Column/KeyRow"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(64, 46)
+layout_mode = 2
+theme_type_variation = &"KeyCap"
+text = "Arrows"
+horizontal_alignment = 1
+vertical_alignment = 1
+
+[node name="KeyHint" type="Label" parent="Center/Card/Column/Body/Sidebar/ControlsCard/Column"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_type_variation = &"KeyAction"
+text = "Move smoothly through the lanes"
+horizontal_alignment = 1
+autowrap_mode = 3
+
+[node name="LegendCard" type="PanelContainer" parent="Center/Card/Column/Body/Sidebar"]
+layout_mode = 2
+size_flags_vertical = 3
+theme_type_variation = &"Inset"
+
+[node name="Margin" type="MarginContainer" parent="Center/Card/Column/Body/Sidebar/LegendCard"]
+layout_mode = 2
+theme_override_constants/margin_left = 14
+theme_override_constants/margin_top = 10
+theme_override_constants/margin_right = 14
+theme_override_constants/margin_bottom = 10
+
+[node name="Column" type="VBoxContainer" parent="Center/Card/Column/Body/Sidebar/LegendCard/Margin"]
+layout_mode = 2
+theme_override_constants/separation = 8
+
+[node name="Heading" type="Label" parent="Center/Card/Column/Body/Sidebar/LegendCard/Margin/Column"]
+layout_mode = 2
+theme_type_variation = &"FieldLabel"
+text = "ISLAND RELICS"
+
+[node name="Grid" type="GridContainer" parent="Center/Card/Column/Body/Sidebar/LegendCard/Margin/Column"]
+layout_mode = 2
+theme_override_constants/h_separation = 10
+theme_override_constants/v_separation = 8
+columns = 2
+
+[node name="BombRow" type="HBoxContainer" parent="Center/Card/Column/Body/Sidebar/LegendCard/Margin/Column/Grid"]
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_constants/separation = 8
+
+[node name="Icon" type="TextureRect" parent="Center/Card/Column/Body/Sidebar/LegendCard/Margin/Column/Grid/BombRow"]
+texture_filter = 1
+custom_minimum_size = Vector2(36, 36)
+layout_mode = 2
+texture = SubResource("BombIcon")
+expand_mode = 1
+stretch_mode = 5
+
+[node name="Label" type="Label" parent="Center/Card/Column/Body/Sidebar/LegendCard/Margin/Column/Grid/BombRow"]
+layout_mode = 2
+theme_type_variation = &"KeyAction"
+text = "+1 Bomb"
+
+[node name="RangeRow" type="HBoxContainer" parent="Center/Card/Column/Body/Sidebar/LegendCard/Margin/Column/Grid"]
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_constants/separation = 8
+
+[node name="Icon" type="TextureRect" parent="Center/Card/Column/Body/Sidebar/LegendCard/Margin/Column/Grid/RangeRow"]
+texture_filter = 1
+custom_minimum_size = Vector2(36, 36)
+layout_mode = 2
+texture = SubResource("RangeIcon")
+expand_mode = 1
+stretch_mode = 5
+
+[node name="Label" type="Label" parent="Center/Card/Column/Body/Sidebar/LegendCard/Margin/Column/Grid/RangeRow"]
+layout_mode = 2
+theme_type_variation = &"KeyAction"
+text = "+1 Blast Range"
+
+[node name="SpeedRow" type="HBoxContainer" parent="Center/Card/Column/Body/Sidebar/LegendCard/Margin/Column/Grid"]
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_constants/separation = 8
+
+[node name="Icon" type="TextureRect" parent="Center/Card/Column/Body/Sidebar/LegendCard/Margin/Column/Grid/SpeedRow"]
+texture_filter = 1
+custom_minimum_size = Vector2(36, 36)
+layout_mode = 2
+texture = SubResource("SpeedIcon")
+expand_mode = 1
+stretch_mode = 5
+
+[node name="Label" type="Label" parent="Center/Card/Column/Body/Sidebar/LegendCard/Margin/Column/Grid/SpeedRow"]
+layout_mode = 2
+theme_type_variation = &"KeyAction"
+text = "Speed Boost"
+
+[node name="KickRow" type="HBoxContainer" parent="Center/Card/Column/Body/Sidebar/LegendCard/Margin/Column/Grid"]
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_constants/separation = 8
+
+[node name="Icon" type="TextureRect" parent="Center/Card/Column/Body/Sidebar/LegendCard/Margin/Column/Grid/KickRow"]
+texture_filter = 1
+custom_minimum_size = Vector2(36, 36)
+layout_mode = 2
+texture = SubResource("KickIcon")
+expand_mode = 1
+stretch_mode = 5
+
+[node name="Label" type="Label" parent="Center/Card/Column/Body/Sidebar/LegendCard/Margin/Column/Grid/KickRow"]
+layout_mode = 2
+theme_type_variation = &"KeyAction"
+text = "Kick Bombs"
+
+[node name="ShieldRow" type="HBoxContainer" parent="Center/Card/Column/Body/Sidebar/LegendCard/Margin/Column/Grid"]
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_constants/separation = 8
+
+[node name="Icon" type="TextureRect" parent="Center/Card/Column/Body/Sidebar/LegendCard/Margin/Column/Grid/ShieldRow"]
+texture_filter = 1
+custom_minimum_size = Vector2(36, 36)
+layout_mode = 2
+texture = SubResource("ShieldIcon")
+expand_mode = 1
+stretch_mode = 5
+
+[node name="Label" type="Label" parent="Center/Card/Column/Body/Sidebar/LegendCard/Margin/Column/Grid/ShieldRow"]
+layout_mode = 2
+theme_type_variation = &"KeyAction"
+text = "Blast Shield"
+
+[node name="RemoteRow" type="HBoxContainer" parent="Center/Card/Column/Body/Sidebar/LegendCard/Margin/Column/Grid"]
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_constants/separation = 8
+
+[node name="Icon" type="TextureRect" parent="Center/Card/Column/Body/Sidebar/LegendCard/Margin/Column/Grid/RemoteRow"]
+texture_filter = 1
+custom_minimum_size = Vector2(36, 36)
+layout_mode = 2
+texture = SubResource("RemoteIcon")
+expand_mode = 1
+stretch_mode = 5
+
+[node name="Label" type="Label" parent="Center/Card/Column/Body/Sidebar/LegendCard/Margin/Column/Grid/RemoteRow"]
+layout_mode = 2
+theme_type_variation = &"KeyAction"
+text = "Remote [E]"
+
+[node name="Footer" type="HBoxContainer" parent="Center/Card/Column"]
+layout_mode = 2
+theme_override_constants/separation = 14
+
+[node name="BackButton" type="Button" parent="Center/Card/Column/Footer"]
+unique_name_in_owner = true
+visible = false
+layout_mode = 2
+focus_mode = 0
+mouse_default_cursor_shape = 2
+theme_type_variation = &"SecondaryButton"
+text = "Back"
+script = ExtResource("4_action_button")
+
+[node name="StepPills" type="HBoxContainer" parent="Center/Card/Column/Footer"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
+theme = SubResource("StepTabTheme")
+theme_override_constants/separation = 8
+alignment = 1
+
+[node name="Step1" type="Button" parent="Center/Card/Column/Footer/StepPills"]
+layout_mode = 2
+focus_mode = 0
+mouse_default_cursor_shape = 2
+theme_type_variation = &"TabButton"
+toggle_mode = true
+button_pressed = true
+button_group = SubResource("StepGroup")
+text = "1. Move"
+script = ExtResource("4_action_button")
+
+[node name="Step2" type="Button" parent="Center/Card/Column/Footer/StepPills"]
+layout_mode = 2
+focus_mode = 0
+mouse_default_cursor_shape = 2
+theme_type_variation = &"TabButton"
+toggle_mode = true
+button_group = SubResource("StepGroup")
+text = "2. Bombs"
+script = ExtResource("4_action_button")
+
+[node name="Step3" type="Button" parent="Center/Card/Column/Footer/StepPills"]
+layout_mode = 2
+focus_mode = 0
+mouse_default_cursor_shape = 2
+theme_type_variation = &"TabButton"
+toggle_mode = true
+button_group = SubResource("StepGroup")
+text = "3. Kick"
+script = ExtResource("4_action_button")
+
+[node name="Step4" type="Button" parent="Center/Card/Column/Footer/StepPills"]
+layout_mode = 2
+focus_mode = 0
+mouse_default_cursor_shape = 2
+theme_type_variation = &"TabButton"
+toggle_mode = true
+button_group = SubResource("StepGroup")
+text = "4. Remote"
+script = ExtResource("4_action_button")
+
+[node name="Step5" type="Button" parent="Center/Card/Column/Footer/StepPills"]
+layout_mode = 2
+focus_mode = 0
+mouse_default_cursor_shape = 2
+theme_type_variation = &"TabButton"
+toggle_mode = true
+button_group = SubResource("StepGroup")
+text = "5. Collapse"
+script = ExtResource("4_action_button")
+
+[node name="Step6" type="Button" parent="Center/Card/Column/Footer/StepPills"]
+layout_mode = 2
+focus_mode = 0
+mouse_default_cursor_shape = 2
+theme_type_variation = &"TabButton"
+toggle_mode = true
+button_group = SubResource("StepGroup")
+text = "6. Ghost"
+script = ExtResource("4_action_button")
+
+[node name="NextButton" type="Button" parent="Center/Card/Column/Footer"]
+unique_name_in_owner = true
+layout_mode = 2
+focus_mode = 0
+mouse_default_cursor_shape = 2
+theme_type_variation = &"PrimaryButton"
+text = "Next Step"
+script = ExtResource("4_action_button")

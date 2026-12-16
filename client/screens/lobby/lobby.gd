@@ -25,6 +25,7 @@ var _countdown_end_msec := -1
 var _can_start := false
 var _start_pending := false
 var _playtest := false
+var _tutorial_open := false
 var _clipboard_callback: JavaScriptObject
 var _copy_attempt := 0
 var _copy_target := ""
@@ -70,6 +71,7 @@ func _on_visibility_changed() -> void:
 	process_mode = PROCESS_MODE_INHERIT if visible else PROCESS_MODE_DISABLED
 	if not visible:
 		_settings_panel.dismiss()
+		_tutorial_open = false
 		_page.focus_behavior_recursive = FOCUS_BEHAVIOR_INHERITED
 
 
@@ -86,10 +88,29 @@ func open(invite_code: String, invite_url: String = "", playtest: bool = false) 
 	_copy_link_button.disabled = invite_url.is_empty()
 	_status_label.text = ""
 	show()
+	focus_default()
+
+
+## Focuses the primary lobby action, matching open(), unless Settings or the tutorial overlay is open.
+func focus_default() -> void:
 	if _playtest:
 		_focus(_copy_link_button if _invite_link_row.visible and not _copy_link_button.disabled else _leave_button)
 	else:
 		_focus(_copy_button)
+
+
+## Keeps lobby controls out of keyboard focus while the tutorial overlay is open, and restores focus afterwards (#432).
+func set_tutorial_open(open: bool) -> void:
+	_tutorial_open = open
+	if open:
+		_page.focus_behavior_recursive = FOCUS_BEHAVIOR_DISABLED
+		var focused := get_viewport().gui_get_focus_owner() if get_viewport() != null else null
+		if focused != null and _page.is_ancestor_of(focused):
+			focused.release_focus()
+	else:
+		if not _settings_panel.is_open():
+			_page.focus_behavior_recursive = FOCUS_BEHAVIOR_INHERITED
+		focus_default()
 
 
 func close() -> void:
@@ -163,9 +184,9 @@ func _on_settings_closed() -> void:
 	_focus(_settings_button)
 
 
-## Leaves the focus with the Settings window while it is open.
+## Leaves the focus with the Settings window or tutorial overlay while it is open.
 func _focus(button: Button) -> void:
-	if is_visible_in_tree() and not _settings_panel.is_open():
+	if is_visible_in_tree() and not _settings_panel.is_open() and not _tutorial_open:
 		button.grab_focus()
 
 

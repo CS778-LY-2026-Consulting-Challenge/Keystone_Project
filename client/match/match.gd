@@ -965,6 +965,8 @@ func _react_to_local_changes(
 	for key: String in ["kick", "shield", "remote", "pierce", "throwGlove", "bombPass", "fastFuse"]:
 		if power_ups.get(key, false) and not before.get(key, false):
 			words.append({"text": POWER_UP_WORDS[key], "color": POP_WORD_DEFAULT_COLOR})
+			if key == "remote" and _hud != null:
+				_hud.show_remote_pickup_hint()
 	if not words.is_empty():
 		_play_sfx(&"play_power_up")
 	if hp > _local_hp:

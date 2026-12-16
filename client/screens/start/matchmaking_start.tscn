@@ -2,6 +2,7 @@
 
 [ext_resource type="PackedScene" path="res://screens/start/room_start.tscn" id="1_room_start"]
 [ext_resource type="PackedScene" path="res://screens/start/queue_panel.tscn" id="2_queue_panel"]
+[ext_resource type="Script" path="res://screens/ui/action_button.gd" id="3_action_button"]
 
 [node name="Start" instance=ExtResource("1_room_start")]
 
@@ -20,3 +21,17 @@ offset_left = 640.0
 offset_top = 356.0
 offset_right = 1155.0
 offset_bottom = 768.0
+
+[node name="ReplayTutorial" type="Button" parent="Page"]
+unique_name_in_owner = true
+layout_mode = 0
+offset_left = 1520.0
+offset_top = 930.0
+offset_right = 1760.0
+offset_bottom = 986.0
+tooltip_text = "Play the 1-minute interactive tutorial again"
+focus_mode = 0
+mouse_default_cursor_shape = 2
+theme_type_variation = &"SmallButton"
+text = "Replay Tutorial"
+script = ExtResource("3_action_button")

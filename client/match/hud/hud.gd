@@ -99,12 +99,16 @@ const POWER_UP_HINT_ROWS := [
 	{"key": "fastFuse", "icon": FAST_FUSE_ICON, "action": "Bombs detonate in 1.2s"},
 ]
 
+## Prominent pickup callout scene for Remote Detonator (#432), instantiated here so hud.tscn stays untouched.
+const REMOTE_PROMPT_SCENE := preload("res://match/hud/remote_prompt.tscn")
+
 ## match_start.matchDurationMs and match_start.finalStageAtMs, or -1 when match_start had none.
 var _match_duration_ms := -1
 var _final_stage_at_ms := -1
 var _in_final_stage := false
 var _notice_tween: Tween
 var _start_tween: Tween
+var _remote_prompt: RemotePrompt
 ## The start countdown number on screen, or 0 when none is.
 var _start_seconds := 0
 ## The controls hint rows for power-ups you hold, by key in POWER_UP_HINT_ROWS.
@@ -141,6 +145,27 @@ func _ready() -> void:
 	_hint_offset_right = _controls_hint.offset_right
 	# hud.tscn shows the alive count, so the editor shows it. In a match it waits for the roster.
 	_player_count.hide()
+	_remote_prompt = REMOTE_PROMPT_SCENE.instantiate() as RemotePrompt
+	add_child(_remote_prompt)
+
+
+## Shows a clear HUD callout telling the player that E sets off Remote Detonator bombs (#432).
+func show_remote_pickup_hint() -> void:
+	if _remote_prompt != null:
+		_remote_prompt.show_prompt()
+
+
+func hide_remote_pickup_hint() -> void:
+	if _remote_prompt != null:
+		_remote_prompt.hide_prompt()
+
+
+func remote_prompt_visible() -> bool:
+	return _remote_prompt != null and _remote_prompt.visible
+
+
+func remote_prompt_text() -> String:
+	return _remote_prompt.prompt_text() if _remote_prompt != null else ""
 
 
 ## A row of the controls hint, as the rows in hud.tscn: keycaps, or a power-up icon when icon is set, then what they do.
@@ -185,6 +210,8 @@ func set_combat_stats(stats: Dictionary, animate := true) -> void:
 
 func set_controls_visible(active: bool) -> void:
 	_controls_hint.visible = active
+	if not active:
+		hide_remote_pickup_hint()
 
 
 ## The panels at the edges of the screen, which the squad markers keep clear of (match.gd).
@@ -202,6 +229,7 @@ func start(match_duration_ms: int, final_stage_at_ms: int) -> void:
 		_notice_tween.kill()
 	_final_stage.hide()
 	hide_start_countdown()
+	hide_remote_pickup_hint()
 	_timer.theme_type_variation = &"HudTimer"
 	_timer.text = _format_time(0)
 	_hearts.show()
@@ -240,15 +268,19 @@ func set_power_ups(power_ups: Dictionary, curse: Dictionary = {}) -> void:
 		if power_ups.get("shield", false):
 			_add_power_up(4, "", "shield")
 		if power_ups.get("remote", false):
-			_add_power_up(REMOTE_ICON, "E", "remote")
+			_add_power_up(REMOTE_ICON, "E", "remote", "", true)
+		else:
+			hide_remote_pickup_hint()
 		if power_ups.get("pierce", false):
 			_add_power_up(PIERCE_ICON, "", "pierce")
 		if power_ups.get("throwGlove", false):
-			_add_power_up(THROW_GLOVE_ICON, "F", "throwGlove")
+			_add_power_up(THROW_GLOVE_ICON, "F", "throwGlove", "", true)
 		if has_bomb_pass:
 			_add_power_up(BOMB_PASS_ICON, "", "bombPass")
 		if power_ups.get("fastFuse", false):
 			_add_power_up(FAST_FUSE_ICON, "", "fastFuse")
+	else:
+		hide_remote_pickup_hint()
 	if has_curse:
 		_add_curse_badge(curse_type, curse_remaining_ms)
 
@@ -306,17 +338,22 @@ func _power_up_icon(kind: int, icon_size: int) -> TextureRect:
 	return icon
 
 
-func _add_power_up(kind: int, text: String, key: String, tooltip_override := "") -> void:
+func _add_power_up(kind: int, text: String, key: String, tooltip_override := "", is_keycap := false) -> void:
 	var row := HBoxContainer.new()
 	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	row.add_theme_constant_override("separation", 2)
+	row.add_theme_constant_override("separation", 4 if is_keycap else 2)
 	var icon := _power_up_icon(kind, POWER_UP_ICON_SIZE)
 	# Hovering the icon says what it does (#246).
 	icon.tooltip_text = tooltip_override if not tooltip_override.is_empty() else POWER_UP_TOOLTIPS[key]
 	icon.mouse_filter = Control.MOUSE_FILTER_PASS
 	row.add_child(icon)
 	if not text.is_empty():
-		row.add_child(_label(text, &"HudValue"))
+		var badge := _label(text, &"HudKeyCap" if is_keycap else &"HudValue")
+		if is_keycap:
+			badge.custom_minimum_size.x = 34
+			badge.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+			badge.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		row.add_child(badge)
 	_power_ups.add_child(row)
 
 

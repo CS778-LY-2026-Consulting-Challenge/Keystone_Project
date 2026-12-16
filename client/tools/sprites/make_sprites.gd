@@ -58,13 +58,21 @@ const EXPLOSION_FRAMES: Array[int] = [2, 3, 4, 5]
 const BLAST_EDGE := Color("e46d3a")
 ## How many pixels the edge of a blast tile moves in, for each pixel along it.
 const BLAST_WAVE: Array[int] = [1, 0, 0, 0, 0, 1, 1, 0, 0, 0, 0, 1, 1, 0, 0, 1]
-## Power-up icons (#145, #318, #319, #320, #322), in the order of their map tiles b, r, s, k, p, h, d, x, t, w, f, c: extra bomb,
-## longer blast, speed, kick, shield, heal, the rare remote, pierce, throw glove and bomb pass boots (with a rainbow edge),
-## fast fuse, and the cursed Mischief Skull (with a purple aura and glowing crimson eyes). They are drawn here at 16 px after icons in the Ninja Adventure pack
-## (Items/Projectile/Bomb.png, Ui/Skill Icon/Items & Weapon/Boot.png, Ui/Skill Icon/Job & Action/Punch.png,
-## Ui/Skill Icon/Spell/DefenseUpgrade.png and Ui/Receptacle/IconHeart.png), because most of those are 24 px.
+## Power-up icons (#145, #318, #319, #320, #322, #432), in the order of their map tiles b, r, s, k, p, h, d, x, t, w, f, c:
+## extra bomb, longer blast, speed, kick, shield, heal, the rare remote, pierce, throw glove and bomb pass (with a crisp
+## dark outline inside a rainbow halo), fast fuse, and the cursed Mischief Skull (with a purple aura and glowing crimson eyes).
+## Each icon uses a distinct silhouette and colour family so players can tell them apart at a glance on every biome.
 ## In each picture "." is clear and "o" is the outline; the other letters are colours from the palette.
 const POWER_UP_PLUS: Array[String] = [
+	"..ooo..",
+	"..oGo..",
+	"oooLooo",
+	"oGLGLGo",
+	"oooGooo",
+	"..oGo..",
+	"..ooo..",
+]
+const POWER_UP_HEART_PLUS: Array[String] = [
 	"..ooo..",
 	"..owo..",
 	"ooowooo",
@@ -73,94 +81,97 @@ const POWER_UP_PLUS: Array[String] = [
 	"..owo..",
 	"..ooo..",
 ]
+## Speed (#432): emerald-and-lime winged sneaker with white wing and gold speed streaks,
+## distinct in both shape and colour from Shield (blue) and Bomb Pass (cyan).
 const POWER_UP_SPEED: Array[String] = [
-	"....ooooo.......",
-	"...owwwwwo......",
-	"..owbbbbbwo.....",
-	"..owbbbbbwo.....",
-	"..owwbbbwwo.....",
-	"..owwwwwwwo.....",
-	"...owwwwwo......",
-	"...oobbbbo......",
-	"...oyybllo......",
-	"...oyybllbooo...",
-	"..oyybbbbblllo..",
-	"..owyblbbllllo..",
-	"..owwwlblwlllo..",
-	"...ooowwllllwo..",
-	"......oowwwwo...",
-	"........oooo....",
+	"................",
+	"..oooo..........",
+	".owwwwo.........",
+	".owaawwo........",
+	"..oowwwwooooo...",
+	"....oowwoGGGGo..",
+	".ooo.oooGLGGGo..",
+	".oggo..oGLGGGo..",
+	"..oo..oGGGGGGoo.",
+	"......oGGGGGLGGo",
+	".ooo.oGEEGGGGGGO",
+	".oggooGEEEEEEEGO",
+	"..oo.owwwwwwwwwo",
+	".....oooooooooo.",
+	"................",
+	"................",
 ]
+## Kick (#432): a leather boot kicking right into a bomb with a bright impact flash.
 const POWER_UP_KICK: Array[String] = [
 	"................",
-	".....oooooo.....",
-	"...oowwwwwwoo...",
-	"..owwwwwwwwwwo..",
-	".owwwwwwwwwwwwo.",
-	".owwwwwwwwwwwwo.",
-	".owwwwwwwwwwwwo.",
-	".ooooowwwwwwwwo.",
-	".owwwwowwwwwwwo.",
-	".owwwwwowwwwwwo.",
-	"..owwwwowwwwwo..",
-	"...owwwowwwwo...",
-	"...oooooooooo...",
-	"...owwwwwwwwo...",
-	"...owwwwwwwwo...",
-	"...oooooooooo...",
+	"...........oo...",
+	"..oooo....oFgo..",
+	"..oKKo.....oo...",
+	"..oKKo....oFo...",
+	"..oKto...ooooo..",
+	"..oKKo..oSwSSSo.",
+	"..oKKooogSwSSSSo",
+	"..oKKKooogSSSSBo",
+	"..oKKKKKogSSBBBo",
+	"..otttttto.oBBBo",
+	"...oooooo...ooo.",
+	"................",
+	"................",
+	"................",
+	"................",
 ]
 const POWER_UP_SHIELD: Array[String] = [
 	"................",
 	"....oooooooooooo",
-	"...ossssssssssso",
-	".ooossssssssssso",
-	"osswwwsssswwwsso",
-	"osswwwwwwwsswsso",
-	"osswwwwwwsswwsso",
-	".osswwwwsswwsso.",
-	".osswwwsswwwsso.",
-	".osswwsswwswsso.",
-	"..osswswwswsso..",
-	"..ossswwswssso..",
-	"...ossswwssso...",
-	"....osssssso....",
-	".....oossoo.....",
+	"...olllllllllllo",
+	".ooolllllllllllo",
+	"ollwwwllllwwwllo",
+	"ollwwwwwwwllwllo",
+	"ollwwwwwwllwwllo",
+	".ollwwwwllwwllo.",
+	".ollwwwllwwwllo.",
+	".ollwwllwwlwllo.",
+	"..ollwlwwlwllo..",
+	"..olllwwlwlllo..",
+	"...olllwwlllo...",
+	"....ollllllo....",
+	".....oolloo.....",
 	".......oo.......",
 ]
 const POWER_UP_HEART: Array[String] = [
 	"..oooo..oooo..",
-	".orrrroorrrro.",
-	"opprrrrrrrrrro",
-	"opprrrrrrrrrro",
-	"orrrrrrrrrrrro",
-	"orrrrrrrrrrrro",
-	".orrrrrrrrrro.",
-	"..orrrrrrrro..",
-	"...orrrrrro...",
-	"....orrrro....",
-	".....orro.....",
+	".oRRRRoORRRRo.",
+	"oPPRRRRRRRRRRo",
+	"oPPRRRRRRRRRRo",
+	"oRRRRRRRRRRRRo",
+	"oRRRRRRRRRRRRo",
+	".oRRRRRRRRRRo.",
+	"..oRRRRRRRDo..",
+	"...oRRRRRDo...",
+	"....oRRRDo....",
+	".....oRDo.....",
 	"......oo......",
 ]
-## The rare remote detonator: a box with a red button and an antenna.
+## The rare remote detonator (#432): handheld trigger with a big red button and glowing signal antenna.
 const POWER_UP_REMOTE: Array[String] = [
-	"..........o.....",
-	".........oyo....",
-	"..........o.....",
+	"................",
+	".........ooo....",
+	"........ogggo...",
+	".........ooo....",
 	"..........o.....",
 	"...oooooooooo...",
-	"..ommmmmmmmmmo..",
 	"..omwmmmmmmmmo..",
 	"..ommoooooommo..",
 	"..ommoPRRRommo..",
 	"..ommoRRRRommo..",
-	"..ommoRRRRommo..",
+	"..ommoRRDRommo..",
 	"..ommoooooommo..",
-	"..ommmmmmmmmmo..",
 	"..ommmmmmmmmmo..",
 	"...oooooooooo...",
 	"................",
+	"................",
 ]
-## The rare pierce: an arrow through a crate. The crate goes first, the arrow over it.
+## The rare pierce: a bright spear-arrow blasting cleanly through a wooden crate.
 const POWER_UP_CRATE: Array[String] = [
 	"................",
 	"................",
@@ -176,70 +187,76 @@ const POWER_UP_CRATE: Array[String] = [
 	"....oCddddCo....",
 	"....oCCCCCCo....",
 	"....oooooooo....",
+	"................",
+	"................",
 ]
 const POWER_UP_ARROW: Array[String] = [
 	"................",
 	"................",
 	"................",
 	"................",
-	".............o..",
-	".............oo.",
-	"ooooooooooooooRo",
-	"owwwwwwwwwwwwRRo",
-	"owwwwwwwwwwwwRRo",
-	"ooooooooooooooRo",
-	".............oo.",
-	".............o..",
+	"...........oo...",
+	"...........oRo..",
+	".oooooooooooRRo.",
+	".owwwwwwwwwwRRRo",
+	".owwwwwwwwwwRRRo",
+	".oooooooooooRRo.",
+	"...........oRo..",
+	"...........oo...",
+	"................",
+	"................",
+	"................",
+	"................",
 ]
-## The rare throw glove (#319): a red and gold throwing glove with an upward lob arrow.
+## The rare throw glove (#319): a crimson and gold glove with an upward aqua toss arrow.
 const POWER_UP_THROW: Array[String] = [
+	"................",
 	"........oo......",
-	".......owwo.....",
-	"......owggwo....",
-	".....owggggwo...",
-	"......oowwoo....",
-	"..oooo.owwo.....",
+	".......oqqo.....",
+	"......oqqqqo....",
+	".......oqqo.....",
+	"..oooo.oqqo.....",
 	".oPPRo.oooo.....",
-	".oPRRoooooooo...",
-	".oPRRoPRRRRRPo..",
-	".oPRRRRRRRRRPo..",
-	".oRRRRRRRRRRRo..",
-	"..oRRRRRRRRRo...",
-	"..ooooooooooo...",
-	"..ogggggggggo...",
-	"..oyyyyyyyyyo...",
-	"...ooooooooo....",
+	".oPRRooooooo....",
+	".oPRRoPRRRRPo...",
+	".oPRRRRRRRRPo...",
+	".oRRRRRRRRRRo...",
+	"..oRRRRRRRRo....",
+	"..oooooooooo....",
+	"..oggggggggo....",
+	"...oooooooo.....",
+	"................",
 ]
-## The rare bomb pass boots (#318): a golden winged boot that walks right through bombs.
+## The rare bomb pass (#318, #432): a dark bomb with a bright cyan arrow arching right over/through it.
 const POWER_UP_BOMB_PASS: Array[String] = [
 	"................",
-	"......ooooo.....",
-	".....owwwwwo....",
-	"..oo.owgggwo....",
-	".owwoowgggwo....",
-	".owwwowgggwo....",
-	"..owwowyyywo....",
-	"...owowyyywo....",
-	"....oowyyywoo...",
-	".....owgggyyyo..",
-	"....owgggggyyyo.",
-	"....owggggggyyo.",
-	"....oowwggggyyo.",
-	"......ooowwwyyo.",
-	"........oooooo..",
+	".....oooooo.....",
+	"...ooqqqqqqoo...",
+	"..oqqqqccqqqqo..",
+	".oqqo.oooo.oqqoo",
+	".oqo.oSwSSSoqqqo",
+	"..o.oSwSSSSooqqo",
+	"....oSSccSSo.oo.",
+	"....oScqqcSo....",
+	"....oScqqcSo....",
+	"....oSBccBBo....",
+	".....oBBBBo.....",
+	"......oooo......",
+	"................",
+	"................",
 	"................",
 ]
-## Fast fuse (#320): a golden lightning bolt stamped on the urgent red bomb's fuse.
+## Fast fuse (#320): a bold yellow-white lightning bolt stamped on the urgent red bomb's fuse.
 const POWER_UP_BOLT: Array[String] = [
 	"...oooo.",
-	"..ohggo.",
-	".ohggo..",
-	"ohggoooo",
-	"oggggggo",
+	"..owggo.",
+	".owggo..",
+	"owggoooo",
+	"ogwggggo",
 	"ooooggo.",
 	"...oggo.",
-	"..ogfo..",
-	"..ofo...",
+	"..ogFo..",
+	"..oFo...",
 	"..oo....",
 ]
 ## The Mischief Skull (#322): bone skull with glowing crimson eyes and a purple aura.
@@ -261,13 +278,14 @@ const POWER_UP_SKULL: Array[String] = [
 	"....vvvvvvvv....",
 	"................",
 ]
-## The outer edge of a rare icon cycles through these palette colours.
+## The outer halo of a rare icon cycles through these palette colours while keeping the dark outline intact.
 const RAINBOW: Array[String] = ["e0394c", "ff9554", "ffe18d", "74a334", "71ddee", "a5608b"]
 const POWER_UP_COLOURS := {
-	"o": "1b1826", "w": "ffffff", "b": "2d697b", "l": "79b8ce", "y": "f1c471", "s": "79b8ce",
-	"r": "e66a3a", "p": "ff8b62", "f": "e46d3a", "g": "ffd94a", "h": "fff4c2",
-	"m": "4a5270", "R": "e0394c", "P": "ef9597", "C": "9c6546", "d": "ef914f",
-	"a": "abc2bc", "v": "a5608b",
+	"o": "1b1826", "O": "1b1826", "w": "ffffff", "b": "2d697b", "l": "79b8ce", "c": "71ddee", "q": "8feff1",
+	"y": "f1c471", "s": "b8dce5", "r": "e66a3a", "p": "ff8b62", "f": "e46d3a", "F": "ff9554",
+	"g": "ffe18d", "h": "fce2ca", "m": "4a5270", "R": "e0394c", "P": "ef9597", "D": "8f3e56",
+	"C": "9c6546", "d": "ef914f", "K": "d78b4a", "t": "965340", "S": "5f7160", "B": "4e484a",
+	"G": "74a334", "L": "adbc3a", "E": "56864c", "a": "abc2bc", "v": "a5608b",
 }
 
 var _here := ""
@@ -398,7 +416,7 @@ func _power_ups() -> Image:
 	_draw(bomb, POWER_UP_PLUS, Vector2i(TILE - POWER_UP_PLUS[0].length(), 0))
 	var heal := Image.create(TILE, TILE, false, Image.FORMAT_RGBA8)
 	_draw(heal, POWER_UP_HEART, Vector2i(0, TILE - POWER_UP_HEART.size()))
-	_draw(heal, POWER_UP_PLUS, Vector2i(TILE - POWER_UP_PLUS[0].length(), 0))
+	_draw(heal, POWER_UP_HEART_PLUS, Vector2i(TILE - POWER_UP_HEART_PLUS[0].length(), 0))
 	var pierce := _picture(POWER_UP_CRATE)
 	_draw(pierce, POWER_UP_ARROW, Vector2i.ZERO)
 	var fast_fuse := Image.create(TILE, TILE, false, Image.FORMAT_RGBA8)
@@ -410,16 +428,16 @@ func _power_ups() -> Image:
 		_rainbow_edge(_picture(POWER_UP_BOMB_PASS)), fast_fuse, _picture(POWER_UP_SKULL)])
 
 
-## Colours the outer edge of a rare icon: every pixel next to a clear one or the tile's border, in RAINBOW order.
+## Adds a 1 px rainbow halo around a rare icon while preserving its dark outline for sharp contrast on every biome (#432).
 func _rainbow_edge(img: Image) -> Image:
 	var out: Image = img.duplicate()
 	for y in TILE:
 		for x in TILE:
-			if img.get_pixel(x, y).a == 0.0:
+			if img.get_pixel(x, y).a > 0.0:
 				continue
 			for d: Vector2i in [Vector2i.UP, Vector2i.DOWN, Vector2i.LEFT, Vector2i.RIGHT]:
 				var n := Vector2i(x, y) + d
-				if n.x < 0 or n.y < 0 or n.x >= TILE or n.y >= TILE or img.get_pixel(n.x, n.y).a == 0.0:
+				if n.x >= 0 and n.y >= 0 and n.x < TILE and n.y < TILE and img.get_pixel(n.x, n.y).a > 0.0:
 					out.set_pixel(x, y, Color(RAINBOW[((x + y) / 2) % RAINBOW.size()]))
 					break
 	return out
