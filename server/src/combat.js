@@ -502,6 +502,10 @@ export class Combat {
 
   advance(tick, players, onHit) {
     const elapsedMs = tick * this.tickMs;
+    // An invulnerability that has run out reads as zero, so snapshots leave the player out of the combat state (#366).
+    for (const player of players) {
+      if (player.invulnerableUntilMs > 0 && player.invulnerableUntilMs <= elapsedMs) player.invulnerableUntilMs = 0;
+    }
     this.explosions = this.explosions.filter(explosion => explosion.endsAtMs > elapsedMs);
     const queue = [];
     for (const [tile, bomb] of this.bombs) {

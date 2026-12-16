@@ -28,14 +28,32 @@ const POWER_UP_TILES := "brskphdxtwfc"
 ## Valid power-up flag bits: kick (0), shield (1), remote (2), pierce (3), bombPass (4), throwGlove (5), fastFuse (6).
 const ALLOWED_POWER_UP_FLAGS := 0x7f
 const RESULT_REASONS := ["", "last_squad", "all_eliminated", "time_limit"]
+## Version 9 (#366) carries only what is near the client's focal player. See shared/binary-snapshots.md.
+const AOI_VERSION := 9
+## The version 7 header plus a flags byte. The alive mask, one bit per roster slot, follows it.
+const AOI_HEADER_BYTES := 15
+const AOI_BOMB_BYTES := 13
+const AOI_STATE_BYTES := 4
+const KNOCKOUT_BYTES := 9
+## Flags bit 0: the frame lists everything near the focal player, so the client drops what it kept.
+const AOI_FULL_ENTITY_STATE := 1
+const AOI_HAS_RESULT := 2
+## Maps of up to this many cells use a u16 tile count and 3-byte delta entries in version 9.
+const AOI_SMALL_MAP_CELLS := 0xffff
+## Bomb rangeAndFlags: bits 0 to 5 are the blast range, bit 6 is pierce and bit 7 is reserved.
+const AOI_RANGE_MASK := 0x3f
+const AOI_PIERCE := 0x40
 
 
-static func decode(packet: PackedByteArray, roster: Array[Dictionary], map_size: Vector2i) -> Dictionary:
-	if map_size.x <= 0 or map_size.y <= 0 or roster.is_empty():
-		return {}
-	if packet.size() < HEADER_BYTES + MAP_HEADER_BYTES + ENTITY_COUNT_BYTES:
+## Decodes one binary snapshot. tick_rate_hz turns version 9's invulnerability times into invulnerableUntilMs.
+static func decode(packet: PackedByteArray, roster: Array[Dictionary], map_size: Vector2i, tick_rate_hz := 20) -> Dictionary:
+	if map_size.x <= 0 or map_size.y <= 0 or roster.is_empty() or packet.is_empty():
 		return {}
 	var version := packet[0]
+	if version == AOI_VERSION:
+		return _decode_aoi(packet, roster, map_size, tick_rate_hz)
+	if packet.size() < HEADER_BYTES + MAP_HEADER_BYTES + ENTITY_COUNT_BYTES:
+		return {}
 	if version not in [VERSION, COLLAPSE_VERSION, RANKED_VERSION, STANDINGS_VERSION, POWER_UPS_VERSION, HEAL_VERSION, CURSES_VERSION]:
 		return {}
 	var collapse := version >= COLLAPSE_VERSION
@@ -112,64 +130,348 @@ static func decode(packet: PackedByteArray, roster: Array[Dictionary], map_size:
 		"type": "snapshot", "tick": tick, "ackSeq": ack_seq, "players": players,
 		"bombs": bombs.entries, "explosions": explosions.entries, "mapBaseTick": base_tick,
 	}
-	var allowed_power_ups := POWER_UP_TILES if has_curses else LEGACY_POWER_UP_TILES
-	if mode == 1:
-		if tile_count != cells or base_tick != tick:
-			return {}
-		var tiles := packet.slice(data_offset, entity_offset).get_string_from_ascii()
-		var known := tiles.count(".") + tiles.count("#") + tiles.count("+") + (tiles.count("~") if collapse else 0)
-		if has_power_ups:
-			for ch in allowed_power_ups:
-				known += tiles.count(ch)
-		if known != cells:
-			return {}
-		snapshot["fullTiles"] = tiles
-	else:
-		var changes := {}
-		for i in range(tile_count):
-			var offset := data_offset + i * 5
-			var index := packet.decode_u32(offset)
-			var tile := packet[offset + 4]
-			var ch := ""
-			if tile == 126:
-				if not collapse:
-					return {}
-				ch = "~"
-			elif tile == 46:
-				ch = "."
-			elif tile == 35:
-				ch = "#"
-			elif tile == 43:
-				ch = "+"
-			elif has_power_ups and allowed_power_ups.contains(char(tile)):
-				ch = char(tile)
-			else:
-				return {}
-			if index >= cells:
-				return {}
-			var prev_size := changes.size()
-			changes[index] = ch
-			if changes.size() == prev_size:
-				return {}
-		snapshot["tileChanges"] = changes
+	var allowed_tiles := ".#+" + ("~" if collapse else "")
+	if has_power_ups:
+		allowed_tiles += POWER_UP_TILES if has_curses else LEGACY_POWER_UP_TILES
+	if mode == 1 and (tile_count != cells or base_tick != tick):
+		return {}
+	if not _read_tiles(packet, data_offset, tile_count, mode == 1, 5, cells, allowed_tiles, snapshot):
+		return {}
 	if collapse and not _read_match_state(packet, combat_end, map_size, roster, snapshot, ranked, has_standings, standing_count):
 		return {}
 	if has_power_ups and not _read_power_ups(packet, power_ups_start, power_up_count, players_by_slot):
 		return {}
-	if has_heal:
-		var cooldowns: Array[Dictionary] = []
-		for i in range(heal_count):
-			var offset := heal_start + i * HEAL_ENTRY_BYTES
-			var x := packet.decode_u16(offset)
-			var y := packet.decode_u16(offset + 2)
-			var remaining := packet.decode_u16(offset + 4)
-			if x >= map_size.x or y >= map_size.y or remaining == 0:
-				return {}
-			cooldowns.append({"x": x, "y": y, "remainingMs": remaining})
-		snapshot["healCooldowns"] = cooldowns
+	if has_heal and not _read_heal_cooldowns(packet, heal_start, heal_count, map_size, snapshot):
+		return {}
 	if has_curses and not _read_curses(packet, curses_start, curse_count, players_by_slot):
 		return {}
 	return snapshot
+
+
+## Version 9 (#366): the header has a flags byte and the alive mask, the players, bombs, explosions, combat states,
+## power-ups, healing tiles and curses are only those near the focal player, bombs carry their blast range and pierce
+## flag instead of their cells, and explosions come once, with their cells relative to the origin. The rest is as
+## in version 7. Adds "aoi": true, "fullEntityState", "aliveIds" (every living player's ID) and "aliveCount".
+static func _decode_aoi(packet: PackedByteArray, roster: Array[Dictionary], map_size: Vector2i, tick_rate_hz: int) -> Dictionary:
+	var cells := map_size.x * map_size.y
+	var wide := cells > AOI_SMALL_MAP_CELLS
+	var mask_bytes := ceili(roster.size() / 8.0)
+	var header_bytes := AOI_HEADER_BYTES + mask_bytes
+	var map_header_bytes := 9 if wide else 7
+	var minimum := header_bytes + map_header_bytes + ENTITY_COUNT_BYTES
+	if packet.size() < minimum + MATCH_STATE_BYTES + 2 + 1 + 2 + 1:
+		return {}
+	# As in version 7, the sections after the combat states are read from the end.
+	var curse_count := packet[packet.size() - 1]
+	var curses_start := packet.size() - 1 - curse_count * CURSE_ENTRY_BYTES
+	if curses_start < minimum + 2:
+		return {}
+	var heal_count := packet.decode_u16(curses_start - 2)
+	var heal_start := curses_start - 2 - heal_count * HEAL_ENTRY_BYTES
+	if heal_start < minimum + 1:
+		return {}
+	var power_up_count := packet[heal_start - 1]
+	var power_ups_start := heal_start - 1 - power_up_count * POWER_UP_BYTES
+	if power_ups_start < minimum + 1:
+		return {}
+	var standing_count := packet[power_ups_start - 1]
+	var combat_end := power_ups_start - (MATCH_STATE_BYTES + 2 + standing_count * 2)
+	if combat_end < minimum:
+		return {}
+	var flags := packet[13]
+	var player_count := packet[14]
+	var tick := packet.decode_u32(1)
+	var ack_seq := packet.decode_u64(5)
+	if flags & ~(AOI_FULL_ENTITY_STATE | AOI_HAS_RESULT) != 0 or player_count > roster.size() or ack_seq < 0 or ack_seq > 9007199254740991:
+		return {}
+	var alive_ids: Array[int] = []
+	var alive_slots := {}
+	for slot in range(mask_bytes * 8):
+		if packet[AOI_HEADER_BYTES + (slot >> 3)] & (1 << (slot & 7)) == 0:
+			continue
+		if slot >= roster.size():
+			return {}
+		alive_ids.append(int(roster[slot].playerId))
+		alive_slots[slot] = true
+	var map_offset := header_bytes + player_count * PLAYER_BYTES
+	var data_offset := map_offset + map_header_bytes
+	if data_offset + ENTITY_COUNT_BYTES > combat_end:
+		return {}
+	var mode := packet[map_offset]
+	var base_tick := packet.decode_u32(map_offset + 1)
+	var tile_count := packet.decode_u32(map_offset + 5) if wide else packet.decode_u16(map_offset + 5)
+	if mode > 1 or base_tick > tick or tile_count > cells or (mode == 1 and (tile_count != cells or base_tick != tick)):
+		return {}
+	var delta_bytes := 5 if wide else 3
+	var entity_offset := data_offset + tile_count * (1 if mode == 1 else delta_bytes)
+	if entity_offset + ENTITY_COUNT_BYTES > combat_end:
+		return {}
+
+	var players: Array[Dictionary] = []
+	var players_by_slot := {}
+	for i in range(player_count):
+		var offset := header_bytes + i * PLAYER_BYTES
+		var slot := packet[offset]
+		var x := packet.decode_u16(offset + 1)
+		var y := packet.decode_u16(offset + 3)
+		var facing := packet[offset + 5]
+		if slot >= roster.size() or players_by_slot.has(slot) or x >= map_size.x or y >= map_size.y or facing >= FACINGS.size():
+			return {}
+		# The alive mask gives the hearts: 3, or 0 for the knocked out. Combat states change them.
+		var player := {
+			"playerId": roster[slot].playerId, "squadId": roster[slot].squadId,
+			"x": x, "y": y, "facing": FACINGS[facing], "hp": 3 if alive_slots.has(slot) else 0, "invulnerableUntilMs": 0,
+		}
+		players.append(player)
+		players_by_slot[slot] = player
+
+	var elapsed_ms := floori(tick * 1000.0 / maxi(1, tick_rate_hz))
+	var bombs := _read_aoi_bombs(packet, entity_offset, combat_end, map_size)
+	if bombs.is_empty():
+		return {}
+	var explosions := _read_aoi_explosions(packet, bombs.offset, combat_end, map_size)
+	if explosions.is_empty() or not _read_aoi_player_states(
+			packet, explosions.offset, tick, elapsed_ms, roster, players_by_slot, alive_slots, combat_end):
+		return {}
+	var snapshot := {
+		"type": "snapshot", "tick": tick, "ackSeq": ack_seq, "players": players,
+		"bombs": bombs.entries, "explosions": explosions.entries, "mapBaseTick": base_tick,
+		"aoi": true, "fullEntityState": flags & AOI_FULL_ENTITY_STATE != 0,
+		"aliveIds": alive_ids, "aliveCount": alive_ids.size(),
+		"aliveMask": packet.slice(AOI_HEADER_BYTES, header_bytes),
+	}
+	if not _read_tiles(packet, data_offset, tile_count, mode == 1, delta_bytes, cells, ".#+~" + POWER_UP_TILES, snapshot):
+		return {}
+	if not _read_match_state(packet, combat_end, map_size, roster, snapshot, true, true, standing_count):
+		return {}
+	if (flags & AOI_HAS_RESULT != 0) != snapshot.has("result"):
+		return {}
+	if not _read_power_ups(packet, power_ups_start, power_up_count, players_by_slot):
+		return {}
+	if not _read_heal_cooldowns(packet, heal_start, heal_count, map_size, snapshot):
+		return {}
+	if not _read_curses(packet, curses_start, curse_count, players_by_slot):
+		return {}
+	return snapshot
+
+
+## Version 9 leaves out what the client already has (#366). kept holds it between frames: start each match with {}.
+## This fills it back into a decoded version 9 snapshot, the same way as keepAoiEntities in shared/snapshot-reader.js:
+## - knocked-out players who are not ghosts stay where they fell, so they are kept;
+## - squadmates, living or ghosts, are kept between their 4 Hz updates while the alive mask lists them or they are ghosts;
+## - every other player is there only while the frame carries them;
+## - each knockout record arrives until acknowledged, and is kept for the frames that carry the player without it;
+## - explosions arrive once and are kept, counting down, until their time runs out.
+## A frame with fullEntityState replaces what was kept. squad_id is the local player's squad and ghost_states the
+## snapshot's ghostStates. Needs the snapshot's elapsedMs. Does nothing to other versions.
+static func keep_aoi_entities(kept: Dictionary, snapshot: Dictionary, squad_id: int, ghost_states: Dictionary) -> void:
+	if snapshot.get("aoi") != true:
+		return
+	var now_ms := int(snapshot.elapsedMs)
+	if snapshot.fullEntityState or not kept.has("players"):
+		kept["players"] = {}
+		kept["knockouts"] = {}
+		kept["explosions"] = {}
+	var kept_players: Dictionary = kept.players
+	var kept_knockouts: Dictionary = kept.knockouts
+	var kept_explosions: Dictionary = kept.explosions
+	var alive := {}
+	for player_id: int in snapshot.aliveIds:
+		alive[player_id] = true
+	var players: Array[Dictionary] = snapshot.players
+	var present := {}
+	for player: Dictionary in players:
+		var player_id := int(player.playerId)
+		if player.has("knockout"):
+			kept_knockouts[player_id] = player.knockout
+		elif int(player.hp) == 0 and kept_knockouts.has(player_id):
+			player["knockout"] = kept_knockouts[player_id]
+		present[player_id] = true
+		kept_players[player_id] = {"player": player, "at": now_ms}
+	for player_id: int in kept_players.keys():
+		if present.has(player_id):
+			continue
+		var record: Dictionary = kept_players[player_id].player
+		var ghost_state: Variant = ghost_states.get(player_id, {})
+		var is_ghost: bool = ghost_state is Dictionary and ghost_state.get("mode") == "ghost"
+		var squadmate := int(record.squadId) == squad_id
+		var keep := (squadmate and alive.has(player_id)) if int(record.hp) > 0 else (squadmate or not is_ghost)
+		if not keep:
+			kept_players.erase(player_id)
+			continue
+		var curse: Variant = record.get("curse")
+		if curse is Dictionary:
+			# A kept curse keeps counting down.
+			record = record.duplicate()
+			var remaining_ms := int(curse.remainingMs) - (now_ms - int(kept_players[player_id].at))
+			if remaining_ms > 0:
+				record["curse"] = {"type": curse.type, "remainingMs": remaining_ms}
+			else:
+				record.erase("curse")
+		players.append(record)
+	for explosion: Dictionary in snapshot.explosions:
+		kept_explosions[int(explosion.explosionId)] = {"explosion": explosion, "endsAtMs": now_ms + int(explosion.remainingMs)}
+	var explosions: Array[Dictionary] = []
+	for explosion_id: int in kept_explosions.keys():
+		var entry: Dictionary = kept_explosions[explosion_id]
+		var remaining_ms := int(entry.endsAtMs) - now_ms
+		if remaining_ms <= 0:
+			kept_explosions.erase(explosion_id)
+			continue
+		var explosion: Dictionary = entry.explosion.duplicate()
+		explosion["remainingMs"] = remaining_ms
+		explosions.append(explosion)
+	snapshot["explosions"] = explosions
+	snapshot["knockedOutPlayers"] = players.filter(func(player: Dictionary) -> bool: return player.hp == 0)
+
+
+## Sets fullTiles (a full map) or tileChanges (index -> tile) on the snapshot. Delta entries are entry_bytes long: a
+## u32 index (5 bytes) or a u16 index (3 bytes, version 9 on small maps), then the tile. allowed lists the valid tiles.
+static func _read_tiles(
+		packet: PackedByteArray, offset: int, count: int, full: bool, entry_bytes: int, cells: int, allowed: String,
+		snapshot: Dictionary
+) -> bool:
+	if full:
+		var tiles := packet.slice(offset, offset + count).get_string_from_ascii()
+		var known := 0
+		for ch in allowed:
+			known += tiles.count(ch)
+		if known != cells:
+			return false
+		snapshot["fullTiles"] = tiles
+		return true
+	var changes := {}
+	for i in range(count):
+		var at := offset + i * entry_bytes
+		var index := packet.decode_u16(at) if entry_bytes == 3 else packet.decode_u32(at)
+		var tile := packet[at + entry_bytes - 1]
+		if tile == 0 or not allowed.contains(char(tile)) or index >= cells or changes.has(index):
+			return false
+		changes[index] = char(tile)
+	snapshot["tileChanges"] = changes
+	return true
+
+
+## Sets healCooldowns: the resting healing tiles (#144). Ready tiles are left out.
+static func _read_heal_cooldowns(
+		packet: PackedByteArray, offset: int, count: int, map_size: Vector2i, snapshot: Dictionary
+) -> bool:
+	var cooldowns: Array[Dictionary] = []
+	for i in range(count):
+		var at := offset + i * HEAL_ENTRY_BYTES
+		var x := packet.decode_u16(at)
+		var y := packet.decode_u16(at + 2)
+		var remaining := packet.decode_u16(at + 4)
+		if x >= map_size.x or y >= map_size.y or remaining == 0:
+			return false
+		cooldowns.append({"x": x, "y": y, "remainingMs": remaining})
+	snapshot["healCooldowns"] = cooldowns
+	return true
+
+
+## Version 9 bombs: {bombId, x, y, fuseRemainingMs, fuseDurationMs, blastRange, pierce}. The client works out the cells.
+static func _read_aoi_bombs(packet: PackedByteArray, offset: int, end: int, map_size: Vector2i) -> Dictionary:
+	if offset + 2 > end:
+		return {}
+	var count := packet.decode_u16(offset)
+	offset += 2
+	if offset + count * AOI_BOMB_BYTES > end:
+		return {}
+	var entries: Array[Dictionary] = []
+	for i in range(count):
+		var id := packet.decode_u32(offset)
+		var x := packet.decode_u16(offset + 4)
+		var y := packet.decode_u16(offset + 6)
+		var remaining := packet.decode_u16(offset + 8)
+		var duration := packet.decode_u16(offset + 10)
+		var range_and_flags := packet[offset + 12]
+		offset += AOI_BOMB_BYTES
+		if id == 0 or x >= map_size.x or y >= map_size.y or remaining == 0 or remaining > duration \
+				or range_and_flags & ~(AOI_RANGE_MASK | AOI_PIERCE) != 0:
+			return {}
+		entries.append({"bombId": id, "x": x, "y": y, "fuseRemainingMs": remaining, "fuseDurationMs": duration,
+			"blastRange": range_and_flags & AOI_RANGE_MASK, "pierce": range_and_flags & AOI_PIERCE != 0})
+	return {"offset": offset, "entries": entries}
+
+
+## Version 9 explosions, with each cell as a signed byte offset from the origin on each axis.
+static func _read_aoi_explosions(packet: PackedByteArray, offset: int, end: int, map_size: Vector2i) -> Dictionary:
+	if offset + 2 > end:
+		return {}
+	var count := packet.decode_u16(offset)
+	offset += 2
+	var entries: Array[Dictionary] = []
+	for i in range(count):
+		if offset + 13 > end:
+			return {}
+		var id := packet.decode_u32(offset)
+		var x := packet.decode_u16(offset + 4)
+		var y := packet.decode_u16(offset + 6)
+		var remaining := packet.decode_u16(offset + 8)
+		var duration := packet.decode_u16(offset + 10)
+		var cell_count := packet[offset + 12]
+		offset += 13
+		if id == 0 or x >= map_size.x or y >= map_size.y or remaining == 0 or remaining > duration or cell_count == 0 \
+				or offset + cell_count * 2 > end:
+			return {}
+		var cells: Array[Dictionary] = []
+		for j in range(cell_count):
+			var cell_x := x + packet.decode_s8(offset)
+			var cell_y := y + packet.decode_s8(offset + 1)
+			if cell_x < 0 or cell_y < 0 or cell_x >= map_size.x or cell_y >= map_size.y:
+				return {}
+			cells.append({"x": cell_x, "y": cell_y})
+			offset += 2
+		entries.append({"explosionId": id, "x": x, "y": y, "remainingMs": remaining, "durationMs": duration, "cells": cells})
+	return {"offset": offset, "entries": entries}
+
+
+## Version 9 combat states: 4 bytes, with the invulnerability left in ms instead of its deadline. An entry with zero
+## hearts carries the knockout record, which the server sends until the client acknowledges it, and only a player the
+## alive mask lists as knocked out can have one.
+static func _read_aoi_player_states(
+		packet: PackedByteArray, offset: int, tick: int, elapsed_ms: int, roster: Array[Dictionary],
+		players_by_slot: Dictionary, alive_slots: Dictionary, end: int
+) -> bool:
+	if offset + 2 > end:
+		return false
+	var count := packet.decode_u16(offset)
+	offset += 2
+	var seen := {}
+	for i in range(count):
+		if offset + AOI_STATE_BYTES > end:
+			return false
+		var slot := packet[offset]
+		var hp := packet[offset + 1]
+		var invulnerable_ms := packet.decode_u16(offset + 2)
+		if not players_by_slot.has(slot) or seen.has(slot) or hp > 3 or (hp > 0) != alive_slots.has(slot) \
+				or (hp == 0 and invulnerable_ms > 0):
+			return false
+		seen[slot] = true
+		var player: Dictionary = players_by_slot[slot]
+		player["hp"] = hp
+		player["invulnerableUntilMs"] = elapsed_ms + invulnerable_ms if invulnerable_ms > 0 else 0
+		offset += AOI_STATE_BYTES
+		if hp == 0:
+			if offset + KNOCKOUT_BYTES > end:
+				return false
+			var knockout_tick := packet.decode_u32(offset)
+			var bomb_id := packet.decode_u32(offset + 4)
+			var owner_slot := packet[offset + 8]
+			if knockout_tick > tick:
+				return false
+			if bomb_id == 0 and owner_slot == 255:
+				player["knockout"] = {"cause": "collapse", "tick": knockout_tick}
+			elif owner_slot < roster.size() and bomb_id > 0:
+				var owner := roster[owner_slot]
+				player["knockout"] = {
+					"cause": "bomb", "tick": knockout_tick, "bombId": bomb_id,
+					"ownerPlayerId": owner.playerId, "ownerSquadId": owner.squadId,
+				}
+			else:
+				return false
+			offset += KNOCKOUT_BYTES
+	return offset == end
 
 
 ## Sets "curse" on each listed player: {type, remainingMs}. Players not listed have no active curse.
