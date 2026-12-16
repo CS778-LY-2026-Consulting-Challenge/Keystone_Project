@@ -109,7 +109,11 @@ export function createGameServer({ movementSpeed = 5, countdownMs, playAgainCoun
 
     tickDurations.sort((a, b) => a - b);
     const p95 = tickDurations[Math.ceil(0.95 * tickDurations.length) - 1];
-    if ([...game.rooms.values()].some(room => room.phase === 'playing')) {
+    const playing = [...game.rooms.values()].some(room => room.phase === 'playing');
+    // Snapshot bytes and frames each match sent in this interval. A match that ended during it,
+    // after its final snapshot, still gets this one last sample.
+    const matchSnapshots = game.drainMatchSnapshotStats();
+    if (playing || matchSnapshots) {
       eventLog.record({ type: 'server_sample', at: new Date().toISOString(), roomId: null, matchId: null, tick: null,
         connections: metrics.connections, ticks: tickDurations.length, tickP95Ms: p95 ?? null,
         maxTickGapMs: tickDurations.length < 2 ? null : Math.round(maxTickGapMs * 1000) / 1000,
@@ -118,10 +122,10 @@ export function createGameServer({ movementSpeed = 5, countdownMs, playAgainCoun
         tickMaxMs: tickDurations.at(-1) ?? null, cpuPercent: metrics.cpuPercent,
         memoryRssBytes: memory.rss, memoryHeapUsedBytes: memory.heapUsed,
         outgoingBytes: Math.round(outgoingBytes),
-        outgoingBytesPerSecond: Math.round(metrics.outgoingBytesPerSecond) });
-    } else {
-      lastTickStartAt = null;
+        outgoingBytesPerSecond: Math.round(metrics.outgoingBytesPerSecond),
+        ...(matchSnapshots && { matchSnapshots }) });
     }
+    if (!playing) lastTickStartAt = null;
     maxTickGapMs = 0;
     delay.reset();
     // Compact [atMs, tickP95Ms, outgoingBytesPerSecond] samples keep poll responses small.
@@ -192,10 +196,12 @@ export function createGameServer({ movementSpeed = 5, countdownMs, playAgainCoun
       timers.add(timer); timer.unref();
     };
     const client = game.connect((type, fields) => {
-      if (stopping || socket.readyState !== WebSocket.OPEN) return;
-      if (socket.bufferedAmount > maxBuffered) { close(1008); return; }
+      if (stopping || socket.readyState !== WebSocket.OPEN) return 0;
+      if (socket.bufferedAmount > maxBuffered) { close(1008); return 0; }
       const payload = Buffer.isBuffer(fields) ? fields : JSON.stringify({ v: 0, type, ...fields });
       socket.send(payload);
+      // The payload bytes sent. Game adds up the snapshot ones for each match (matchSnapshots in server_sample).
+      return typeof payload === 'string' ? Buffer.byteLength(payload) : payload.length;
     }, { binarySnapshots, collapseSnapshots, rankedSnapshots, standingsSnapshots, powerUpSnapshots, bombPassSnapshots,
       fastFuseSnapshots, healSnapshots, curseSnapshots, coastlineCollapse, symmetricFinal, ghostControls, shortGhostCooldown,
       ghostDeadline, hitFeedback, combatStats, spectatorStats, startCountdown, aoiSnapshots, ghostDelta,

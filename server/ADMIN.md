@@ -193,7 +193,7 @@ The log uses anonymous seat IDs. It excludes real names, nicknames, IP addresses
 | `ghost_choice` | Accepted explicit choice (`ghost` or `spectate`) and previous mode in `from`. Automatic changes on disconnect or timeout are excluded. |
 | `heal` | A heart restored on a healing tile and its coordinates. Pickup hearts use `pickup` with code `h`. |
 | `positions` | Once per simulation second, `points` contains `[playerId, x, y, ghostFlag]` for connected human seats that are alive or playing as ghosts. |
-| `server_sample` | Once per wall-clock second while any match is active, process CPU, RSS and heap bytes, bytes written during the sample interval (`outgoingBytes`), outgoing bytes/s (`outgoingBytesPerSecond`), connection count, tick count, P95 and maximum tick time in ms. Room, match and tick are null. Correlate via UTC timestamps. |
+| `server_sample` | Once per wall-clock second while any match is active, process CPU, RSS and heap bytes, bytes written during the sample interval (`outgoingBytes`), outgoing bytes/s (`outgoingBytesPerSecond`), connection count, tick count, P95 and maximum tick time in ms. `matchSnapshots` maps each match ID that sent snapshots during the interval to `{ "bytes", "sends" }`: the snapshot payload bytes (binary frames and JSON text, without WebSocket framing) and the number of snapshot frames given to its sockets. Frames the server skipped or dropped are not counted. When a match ends, one more sample reports its last frames even if no other match is active. Room, match and tick are null. Correlate via UTC timestamps. |
 | `bot_difficulty` | `difficulty` and the number of `bots` changed through the admin API. `playerId` names the selected bot for individual edits. |
 | `bot_mix` | The `beginner`, `regular` and `advanced` counts set through `POST /admin/api/bots/mix`. |
 | `match_start` | Start reason (`lobby`, `play_again`, `matchmaking`, `admin_start` or `admin_reset`), `playtest: true` for a [playtest](#running-a-playtest-417) match, effective settings, human and bot counts, and `participants` with `playerId`, `squadId` and `playerKind` for each seat. |
@@ -214,6 +214,8 @@ node server/playtest-report.js events.jsonl > report.json
 ```
 
 For a quick lag check of one match, `node server/lag-report.js server/data/playtest.jsonl` prints a summary table. Add `--json` for the same metrics, `gapCounts` and individual `gaps`. The event-loop figures are the highest one-second p99 and maximum during the match. [TESTING.md](../TESTING.md) describes the standard lag test.
+
+Bytes per snapshot is the match's `matchSnapshots` bytes divided by its sends, summed over every `server_sample`, so idle connections, admin traffic and other matches do not change it. Logs from before `matchSnapshots` only have the bytes the whole server wrote. For those the report divides `outgoingBytes` by ticks × connections, marks the value `(est.)` in the table and sets `bytesPerSnapshotEstimated: true` in `--json`.
 
 The lag report counts each player window once when either snapshot or socket gap reaches 200 ms. It estimates **server** if the send gap reaches 150 ms or a server sample in the preceding six seconds shows a tick gap of at least 150 ms or a tick duration of at least 100 ms. Otherwise it estimates **browser** for a frame of at least 150 ms and **network** for the remaining windows. Missing measurements in older logs can make that fallback less reliable.
 

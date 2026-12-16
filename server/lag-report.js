@@ -66,6 +66,35 @@ function attributeGaps(clientSamples, serverSamples) {
   return { gapCounts, gaps };
 }
 
+// Logs from before #447 have no per-match snapshot counts. This estimate divides every byte the server wrote,
+// including other matches, idle sockets and HTTP, by ticks × connections, which counts lobby sockets as recipients.
+function estimateBytesPerSnapshot(match, startMs, matchedServerSamples) {
+  // Exclude the start countdown (no periodic snapshots are sent) and its straddling first 1 s sample when possible.
+  const activeCutoffMs = Number.isFinite(startMs) ? startMs + match.startCountdownMs + 1000 : NaN;
+  const postCountdownSamples = Number.isFinite(activeCutoffMs)
+    ? matchedServerSamples.filter(s => Date.parse(s.at) > activeCutoffMs)
+    : [];
+  const byteSamples = postCountdownSamples.length
+    ? postCountdownSamples
+    : (Number.isFinite(startMs) && match.startCountdownMs > 0
+        ? matchedServerSamples.filter(s => Date.parse(s.at) >= startMs + match.startCountdownMs)
+        : matchedServerSamples);
+
+  let totalOutgoingBytes = 0;
+  let totalSnapshotsSent = 0;
+  for (const s of byteSamples) {
+    // Legacy samples only have a rate, so assume a one-second interval for those.
+    const bytes = s.outgoingBytes === undefined ? s.outgoingBytesPerSecond : s.outgoingBytes;
+    if (Number.isFinite(bytes) &&
+        typeof s.ticks === 'number' && s.ticks > 0 &&
+        typeof s.connections === 'number' && s.connections > 0) {
+      totalOutgoingBytes += bytes;
+      totalSnapshotsSent += s.ticks * s.connections;
+    }
+  }
+  return totalSnapshotsSent > 0 ? Math.round(totalOutgoingBytes / totalSnapshotsSent) : null;
+}
+
 function selectMatch(matches, matchQuery) {
   const ordered = [...matches.values()];
   if (!ordered.length) throw new Error('No matches found in event log');
@@ -86,6 +115,8 @@ export async function analyzeLag(events, options = {}) {
   const matches = new Map();
   const serverSamples = [];
   const skippedEvents = [];
+  // Snapshot payload bytes and frames per match, from server_sample matchSnapshots (#447).
+  const snapshotTotals = new Map();
 
   for await (const e of events) {
     if (!e || typeof e !== 'object') continue;
@@ -95,6 +126,15 @@ export async function analyzeLag(events, options = {}) {
     const { type, matchId } = e;
     if (type === 'server_sample') {
       serverSamples.push(e);
+      if (e.matchSnapshots && typeof e.matchSnapshots === 'object') {
+        for (const [id, counts] of Object.entries(e.matchSnapshots)) {
+          if (!Number.isFinite(counts?.bytes) || !Number.isFinite(counts?.sends)) continue;
+          const total = snapshotTotals.get(id) ?? { bytes: 0, sends: 0 };
+          total.bytes += counts.bytes;
+          total.sends += counts.sends;
+          snapshotTotals.set(id, total);
+        }
+      }
       continue;
     }
     if (type === 'match_start' && matchId) {
@@ -178,30 +218,12 @@ export async function analyzeLag(events, options = {}) {
   const pingValues = numericValues(clientSamples, 'pingMs');
   const tickMaxValues = numericValues(matchedServerSamples, 'tickMaxMs');
 
-  // Exclude the start countdown (no periodic snapshots are sent) and its straddling first 1 s sample when possible.
-  const activeCutoffMs = Number.isFinite(startMs) ? startMs + match.startCountdownMs + 1000 : NaN;
-  const postCountdownSamples = Number.isFinite(activeCutoffMs)
-    ? matchedServerSamples.filter(s => Date.parse(s.at) > activeCutoffMs)
-    : [];
-  const byteSamples = postCountdownSamples.length
-    ? postCountdownSamples
-    : (Number.isFinite(startMs) && match.startCountdownMs > 0
-        ? matchedServerSamples.filter(s => Date.parse(s.at) >= startMs + match.startCountdownMs)
-        : matchedServerSamples);
-
-  let totalOutgoingBytes = 0;
-  let totalSnapshotsSent = 0;
-  for (const s of byteSamples) {
-    // Legacy samples only have a rate, so assume a one-second interval for those.
-    const bytes = s.outgoingBytes === undefined ? s.outgoingBytesPerSecond : s.outgoingBytes;
-    if (Number.isFinite(bytes) &&
-        typeof s.ticks === 'number' && s.ticks > 0 &&
-        typeof s.connections === 'number' && s.connections > 0) {
-      totalOutgoingBytes += bytes;
-      totalSnapshotsSent += s.ticks * s.connections;
-    }
-  }
-  const bytesPerSnapshot = totalSnapshotsSent > 0 ? Math.round(totalOutgoingBytes / totalSnapshotsSent) : null;
+  // Every snapshot frame the match sent, from the server's own count. Only older logs fall back to an estimate.
+  const exactSnapshots = snapshotTotals.get(match.matchId);
+  const exact = exactSnapshots?.sends > 0;
+  const bytesPerSnapshot = exact
+    ? Math.round(exactSnapshots.bytes / exactSnapshots.sends)
+    : estimateBytesPerSnapshot(match, startMs, matchedServerSamples);
 
   const durationMs = match.elapsedMs !== null
     ? match.elapsedMs
@@ -257,6 +279,8 @@ export async function analyzeLag(events, options = {}) {
     ...attributeGaps(clientSamples, serverSamples),
     pingP50Ms: percentile(pingValues, 0.5),
     bytesPerSnapshot,
+    // True when bytesPerSnapshot comes from an older log's total server traffic, not the match's own snapshots.
+    bytesPerSnapshotEstimated: !exact && bytesPerSnapshot !== null,
     slowestServerTickMs: maxOf(tickMaxValues),
   };
 }
@@ -303,7 +327,7 @@ export function formatLagTable(summary) {
   const loopCell = summary.eventLoopDelayP99Ms === null && summary.eventLoopDelayMaxMs === null
     ? 'n/a' : `${fmtMs(summary.eventLoopDelayP99Ms, 3)} / ${fmtMs(summary.eventLoopDelayMaxMs, 3)}`;
   const pingCell = fmtMs(summary.pingP50Ms, 0);
-  const bytesCell = fmtBytes(summary.bytesPerSnapshot);
+  const bytesCell = `${fmtBytes(summary.bytesPerSnapshot)}${summary.bytesPerSnapshotEstimated ? ' (est.)' : ''}`;
   const tickCell = fmtMs(summary.slowestServerTickMs, 1);
 
   const lines = [
@@ -336,6 +360,9 @@ export function formatLagTable(summary) {
 
   if (summary.playerIds.length > 1) {
     lines.push('', `Note: aggregated across ${summary.playerIds.length} human seats (${summary.playerIds.join(', ')}). Pass \`--player <id>\` for one seat.`);
+  }
+  if (summary.bytesPerSnapshotEstimated) {
+    lines.push('', 'Note: bytes per snapshot is an estimate from all server traffic, because this log has no per-match snapshot counts. Idle connections and other matches skew it.');
   }
   if (summary.skippedSamples > 0) {
     lines.push('', `Warning: ${summary.skippedSamples} periodic samples were skipped while writing the log.`);

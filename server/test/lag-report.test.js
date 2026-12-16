@@ -1,11 +1,15 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { once } from 'node:events';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { WebSocket } from 'ws';
 import { analyzeLag, formatLagTable, parseArgs, percentile } from '../lag-report.js';
+import { Game } from '../src/game.js';
+import { createGameServer } from '../src/server.js';
 
 const SCRIPT_PATH = fileURLToPath(new URL('../lag-report.js', import.meta.url));
 
@@ -134,6 +138,7 @@ test('analyzeLag computes all #441 metrics accurately for a full 3-minute match'
   assert.equal(summary.snapshotGapMs.max, 230);
   assert.equal(summary.pingP50Ms, 4);
   assert.equal(summary.bytesPerSnapshot, 3000);
+  assert.equal(summary.bytesPerSnapshotEstimated, true);
   assert.equal(summary.slowestServerTickMs, 12.4);
 
   const table = formatLagTable(summary);
@@ -143,7 +148,8 @@ test('analyzeLag computes all #441 metrics accurately for a full 3-minute match'
   assert.match(table, /\| Most snapshots in one frame \| 4 \|/);
   assert.match(table, /\| Snapshot gap, 5 s max \(p50 \/ p90 \/ p99 \/ max\) \| 140 \/ 215 \/ 230 \/ 230 ms \|/);
   assert.match(table, /\| Ping \(p50\) \| 4 ms \|/);
-  assert.match(table, /\| Bytes per snapshot \| 3,000 B \|/);
+  assert.match(table, /\| Bytes per snapshot \| 3,000 B \(est\.\) \|/);
+  assert.match(table, /Note: bytes per snapshot is an estimate from all server traffic/);
   assert.match(table, /\| Slowest server tick \| 12\.4 ms \|/);
 });
 
@@ -201,11 +207,13 @@ test('analyzeLag handles unfinished matches without match_end and missing server
   assert.equal(summary.finished, false);
   assert.equal(summary.durationSec, 40);
   assert.equal(summary.bytesPerSnapshot, null);
+  assert.equal(summary.bytesPerSnapshotEstimated, false);
   assert.equal(summary.slowestServerTickMs, null);
 
   const table = formatLagTable(summary);
   assert.match(table, /\(unfinished\)/);
   assert.match(table, /\| Bytes per snapshot \| n\/a \|/);
+  assert.doesNotMatch(table, /is an estimate/);
   assert.match(table, /\| Slowest server tick \| n\/a \|/);
 });
 
@@ -256,11 +264,12 @@ test('parseArgs validates flags and CLI runs end-to-end on a JSONL file', () => 
 
     const mdOut = execFileSync(process.execPath, [SCRIPT_PATH, logFile], { encoding: 'utf8' });
     assert.match(mdOut, /\| Metric \| Value \|/);
-    assert.match(mdOut, /\| Bytes per snapshot \| 3,000 B \|/);
+    assert.match(mdOut, /\| Bytes per snapshot \| 3,000 B \(est\.\) \|/);
 
     const jsonOut = execFileSync(process.execPath, [SCRIPT_PATH, logFile, '--json'], { encoding: 'utf8' });
     const parsed = JSON.parse(jsonOut);
     assert.equal(parsed.bytesPerSnapshot, 3000);
+    assert.equal(parsed.bytesPerSnapshotEstimated, true);
     assert.equal(parsed.slowestServerTickMs, 3.2);
     assert.equal(parsed.socketGapMs.max, 201);
     assert.equal(parsed.gapCounts.browser, 1);
@@ -408,3 +417,192 @@ test('legacy samples show missing diagnostics as n/a and no gap breakdown when b
     assert.ok(table.split('\n').some(line => line.includes(label) && line.endsWith('| n/a |')), label);
   }
 });
+
+test('analyzeLag divides the match\'s own snapshot bytes by its own sends, whatever else the server sent', async () => {
+  const matchId = 'eeee5555-0000-4000-8000-000000000005';
+  const otherMatchId = 'ffff6666-0000-4000-8000-000000000006';
+  const events = makeSyntheticMatch({ matchId, durationSec: 3 });
+  const samples = events.filter(e => e.type === 'server_sample');
+  // Two idle sockets, admin polling and another match all add to outgoingBytes and connections.
+  for (const sample of samples) Object.assign(sample, { connections: 3, outgoingBytes: 250_000 });
+  samples[0].matchSnapshots = { [matchId]: { bytes: 24_000, sends: 20 }, [otherMatchId]: { bytes: 90_000, sends: 20 } };
+  samples[1].matchSnapshots = { [matchId]: { bytes: 20_000, sends: 20 } };
+  samples[2].matchSnapshots = { [otherMatchId]: { bytes: 70_000, sends: 10 } };
+  // The final frame goes out after match_end, so the next sample reports it.
+  events.push({ type: 'server_sample', at: '2026-12-16T04:00:03.400Z', roomId: null, matchId: null, tick: null,
+    connections: 3, ticks: 8, outgoingBytes: 40_000, matchSnapshots: { [matchId]: { bytes: 6_000, sends: 1 } } });
+
+  const summary = await analyzeLag(events);
+  assert.equal(summary.bytesPerSnapshot, Math.round(50_000 / 41));
+  assert.equal(summary.bytesPerSnapshotEstimated, false);
+  const table = formatLagTable(summary);
+  assert.match(table, /\| Bytes per snapshot \| 1,220 B \|/);
+  assert.doesNotMatch(table, /\(est\.\)|is an estimate/);
+
+  // Without the counters the same log falls back to the estimate, which the extra traffic skews.
+  for (const event of events) delete event.matchSnapshots;
+  const legacy = await analyzeLag(events);
+  assert.equal(legacy.bytesPerSnapshotEstimated, true);
+  assert.equal(legacy.bytesPerSnapshot, Math.round(250_000 / 60));
+});
+
+test('Game counts each match\'s snapshot frames as sent, without dropped or paused ones', () => {
+  let now = 0;
+  const game = new Game({ now: () => now });
+  game.configure({ botFillEnabled: false });
+  const sent = new Map();
+  let dropping = false;
+  // Returns the payload bytes, like the server's send, or 0 for a frame it drops.
+  const sender = matchOf => (type, fields) => {
+    if (dropping) return 0;
+    const bytes = Buffer.isBuffer(fields) ? fields.length : Buffer.byteLength(JSON.stringify({ v: 0, type, ...fields }));
+    if (type === 'snapshot') {
+      const totals = sent.get(matchOf()) ?? { bytes: 0, sends: 0 };
+      totals.bytes += bytes;
+      totals.sends++;
+      sent.set(matchOf(), totals);
+    }
+    return bytes;
+  };
+  const json = game.connect(sender(() => json.room.matchId));
+  game.handle(json, { type: 'create_room', displayName: 'Json' });
+  const binary = game.connect(sender(() => binary.room.matchId), { binarySnapshots: true, collapseSnapshots: true });
+  game.handle(binary, { type: 'join_room', displayName: 'Binary', inviteCode: json.room.inviteCode });
+  const other = game.connect(sender(() => other.room.matchId));
+  game.handle(other, { type: 'create_room', displayName: 'Other' });
+  game.controlMatch(json.room, 'start');
+  game.controlMatch(other.room, 'start');
+  for (let i = 0; i < 5; i++) {
+    now += 50;
+    game.tick();
+  }
+  dropping = true;
+  now += 50;
+  game.tick();
+  dropping = false;
+  // The binary seat has not acknowledged a snapshot for a second, so the server pauses it.
+  now += 1000;
+  game.tick();
+
+  const { matchId } = json.room;
+  assert.equal(sent.get(matchId).sends, 2 + 5 * 2 + 1);
+  assert.equal(sent.get(other.room.matchId).sends, 1 + 5 + 1);
+  assert.deepEqual(game.drainMatchSnapshotStats(), Object.fromEntries(sent));
+  assert.equal(game.drainMatchSnapshotStats(), null);
+});
+
+// A 100×100 open map with no bots or power-ups, so every run sends frames of the same sizes.
+const OPEN_MAP = Object.freeze({ width: 100, height: 100, tiles: '.'.repeat(100 * 100) });
+const V9_QUERY = 'snapshot=binary-v2&squadRank=1&standings=1&collapseShape=1&symmetricFinal=1&powerUps=1&heal=1' +
+  '&bombPass=1&fastFuse=1&curses=1&aoi=1';
+
+// Plays one 2.3-second match for a single version 9 client on a local server and returns the event log and the
+// sizes of the snapshot frames the client received. idleLobby adds a second socket that waits in another room's
+// lobby, and a /health request every second. The 1-second sampler runs on mocked timers, every 20 ticks.
+async function runLocalMatch(t, { idleLobby }) {
+  const dir = mkdtempSync(join(tmpdir(), 'keystone-lag-live-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const eventLogPath = join(dir, 'events.jsonl');
+  const server = createGameServer({ autoTick: false, eventLogPath, map: OPEN_MAP, powerUpShare: 0 });
+  const sockets = [];
+  let matchId, frames;
+  try {
+    server.game.configure({ botFillEnabled: false });
+    const { port } = await server.listen(0);
+    const open = async query => {
+      const socket = new WebSocket(`ws://127.0.0.1:${port}/ws${query}`);
+      sockets.push(socket);
+      const peer = { socket, messages: [], frames: [], wake: () => {} };
+      socket.on('message', (data, isBinary) => {
+        if (isBinary) {
+          peer.frames.push(data.length);
+          socket.send(JSON.stringify({ v: 0, type: 'snapshot_ack', tick: data.readUInt32LE(1) }));
+        } else {
+          peer.messages.push(JSON.parse(data));
+        }
+        peer.wake();
+      });
+      peer.until = predicate => new Promise((resolve, reject) => {
+        const timer = setTimeout(() => reject(new Error('Timed out waiting for the server')), 5000);
+        peer.wake = () => {
+          if (!predicate()) return;
+          clearTimeout(timer);
+          peer.wake = () => {};
+          resolve();
+        };
+        peer.wake();
+      });
+      await once(socket, 'open');
+      return peer;
+    };
+
+    const player = await open(`?${V9_QUERY}`);
+    player.socket.send(JSON.stringify({ v: 0, type: 'create_room', requestId: 1, displayName: 'Active' }));
+    await player.until(() => player.messages.some(m => m.type === 'joined'));
+    if (idleLobby) {
+      const idle = await open('');
+      idle.socket.send(JSON.stringify({ v: 0, type: 'create_room', requestId: 1, displayName: 'Idle' }));
+      await idle.until(() => idle.messages.some(m => m.type === 'joined'));
+    }
+    const room = [...server.game.rooms.values()]
+      .find(r => [...r.members].some(member => member.player.displayName === 'Active'));
+    assert.ok(server.game.controlMatch(room, 'start'));
+    await player.until(() => player.frames.length === 1);
+    for (let tick = 1; tick <= 45; tick++) {
+      server.tick();
+      await player.until(() => player.frames.length === tick + 1);
+      if (tick % 20 === 0) {
+        if (idleLobby) await (await fetch(`http://127.0.0.1:${port}/health`)).json();
+        t.mock.timers.tick(1000);
+      }
+    }
+    assert.ok(server.game.controlMatch(room, 'end'));
+    await player.until(() => player.frames.length === 47);
+    // No match is playing now, but the frames since the last sample still go out in one more.
+    t.mock.timers.tick(1000);
+    matchId = room.matchId;
+    frames = player.frames;
+  } finally {
+    for (const socket of sockets) socket.terminate();
+    await server.close();
+  }
+  const events = readFileSync(eventLogPath, 'utf8').trim().split('\n').map(line => JSON.parse(line));
+  return { matchId, frames, events };
+}
+
+test('bytes per snapshot from a local server matches the frames received and ignores an idle lobby connection',
+  { timeout: 30_000 }, async t => {
+    t.mock.timers.enable({ apis: ['setInterval'] });
+    const alone = await runLocalMatch(t, { idleLobby: false });
+    const withIdle = await runLocalMatch(t, { idleLobby: true });
+
+    const summaries = [];
+    for (const { matchId, frames, events } of [alone, withIdle]) {
+      const samples = events.filter(e => e.type === 'server_sample');
+      const counted = samples.map(s => s.matchSnapshots?.[matchId]).filter(Boolean);
+      const received = frames.reduce((a, b) => a + b, 0);
+      // The tick 0 frame and ticks 1 to 20, ticks 21 to 40, then ticks 41 to 45 and the result frame.
+      assert.deepEqual(counted.map(c => c.sends), [21, 20, 6]);
+      assert.equal(counted.reduce((sum, c) => sum + c.bytes, 0), received);
+      const end = events.findIndex(e => e.type === 'match_end' && e.matchId === matchId);
+      assert.ok(events.findIndex(e => e === samples.at(-1)) > end, 'the last frames are reported after match_end');
+
+      const summary = await analyzeLag(events);
+      assert.equal(summary.matchId, matchId);
+      assert.equal(summary.bytesPerSnapshotEstimated, false);
+      assert.equal(summary.bytesPerSnapshot, Math.round(received / frames.length));
+      summaries.push(summary);
+    }
+    assert.equal(withIdle.events.filter(e => e.type === 'server_sample')[0].connections, 2);
+    assert.deepEqual(withIdle.frames, alone.frames);
+    assert.equal(summaries[1].bytesPerSnapshot, summaries[0].bytesPerSnapshot);
+
+    // The older estimate counts the idle socket as a recipient, which is the bug this replaces.
+    const legacy = [];
+    for (const { events } of [alone, withIdle]) {
+      for (const event of events) delete event.matchSnapshots;
+      legacy.push(await analyzeLag(events));
+    }
+    assert.ok(legacy.every(summary => summary.bytesPerSnapshotEstimated));
+    assert.notEqual(legacy[1].bytesPerSnapshot, legacy[0].bytesPerSnapshot);
+  });

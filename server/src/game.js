@@ -536,6 +536,8 @@ export class Game {
     this.recentResults = [];
     this.resumeSeats = new Map();
     this.reconnects = 0;
+    // Snapshot bytes and frames sent per match ID since the last drainMatchSnapshotStats() call (#447).
+    this.matchSnapshotStats = new Map();
   }
   recordEvent(room, type, fields) {
     this.onEvent?.({ type, at: new Date().toISOString(), roomId: room.roomId,
@@ -1363,8 +1365,26 @@ export class Game {
       client.serverMaxAckLagTicks = Math.max(client.serverMaxAckLagTicks ?? 0, room.tick - client.lastAckTick);
     }
     const before = client.bufferedAmount();
-    client.send('snapshot', payload);
+    // send returns the payload bytes it gave the socket, and nothing for a frame it dropped.
+    const bytes = client.send('snapshot', payload);
     client.serverMaxBufferedBytes = Math.max(client.serverMaxBufferedBytes, before, client.bufferedAmount());
+    if (bytes > 0) {
+      const stats = this.matchSnapshotStats.get(room.matchId);
+      if (stats) {
+        stats.bytes += bytes;
+        stats.sends++;
+      } else {
+        this.matchSnapshotStats.set(room.matchId, { bytes, sends: 1 });
+      }
+    }
+  }
+  // { [matchId]: { bytes, sends } } for the snapshot frames sent since the last call, or null if there were none.
+  // Keyed by match rather than room, so a match that ends or a room that is discarded between calls still counts.
+  drainMatchSnapshotStats() {
+    if (!this.matchSnapshotStats.size) return null;
+    const stats = Object.fromEntries(this.matchSnapshotStats);
+    this.matchSnapshotStats.clear();
+    return stats;
   }
   snapshot(room, recipients = room.members, { forceFull = false, sync = false, tileChanges = [], hitsByAttacker } = {}) {
     const elapsedMs = room.tick * TICK_MS;
