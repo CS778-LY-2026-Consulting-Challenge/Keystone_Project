@@ -4,6 +4,8 @@ Node.js game service with [JSON v0 control messages](../shared/protocol-v0.md), 
 
 Island matches with `collapseShape=1&symmetricFinal=1` on every human connection use a centered 196-tile octagon for the last wave. See the [collapse rules](../shared/protocol-v0.md#collapse-and-results-107) for older clients.
 
+The island's coastline masks, and the tiles each standard wave sinks, are built once per server process, on the first island match, and every match after that shares them, so neither a match start nor a collapse wave rebuilds them (#446). A wave at any other inset still scans the whole map.
+
 ## Run locally
 
 For playtest analysis, see [what the event log collects and how to download it](ADMIN.md#playtest-events-116). The local default is `server/data/playtest.jsonl`.

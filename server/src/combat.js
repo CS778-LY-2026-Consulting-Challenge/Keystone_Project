@@ -10,6 +10,8 @@ const EXPLOSION_DURATION_MS = 650;
 export const MAX_HEARTS = 3;
 export const ISLAND_INSET_SCALE = 87;
 const ISLAND_MAP_SIZE = 100;
+// The last standard island wave, which symmetricFinal clips to the central arena.
+const ISLAND_FINAL_INSET = 45;
 
 const blastDirections = [directions.up, directions.down, directions.left, directions.right];
 // How far from a knocked-out player their power-ups can land (#270).
@@ -122,7 +124,7 @@ export function buildIslandSafeMask(width, height, solid, distSq, inset, symmetr
   const size = width * height;
   const thresholdSq = (inset * ISLAND_INSET_SCALE) * (inset * ISLAND_INSET_SCALE);
   const provSafe = new Uint8Array(size);
-  if (symmetricFinal && inset === 45 && width === ISLAND_MAP_SIZE && height === ISLAND_MAP_SIZE) {
+  if (symmetricFinal && inset === ISLAND_FINAL_INSET && width === ISLAND_MAP_SIZE && height === ISLAND_MAP_SIZE) {
     // Wave 9: cut 5+4+3+2+1 cells off each corner of the central 16 by 16.
     for (let y = 42; y <= 57; y++) {
       const cut = Math.max(0, 47 - y, y - 52);
@@ -189,6 +191,54 @@ export function buildIslandSafeMask(width, height, solid, distSq, inset, symmetr
   return safe;
 }
 
+// The standard island waves (shared/protocol-v0.md), plus inset 0 for the starting land. Their masks are built once
+// per map and process, not at match start or on the tick a wave first needs one (#446).
+export const ISLAND_COLLAPSE_INSETS = Object.freeze([0, 5, 10, 15, 20, 25, 30, 35, 40, 45]);
+// Island tiles string -> the read-only collapse geometry built from it. Combat never writes to these arrays.
+const ISLAND_COLLAPSE_CACHE = new Map();
+
+// The read-only coastline collapse geometry for an island map: distance from the ocean, the starting '#' walls, and per
+// standard inset the safe-land mask and the land tiles that a wave at that inset sinks, in ascending tile order.
+// Returns null for maps that collapse as a rectangle. Builds both the symmetric and the legacy final wave on first use.
+export function islandCollapseGeometry({ width, height, tiles, name }, symmetricFinal = false) {
+  if (name !== 'island' || width !== ISLAND_MAP_SIZE || height !== ISLAND_MAP_SIZE) return null;
+  const key = typeof tiles === 'string' ? tiles : Array.from(tiles).join('');
+  let entry = ISLAND_COLLAPSE_CACHE.get(key);
+  if (entry === undefined) {
+    entry = buildIslandCollapseGeometry(width, height, key);
+    ISLAND_COLLAPSE_CACHE.set(key, entry);
+  }
+  return entry && (symmetricFinal ? entry.symmetric : entry.legacy);
+}
+
+function buildIslandCollapseGeometry(width, height, tiles) {
+  const distSq = buildIslandDistSq(width, height, tiles);
+  if (!distSq) return null;
+  const initialSolid = Uint8Array.from(tiles, tile => (tile === '#' ? 1 : 0));
+  const variant = (symmetricFinal, shared) => {
+    const safeMasks = new Map();
+    const waveTiles = new Map();
+    for (const inset of ISLAND_COLLAPSE_INSETS) {
+      // Only the last wave differs between the two variants.
+      if (shared && inset !== ISLAND_FINAL_INSET) {
+        safeMasks.set(inset, shared.safeMasks.get(inset));
+        waveTiles.set(inset, shared.waveTiles.get(inset));
+        continue;
+      }
+      const mask = buildIslandSafeMask(width, height, initialSolid, distSq, inset, symmetricFinal);
+      safeMasks.set(inset, mask);
+      const sunk = [];
+      for (let i = 0; i < mask.length; i++) {
+        if (distSq[i] > 0 && mask[i] === 0) sunk.push(i);
+      }
+      waveTiles.set(inset, Int32Array.from(sunk));
+    }
+    return { distSq, initialSolid, safeMasks, waveTiles };
+  };
+  const legacy = variant(false, null);
+  return { legacy, symmetric: variant(true, legacy) };
+}
+
 export class Combat {
   constructor({ width, height, tiles, name }, tickMs, { coastlineCollapse = false, symmetricFinal = false, powerUpShare = 0,
     enabledPowerUps = DEFAULT_ENABLED_POWER_UPS, random = Math.random, fuseMs = FUSE_MS,
@@ -210,14 +260,14 @@ export class Combat {
         }
       });
     }
-    this.islandDistSq = coastlineCollapse && name === 'island' && width === ISLAND_MAP_SIZE && height === ISLAND_MAP_SIZE
-      ? buildIslandDistSq(width, height, this.tiles)
-      : null;
-    this.initialSolid = this.islandDistSq
-      ? Uint8Array.from(this.tiles, tile => (tile === '#' ? 1 : 0))
-      : null;
-    this.symmetricFinal = Boolean(this.islandDistSq && symmetricFinal);
-    this.safeMasks = new Map();
+    // Shared, read-only island geometry: built once per process, so neither match start nor a wave rebuilds it (#446).
+    const island = coastlineCollapse ? islandCollapseGeometry({ width, height, tiles, name }, symmetricFinal) : null;
+    this.islandDistSq = island?.distSq ?? null;
+    this.initialSolid = island?.initialSolid ?? null;
+    this.symmetricFinal = Boolean(island && symmetricFinal);
+    // Masks for other insets are built on first use and kept by this match only.
+    this.safeMasks = new Map(island?.safeMasks);
+    this.waveTiles = island?.waveTiles ?? null;
     this.tickMs = tickMs;
     this.bombs = new Map();
     // Player ID to the number of that player's bombs on the map.
@@ -478,16 +528,22 @@ export class Combat {
 
   collapse(inset, tick, players, onKnockout) {
     const changes = [];
-    const safeMask = this.collapseSafeMask(inset);
-    for (let y = 0; y < this.height; y++) {
-      for (let x = 0; x < this.width; x++) {
-        if (this.isSafeAtInset(x, y, inset, safeMask)) continue;
-        const tile = y * this.width + x;
+    const sunk = this.waveTiles?.get(inset);
+    if (sunk) {
+      // A standard island wave: visit only the land it sinks, in the same tile order as the full scan below.
+      for (const tile of sunk) {
         if (this.tiles[tile] === '~') continue;
-        this.tiles[tile] = '~';
-        this.hiddenPowerUps.delete(tile);
-        this.removeBomb(tile);
-        changes.push({ x, y, tile: '~' });
+        this.sinkTile(tile, changes);
+      }
+    } else {
+      const safeMask = this.collapseSafeMask(inset);
+      for (let y = 0; y < this.height; y++) {
+        for (let x = 0; x < this.width; x++) {
+          if (this.isSafeAtInset(x, y, inset, safeMask)) continue;
+          const tile = y * this.width + x;
+          if (this.tiles[tile] === '~') continue;
+          this.sinkTile(tile, changes);
+        }
       }
     }
     for (const player of players) {
@@ -498,6 +554,13 @@ export class Combat {
       onKnockout?.(player);
     }
     return changes;
+  }
+
+  sinkTile(tile, changes) {
+    this.tiles[tile] = '~';
+    this.hiddenPowerUps.delete(tile);
+    this.removeBomb(tile);
+    changes.push({ x: tile % this.width, y: Math.floor(tile / this.width), tile: '~' });
   }
 
   advance(tick, players, onHit) {
