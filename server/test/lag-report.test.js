@@ -243,6 +243,7 @@ test('parseArgs validates flags and CLI runs end-to-end on a JSONL file', () => 
   try {
     const logFile = join(dir, 'playtest.jsonl');
     const events = makeSyntheticMatch({ durationSec: 30 });
+    Object.assign(events.find(e => e.type === 'client_sample'), { maxSocketGapMs: 201, maxFrameMs: 160 });
     writeFileSync(logFile, events.map(e => JSON.stringify(e)).join('\n') + '\n\n');
 
     const mdOut = execFileSync(process.execPath, [SCRIPT_PATH, logFile], { encoding: 'utf8' });
@@ -253,6 +254,9 @@ test('parseArgs validates flags and CLI runs end-to-end on a JSONL file', () => 
     const parsed = JSON.parse(jsonOut);
     assert.equal(parsed.bytesPerSnapshot, 3000);
     assert.equal(parsed.slowestServerTickMs, 3.2);
+    assert.equal(parsed.socketGapMs.max, 201);
+    assert.equal(parsed.gapCounts.browser, 1);
+    assert.equal(parsed.gaps[0].cause, 'browser');
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -353,4 +357,46 @@ test('analyzeLag skips countdown server_samples for bytesPerSnapshot, handles mi
   assert.equal(summary.slowestServerTickMs, 19.5);
   assert.equal(summary.skippedSamples, 3);
   assert.match(formatLagTable(summary), /Warning: 3 periodic samples were skipped/);
+});
+
+test('lag report attributes each delayed window once, with server before browser before network', async () => {
+  const events = makeSyntheticMatch({ durationSec: 30 });
+  const clients = events.filter(e => e.type === 'client_sample');
+  const servers = events.filter(e => e.type === 'server_sample');
+  Object.assign(clients[0], { maxSocketGapMs: 199, maxSnapshotGapMs: 199 });
+  Object.assign(clients[1], { maxSocketGapMs: 200, maxFrameMs: 180 });
+  Object.assign(servers[3], { maxTickGapMs: 150, eventLoopDelayP99Ms: 11.123, eventLoopDelayMaxMs: 27 });
+  // The pause exactly six seconds earlier counts. A future stall must not affect the next window.
+  Object.assign(clients[2], { maxSnapshotGapMs: 300, maxSocketGapMs: 250, maxFrameMs: 150 });
+  servers[15].tickMaxMs = 100;
+  Object.assign(clients[3], { maxSnapshotGapMs: 301 });
+  Object.assign(clients[4], { maxSocketGapMs: 320, serverMaxSendGapMs: 150, maxFrameMs: 200 });
+  Object.assign(clients[5], { maxSocketGapMs: 410, serverMaxSendGapMs: 149, maxFrameMs: 149,
+    serverMaxBufferedBytes: 2048, serverMaxAckLagTicks: 9, dpr: 1.5, canvasWidth: 2160, canvasHeight: 1350 });
+  Object.assign(servers[29], { maxTickGapMs: 149, tickMaxMs: 99, eventLoopDelayP99Ms: 10, eventLoopDelayMaxMs: 40 });
+  const summary = await analyzeLag(events);
+  assert.deepEqual(summary.gapCounts, { total: 5, server: 3, browser: 1, network: 1 });
+  assert.deepEqual(summary.gaps.map(g => [g.gapMs, g.cause]), [
+    [200, 'server'], [300, 'browser'], [301, 'server'], [320, 'server'], [410, 'network'],
+  ]);
+  assert.deepEqual(summary.socketGapMs, { p50: 250, p90: 410, p99: 410, max: 410 });
+  const table = formatLagTable(summary);
+  for (const part of ['DPR 1.5', 'canvas 2160×1350', '250 / 410 / 410 / 410 ms',
+    'Server send gap max | 150.000 ms', 'Server max buffered bytes | 2,048 B',
+    'Server max ack lag | 9 ticks', 'Max tick gap | 150.000 ms', '11.123 ms / 40.000 ms',
+    'Gaps >= 200 ms: 5 total (server: 3, browser: 1, network: 1)',
+    clients[5].at + ' · player 1 · 410 ms · network']) assert.ok(table.includes(part), part);
+});
+
+test('legacy samples show missing diagnostics as n/a and no gap breakdown when below threshold', async () => {
+  const summary = await analyzeLag(makeSyntheticMatch({ durationSec: 10 }));
+  assert.deepEqual(summary.gaps, []);
+  assert.equal(summary.socketGapMs.max, null);
+  const table = formatLagTable(summary);
+  assert.match(table, /Gaps >= 200 ms: 0 total/);
+  assert.doesNotMatch(table, /DPR|canvas| · player /);
+  for (const label of ['Socket gap', 'Server send gap max', 'Server max buffered bytes', 'Server max ack lag',
+    'Max tick gap', 'Event-loop delay']) {
+    assert.ok(table.split('\n').some(line => line.includes(label) && line.endsWith('| n/a |')), label);
+  }
 });

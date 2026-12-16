@@ -14,8 +14,10 @@ signal status_changed(new_status: Status)
 signal room_joined
 ## Emitted whenever a validated `queue_status` arrives for the active `find_match` request (#373).
 signal queue_status_changed(queue_status: Dictionary)
-## Emitted after decoding a recognized JSON message or a binary snapshot.
+## Carries control messages and, when no batch listener is connected, individual snapshots.
 signal message_received(message: Dictionary)
+## In tick order, once per socket drain or before changing match or connection.
+signal snapshots_received(snapshots: Array[Dictionary])
 signal match_input_suspended
 ## Emitted with true when no message has arrived for STALL_NOTICE_MSEC during an active match, and with false
 ## when one arrives again or the match ends or is left. The screen shows a reconnecting notice in between (#114).
@@ -130,12 +132,16 @@ var _max_frame_msec := 0
 var _frame_snapshots := 0
 var _max_snapshots_per_frame := 0
 var _draining_packets := false
+var _drained_snapshots: Array[Dictionary] = []
+var _queued_full_map := false
 var _pending_sample_pong: Dictionary = {}
 var _pending_sample_ping := -1
 var _last_frame_msec := -1
 var _last_snapshot_msec := -1
 var _last_sample_tick := -1
 var _max_snapshot_gap := 0
+var _last_socket_msec := -1
+var _max_socket_gap := 0
 var _skipped_ticks := 0
 var _received_snapshots := 0
 var _match_map_size := Vector2i.ZERO
@@ -192,6 +198,7 @@ func _set_page_visible(visible: bool) -> void:
 	_frame_snapshots = 0
 	_last_frame_msec = -1
 	_last_snapshot_msec = -1
+	_last_socket_msec = -1
 	_last_sample_tick = -1
 	if _page_visible:
 		# The first Godot FPS update can include the hidden interval. Allow a
@@ -451,6 +458,38 @@ static func _browser_family(agent: String) -> String:
 	return "other"
 
 
+static func _display_metrics(scale: float, pixels: Vector2i) -> Dictionary:
+	return {
+		"dpr": roundf(clampf(scale, 0.25, 16.0) * 100.0) / 100.0,
+		"canvasWidth": clampi(pixels.x, 1, 32768),
+		"canvasHeight": clampi(pixels.y, 1, 32768),
+	}
+
+
+static func _sample_display() -> Dictionary:
+	var scale := 1.0
+	var pixels := DisplayServer.window_get_size()
+	if OS.has_feature("web"):
+		var window := JavaScriptBridge.get_interface("window")
+		if window != null:
+			var render_scale := 1.0
+			if window.devicePixelRatio != null:
+				render_scale = float(window.devicePixelRatio)
+			if window.keystoneScreenPixelRatio != null:
+				scale = float(window.keystoneScreenPixelRatio)
+			else:
+				scale = render_scale
+			pixels = Vector2i(roundi(window.innerWidth * render_scale), roundi(window.innerHeight * render_scale))
+		var document := JavaScriptBridge.get_interface("document")
+		if document != null:
+			var canvas: Variant = document.querySelector("canvas")
+			if canvas != null:
+				pixels = Vector2i(int(canvas.width), int(canvas.height))
+	else:
+		scale = DisplayServer.screen_get_scale()
+	return _display_metrics(scale if scale > 0 else 1.0, pixels)
+
+
 func _report_sample(message: Dictionary, measured_ping: int = -1) -> void:
 	if not _client_samples or not _in_match or _match_finished or not _page_visible:
 		return
@@ -465,15 +504,17 @@ func _report_sample(message: Dictionary, measured_ping: int = -1) -> void:
 		browser = _browser_family(str(JavaScriptBridge.get_interface("navigator").userAgent))
 		var screen := JavaScriptBridge.get_interface("screen")
 		size = Vector2i(int(screen.width), int(screen.height))
-	var sent := send({"type": "client_sample", "matchId": _match_id, "sentMs": sent_ms, "pingMs": mini(ping, 60000),
+	var sample := {"type": "client_sample", "matchId": _match_id, "sentMs": sent_ms, "pingMs": mini(ping, 60000),
 		"minFps": _fps_min, "lowFpsMs": mini(_low_fps_msec, 60000),
 		"maxFrameMs": mini(_max_frame_msec, 60000),
 		"maxSnapshotsPerFrame": mini(_max_snapshots_per_frame, 60000),
+		"maxSocketGapMs": mini(_max_socket_gap, 60000),
 		"maxSnapshotGapMs": mini(_max_snapshot_gap, 60000), "skippedTicks": mini(_skipped_ticks, 60000),
 		"snapshots": mini(_received_snapshots, 60000),
 		"fps": clampi(roundi(Engine.get_frames_per_second()), 0, 1000), "browser": browser,
-		"width": clampi(size.x, 1, 32768), "height": clampi(size.y, 1, 32768)})
-	if sent:
+		"width": clampi(size.x, 1, 32768), "height": clampi(size.y, 1, 32768)}
+	sample.merge(_sample_display())
+	if send(sample):
 		_reset_sample_window()
 
 
@@ -484,6 +525,7 @@ func _reset_sample_window() -> void:
 	_frame_snapshots = 0
 	_max_snapshots_per_frame = 0
 	_max_snapshot_gap = 0
+	_max_socket_gap = 0
 	_skipped_ticks = 0
 	_received_snapshots = 0
 
@@ -496,16 +538,20 @@ func _drain_socket_packets(drop_binary: bool = false) -> bool:
 		return false
 	var socket := _socket
 	socket.poll()
+	# All packets in this poll are already available. A slow synchronous listener
+	# for the first one must not make the next one look late.
+	var read_now := Time.get_ticks_msec()
 	_draining_packets = true
 	# Read packets in every state: an error and the close after it can arrive in the same poll.
 	# The web build keeps those packets after the close. The desktop build drops them (Godot 4.7).
 	while _socket == socket and socket.get_available_packet_count() > 0:
 		var packet := socket.get_packet()
 		if socket.was_string_packet():
-			_handle_text(packet.get_string_from_utf8())
+			_handle_text(packet.get_string_from_utf8(), read_now)
 		elif not drop_binary:
-			_handle_binary(packet)
+			_handle_binary(packet, read_now)
 	_draining_packets = false
+	_flush_snapshots()
 	var still_same_socket := _socket == socket
 	if still_same_socket and not _pending_sample_pong.is_empty():
 		var pong := _pending_sample_pong
@@ -516,22 +562,50 @@ func _drain_socket_packets(drop_binary: bool = false) -> bool:
 	return still_same_socket
 
 
-func _handle_binary(packet: PackedByteArray) -> void:
+func _flush_snapshots() -> void:
+	if _drained_snapshots.is_empty():
+		return
+	var batch := _drained_snapshots
+	_drained_snapshots = []
+	_queued_full_map = false
+	snapshots_received.emit(batch)
+
+
+func _deliver_snapshot(snapshot: Dictionary) -> void:
+	if not snapshots_received.has_connections():
+		message_received.emit(snapshot)
+		return
+	_drained_snapshots.append(snapshot)
+	_queued_full_map = _queued_full_map or snapshot.has("fullTiles")
+	if not _draining_packets:
+		_flush_snapshots()
+
+
+func _handle_binary(packet: PackedByteArray, read_now: int = Time.get_ticks_msec()) -> void:
 	if _resume_token.is_empty() or not _page_visible:
 		return
 	var snapshot := SnapshotCodec.decode(packet, _match_roster, _match_map_size)
 	if snapshot.is_empty():
 		return
-	if not snapshot.has("fullTiles") and (_waiting_for_full_map or int(snapshot.mapBaseTick) > _last_applied_tick):
+	# A batch listener applies the earlier maps in order, after the drain.
+	var needs_full_map := _waiting_for_full_map and not _queued_full_map
+	var available_tick := _last_applied_tick
+	if snapshots_received.has_connections():
+		if not _drained_snapshots.is_empty():
+			available_tick = int(_drained_snapshots.back().tick)
+		var recovery: bool = needs_full_map and snapshot.has("fullTiles") and snapshot.tick == available_tick
+		if snapshot.tick <= available_tick and not recovery:
+			return
+	if not snapshot.has("fullTiles") and (needs_full_map or int(snapshot.mapBaseTick) > available_tick):
 		_request_snapshot(false, true)
 		return
 	_last_message_msec = Time.get_ticks_msec()
 	snapshot["matchId"] = _match_id
 	snapshot["elapsedMs"] = floori(int(snapshot.tick) * 1000.0 / _tick_rate_hz)
-	_attach_match_state(snapshot)
+	_attach_match_state(snapshot, read_now)
 	if snapshot.has("result"):
 		_match_finished = true
-	message_received.emit(snapshot)
+	_deliver_snapshot(snapshot)
 
 
 ## Called by the match screen after both the map and players have been applied.
@@ -602,6 +676,7 @@ func _start(display_name: String, code: String, create_new_room: bool, character
 
 
 func _open_socket() -> void:
+	_flush_snapshots()
 	_retry_at_msec = -1
 	_request_sent = false
 	_joined_on_socket = false
@@ -670,7 +745,7 @@ func _send_room_request() -> void:
 	send(message)
 
 
-func _handle_text(text: String) -> void:
+func _handle_text(text: String, read_now: int = Time.get_ticks_msec()) -> void:
 	var message: Variant = JSON.parse_string(text)
 	if not (message is Dictionary):
 		push_warning("Connection: ignored a message that is not a JSON object.")
@@ -689,6 +764,11 @@ func _handle_text(text: String) -> void:
 		return
 	message.v = PROTOCOL_VERSION
 	var type: String = message.type
+	if type in ["match_start", "error", "joined", "lobby_state"]:
+		var socket := _socket
+		_flush_snapshots()
+		if socket != _socket:
+			return
 	if type == "queue_status":
 		if _finding_match and not _cancel_matchmaking_pending and _is_reply_to_request(message):
 			_last_message_msec = Time.get_ticks_msec()
@@ -749,8 +829,10 @@ func _handle_text(text: String) -> void:
 	if type == "snapshot":
 		if not _in_match or message.matchId != _match_id or message.tick <= _last_json_snapshot_tick:
 			return
+		if not _drained_snapshots.is_empty() and message.tick <= _drained_snapshots.back().tick:
+			return
 		_last_json_snapshot_tick = message.tick
-		_attach_match_state(message)
+		_attach_match_state(message, read_now)
 	_last_message_msec = Time.get_ticks_msec()
 	if type == "joined":
 		_on_joined(message)
@@ -760,6 +842,9 @@ func _handle_text(text: String) -> void:
 		_on_match_start(message)
 	elif _in_match and type == "snapshot" and message.get("result") is Dictionary:
 		_match_finished = true
+	if type == "snapshot":
+		_deliver_snapshot(message)
+		return
 	message_received.emit(message)
 	if type == "error":
 		_on_error(message)
@@ -835,6 +920,7 @@ func _on_match_start(message: Dictionary) -> void:
 	_reset_sample_window()
 	_last_frame_msec = -1
 	_last_snapshot_msec = -1
+	_last_socket_msec = -1
 	_last_sample_tick = -1
 	_in_match = true
 	_resume_token = str(message.get("resumeToken", ""))
@@ -862,14 +948,16 @@ func _on_match_start(message: Dictionary) -> void:
 		_match_roster.append({"playerId": member.playerId, "squadId": member.squadId})
 
 
-func _attach_match_state(snapshot: Dictionary) -> void:
+func _attach_match_state(snapshot: Dictionary, read_now: int = Time.get_ticks_msec()) -> void:
 	if _client_samples and _page_visible and snapshot.tick > _last_sample_tick:
 		var now := Time.get_ticks_msec()
 		# Ignore the intentional pause between spawn and GO.
 		if _last_sample_tick > 0:
+			_max_socket_gap = maxi(_max_socket_gap, read_now - _last_socket_msec)
 			_max_snapshot_gap = maxi(_max_snapshot_gap, now - _last_snapshot_msec)
 			_skipped_ticks += int(snapshot.tick) - _last_sample_tick - 1
 		_last_sample_tick = int(snapshot.tick)
+		_last_socket_msec = read_now
 		_last_snapshot_msec = now
 		_received_snapshots += 1
 		_frame_snapshots += 1
@@ -1000,6 +1088,7 @@ func _schedule_retry() -> void:
 
 
 func _stop(reason: StopReason) -> void:
+	_flush_snapshots()
 	if reason == StopReason.LEFT and _in_match and _socket != null and _socket.get_ready_state() == WebSocketPeer.STATE_OPEN:
 		var leaving_socket := _socket
 		_socket = null
@@ -1065,6 +1154,7 @@ func _update_match_stalled() -> void:
 
 
 func _close_socket() -> void:
+	_flush_snapshots()
 	if _socket != null:
 		_socket.close()
 		_socket = null

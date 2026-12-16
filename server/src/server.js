@@ -1,4 +1,5 @@
 import { createServer } from 'node:http';
+import { monitorEventLoopDelay } from 'node:perf_hooks';
 import { WebSocket, WebSocketServer } from 'ws';
 import { Game, TICK_RATE } from './game.js';
 import { EventLog } from './event-log.js';
@@ -13,10 +14,14 @@ export function createGameServer({ movementSpeed = 5, countdownMs, playAgainCoun
   admissionMs = 30000, pingMs = 30000, maxCatchUpTicks, autoTick = true,
   burst = 240, rate = 60, maxPayload = 4096, maxBuffered = 262144, onError = (error) => console.error('Server error:', error) } = {}) {
   const tickDurations = [];
+  let lastTickStartAt = null;
+  let maxTickGapMs = 0;
   let game;
   let metrics;
   const runTick = () => {
     const start = performance.now();
+    if (lastTickStartAt !== null) maxTickGapMs = Math.max(maxTickGapMs, start - lastTickStartAt);
+    lastTickStartAt = start;
     game.tick();
     metrics.tickDurationMs = performance.now() - start;
     tickDurations.push(metrics.tickDurationMs);
@@ -79,6 +84,8 @@ export function createGameServer({ movementSpeed = 5, countdownMs, playAgainCoun
     });
   });
 
+  const delay = monitorEventLoopDelay({ resolution: 10 });
+  delay.enable();
   let previousSampleAt = performance.now();
   let previousCpu = process.cpuUsage();
   let previousBytes = 0;
@@ -104,10 +111,17 @@ export function createGameServer({ movementSpeed = 5, countdownMs, playAgainCoun
     if ([...game.rooms.values()].some(room => room.phase === 'playing')) {
       eventLog.record({ type: 'server_sample', at: new Date().toISOString(), roomId: null, matchId: null, tick: null,
         connections: metrics.connections, ticks: tickDurations.length, tickP95Ms: p95 ?? null,
+        maxTickGapMs: tickDurations.length < 2 ? null : Math.round(maxTickGapMs * 1000) / 1000,
+        eventLoopDelayP99Ms: delay.count ? Math.round(delay.percentile(99) / 1000) / 1000 : null,
+        eventLoopDelayMaxMs: delay.count ? Math.round(delay.max / 1000) / 1000 : null,
         tickMaxMs: tickDurations.at(-1) ?? null, cpuPercent: metrics.cpuPercent,
         memoryRssBytes: memory.rss, memoryHeapUsedBytes: memory.heapUsed,
         outgoingBytesPerSecond: Math.round(metrics.outgoingBytesPerSecond) });
+    } else {
+      lastTickStartAt = null;
     }
+    maxTickGapMs = 0;
+    delay.reset();
     // Compact [atMs, tickP95Ms, outgoingBytesPerSecond] samples keep poll responses small.
     metricSamples.push([Math.round(now), p95 === undefined ? null : Math.round(p95 * 1000) / 1000,
       Math.round(metrics.outgoingBytesPerSecond)]);
@@ -178,7 +192,7 @@ export function createGameServer({ movementSpeed = 5, countdownMs, playAgainCoun
       socket.send(payload);
     }, { binarySnapshots, collapseSnapshots, rankedSnapshots, standingsSnapshots, powerUpSnapshots, bombPassSnapshots,
       fastFuseSnapshots, healSnapshots, curseSnapshots, coastlineCollapse, symmetricFinal, ghostControls, shortGhostCooldown,
-      ghostDeadline, hitFeedback, combatStats, spectatorStats, startCountdown, close });
+      ghostDeadline, hitFeedback, combatStats, spectatorStats, startCountdown, bufferedAmount: () => socket.bufferedAmount, close });
     const armAdmission = () => {
       if (stopping || admission !== null) return;
       admission = setTimeout(() => {
@@ -224,6 +238,7 @@ export function createGameServer({ movementSpeed = 5, countdownMs, playAgainCoun
     }); },
     async close() {
       tickLoop.stop();
+      delay.disable();
       clearInterval(sampleMetrics);
       for (const timer of timers) clearTimeout(timer);
       for (const socket of wss.clients) socket.terminate();

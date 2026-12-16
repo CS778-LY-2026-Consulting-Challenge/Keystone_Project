@@ -139,20 +139,27 @@ test('playtest log links anonymous participants, successful pickups and bounded 
   assert.doesNotMatch(JSON.stringify(events), /First|Private|displayName|userAgent/);
 });
 
-test('client frame metrics are independently optional, bounded and preserved in JSONL', async t => {
+test('client frame, socket and display metrics are independently optional, bounded and preserved in JSONL', async t => {
   const log = new EventLog(undefined, assert.fail);
   t.after(() => log.close());
   const { first, room, elapse } = match({ onEvent: (event, room) => log.record(event, room) });
   const sample = { v: 0, type: 'client_sample', matchId: room.matchId, browser: 'edge',
     width: 1280, height: 720, pingMs: 54, fps: 60 };
-  for (const key of ['maxFrameMs', 'maxSnapshotsPerFrame']) {
-    for (const value of [-1, 60001, 12.5, '12', true, false, null]) {
+  const invalid = {
+    maxFrameMs: [-1, 60001, 12.5], maxSnapshotsPerFrame: [-1, 60001, 12.5],
+    maxSocketGapMs: [-1, 60001, 12.5], dpr: [0.249, 16.01, NaN, Infinity],
+    canvasWidth: [0, 32769, 1.5], canvasHeight: [0, 32769, 1.5],
+  };
+  for (const [key, values] of Object.entries(invalid)) {
+    for (const value of [...values, '12', true, false, null]) {
       const { error } = decode(JSON.stringify({ ...sample, [key]: value }));
       assert.equal(error?.code, 'INVALID_MESSAGE', key + '=' + value);
     }
   }
   const metrics = [{}, { maxFrameMs: 0 }, { maxSnapshotsPerFrame: 60000 },
-    { maxFrameMs: 60000, maxSnapshotsPerFrame: 0 }];
+    { maxFrameMs: 60000, maxSnapshotsPerFrame: 0 }, { maxSocketGapMs: 0 }, { dpr: 1.25 },
+    { canvasWidth: 1 }, { canvasHeight: 1 }, { dpr: 0.25 },
+    { maxSocketGapMs: 60000, dpr: 16, canvasWidth: 32768, canvasHeight: 32768 }];
   let sentMs = 1;
   for (const fields of metrics) {
     first.send({ type: 'sample_ping', matchId: room.matchId, sentMs: sentMs++ });
@@ -167,7 +174,7 @@ test('client frame metrics are independently optional, bounded and preserved in 
   const samples = events.filter(e => e.type === 'client_sample');
   assert.equal(samples.length, metrics.length);
   for (const [i, fields] of metrics.entries()) {
-    for (const key of ['maxFrameMs', 'maxSnapshotsPerFrame']) {
+    for (const key of Object.keys(invalid)) {
       assert.equal(samples[i][key], fields[key]);
     }
   }

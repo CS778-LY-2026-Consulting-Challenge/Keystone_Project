@@ -199,6 +199,12 @@ The log uses anonymous seat IDs. It excludes real names, nicknames, IP addresses
 | `match_start` | Start reason (`lobby`, `play_again`, `matchmaking`, `admin_start` or `admin_reset`), `playtest: true` for a [playtest](#running-a-playtest-417) match, effective settings, human and bot counts, and `participants` with `playerId`, `squadId` and `playerKind` for each seat. |
 | `match_end` | Finish reason, `winnerSquadId` (null for no winner), elapsed simulation time in `elapsedMs`, and human, bot, connected, alive and active ghost counts at the end. `ghostMsByPlayer` maps each human ID to simulation milliseconds in ghost mode, including disconnected ghost seats until expiry. A room removed after its last seat leaves or expires ends with `abandoned`. A running match still retained at server shutdown ends with `server_shutdown`. |
 
+### Lag measurements (#444)
+
+- A `client_sample` may include `maxSocketGapMs` (longest gap between socket reads before snapshot handling), `dpr` (device pixel ratio), and `canvasWidth` and `canvasHeight` (backing pixels). See the [protocol limits](../shared/protocol-v0.md#optional-playtest-samples-415).
+- The server adds per-connection peaks since the last accepted report, match start or resume. `serverMaxSendGapMs` excludes the countdown pause. `serverMaxBufferedBytes` measures queued bytes just before and after snapshot sends. `serverMaxAckLagTicks` measures the largest acknowledgement lag at send time and stays null without a send after an acknowledgement. `ackLagTicks` gives the lag at report time.
+- Each `server_sample` includes `maxTickGapMs` between tick starts, including gaps across sampling boundaries (null with fewer than two ticks). `eventLoopDelayP99Ms` and `eventLoopDelayMaxMs` measure Node event-loop delay at 10 ms resolution and are null without observations.
+
 ### Offline analysis
 
 After downloading the complete file, run this command from the repository root with Node.js 22 or newer.
@@ -207,9 +213,11 @@ After downloading the complete file, run this command from the repository root w
 node server/playtest-report.js events.jsonl > report.json
 ```
 
-For a quick lag check of one match, `node server/lag-report.js server/data/playtest.jsonl` prints a summary table. [TESTING.md](../TESTING.md) describes the standard lag test.
+For a quick lag check of one match, `node server/lag-report.js server/data/playtest.jsonl` prints a summary table. Add `--json` for the same metrics, `gapCounts` and individual `gaps`. The event-loop figures are the highest one-second p99 and maximum during the match. [TESTING.md](../TESTING.md) describes the standard lag test.
 
-The report groups seats by match and includes tile counts keyed by `"x,y"` for movement, ghost movement, placements, pickups and deaths. Movement samples cover humans. The other maps include bots. Use `match_start` for the map, server build SHA (`unknown` without a valid `GIT_SHA`), spawn coordinates, starting bot difficulty and lobby wait in wall-clock milliseconds. Admin resets have no lobby wait. A lobby exit without a start can be timed from the original join and leave rows.
+The lag report counts each player window once when either snapshot or socket gap reaches 200 ms. It estimates **server** if the send gap reaches 150 ms or a server sample in the preceding six seconds shows a tick gap of at least 150 ms or a tick duration of at least 100 ms. Otherwise it estimates **browser** for a frame of at least 150 ms and **network** for the remaining windows. Missing measurements in older logs can make that fallback less reliable.
+
+The playtest report groups seats by match and includes tile counts keyed by `"x,y"` for movement, ghost movement, placements, pickups and deaths. Movement samples cover humans. The other maps include bots. Use `match_start` for the map, server build SHA (`unknown` without a valid `GIT_SHA`), spawn coordinates, starting bot difficulty and lobby wait in wall-clock milliseconds. Admin resets have no lobby wait. A lobby exit without a start can be timed from the original join and leave rows.
 
 - **Activity.** `match_end.activity` contains human first successful movement, terrain time and inactivity in simulation ms. An uninterrupted stretch of at least 10 seconds without movement input or an action counts in full as AFK. Neutral input heartbeats do not interrupt it. Disconnects, spectator mode and the countdown are excluded. Blocked movement counts as activity. The log never stores individual keys. The first bomb time includes automatic placements. Knockouts record coordinates and survival time. Surviving seats use match length in the report.
 - **Retention.** The report links consecutive starts only through Play again. `exitAfterKnockoutMs` measures wall time to a departure and clears on resume. `resumeRate` uses resumable drops as its denominator, including connection replacement. A resumed join records `reconnectMs`. First-choice shares cover only players who made an explicit choice. An unfinished match or a download before the last departure can have incomplete totals.

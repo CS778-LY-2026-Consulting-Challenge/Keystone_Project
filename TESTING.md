@@ -101,6 +101,16 @@ For a fix, run the whole test on the same computer, at the same window size, twi
 5. **Start the server** with `npm start --workspace=server`, without setting `MAP_NAME` or any match setting. It then plays the island map, fills the match with bots up to 99 players, warns of the first collapse 55 seconds into the match and starts it 5 seconds later (`COLLAPSE_START_MS` and `COLLAPSE_WARNING_MS` in `server/src/game.js`). It adds every match to `server/data/playtest.jsonl`, the log that the report reads.
 6. **Get the computer ready.** Plug in a laptop, turn off Low Power Mode or battery saver, and quit other apps and tabs that keep the CPU busy. Size the Chrome window the way you can repeat every time, for example maximised.
 
+### Simulating lag with the local relay
+
+For a separate lag experiment, keep the local server on port 3000. In step 3 use `--server-url=ws://127.0.0.1:3001/ws` in the web build's `GODOT_CONFIG.args`. In another terminal start the relay, then reload the page:
+
+```sh
+node tools/lag-relay.js --burst-count 6 --burst-every-ms 5000
+```
+
+This releases six snapshots together every five seconds. For a 300 ms pause instead, use `--hold-ms 300 --hold-every-ms 5000`. Try `--delay-ms 100 --jitter-ms 25` for 75–125 ms of delay or `--kbps 256` to limit bandwidth. Only traffic to the client is affected, and messages stay in order. The defaults are `--listen 127.0.0.1:3001 --upstream ws://127.0.0.1:3000/ws` with all effects off. Record the flags with your results and restore port 3000 for the standard test.
+
 ### Record the setup
 
 The numbers depend on the computer as much as on the code, so record the setup with every set of tables. Open http://127.0.0.1:8000/ in Chrome. Open DevTools (Cmd+Option+I on macOS, F12 elsewhere) and undock it into its own window (**⋮ > Dock side**), so the game keeps the whole window. Keep DevTools undocked and open for both runs. With the game tab in front, paste this into the **Console**:
@@ -121,7 +131,7 @@ console.log([
   `Browser: ${versions}`,
   `User agent: ${navigator.userAgent}`,
   `Screen refresh rate: about ${hz} Hz`,
-  `Device pixel ratio: ${devicePixelRatio}`,
+  `Device pixel ratio: ${window.keystoneScreenPixelRatio ?? devicePixelRatio}`,
   `Window: ${innerWidth}×${innerHeight} CSS pixels`,
 ].join('\n'));
 ```

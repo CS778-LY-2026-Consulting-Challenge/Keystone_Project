@@ -38,6 +38,34 @@ function minOf(values) {
   return min;
 }
 
+function gapStats(samples, key) {
+  const values = numericValues(samples, key);
+  return {
+    p50: percentile(values, 0.5),
+    p90: percentile(values, 0.9),
+    p99: percentile(values, 0.99),
+    max: maxOf(values),
+  };
+}
+
+function attributeGaps(clientSamples, serverSamples) {
+  const stalls = serverSamples.filter(s => s.maxTickGapMs >= 150 || s.tickMaxMs >= 100)
+    .map(s => Date.parse(s.at));
+  const gapCounts = { total: 0, server: 0, browser: 0, network: 0 };
+  const gaps = [];
+  for (const sample of clientSamples) {
+    const gapMs = Math.max(sample.maxSnapshotGapMs ?? 0, sample.maxSocketGapMs ?? 0);
+    if (gapMs < 200) continue;
+    const end = Date.parse(sample.at);
+    const serverLate = sample.serverMaxSendGapMs >= 150 || stalls.some(t => t >= end - 6000 && t <= end);
+    const cause = serverLate ? 'server' : (sample.maxFrameMs >= 150 ? 'browser' : 'network');
+    gapCounts.total++;
+    gapCounts[cause]++;
+    gaps.push({ at: sample.at ?? null, playerId: sample.playerId ?? null, gapMs, cause });
+  }
+  return { gapCounts, gaps };
+}
+
 function selectMatch(matches, matchQuery) {
   const ordered = [...matches.values()];
   if (!ordered.length) throw new Error('No matches found in event log');
@@ -147,7 +175,6 @@ export async function analyzeLag(events, options = {}) {
   const lowFpsValues = numericValues(clientSamples, 'lowFpsMs');
   const maxFrameValues = numericValues(clientSamples, 'maxFrameMs');
   const maxSnapshotsPerFrameValues = numericValues(clientSamples, 'maxSnapshotsPerFrame');
-  const gapValues = numericValues(clientSamples, 'maxSnapshotGapMs');
   const pingValues = numericValues(clientSamples, 'pingMs');
   const tickMaxValues = numericValues(matchedServerSamples, 'tickMaxMs');
 
@@ -201,6 +228,9 @@ export async function analyzeLag(events, options = {}) {
     screen: lastSample && lastSample.width && lastSample.height
       ? { width: lastSample.width, height: lastSample.height }
       : null,
+    dpr: lastSample?.dpr ?? null,
+    canvasWidth: lastSample?.canvasWidth ?? null,
+    canvasHeight: lastSample?.canvasHeight ?? null,
     fps: {
       median: percentile(fpsValues, 0.5),
       p5: percentile(fpsValues, 0.05),
@@ -214,12 +244,15 @@ export async function analyzeLag(events, options = {}) {
       median: percentile(maxFrameValues, 0.5),
     },
     maxSnapshotsPerFrame: maxOf(maxSnapshotsPerFrameValues),
-    snapshotGapMs: {
-      p50: percentile(gapValues, 0.5),
-      p90: percentile(gapValues, 0.9),
-      p99: percentile(gapValues, 0.99),
-      max: maxOf(gapValues),
-    },
+    snapshotGapMs: gapStats(clientSamples, 'maxSnapshotGapMs'),
+    socketGapMs: gapStats(clientSamples, 'maxSocketGapMs'),
+    serverMaxSendGapMs: maxOf(numericValues(clientSamples, 'serverMaxSendGapMs')),
+    serverMaxBufferedBytes: maxOf(numericValues(clientSamples, 'serverMaxBufferedBytes')),
+    serverMaxAckLagTicks: maxOf(numericValues(clientSamples, 'serverMaxAckLagTicks')),
+    maxTickGapMs: maxOf(numericValues(matchedServerSamples, 'maxTickGapMs')),
+    eventLoopDelayP99Ms: maxOf(numericValues(matchedServerSamples, 'eventLoopDelayP99Ms')),
+    eventLoopDelayMaxMs: maxOf(numericValues(matchedServerSamples, 'eventLoopDelayMaxMs')),
+    ...attributeGaps(clientSamples, serverSamples),
     pingP50Ms: percentile(pingValues, 0.5),
     bytesPerSnapshot,
     slowestServerTickMs: maxOf(tickMaxValues),
@@ -246,6 +279,8 @@ export function formatLagTable(summary) {
     summary.browser
       ? (summary.screen ? `${summary.browser} ${summary.screen.width}×${summary.screen.height}` : summary.browser)
       : null,
+    summary.dpr ? `DPR ${summary.dpr}` : null,
+    summary.canvasWidth && summary.canvasHeight ? `canvas ${summary.canvasWidth}×${summary.canvasHeight}` : null,
     summary.gitSha ? `commit \`${summary.gitSha}\`` : null,
   ].filter(Boolean);
 
@@ -261,9 +296,10 @@ export function formatLagTable(summary) {
   const maxSnapsCell = summary.maxSnapshotsPerFrame !== null
     ? String(summary.maxSnapshotsPerFrame)
     : 'n/a';
-  const gapCell = summary.snapshotGapMs.p50 !== null
-    ? `${summary.snapshotGapMs.p50} / ${summary.snapshotGapMs.p90} / ${summary.snapshotGapMs.p99} / ${summary.snapshotGapMs.max} ms`
-    : 'n/a';
+  const gapCell = gap => gap.p50 === null ? 'n/a' : `${gap.p50} / ${gap.p90} / ${gap.p99} / ${gap.max} ms`;
+  const ackCell = summary.serverMaxAckLagTicks === null ? 'n/a' : `${summary.serverMaxAckLagTicks} ticks`;
+  const loopCell = summary.eventLoopDelayP99Ms === null && summary.eventLoopDelayMaxMs === null
+    ? 'n/a' : `${fmtMs(summary.eventLoopDelayP99Ms, 3)} / ${fmtMs(summary.eventLoopDelayMaxMs, 3)}`;
   const pingCell = fmtMs(summary.pingP50Ms, 0);
   const bytesCell = fmtBytes(summary.bytesPerSnapshot);
   const tickCell = fmtMs(summary.slowestServerTickMs, 1);
@@ -277,11 +313,24 @@ export function formatLagTable(summary) {
     `| Seconds under 30 FPS | ${lowFpsCell} |`,
     `| Longest frame (max / 5 s median) | ${longestFrameCell} |`,
     `| Most snapshots in one frame | ${maxSnapsCell} |`,
-    `| Snapshot gap, 5 s max (p50 / p90 / p99 / max) | ${gapCell} |`,
+    `| Snapshot gap, 5 s max (p50 / p90 / p99 / max) | ${gapCell(summary.snapshotGapMs)} |`,
+    `| Socket gap, 5 s max (p50 / p90 / p99 / max) | ${gapCell(summary.socketGapMs)} |`,
+    `| Server send gap max | ${fmtMs(summary.serverMaxSendGapMs, 3)} |`,
+    `| Server max buffered bytes | ${fmtBytes(summary.serverMaxBufferedBytes)} |`,
+    `| Server max ack lag | ${ackCell} |`,
     `| Ping (p50) | ${pingCell} |`,
     `| Bytes per snapshot | ${bytesCell} |`,
     `| Slowest server tick | ${tickCell} |`,
+    `| Max tick gap | ${fmtMs(summary.maxTickGapMs, 3)} |`,
+    `| Event-loop delay (p99 / max) | ${loopCell} |`,
   ];
+
+  const { total, server, browser, network } = summary.gapCounts;
+  lines.push('', `Gaps >= 200 ms: ${total} total (server: ${server}, browser: ${browser}, network: ${network})`);
+  if (total) lines.push('');
+  for (const gap of summary.gaps) {
+    lines.push(`- ${gap.at ?? 'n/a'} · player ${gap.playerId ?? 'n/a'} · ${gap.gapMs} ms · ${gap.cause}`);
+  }
 
   if (summary.playerIds.length > 1) {
     lines.push('', `Note: aggregated across ${summary.playerIds.length} human seats (${summary.playerIds.join(', ')}). Pass \`--player <id>\` for one seat.`);

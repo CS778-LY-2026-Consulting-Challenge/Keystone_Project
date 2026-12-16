@@ -400,6 +400,12 @@ function holdsSeat(client) {
   return client.connected || client.resumeToken || client.disconnectKnockoutAt !== null;
 }
 
+function resetSnapshotPeaks(client) {
+  client.serverMaxSendGapMs = 0;
+  client.serverMaxBufferedBytes = 0;
+  client.serverMaxAckLagTicks = null;
+}
+
 export class Game {
   constructor({ movementSpeed = 5, countdownMs = COUNTDOWN_MS,
     playAgainCountdownMs = Math.min(countdownMs, PLAY_AGAIN_COUNTDOWN_MS), startCountdownMs = START_COUNTDOWN_MS,
@@ -620,10 +626,10 @@ export class Game {
     powerUpSnapshots = false, bombPassSnapshots = false, fastFuseSnapshots = false, healSnapshots = false,
     curseSnapshots = false, coastlineCollapse = false, symmetricFinal = false, ghostControls = false, shortGhostCooldown = false,
     ghostDeadline = false, hitFeedback = false, combatStats = false, spectatorStats = false, startCountdown = false,
-    close } = {}) {
+    bufferedAmount = () => 0, close } = {}) {
     const canSeeBombPass = powerUpSnapshots && bombPassSnapshots;
     const canSeeFastFuse = powerUpSnapshots && fastFuseSnapshots;
-    return { send, close, binarySnapshots, collapseSnapshots, rankedSnapshots, standingsSnapshots, powerUpSnapshots,
+    return { send, close, bufferedAmount, binarySnapshots, collapseSnapshots, rankedSnapshots, standingsSnapshots, powerUpSnapshots,
       bombPassSnapshots: canSeeBombPass, fastFuseSnapshots: canSeeFastFuse, healSnapshots, curseSnapshots, coastlineCollapse, symmetricFinal,
       startCountdown,
       ghostControls, shortGhostCooldown, ghostDeadline, hitFeedback, lastGhostRevision: -1, combatStats, lastCombatDamage: -1,
@@ -658,11 +664,14 @@ export class Game {
         client.pendingSample = null;
         const { pingMs, fps, browser, width, height } = message;
         const { minFps, lowFpsMs, maxSnapshotGapMs, skippedTicks, snapshots,
-          maxFrameMs, maxSnapshotsPerFrame } = message;
+          maxFrameMs, maxSnapshotsPerFrame, maxSocketGapMs, dpr, canvasWidth, canvasHeight } = message;
         const ackLagTicks = client.lastAckTick >= 0 ? room.tick - client.lastAckTick : null;
         this.recordPlayerEvent(room, type, player, { pingMs, fps, browser, width, height,
           minFps, lowFpsMs, maxSnapshotGapMs, skippedTicks, snapshots,
-          maxFrameMs, maxSnapshotsPerFrame, ackLagTicks });
+          maxFrameMs, maxSnapshotsPerFrame, maxSocketGapMs, dpr, canvasWidth, canvasHeight, ackLagTicks,
+          serverMaxSendGapMs: Math.round(client.serverMaxSendGapMs * 1000) / 1000,
+          serverMaxBufferedBytes: client.serverMaxBufferedBytes, serverMaxAckLagTicks: client.serverMaxAckLagTicks });
+        resetSnapshotPeaks(client);
       }
       return;
     }
@@ -676,6 +685,7 @@ export class Game {
       const { tick } = message;
       if (tick > client.lastSentTick) return;
       const now = this.now();
+      if (type === 'snapshot_ack') client.hasSnapshotAck = true;
       if (tick > client.lastAckTick) {
         client.lastAckTick = tick;
         client.lastAckAt = now;
@@ -1199,6 +1209,9 @@ export class Game {
     this.snapshot(room);
   }
   sendMatchStart(client) {
+    resetSnapshotPeaks(client);
+    client.lastSnapshotSendAt = null;
+    client.hasSnapshotAck = false;
     const { room } = client;
     const { tiles, ...withoutTiles } = this.map;
     const map = client.binarySnapshots ? withoutTiles : this.map;
@@ -1313,6 +1326,20 @@ export class Game {
         x < 0 || x >= this.map.width || y < 0 || y >= this.map.height || !['.', '#', '+'].includes(tile)) return false;
     room.pendingTiles.set(y * this.map.width + x, tile);
     return true;
+  }
+  sendSnapshot(client, room, payload) {
+    const now = this.now();
+    // Keep the send baseline across reports, but never measure the intentional tick-zero pause.
+    if (client.lastSnapshotSendAt !== null) {
+      client.serverMaxSendGapMs = Math.max(client.serverMaxSendGapMs, now - client.lastSnapshotSendAt);
+    }
+    client.lastSnapshotSendAt = room.startCountdownEndsAt === null ? now : null;
+    if (client.hasSnapshotAck) {
+      client.serverMaxAckLagTicks = Math.max(client.serverMaxAckLagTicks ?? 0, room.tick - client.lastAckTick);
+    }
+    const before = client.bufferedAmount();
+    client.send('snapshot', payload);
+    client.serverMaxBufferedBytes = Math.max(client.serverMaxBufferedBytes, before, client.bufferedAmount());
   }
   snapshot(room, recipients = room.members, { forceFull = false, sync = false, tileChanges = [], hitsByAttacker } = {}) {
     const elapsedMs = room.tick * TICK_MS;
@@ -1474,7 +1501,7 @@ export class Game {
         healCooldowns,
       };
       if (!client.binarySnapshots) {
-        client.send('snapshot', { ...snapshot, ...combat, tileChanges: changesForClient(client) });
+        this.sendSnapshot(client, room, { ...snapshot, ...combat, tileChanges: changesForClient(client) });
         continue;
       }
       const baseTick = Math.max(client.lastAckTick, client.fullMapTick);
@@ -1513,14 +1540,14 @@ export class Game {
       if (client.collapseSnapshots) {
         playerBytes ??= encodePlayers(players, room.rosterSlots);
         combatBytes ??= encodeCombat(players, room.rosterSlots, combat);
-        client.send('snapshot', encodeSnapshot(snapshot, room.rosterSlots, map, playerBytes, combatBytes,
+        this.sendSnapshot(client, room, encodeSnapshot(snapshot, room.rosterSlots, map, playerBytes, combatBytes,
           client.curseSnapshots ? 7 : client.healSnapshots ? 6 : client.powerUpSnapshots ? 5
             : client.standingsSnapshots ? 4 : client.rankedSnapshots ? 3 : 2));
       } else {
         legacyPlayers ??= players.filter(player => player.knockout?.cause !== 'collapse');
         legacyPlayerBytes ??= encodePlayers(legacyPlayers, room.rosterSlots);
         legacyCombatBytes ??= encodeCombat(legacyPlayers, room.rosterSlots, combat);
-        client.send('snapshot', encodeSnapshot({ ...snapshot, players: legacyPlayers }, room.rosterSlots, map,
+        this.sendSnapshot(client, room, encodeSnapshot({ ...snapshot, players: legacyPlayers }, room.rosterSlots, map,
           legacyPlayerBytes, legacyCombatBytes));
       }
     }

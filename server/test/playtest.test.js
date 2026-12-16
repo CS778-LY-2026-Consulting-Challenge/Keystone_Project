@@ -1,6 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { monitorEventLoopDelay } from 'node:perf_hooks';
+import { setTimeout as wait } from 'node:timers/promises';
+import { createGameServer } from '../src/server.js';
 import { EventLog, EVENT_LIMIT } from '../src/event-log.js';
 import { Game } from '../src/game.js';
 import { report } from '../playtest-report.js';
@@ -119,4 +124,93 @@ test('offline analysis separates placement from credit, handles multiple hits an
   assert.equal(first.firstChoices.ghostShare, 1);
   assert.equal(a.nextMatchId, 'second');
   assert.equal(second.players[0].consecutiveMatches, 2);
+});
+
+test('server samples retain cross-window tick gaps, reset delay observations and disable monitoring on close', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'keystone-lag-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const eventLogPath = join(dir, 'events.jsonl');
+  let now = 0;
+  t.mock.method(performance, 'now', () => now);
+  t.mock.timers.enable({ apis: ['setInterval'] });
+  const disable = t.mock.method(Object.getPrototypeOf(monitorEventLoopDelay()), 'disable');
+  const server = createGameServer({ autoTick: false, eventLogPath });
+  try {
+    const client = server.game.connect(() => {});
+    server.game.handle(client, { type: 'create_room', displayName: 'Test' });
+    server.game.controlMatch(client.room, 'start');
+    const tickAt = ms => { now = ms; server.tick(); };
+    tickAt(990);
+    now = 1000;
+    t.mock.timers.tick(1000);
+    await wait(60); // The native delay histogram runs on real time.
+    tickAt(1250.1234);
+    tickAt(1300);
+    for (let ms = 1350; ms <= 2000; ms += 50) tickAt(ms);
+    now = 2000;
+    t.mock.timers.tick(1000);
+    tickAt(2010);
+    tickAt(2060);
+    now = 3000;
+    t.mock.timers.tick(1000);
+  } finally {
+    await server.close();
+  }
+  assert.equal(disable.mock.callCount(), 1);
+  assert.equal(disable.mock.calls[0].result, true);
+  const events = (await readFile(eventLogPath, 'utf8')).trim().split('\n').map(JSON.parse);
+  const samples = events.filter(e => e.type === 'server_sample');
+  assert.deepEqual(samples.map(s => s.maxTickGapMs), [null, 260.123, 50]);
+  for (const key of ['eventLoopDelayP99Ms', 'eventLoopDelayMaxMs']) {
+    assert.equal(samples[0][key], null);
+    assert.ok(samples[1][key] > 0);
+    assert.equal(samples[1][key], Number(samples[1][key].toFixed(3)));
+    assert.equal(samples[2][key], null);
+  }
+});
+
+test('snapshot peaks are per connection, exclude countdown and reset after reports and resume', () => {
+  let now = 0;
+  const samples = [];
+  const game = new Game({ now: () => now, startCountdownMs: 4000,
+    onEvent: e => { if (e.type === 'client_sample') samples.push(e); } });
+  let buffered = 0;
+  let afterSend = 0;
+  const client = game.connect(type => { if (type === 'snapshot') buffered = afterSend; },
+    { binarySnapshots: true, startCountdown: true, bufferedAmount: () => buffered });
+  game.handle(client, { type: 'create_room', displayName: 'First' });
+  const { room } = client;
+  const other = game.connect(() => {}, { startCountdown: true });
+  game.handle(other, { type: 'join_room', displayName: 'Other', inviteCode: room.inviteCode });
+  game.controlMatch(room, 'start');
+  const reportPeaks = seat => {
+    game.handle(seat, { type: 'sample_ping', matchId: room.matchId, sentMs: now });
+    game.handle(seat, { type: 'client_sample', matchId: room.matchId, sentMs: now });
+    const s = samples.at(-1);
+    assert.equal(s.playerId, seat.player.playerId);
+    return [s.serverMaxSendGapMs, s.serverMaxBufferedBytes, s.serverMaxAckLagTicks, s.ackLagTicks];
+  };
+  game.handle(client, { type: 'snapshot_ack', tick: 0 });
+  now = 4000;
+  afterSend = 800;
+  game.tick();
+  buffered = 0;
+  afterSend = 0;
+  now += 225;
+  game.tick();
+  game.handle(client, { type: 'snapshot_ack', tick: 2 });
+  assert.deepEqual(reportPeaks(client), [225, 800, 2, 0]);
+  assert.deepEqual(reportPeaks(other), [225, 0, null, null]);
+  buffered = 25;
+  now += 55;
+  game.tick();
+  now += 4000;
+  assert.deepEqual(reportPeaks(client), [55, 25, 1, 1]);
+  game.disconnect(client);
+  now += 4100;
+  const resumed = game.connect(() => {}, { binarySnapshots: true });
+  game.handle(resumed, { type: 'resume_match', token: client.resumeToken });
+  now += 50;
+  game.tick();
+  assert.deepEqual(reportPeaks(resumed), [50, 0, null, null]);
 });

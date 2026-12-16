@@ -2,6 +2,10 @@
 class_name ExplosionView
 extends Node2D
 ## Simple, readable display of an active bomb explosion across its blast tiles (#105).
+##
+## Each cell's neighbour mask and rectangles are worked out once when the cells change, not on every draw. The
+## node redraws only when the blast moves to the next row of explosion.png; the fade is self_modulate, so it needs
+## no redraw (#429).
 
 const ArtStyle = preload("res://match/art_style.gd")
 
@@ -21,11 +25,16 @@ const STILL_STAGE := 1
 
 var _origin_cell := Vector2i.ZERO
 var _blast_cells: Array[Vector2i] = []
-var _cell_lookup: Dictionary[Vector2i, bool] = {}
 var _tile_size := float(ArtStyle.TILE_SIZE)
 var _remaining_ms := -1.0
 var _duration_ms := -1.0
 var _configured := false
+## Worked out by _set_cells() and _build_geometry(): where each cell draws, and its column of explosion.png.
+var _masks := PackedInt32Array()
+var _cell_rects: Array[Rect2] = []
+var _geometry_dirty := true
+## The row of explosion.png the last _draw() used, or -1 before the first.
+var _drawn_stage := -1
 
 
 func _ready() -> void:
@@ -48,7 +57,9 @@ func configure(
 		push_error("ExplosionView.configure() requires a positive finite tile_size.")
 		return
 
-	_tile_size = tile_size
+	if tile_size != _tile_size:
+		_tile_size = tile_size
+		_geometry_dirty = true
 	_configured = true
 	update_state(origin_cell, blast_cells, remaining_ms, duration_ms)
 
@@ -62,8 +73,11 @@ func update_state(
 	if not _configured:
 		return
 
-	_origin_cell = origin_cell
-	_set_cells(blast_cells)
+	if origin_cell != _origin_cell:
+		_origin_cell = origin_cell
+		_geometry_dirty = true
+	if _set_cells(blast_cells):
+		_geometry_dirty = true
 	if is_finite(remaining_ms) and remaining_ms >= 0.0:
 		_remaining_ms = remaining_ms
 	else:
@@ -76,7 +90,7 @@ func update_state(
 		_duration_ms = -1.0
 
 	set_process(_should_animate())
-	queue_redraw()
+	_refresh()
 
 
 func get_origin_cell() -> Vector2i:
@@ -92,31 +106,45 @@ func _process(delta: float) -> void:
 		set_process(false)
 		return
 	_remaining_ms = maxf(_remaining_ms - delta * 1000.0, 0.0)
-	queue_redraw()
+	_refresh()
 	if _remaining_ms <= 0.0:
 		set_process(false)
 
 
+## Fades with self_modulate, which costs no redraw, and redraws only when the cells or the row change. The tiles
+## never overlap, so fading the whole node looks the same as tinting each tile.
+func _refresh() -> void:
+	var opacity := _opacity() if _configured else 1.0
+	if not is_equal_approx(self_modulate.a, opacity):
+		self_modulate = Color(1.0, 1.0, 1.0, opacity)
+	if _geometry_dirty or _stage() != _drawn_stage:
+		queue_redraw()
+
+
 func _draw() -> void:
+	if _geometry_dirty:
+		_build_geometry()
 	if not _configured or _blast_cells.is_empty():
+		_drawn_stage = -1
 		return
 
-	var row := _stage()
-	var tint := Color(1.0, 1.0, 1.0, _opacity())
+	_drawn_stage = _stage()
 	var frame_size := EXPLOSION_TEXTURE.get_size() / Vector2(MASK_COLUMNS, STAGES)
-	var half_tile := Vector2.ONE * (_tile_size * 0.5)
-	for cell in _blast_cells:
-		var mask := 0
-		for direction: Vector2i in NEIGHBOUR_BITS:
-			if _cell_lookup.has(cell + direction):
-				mask |= NEIGHBOUR_BITS[direction]
-		var offset := Vector2(cell - _origin_cell) * _tile_size
+	for i in _blast_cells.size():
 		draw_texture_rect_region(
 			EXPLOSION_TEXTURE,
-			Rect2(offset - half_tile, Vector2.ONE * _tile_size),
-			Rect2(Vector2(mask, row) * frame_size, frame_size),
-			tint
+			_cell_rects[i],
+			Rect2(Vector2(_masks[i], _drawn_stage) * frame_size, frame_size)
 		)
+
+
+## Where each cell draws, relative to the origin cell. Runs only after the cells, origin or tile size change.
+func _build_geometry() -> void:
+	_geometry_dirty = false
+	_cell_rects.clear()
+	var half_tile := Vector2.ONE * (_tile_size * 0.5)
+	for cell in _blast_cells:
+		_cell_rects.append(Rect2(Vector2(cell - _origin_cell) * _tile_size - half_tile, Vector2.ONE * _tile_size))
 
 
 func _stage() -> int:
@@ -126,13 +154,26 @@ func _stage() -> int:
 	return mini(int(elapsed * STAGES), STAGES - 1)
 
 
-func _set_cells(cells: Array[Vector2i]) -> void:
-	_blast_cells.clear()
-	_cell_lookup.clear()
+## Takes the cells without repeats and works out each one's neighbour mask. Returns false when they are the same
+## cells as before, which is what most snapshots send.
+func _set_cells(cells: Array[Vector2i]) -> bool:
+	var lookup: Dictionary[Vector2i, bool] = {}
+	var unique: Array[Vector2i] = []
 	for cell in cells:
-		if not _cell_lookup.has(cell):
-			_cell_lookup[cell] = true
-			_blast_cells.append(cell)
+		if not lookup.has(cell):
+			lookup[cell] = true
+			unique.append(cell)
+	if unique == _blast_cells:
+		return false
+	_blast_cells = unique
+	_masks.resize(unique.size())
+	for i in unique.size():
+		var mask := 0
+		for direction: Vector2i in NEIGHBOUR_BITS:
+			if lookup.has(unique[i] + direction):
+				mask |= NEIGHBOUR_BITS[direction]
+		_masks[i] = mask
+	return true
 
 
 func _should_animate() -> bool:
