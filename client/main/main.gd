@@ -81,6 +81,7 @@ func _ready() -> void:
 	_transition.input_released.connect(_on_transition_input_released)
 
 	Connection.message_received.connect(_on_message_received)
+	Connection.snapshots_received.connect(_on_snapshots_received)
 	Connection.status_changed.connect(_on_status_changed)
 	Connection.queue_status_changed.connect(_on_queue_status_changed)
 	Connection.room_joined.connect(_on_room_joined)
@@ -259,17 +260,32 @@ func _on_start_requested() -> void:
 
 
 func _apply_snapshot(snapshot: Dictionary) -> void:
-	var full_map: bool = snapshot.has("fullTiles")
-	var loaded_map := false
-	if full_map and not _pending_match_start.is_empty() and snapshot.matchId == _pending_match_start.matchId:
-		var start := _pending_match_start.duplicate(true)
-		start.map["tiles"] = snapshot.fullTiles
-		_show_match(start)
-		loaded_map = true
-	if _match_view != null and _match_view.apply_snapshot(snapshot, loaded_map) and snapshot.has("mapBaseTick"):
-		var tile_changes: Variant = snapshot.get("tileChanges")
-		var has_changes: bool = (tile_changes is Dictionary and not tile_changes.is_empty()) or (tile_changes is Array and not tile_changes.is_empty())
-		Connection.snapshot_applied(int(snapshot.tick), full_map, has_changes)
+	_on_snapshots_received([snapshot])
+
+
+func _on_snapshots_received(batch: Array[Dictionary]) -> void:
+	if batch.is_empty():
+		return
+	var loaded_index := -1
+	if not _pending_match_start.is_empty():
+		for i in batch.size():
+			var snapshot := batch[i]
+			if snapshot.has("fullTiles") and snapshot.matchId == _pending_match_start.matchId:
+				var start := _pending_match_start.duplicate(true)
+				start.map["tiles"] = snapshot.fullTiles
+				_show_match(start)
+				loaded_index = i
+				break
+		if loaded_index < 0:
+			return
+		if loaded_index > 0:
+			batch = batch.slice(loaded_index)
+			loaded_index = 0
+	if _match_view == null:
+		return
+	var applied := _match_view.apply_snapshots(batch, loaded_index == 0)
+	if applied.applied and applied.has_map_base_tick:
+		Connection.snapshot_applied(applied.tick, applied.full_map, applied.has_tile_changes)
 
 
 func _show_match(match_start: Dictionary) -> void:

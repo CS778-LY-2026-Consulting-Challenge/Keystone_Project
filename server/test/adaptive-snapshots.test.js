@@ -44,7 +44,7 @@ function setup({ firstBinary = true, secondBinary = true, ghosts = false, powerU
       combatStats: true,
       ghostControls: ghosts,
       ghostDeadline: true,
-      getBufferedAmount: () => bufferedAmount,
+      bufferedAmount: () => bufferedAmount,
       ...extra,
     });
     return {
@@ -256,29 +256,42 @@ test('stable 600 ms latency recovers to 20 Hz after a brief send-buffer spike', 
 
 test('drifting ACK lag resets the recovery timer so a degrading link does not step up', () => {
   const { room, slow, advance } = setup();
+  const slowStart = slow.last('match_start');
+  const sentTicks = [0];
+  const recordSent = () => {
+    const latestTick = readSnapshot(slow.snapshots().at(-1), slowStart).tick;
+    if (latestTick > sentTicks.at(-1)) sentTicks.push(latestTick);
+  };
+  const ackWithDelay = delayTicks => {
+    if (room.tick % 3 !== 0) return;
+    const target = room.tick - delayTicks;
+    let ackTick = -1;
+    for (const tick of sentTicks) {
+      if (tick <= target) ackTick = tick;
+    }
+    if (ackTick >= 0) slow.send({ type: 'snapshot_ack', tick: ackTick });
+  };
   slow.send({ type: 'snapshot_ack', tick: 0 });
   slow.setBuffered(BACKPRESSURE_HIGH_BYTES);
   advance(50);
+  recordSent();
   assert.equal(slow.client.snapshotRateIndex, 1);
   slow.setBuffered(0);
 
-  // Reach 10-tick lag, hold 1.1 s at 10, drift +2 to 12 for 1.1 s, then drift +2 to 14.
-  // Never grows by >= 4 within any 1 s window (so it stays at 10 Hz rather than dropping to 5 Hz),
-  // but reaching +4 over the recovery baseline resets the 3 s recovery window so it does not step up to 20 Hz.
-  for (let i = 0; i < 10; i++) advance(50);
-  for (let i = 0; i < 22; i++) {
-    slow.send({ type: 'snapshot_ack', tick: room.tick - 10 });
+  // Reach 10-tick lag, hold 1.1 s at 10, drift +2 to 12 for 1.1 s, then drift +2 to 14,
+  // acknowledging only snapshots the server actually sent every 150 ms.
+  // Never grows by >= 4 within any 1 s window (stays at 10 Hz rather than dropping to 5 Hz),
+  // while reaching +4 over the recovery baseline resets the 3 s timer so it does not step up to 20 Hz.
+  for (let i = 0; i < 10; i++) {
     advance(50);
+    recordSent();
   }
-  for (let i = 0; i < 2; i++) advance(50);
-  for (let i = 0; i < 22; i++) {
-    slow.send({ type: 'snapshot_ack', tick: room.tick - 12 });
-    advance(50);
-  }
-  for (let i = 0; i < 2; i++) advance(50);
-  for (let i = 0; i < 22; i++) {
-    slow.send({ type: 'snapshot_ack', tick: room.tick - 14 });
-    advance(50);
+  for (const delayTicks of [10, 12, 14]) {
+    for (let i = 0; i < 22; i++) {
+      ackWithDelay(delayTicks);
+      advance(50);
+      recordSent();
+    }
   }
   assert.equal(slow.client.snapshotRateIndex, 1, 'upward lag drift resets the 3 s recovery window');
 });

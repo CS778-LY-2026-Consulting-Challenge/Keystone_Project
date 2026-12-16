@@ -1,4 +1,5 @@
 import { createServer } from 'node:http';
+import { monitorEventLoopDelay } from 'node:perf_hooks';
 import { WebSocket, WebSocketServer } from 'ws';
 import { Game, TICK_RATE } from './game.js';
 import { EventLog } from './event-log.js';
@@ -13,10 +14,14 @@ export function createGameServer({ movementSpeed = 5, countdownMs, playAgainCoun
   admissionMs = 30000, pingMs = 30000, maxCatchUpTicks, autoTick = true,
   burst = 240, rate = 60, maxPayload = 4096, maxBuffered = 262144, onError = (error) => console.error('Server error:', error) } = {}) {
   const tickDurations = [];
+  let lastTickStartAt = null;
+  let maxTickGapMs = 0;
   let game;
   let metrics;
   const runTick = () => {
     const start = performance.now();
+    if (lastTickStartAt !== null) maxTickGapMs = Math.max(maxTickGapMs, start - lastTickStartAt);
+    lastTickStartAt = start;
     game.tick();
     metrics.tickDurationMs = performance.now() - start;
     tickDurations.push(metrics.tickDurationMs);
@@ -79,6 +84,8 @@ export function createGameServer({ movementSpeed = 5, countdownMs, playAgainCoun
     });
   });
 
+  const delay = monitorEventLoopDelay({ resolution: 10 });
+  delay.enable();
   let previousSampleAt = performance.now();
   let previousCpu = process.cpuUsage();
   let previousBytes = 0;
@@ -95,19 +102,32 @@ export function createGameServer({ movementSpeed = 5, countdownMs, playAgainCoun
 
     const memory = process.memoryUsage();
     metrics.cpuPercent = 100 * cpuMicros / (elapsedMs * 1000);
-    metrics.outgoingBytesPerSecond = 1000 * Math.max(0, bytes - previousBytes) / elapsedMs;
+    const outgoingBytes = Math.max(0, bytes - previousBytes);
+    metrics.outgoingBytesPerSecond = 1000 * outgoingBytes / elapsedMs;
     metrics.memoryRssBytes = memory.rss;
     metrics.memoryHeapUsedBytes = memory.heapUsed;
 
     tickDurations.sort((a, b) => a - b);
     const p95 = tickDurations[Math.ceil(0.95 * tickDurations.length) - 1];
-    if ([...game.rooms.values()].some(room => room.phase === 'playing')) {
+    const playing = [...game.rooms.values()].some(room => room.phase === 'playing');
+    // Snapshot bytes and frames each match sent in this interval. A match that ended during it,
+    // after its final snapshot, still gets this one last sample.
+    const matchSnapshots = game.drainMatchSnapshotStats();
+    if (playing || matchSnapshots) {
       eventLog.record({ type: 'server_sample', at: new Date().toISOString(), roomId: null, matchId: null, tick: null,
         connections: metrics.connections, ticks: tickDurations.length, tickP95Ms: p95 ?? null,
+        maxTickGapMs: tickDurations.length < 2 ? null : Math.round(maxTickGapMs * 1000) / 1000,
+        eventLoopDelayP99Ms: delay.count ? Math.round(delay.percentile(99) / 1000) / 1000 : null,
+        eventLoopDelayMaxMs: delay.count ? Math.round(delay.max / 1000) / 1000 : null,
         tickMaxMs: tickDurations.at(-1) ?? null, cpuPercent: metrics.cpuPercent,
         memoryRssBytes: memory.rss, memoryHeapUsedBytes: memory.heapUsed,
-        outgoingBytesPerSecond: Math.round(metrics.outgoingBytesPerSecond) });
+        outgoingBytes: Math.round(outgoingBytes),
+        outgoingBytesPerSecond: Math.round(metrics.outgoingBytesPerSecond),
+        ...(matchSnapshots && { matchSnapshots }) });
     }
+    if (!playing) lastTickStartAt = null;
+    maxTickGapMs = 0;
+    delay.reset();
     // Compact [atMs, tickP95Ms, outgoingBytesPerSecond] samples keep poll responses small.
     metricSamples.push([Math.round(now), p95 === undefined ? null : Math.round(p95 * 1000) / 1000,
       Math.round(metrics.outgoingBytesPerSecond)]);
@@ -143,6 +163,10 @@ export function createGameServer({ movementSpeed = 5, countdownMs, playAgainCoun
     const healSnapshots = powerUpSnapshots && standingsSnapshots && query.get('heal') === '1';
     // Binary version 7 adds Mischief Skull tiles ('c') and active player curses (#322) after version 6.
     const curseSnapshots = query.get('curses') === '1' && (healSnapshots || !binarySnapshots);
+    // Binary version 9 sends each client only what is near its player (#366). It builds on version 7.
+    const aoiSnapshots = binarySnapshots && curseSnapshots && query.get('aoi') === '1';
+    // ghost_state carries only the changed entries after the first one (#366).
+    const ghostDelta = query.get('ghostDelta') === '1';
     const coastlineCollapse = query.get('collapseShape') === '1';
     const symmetricFinal = coastlineCollapse && query.get('symmetricFinal') === '1';
     const ghostControls = query.get('ghosts') === '1' && snapshotFormat !== 'binary';
@@ -172,14 +196,16 @@ export function createGameServer({ movementSpeed = 5, countdownMs, playAgainCoun
       timers.add(timer); timer.unref();
     };
     const client = game.connect((type, fields) => {
-      if (stopping || socket.readyState !== WebSocket.OPEN) return;
-      if (socket.bufferedAmount > maxBuffered) { close(OVERLOADED_CLOSE_CODE); return; }
+      if (stopping || socket.readyState !== WebSocket.OPEN) return 0;
+      if (socket.bufferedAmount > maxBuffered) { close(OVERLOADED_CLOSE_CODE); return 0; }
       const payload = Buffer.isBuffer(fields) ? fields : JSON.stringify({ v: 0, type, ...fields });
       socket.send(payload);
+      // The payload bytes sent. Game adds up the snapshot ones for each match (matchSnapshots in server_sample).
+      return typeof payload === 'string' ? Buffer.byteLength(payload) : payload.length;
     }, { binarySnapshots, collapseSnapshots, rankedSnapshots, standingsSnapshots, powerUpSnapshots, bombPassSnapshots,
       fastFuseSnapshots, healSnapshots, curseSnapshots, coastlineCollapse, symmetricFinal, ghostControls, shortGhostCooldown,
-      ghostDeadline, hitFeedback, combatStats, spectatorStats, startCountdown,
-      getBufferedAmount: () => socket.bufferedAmount, close });
+      ghostDeadline, hitFeedback, combatStats, spectatorStats, startCountdown, aoiSnapshots, ghostDelta,
+      bufferedAmount: () => socket.bufferedAmount, close });
     const armAdmission = () => {
       if (stopping || admission !== null) return;
       admission = setTimeout(() => {
@@ -225,6 +251,7 @@ export function createGameServer({ movementSpeed = 5, countdownMs, playAgainCoun
     }); },
     async close() {
       tickLoop.stop();
+      delay.disable();
       clearInterval(sampleMetrics);
       for (const timer of timers) clearTimeout(timer);
       for (const socket of wss.clients) socket.terminate();

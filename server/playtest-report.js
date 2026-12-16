@@ -131,6 +131,10 @@ export async function report(events) {
       player.minFps = Math.min(player.minFps ?? Infinity, e.fps, e.minFps ?? Infinity);
       player.lowFpsMs += e.lowFpsMs ?? 0;
       player.maxSnapshotGapMs = Math.max(player.maxSnapshotGapMs ?? 0, e.maxSnapshotGapMs ?? 0);
+      if (e.maxFrameMs !== undefined) player.maxFrameMs = Math.max(player.maxFrameMs ?? 0, e.maxFrameMs);
+      if (e.maxSnapshotsPerFrame !== undefined) {
+        player.maxSnapshotsPerFrame = Math.max(player.maxSnapshotsPerFrame ?? 0, e.maxSnapshotsPerFrame);
+      }
       player.skippedTicks += e.skippedTicks ?? 0;
       player.snapshots += e.snapshots ?? 0;
     } else if (type === 'join' && e.resumed) {

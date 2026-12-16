@@ -10,7 +10,10 @@ import {
 } from './power-ups.js';
 import { directions } from './protocol.js';
 import { fillBots, randomCharacter, shuffle, uniqueDisplayName, unusedId } from './roster.js';
-import { encodePlayers, encodeSnapshot, encodeCombat } from './snapshot-codec.js';
+import {
+  AOI_ENTITIES, AOI_PLAYERS, AOI_SMALL_MAP_CELLS, AOI_VERSION, encodeAoiSnapshot, encodeAoiTick, encodeCombat,
+  encodeMatchSections, encodePlayers, encodeSnapshot,
+} from './snapshot-codec.js';
 import { activitySummary, countUse, positions, startActivity, trackActivity } from './playtest.js';
 
 export const TICK_RATE = 20;
@@ -45,6 +48,14 @@ export const RATE_UP_STABLE_MS = 3000;
 export const ACK_LAG_MIN_TICKS = 8;
 export const ACK_LAG_GROWTH_TICKS = 4;
 export const ACK_LAG_SEVERE_TICKS = 20;
+// Version 9 (#366) sends squadmates outside the area around the focal point on every fifth tick (4 Hz), for the
+// minimap and the squad markers.
+const AOI_SQUAD_INTERVAL_TICKS = 5;
+const AOI_PLAYER_RADIUS_X = Math.max(24, AOI_PLAYERS.x);
+const AOI_PLAYER_RADIUS_Y = Math.max(16, AOI_PLAYERS.y);
+const AOI_ENTITY_RADIUS_X = Math.max(28, AOI_ENTITIES.x);
+const AOI_ENTITY_RADIUS_Y = Math.max(20, AOI_ENTITIES.y);
+const numericOrder = (a, b) => a - b;
 const DISCONNECT_GRACE_MS = 10_000;
 const RESUME_WINDOW_MS = 30_000;
 const MATCH_REPLACED_CLOSE_CODE = 4000;
@@ -78,6 +89,11 @@ export const VENT_CALM_MS = 8_000;
 export const VENT_WARNING_MS = 2_000;
 export const VENT_ERUPT_MS = 2_000;
 export const VENT_CYCLE_MS = VENT_CALM_MS + VENT_WARNING_MS + VENT_ERUPT_MS;
+
+function cameraCenter(position, size, halfView) {
+  if (size <= 2 * halfView) return Math.floor(size / 2);
+  return Math.max(halfView, Math.min(position, size - halfView - 1));
+}
 
 export function ventPhaseAt(elapsedMs) {
   if (elapsedMs < 0) return 'calm';
@@ -283,7 +299,7 @@ export function playerCounts(room) {
 
 function setPlayerGhostMode(room, player, mode) {
   player.ghostMode = mode;
-  room.ghostRevision++;
+  player.ghostChangedAtRevision = ++room.ghostRevision;
 }
 
 // Mode changes consume queued input without carrying held movement into the new mode.
@@ -422,6 +438,12 @@ function resetSnapshotRate(client) {
   client.pendingTileChanges = null;
 }
 
+function resetSnapshotPeaks(client) {
+  client.serverMaxSendGapMs = 0;
+  client.serverMaxBufferedBytes = 0;
+  client.serverMaxAckLagTicks = null;
+}
+
 export class Game {
   constructor({ movementSpeed = 5, countdownMs = COUNTDOWN_MS,
     playAgainCountdownMs = Math.min(countdownMs, PLAY_AGAIN_COUNTDOWN_MS), startCountdownMs = START_COUNTDOWN_MS,
@@ -536,6 +558,8 @@ export class Game {
     this.recentResults = [];
     this.resumeSeats = new Map();
     this.reconnects = 0;
+    // Snapshot bytes and frames sent per match ID since the last drainMatchSnapshotStats() call (#447).
+    this.matchSnapshotStats = new Map();
   }
   recordEvent(room, type, fields) {
     this.onEvent?.({ type, at: new Date().toISOString(), roomId: room.roomId,
@@ -642,12 +666,15 @@ export class Game {
     powerUpSnapshots = false, bombPassSnapshots = false, fastFuseSnapshots = false, healSnapshots = false,
     curseSnapshots = false, coastlineCollapse = false, symmetricFinal = false, ghostControls = false, shortGhostCooldown = false,
     ghostDeadline = false, hitFeedback = false, combatStats = false, spectatorStats = false, startCountdown = false,
-    getBufferedAmount, close } = {}) {
+    aoiSnapshots = false, ghostDelta = false, bufferedAmount = () => 0, close } = {}) {
     const canSeeBombPass = powerUpSnapshots && bombPassSnapshots;
     const canSeeFastFuse = powerUpSnapshots && fastFuseSnapshots;
-    const client = { send, getBufferedAmount, close, binarySnapshots, collapseSnapshots, rankedSnapshots, standingsSnapshots, powerUpSnapshots,
+    const client = { send, close, bufferedAmount, binarySnapshots, collapseSnapshots, rankedSnapshots, standingsSnapshots, powerUpSnapshots,
       bombPassSnapshots: canSeeBombPass, fastFuseSnapshots: canSeeFastFuse, healSnapshots, curseSnapshots, coastlineCollapse, symmetricFinal,
       startCountdown,
+      // Version 9 needs binary-v2. aoi* fields track what this client was sent (#366).
+      aoiSnapshots: aoiSnapshots && binarySnapshots && collapseSnapshots && curseSnapshots, aoiMatchId: null, aoiFocusId: 0, aoiKnockoutsSent: null,
+      spectateTarget: null, ghostDelta,
       ghostControls, shortGhostCooldown, ghostDeadline, hitFeedback, lastGhostRevision: -1, combatStats, lastCombatDamage: -1,
       spectatorStats, lastSpectatorStatsRevision: -1,
       room: null, queueEntry: null, player: null, ready: false, startPending: false, highestSeq: 0, ackSeq: 0,
@@ -681,10 +708,15 @@ export class Game {
             (message.sentMs !== undefined && message.sentMs !== pending.sentMs)) return;
         client.pendingSample = null;
         const { pingMs, fps, browser, width, height } = message;
-        const { minFps, lowFpsMs, maxSnapshotGapMs, skippedTicks, snapshots } = message;
+        const { minFps, lowFpsMs, maxSnapshotGapMs, skippedTicks, snapshots,
+          maxFrameMs, maxSnapshotsPerFrame, maxSocketGapMs, dpr, canvasWidth, canvasHeight } = message;
         const ackLagTicks = client.lastAckTick >= 0 ? room.tick - client.lastAckTick : null;
         this.recordPlayerEvent(room, type, player, { pingMs, fps, browser, width, height,
-          minFps, lowFpsMs, maxSnapshotGapMs, skippedTicks, snapshots, ackLagTicks });
+          minFps, lowFpsMs, maxSnapshotGapMs, skippedTicks, snapshots,
+          maxFrameMs, maxSnapshotsPerFrame, maxSocketGapMs, dpr, canvasWidth, canvasHeight, ackLagTicks,
+          serverMaxSendGapMs: Math.round(client.serverMaxSendGapMs * 1000) / 1000,
+          serverMaxBufferedBytes: client.serverMaxBufferedBytes, serverMaxAckLagTicks: client.serverMaxAckLagTicks });
+        resetSnapshotPeaks(client);
       }
       return;
     }
@@ -693,11 +725,17 @@ export class Game {
     if (type === 'find_match') return this.findMatch(client, message);
     if (type === 'cancel_matchmaking') return this.cancelMatchmaking(client);
     if (type === 'knockout_choice') return this.chooseAfterKnockout(client, message.choice, message.targetPlayerId);
+    if (type === 'spectate_target') {
+      // Version 9 clients send the area around this player while they spectate (#366).
+      if (client.room?.matchId) client.spectateTarget = { matchId: client.room.matchId, playerId: message.targetPlayerId };
+      return;
+    }
     if (type === 'snapshot_ack' || type === 'snapshot_sync') {
       if (!client.binarySnapshots || !['playing', 'finished'].includes(client.room?.phase)) return;
       const { tick } = message;
       if (tick > client.lastSentTick) return;
       const now = this.now();
+      if (type === 'snapshot_ack') client.hasSnapshotAck = true;
       if (tick > client.lastAckTick) {
         client.lastAckTick = tick;
         client.lastAckAt = now;
@@ -1138,6 +1176,7 @@ export class Game {
       : this.settings;
     room.collapseWaves = this.collapseWaves;
     room.ghostRevision = 0;
+    room.explosionDurationMs = undefined;
     room.disconnectHealth = new Map();
     const useCoastline = this.map.name === 'island'
       && members.length > 0
@@ -1228,6 +1267,9 @@ export class Game {
     this.snapshot(room);
   }
   sendMatchStart(client) {
+    resetSnapshotPeaks(client);
+    client.lastSnapshotSendAt = null;
+    client.hasSnapshotAck = false;
     const { room } = client;
     const { tiles, ...withoutTiles } = this.map;
     const map = client.binarySnapshots ? withoutTiles : this.map;
@@ -1346,7 +1388,7 @@ export class Game {
   // Steps a client's snapshot stride down fast (20 -> 10 -> 5 Hz) when its send buffer builds up
   // or its binary ACKs fall further behind for a second, and rises one level at a time after keeping up (#445).
   updateSnapshotRate(client, room, now) {
-    const buffered = client.getBufferedAmount?.() ?? 0;
+    const buffered = client.bufferedAmount?.() ?? 0;
     const bufferHigh = buffered >= BACKPRESSURE_HIGH_BYTES;
     const bufferHealthy = buffered <= BACKPRESSURE_LOW_BYTES;
     const stride = SNAPSHOT_STRIDES[client.snapshotRateIndex];
@@ -1403,6 +1445,38 @@ export class Game {
         client.rateHealthyBaselineTicks = null;
       }
     }
+  }
+  sendSnapshot(client, room, payload) {
+    const now = this.now();
+    // Keep the send baseline across reports, but never measure the intentional tick-zero pause.
+    if (client.lastSnapshotSendAt !== null) {
+      client.serverMaxSendGapMs = Math.max(client.serverMaxSendGapMs, now - client.lastSnapshotSendAt);
+    }
+    client.lastSnapshotSendAt = room.startCountdownEndsAt === null ? now : null;
+    if (client.hasSnapshotAck) {
+      client.serverMaxAckLagTicks = Math.max(client.serverMaxAckLagTicks ?? 0, room.tick - client.lastAckTick);
+    }
+    const before = client.bufferedAmount();
+    // send returns the payload bytes it gave the socket, and nothing for a frame it dropped.
+    const bytes = client.send('snapshot', payload);
+    client.serverMaxBufferedBytes = Math.max(client.serverMaxBufferedBytes, before, client.bufferedAmount());
+    if (bytes > 0) {
+      const stats = this.matchSnapshotStats.get(room.matchId);
+      if (stats) {
+        stats.bytes += bytes;
+        stats.sends++;
+      } else {
+        this.matchSnapshotStats.set(room.matchId, { bytes, sends: 1 });
+      }
+    }
+  }
+  // { [matchId]: { bytes, sends } } for the snapshot frames sent since the last call, or null if there were none.
+  // Keyed by match rather than room, so a match that ends or a room that is discarded between calls still counts.
+  drainMatchSnapshotStats() {
+    if (!this.matchSnapshotStats.size) return null;
+    const stats = Object.fromEntries(this.matchSnapshotStats);
+    this.matchSnapshotStats.clear();
+    return stats;
   }
   snapshot(room, recipients = room.members, { forceFull = false, sync = false, tileChanges = [], hitsByAttacker } = {}) {
     const elapsedMs = room.tick * TICK_MS;
@@ -1461,12 +1535,13 @@ export class Game {
       return tile;
     };
     const filteredChanges = new Map();
+    const tileKey = client => (client.powerUpSnapshots ? 1 : 0) | (client.bombPassSnapshots ? 2 : 0) |
+      (client.fastFuseSnapshots ? 4 : 0) | (client.curseSnapshots ? 8 : 0);
     const changesForClient = client => {
       if (client.powerUpSnapshots && client.bombPassSnapshots && client.fastFuseSnapshots && client.curseSnapshots) {
         return tileChanges;
       }
-      const key = (client.powerUpSnapshots ? 1 : 0) | (client.bombPassSnapshots ? 2 : 0) |
-        (client.fastFuseSnapshots ? 4 : 0) | (client.curseSnapshots ? 8 : 0);
+      const key = tileKey(client);
       let cached = filteredChanges.get(key);
       if (!cached) {
         cached = tileChanges.map(change => {
@@ -1481,19 +1556,69 @@ export class Game {
     const clients = [...recipients];
     const needsGhostState = client => client.connected && hasMatchGhostControls(client) &&
       (client.lastGhostRevision !== ghostRevision || forceFull || sync);
-    const ghostState = clients.some(needsGhostState) ? {
+    const ghostPlayers = clients.some(needsGhostState) ? room.players.filter(player => player.ghostMode) : [];
+    const ghostState = {
       matchId: room.matchId, tick: room.tick,
-      players: room.players.filter(player => player.ghostMode).map(player => ({
+      players: ghostPlayers.map(player => ({
         playerId: player.playerId, mode: player.ghostMode,
         ...(player.wasGhost && { wasGhost: true }),
         ...(player.lastGhostBombAtMs !== undefined && { lastBombAtMs: player.lastGhostBombAtMs }),
         ...(player.knockout?.cause === 'disconnect' && { disconnected: true })
       }))
-    } : null;
-    const combat = room.combat.snapshot(room.tick);
+    };
+    const ghostDeltas = new Map();
+    // Only JSON and binary versions 1 to 7 need every bomb's blast cells, so version 9 rooms skip working them out.
+    let combat;
+    const combatState = () => combat ??= room.combat.snapshot(room.tick);
     const healCooldowns = this.healCooldowns(room, elapsedMs);
     const now = this.now();
-    let playerBytes, combatBytes, legacyPlayers, legacyPlayerBytes, legacyCombatBytes, spectatorStats;
+    // Map sections, shared by clients with the same baseline and tile capabilities.
+    const cells = this.map.width * this.map.height;
+    const deltas = new Map();
+    const fullMaps = new Map();
+    const mapForClient = (client, entryBytes) => {
+      const baseTick = Math.max(client.lastAckTick, client.fullMapTick);
+      if (!forceFull && baseTick >= 0 && room.tick - baseTick <= MAP_HISTORY_TICKS) {
+        const key = `${tileKey(client) | (client.collapseSnapshots ? 16 : 0)}:${baseTick}`;
+        let changes = deltas.get(key);
+        if (!changes) {
+          changes = [];
+          if (room.lastMapChangeTick > baseTick) {
+            for (const [index, changedAt] of room.mapChanges) {
+              if (changedAt > baseTick) {
+                const tile = tileForClient(room.combat.tiles[index], client);
+                changes.push([index, tile === '~' && !client.collapseSnapshots ? '#' : tile]);
+              }
+            }
+          }
+          deltas.set(key, changes);
+        }
+        // A full map takes one byte a cell. Send it instead when the changes would take more (#366).
+        if (changes.length * entryBytes < cells) return { baseTick, changes };
+      }
+      const key = tileKey(client) | (client.collapseSnapshots ? 16 : 0);
+      let tiles = fullMaps.get(key);
+      if (tiles === undefined) {
+        room.fullTiles ??= room.combat.tiles.join('');
+        tiles = room.fullTiles;
+        if (!client.powerUpSnapshots && !client.curseSnapshots) {
+          tiles = tiles.replace(POWER_UP_PATTERN_ALL, '.');
+        } else {
+          if (!client.powerUpSnapshots) {
+            tiles = tiles.replace(LEGACY_POWER_UP_PATTERN_ALL, '.');
+          } else {
+            if (!client.bombPassSnapshots) tiles = tiles.replaceAll('w', '.');
+            if (!client.fastFuseSnapshots) tiles = tiles.replaceAll('f', '.');
+          }
+          if (!client.curseSnapshots) tiles = tiles.replaceAll('c', '.');
+        }
+        if (!client.collapseSnapshots) tiles = tiles.replaceAll('~', '#');
+        fullMaps.set(key, tiles);
+      }
+      client.fullMapTick = room.tick;
+      return { tiles };
+    };
+    let playerBytes, combatBytes, legacyPlayers, legacyPlayerBytes, legacyCombatBytes, spectatorStats, aoiShared;
     for (const client of clients) {
       if (!client.connected) continue;
       if (!sync && !room.result && client.binarySnapshots && now - client.lastAckAt >= ACK_TIMEOUT_MS) {
@@ -1521,8 +1646,19 @@ export class Game {
         }
       }
       if (needsGhostState(client)) {
+        // With ghostDelta=1, after a full ghost_state only the entries changed since the client's last one (#366).
+        const sinceRevision = client.ghostDelta && !forceFull && !sync ? client.lastGhostRevision : -1;
         client.lastGhostRevision = ghostRevision;
-        client.send('ghost_state', ghostState);
+        if (sinceRevision < 0) {
+          client.send('ghost_state', ghostState);
+        } else {
+          let changed = ghostDeltas.get(sinceRevision);
+          if (!changed) {
+            changed = ghostState.players.filter((_, i) => ghostPlayers[i].ghostChangedAtRevision > sinceRevision);
+            ghostDeltas.set(sinceRevision, changed);
+          }
+          if (changed.length) client.send('ghost_state', { matchId: room.matchId, tick: room.tick, delta: true, players: changed });
+        }
         if (!client.connected) continue;
       }
       if (client.combatStats) {
@@ -1608,56 +1744,156 @@ export class Game {
           });
         }
         client.lastSentTick = room.tick;
-        client.send('snapshot', { ...snapshot, ...combat, tileChanges: jsonChanges });
+        this.sendSnapshot(client, room, { ...snapshot, ...combatState(), tileChanges: jsonChanges });
         continue;
       }
-      const baseTick = Math.max(client.lastAckTick, client.fullMapTick);
-      const full = forceFull || baseTick < 0 || room.tick - baseTick > MAP_HISTORY_TICKS;
-      let map;
-      if (full) {
-        room.fullTiles ??= room.combat.tiles.join('');
-        let tiles = room.fullTiles;
-        if (!client.powerUpSnapshots && !client.curseSnapshots) {
-          tiles = tiles.replace(POWER_UP_PATTERN_ALL, '.');
-        } else {
-          if (!client.powerUpSnapshots) {
-            tiles = tiles.replace(LEGACY_POWER_UP_PATTERN_ALL, '.');
-          } else {
-            if (!client.bombPassSnapshots) tiles = tiles.replaceAll('w', '.');
-            if (!client.fastFuseSnapshots) tiles = tiles.replaceAll('f', '.');
-          }
-          if (!client.curseSnapshots) tiles = tiles.replaceAll('c', '.');
-        }
-        if (!client.collapseSnapshots) tiles = tiles.replaceAll('~', '#');
-        map = { tiles };
-        client.fullMapTick = room.tick;
-      } else {
-        const changes = [];
-        if (room.lastMapChangeTick > baseTick) {
-          for (const [index, changedAt] of room.mapChanges) {
-            if (changedAt > baseTick) {
-              const tile = tileForClient(room.combat.tiles[index], client);
-              changes.push([index, tile === '~' && !client.collapseSnapshots ? '#' : tile]);
-            }
-          }
-        }
-        map = { baseTick, changes };
-      }
+      // Delta entries take 5 bytes, or 3 in version 9 on maps of up to 65,535 cells.
+      const map = mapForClient(client, client.aoiSnapshots && cells <= AOI_SMALL_MAP_CELLS ? 3 : 5);
       client.lastSentTick = room.tick;
-      if (client.collapseSnapshots) {
+      if (client.aoiSnapshots) {
+        aoiShared ??= this.aoiTick(room, players, elapsedMs);
+        // The match sections differ only in the squad rank, once the match is over.
+        const rank = snapshot.squadRank ?? 0;
+        if (!aoiShared.matchSections.has(rank)) {
+          aoiShared.matchSections.set(rank, encodeMatchSections(snapshot, room.rosterSlots, AOI_VERSION));
+        }
+        this.sendSnapshot(client, room, this.aoiSnapshot(room, client, snapshot, map, aoiShared, forceFull || sync));
+      } else if (client.collapseSnapshots) {
         playerBytes ??= encodePlayers(players, room.rosterSlots);
-        combatBytes ??= encodeCombat(players, room.rosterSlots, combat);
-        client.send('snapshot', encodeSnapshot(snapshot, room.rosterSlots, map, playerBytes, combatBytes,
+        combatBytes ??= encodeCombat(players, room.rosterSlots, combatState());
+        this.sendSnapshot(client, room, encodeSnapshot(snapshot, room.rosterSlots, map, playerBytes, combatBytes,
           client.curseSnapshots ? 7 : client.healSnapshots ? 6 : client.powerUpSnapshots ? 5
             : client.standingsSnapshots ? 4 : client.rankedSnapshots ? 3 : 2));
       } else {
         legacyPlayers ??= players.filter(player => player.knockout?.cause !== 'collapse');
         legacyPlayerBytes ??= encodePlayers(legacyPlayers, room.rosterSlots);
-        legacyCombatBytes ??= encodeCombat(legacyPlayers, room.rosterSlots, combat);
-        client.send('snapshot', encodeSnapshot({ ...snapshot, players: legacyPlayers }, room.rosterSlots, map,
+        legacyCombatBytes ??= encodeCombat(legacyPlayers, room.rosterSlots, combatState());
+        this.sendSnapshot(client, room, encodeSnapshot({ ...snapshot, players: legacyPlayers }, room.rosterSlots, map,
           legacyPlayerBytes, legacyCombatBytes));
       }
     }
+  }
+  // Reuse 16x16-tile buckets and candidate lists across recipients and ticks. Only build the
+  // secondary indexes for squadmates and knockout credit once per tick, outside the client loop.
+  aoiTick(room, players, elapsedMs) {
+    const bombs = [...room.combat.bombs.values()];
+    const { explosions } = room.combat;
+    const columns = Math.ceil(this.map.width / 16), rows = Math.ceil(this.map.height / 16);
+    const grid = room.aoiGrid ??= Array.from({ length: columns * rows },
+      () => ({ slots: [], bombs: [], explosions: [] }));
+    for (const cell of grid) cell.slots.length = cell.bombs.length = cell.explosions.length = 0;
+    const bucket = ({ x, y }) => grid[(y >> 4) * columns + (x >> 4)];
+    for (let i = 0; i < bombs.length; i++) bucket(bombs[i]).bombs.push(i);
+    for (let i = 0; i < explosions.length; i++) bucket(explosions[i]).explosions.push(i);
+    const firstAlive = new Map(), squads = new Map(), credits = new Map();
+    let firstAliveOverall;
+    for (const [slot, player] of room.players.entries()) {
+      bucket(player).slots.push(slot);
+      if (!squads.has(player.squadId)) squads.set(player.squadId, []);
+      squads.get(player.squadId).push(slot);
+      const owner = player.knockout?.ownerPlayerId;
+      if (owner) {
+        if (!credits.has(owner)) credits.set(owner, []);
+        credits.get(owner).push(slot);
+      }
+      if (player.hp === 0) continue;
+      const first = firstAlive.get(player.squadId);
+      if (!first || player.playerId < first.playerId) firstAlive.set(player.squadId, player);
+      if (!firstAliveOverall || player.playerId < firstAliveOverall.playerId) firstAliveOverall = player;
+    }
+    return { bombs, explosions, firstAlive, firstAliveOverall, matchSections: new Map(),
+      grid, columns, rows, squads, credits, candidates: new Set(), slots: [], knockoutSlots: [], bombIndexes: [], explosionIndexes: [],
+      ...encodeAoiTick(players, room.rosterSlots, bombs, explosions, elapsedMs, room.explosionDurationMs) };
+  }
+  // The camera stays local through the knockout choice. Once spectating, follow the watched player
+  // or use the client's default order: living squadmates first, then other survivors, by player ID.
+  aoiFocus(room, client, shared) {
+    const me = client.player;
+    if (me.ghostMode !== 'spectating') return me;
+    const { spectateTarget } = client;
+    const target = spectateTarget?.matchId === room.matchId
+      ? room.players[room.rosterSlots.get(spectateTarget.playerId)] : undefined;
+    if (target?.hp > 0) return target;
+    return shared.firstAlive.get(me.squadId) ?? shared.firstAliveOverall ?? me;
+  }
+  // A version 9 frame (#366): the players, bombs, explosions and healing tiles around the client's focal point, or
+  // everywhere once the match has a result.
+  aoiSnapshot(room, client, snapshot, map, shared, resync) {
+    const me = client.player;
+    const focus = this.aoiFocus(room, client, shared);
+    // The frame with the result is the last one a finished match sends, apart from a resume or sync. It carries every
+    // player, bomb, explosion and healing tile, so the results screen can watch any survivor without another frame.
+    const everything = Boolean(snapshot.result);
+    // A new match, a resume or sync, or another focal player: the frame has everything near the focal point, and the
+    // client drops the knocked-out players, knockout records and explosions it kept.
+    const fullEntityState = everything || resync || client.aoiMatchId !== room.matchId || client.aoiFocusId !== focus.playerId;
+    client.aoiMatchId = room.matchId;
+    client.aoiFocusId = focus.playerId;
+    if (fullEntityState) client.aoiKnockoutsSent = new Int32Array(room.players.length).fill(-1);
+    const knockoutsSent = client.aoiKnockoutsSent;
+    const baseTick = Math.max(client.lastAckTick, map.baseTick ?? -1);
+    const { grid, columns, rows, candidates, slots, knockoutSlots, bombIndexes, explosionIndexes } = shared;
+    candidates.clear();
+    slots.length = knockoutSlots.length = bombIndexes.length = explosionIndexes.length = 0;
+    // The 30 × 18 camera stops at map edges while its target keeps moving.
+    const fx = cameraCenter(focus.x, this.map.width, 15);
+    const fy = cameraCenter(focus.y, this.map.height, 9);
+    const near = ({ x, y }) => Math.abs(x - fx) <= AOI_ENTITY_RADIUS_X && Math.abs(y - fy) <= AOI_ENTITY_RADIUS_Y;
+    const left = Math.max(0, (fx - AOI_ENTITY_RADIUS_X) >> 4);
+    const right = Math.min(columns - 1, (fx + AOI_ENTITY_RADIUS_X) >> 4);
+    const top = Math.max(0, (fy - AOI_ENTITY_RADIUS_Y) >> 4);
+    const bottom = Math.min(rows - 1, (fy + AOI_ENTITY_RADIUS_Y) >> 4);
+    if (everything) {
+      for (let slot = 0; slot < room.players.length; slot++) candidates.add(slot);
+      for (let i = 0; i < shared.bombs.length; i++) bombIndexes.push(i);
+      for (let i = 0; i < shared.explosions.length; i++) explosionIndexes.push(i);
+    } else {
+      for (let y = top; y <= bottom; y++) {
+        for (let x = left; x <= right; x++) {
+          const cell = grid[y * columns + x];
+          for (const slot of cell.slots) {
+            const player = room.players[slot];
+            if (Math.abs(player.x - fx) <= AOI_PLAYER_RADIUS_X && Math.abs(player.y - fy) <= AOI_PLAYER_RADIUS_Y) {
+              candidates.add(slot);
+            }
+          }
+          for (const i of cell.bombs) if (near(shared.bombs[i])) bombIndexes.push(i);
+          for (const i of cell.explosions) {
+            const explosion = shared.explosions[i];
+            const spawnTick = (explosion.endsAtMs - room.explosionDurationMs) / TICK_MS;
+            if ((fullEntityState || spawnTick > baseTick) && near(explosion)) explosionIndexes.push(i);
+          }
+        }
+      }
+    }
+    const mySlot = room.rosterSlots.get(me.playerId);
+    candidates.add(mySlot);
+    for (const slot of shared.squads.get(me.squadId)) {
+      const player = room.players[slot];
+      if (fullEntityState || player.knockout?.tick > baseTick ||
+          (room.tick % AOI_SQUAD_INTERVAL_TICKS === 0 && (player.hp || player.ghostMode === 'ghost'))) candidates.add(slot);
+    }
+    const credits = shared.credits.get(me.playerId);
+    if (credits) for (const slot of credits) if (room.players[slot].knockout.tick > baseTick) candidates.add(slot);
+    for (const slot of candidates) {
+      const player = room.players[slot];
+      if (!player.hp) {
+        const sentAt = knockoutsSent[slot];
+        if (sentAt < 0 || sentAt > baseTick) {
+          if (sentAt < 0) knockoutsSent[slot] = room.tick;
+          knockoutSlots.push(slot);
+        } else if (slot !== mySlot && player.ghostMode !== 'ghost') continue;
+      }
+      slots.push(slot);
+    }
+    // Preserve roster and creation order even as entities cross bucket boundaries.
+    slots.sort(numericOrder);
+    bombIndexes.sort(numericOrder);
+    explosionIndexes.sort(numericOrder);
+    const healCooldowns = everything ? snapshot.healCooldowns : snapshot.healCooldowns.filter(near);
+    return encodeAoiSnapshot({ ...snapshot, healCooldowns }, room.rosterSlots, map, this.map.width * this.map.height, shared,
+      { fullEntityState, slots, knockoutSlots, bombIndexes, explosionIndexes,
+        matchSections: shared.matchSections.get(snapshot.squadRank ?? 0) });
   }
   // The special ground at a tile: a key of TERRAIN in maps.js, or '.' (also off the map).
   terrainAt(x, y) {
@@ -2031,7 +2267,7 @@ export class Game {
           player.lastGhostBombAtMs = elapsedMs;
           const readyTick = room.tick + Math.ceil(room.settings.ghostBombCooldownMs / TICK_MS);
           room.botControllers.get(player)?.planGhostBomb(readyTick);
-          room.ghostRevision++;
+          player.ghostChangedAtRevision = ++room.ghostRevision;
         }
       }
       bombThrows.sort((a, b) => a.playerId - b.playerId);
@@ -2091,6 +2327,9 @@ export class Game {
       })) {
         tileChanges.set(change.y * this.map.width + change.x, change);
       }
+      // The first active explosion was created this tick. Learn its lifetime from Combat, even in a
+      // legacy room that might later resume with v9. This avoids computing bomb previews for v9.
+      if (room.combat.explosions.length) room.explosionDurationMs ??= room.combat.explosions[0].endsAtMs - elapsedMs;
       // After bomb blasts, so bomb knockouts keep bomb attribution and at most one heart is lost per tick.
       this.applyVentDamage(room, elapsedMs);
       // After every kind of knockout this tick, so drops avoid this tick's blasts and collapsed tiles (#270).

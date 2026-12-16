@@ -126,6 +126,12 @@ var _last_played_msec: Dictionary[Sound, int] = {}
 var _muted := false
 var _volume_db := 0.0
 var _music: AudioStreamPlayer
+## A second music player that holds the final-stage track started and paused while the match track plays (#446).
+## Starting an Ogg Vorbis stream sets up its decoder, which can stall a web page for a few frames: doing that when the
+## match track starts means the final stage only unpauses this player and swaps it with _music.
+var _music_spare: AudioStreamPlayer
+## The track waiting in _music_spare, or -1 for none.
+var _spare_track := -1
 var _music_tween: Tween
 var _music_streams: Dictionary[Music, AudioStream] = {}
 var _music_track := Music.MATCH
@@ -160,8 +166,11 @@ func _unhandled_input(event: InputEvent) -> void:
 func _exit_tree() -> void:
 	stop_all()
 	stop_music(false)
+	_prime_spare(-1)
 	if _music != null:
 		_music.stream = null
+	if _music_spare != null:
+		_music_spare.stream = null
 	_music_streams.clear()
 	for player in _players:
 		player.stream = null
@@ -289,12 +298,50 @@ func _start_music(track: Music) -> void:
 		return
 	_kill_music_tween()
 	_music_track = track
-	_music.stream = stream
-	_music.volume_db = _music_volume_db()
-	# play() clears stream_paused, so pause after it: muted music must stay silent.
-	_music.play()
-	_music.stream_paused = _muted
+	if _spare_track == track and _music_spare.has_stream_playback():
+		# Already started and paused: swap the players and unpause it (or keep it paused while muted).
+		_swap_music_players()
+		_music.volume_db = _music_volume_db()
+		_music.stream_paused = _muted
+	else:
+		_music.stream = stream
+		_music.volume_db = _music_volume_db()
+		# play() clears stream_paused, so pause after it: muted music must stay silent.
+		_music.play()
+		_music.stream_paused = _muted
 	_music_active = true
+	# The final-stage track follows the match track, so have it ready.
+	_prime_spare(Music.FINAL_STAGE if track == Music.MATCH else -1)
+
+
+## Starts track, silent and paused, on the spare player, or with -1 stops the spare.
+func _prime_spare(track: int) -> void:
+	if _music_spare == null or track == _spare_track:
+		return
+	_music_spare.stop()
+	_music_spare.stream_paused = false
+	_spare_track = -1
+	var stream: AudioStream = _music_streams.get(track) if track >= 0 else null
+	if stream == null:
+		return
+	_music_spare.stream = stream
+	_music_spare.volume_db = MIN_VOLUME_DB
+	_music_spare.play()
+	_music_spare.stream_paused = true
+	_spare_track = track
+
+
+## Makes the spare player the music player. The checks find the playing one by its name, MusicPlayer.
+func _swap_music_players() -> void:
+	var old := _music
+	old.stop()
+	old.stream_paused = false
+	old.name = "MusicPlayerOld"
+	_music = _music_spare
+	_music.name = "MusicPlayer"
+	_music_spare = old
+	_music_spare.name = "MusicPlayerSpare"
+	_spare_track = -1
 
 
 ## Fades the match music out, or stops it at once when fade is false.
@@ -327,6 +374,7 @@ func _stop_music_now() -> void:
 		return
 	_music.stop()
 	_music.stream_paused = false
+	_prime_spare(-1)
 
 
 ## Plays a registered sound effect. Returns true if playback started, or false
@@ -521,6 +569,11 @@ func _ensure_music() -> void:
 	_music.bus = MUSIC_BUS_NAME
 	_music.playback_type = AudioServer.PLAYBACK_TYPE_STREAM
 	add_child(_music)
+	_music_spare = AudioStreamPlayer.new()
+	_music_spare.name = "MusicPlayerSpare"
+	_music_spare.bus = MUSIC_BUS_NAME
+	_music_spare.playback_type = AudioServer.PLAYBACK_TYPE_STREAM
+	add_child(_music_spare)
 	for track: Music in _MUSIC_PATHS:
 		var stream := load(_MUSIC_PATHS[track]) as AudioStreamOggVorbis
 		if stream == null:

@@ -1,7 +1,8 @@
 ## Checks the collapse warning flash (#108) without a server: protocol validation, binary v2 decoding,
 ## scene instantiation inside Map without touching map.tscn, per-tile warning band bounds, flash cadence
 ## across the 5-second window, full-map resync preservation, transparent crack keying for the island map,
-## personal danger notices and minimap warning integration.
+## personal danger notices and minimap warning integration, and the per-frame cost of the warning (#446): redraws at
+## 30 Hz, per-tile lookup tables and the danger ring scan.
 ## Run from the repo root. The first command is only needed once on a fresh clone, to import the art:
 ##   godot --headless --path client --import
 ##   godot --headless --path client --script res://tools/checks/check_collapse_warning.gd
@@ -58,6 +59,7 @@ func _run() -> void:
 	_check_transparent_crack_texture()
 	_check_flash_cap_and_inward_cracks()
 	await _check_warning_lifecycle()
+	await _check_redraw_throttle()
 	await _check_smart_escape_and_player_cue()
 	await _check_staged_collapse_audio()
 	await _check_island_compatibility()
@@ -146,6 +148,57 @@ func _check_flash_cap_and_inward_cracks() -> void:
 	var inner_late := CollapseWarningView.crack_stage_for(0.95, 4, 4, 1.0)
 	_check(outer_late == CollapseWarningView.CRACK_STAGES - 1 and inner_late == CollapseWarningView.CRACK_STAGES - 1,
 		"inward cracks: both outer and inner tiles reach full fracture before drop")
+
+
+## The warning animates every frame but redraws at most 30 times a second, and at once when it starts, when the
+## camera moves past the tiles it drew, or when the board changes (#446). A warning view on its own, small enough to
+## be all on screen, so no camera moves it.
+func _check_redraw_throttle() -> void:
+	var warning_view: CollapseWarningView = (load("res://match/map/collapse_warning.tscn") as PackedScene).instantiate()
+	root.add_child(warning_view)
+	await process_frame
+	var bytes := ".".repeat(MAP_SIZE.x * MAP_SIZE.y).to_ascii_buffer()
+	warning_view.set_board(MAP_SIZE, Vector2i(8, 8), Vector2.ZERO, bytes)
+	var draws := [0]
+	warning_view.draw.connect(func() -> void: draws[0] += 1)
+	warning_view.set_warning({"currentInset": 0, "nextInset": 3}, 55000)
+	# Step by hand: _process would add real frame times.
+	warning_view.set_process(false)
+	await process_frame
+	_check(draws[0] == 1, "throttle: a new warning draws at once (got %d)" % draws[0])
+	for fps in [60, 144]:
+		draws[0] = 0
+		for i in fps:
+			warning_view.step_animation(1.0 / fps)
+			await process_frame
+		_check(draws[0] >= 29 and draws[0] <= 31, "throttle: one second at %d fps redraws about 30 times (got %d)" % [fps, draws[0]])
+	_check(is_equal_approx(warning_view.get_progress(), 0.4), "throttle: progress still advances every frame (got %.3f)" % warning_view.get_progress())
+	draws[0] = 0
+	warning_view.set_warning({"currentInset": 0, "nextInset": 4}, 58000)
+	await process_frame
+	_check(draws[0] == 1, "throttle: a new band draws at once")
+	# The same band again and changed tiles show on the next throttled redraw.
+	draws[0] = 0
+	warning_view.set_warning({"currentInset": 0, "nextInset": 4}, 58050)
+	bytes[5 * MAP_SIZE.x + 1] = CollapseWarningView.BYTE_BREAKABLE
+	warning_view.set_tile_bytes(bytes)
+	warning_view.step_animation(0.001)
+	await process_frame
+	_check(draws[0] == 0, "throttle: the same band, new tiles and a short frame wait for the next redraw")
+	warning_view.step_animation(CollapseWarningView.REDRAW_INTERVAL_SEC)
+	await process_frame
+	_check(draws[0] == 1, "throttle: and then redraw")
+	# As if the camera had moved past the drawn tiles.
+	draws[0] = 0
+	warning_view._drawn_bounds = Rect2i()
+	warning_view.step_animation(0.001)
+	await process_frame
+	_check(draws[0] == 1, "throttle: redraws at once when the view leaves the drawn tiles")
+	draws[0] = 0
+	warning_view.set_board(Vector2i(24, 24), Vector2i(8, 8), Vector2.ZERO, ".".repeat(24 * 24).to_ascii_buffer())
+	await process_frame
+	_check(draws[0] >= 1, "throttle: a new board draws at once")
+	warning_view.free()
 
 
 func _check_smart_escape_and_player_cue() -> void:
@@ -534,6 +587,7 @@ func _check_island_compatibility() -> void:
 					corner_found = true
 	_check(corner_found, "island: coastline corners have two adjacent chipped edges")
 	_check(wave1_warning_tiles == 1236, "island: wave 1 warning matches server coastline band (got %d)" % wave1_warning_tiles)
+	_check_island_tables(warning_view, size)
 	var pocket := _snapshot("island-warn", 1101, 55050, {"currentInset": 0, "nextInset": 5})
 	pocket.players[0].x = 50
 	pocket.players[0].y = 6
@@ -596,6 +650,64 @@ func _check_island_compatibility() -> void:
 	_check(status_container.offset_top >= view._map_overlay.AREA_TOP + 50.0,
 		"layout: collapse status banner stays clear of area name label")
 	view.free()
+
+
+## The lookup tables and the ring scan give what the per-tile code they replace gives (#446).
+func _check_island_tables(warning_view: CollapseWarningView, size: Vector2i) -> void:
+	var variants := warning_view.get_crack_variants()
+	var dist := warning_view.get_island_dist()
+	var dist_sq := warning_view.get_island_dist_sq()
+	var hashes := warning_view._tile_hash_table
+	var same_variants := variants.size() == size.x * size.y
+	var same_hashes := hashes.size() == size.x * size.y
+	var same_dist := dist.size() == size.x * size.y
+	for y in range(size.y):
+		for x in range(size.x):
+			var idx := y * size.x + x
+			same_variants = same_variants and variants[idx] == CollapseWarningView.crack_variant_for(x, y)
+			same_hashes = same_hashes and hashes[idx] == CollapseWarningView._tile_hash(x, y)
+			same_dist = same_dist and dist[idx] == sqrt(float(dist_sq[idx]))
+	_check(same_variants, "tables: crack variants match crack_variant_for() on every tile")
+	_check(same_hashes, "tables: tile hashes match _tile_hash() on every tile")
+	_check(same_dist, "tables: island distances are the square roots of the squared distances")
+
+	var band := warning_view.get_island_band()
+	var same_sides := band != null and band.safe_sides.size() == size.x * size.y
+	for y in range(size.y):
+		for x in range(size.x):
+			var tile := Vector2i(x, y)
+			if not warning_view.is_tile_warning(tile):
+				continue
+			var sides := 0
+			for i in range(CollapseWarningView.DIRECTIONS.size()):
+				if warning_view.is_tile_safe_after_wave(tile + CollapseWarningView.DIRECTIONS[i]):
+					sides |= 1 << i
+			same_sides = same_sides and band.safe_sides[y * size.x + x] == sides and warning_view._safe_sides(tile) == sides
+	_check(same_sides, "tables: the band's safe sides match the neighbours that survive the wave")
+
+	var same_distance := true
+	var probes: Array[Vector2i] = [Vector2i(50, 50), Vector2i(-3, 50), Vector2i(50, 104), Vector2i(0, 0), Vector2i(99, 99)]
+	for y in range(0, size.y, 7):
+		for x in range(0, size.x, 7):
+			probes.append(Vector2i(x, y))
+	for tile in probes:
+		var expected := _reference_band_distance(warning_view, tile)
+		var got := warning_view.distance_to_warning_band(tile)
+		if got != expected:
+			same_distance = false
+			printerr("distance_to_warning_band(%s): got %d, expected %d" % [tile, got, expected])
+	_check(same_distance, "tables: the danger ring scan finds the same distance as testing every tile")
+
+
+## The nearest Chebyshev distance to a warning tile, tile by tile, as distance_to_warning_band() measured it before #446.
+func _reference_band_distance(warning_view: CollapseWarningView, tile: Vector2i) -> int:
+	var max_radius := CollapseWarningView.AUDIO_SCAN_MAX_RADIUS
+	for r in range(0, max_radius + 1):
+		for y in range(tile.y - r, tile.y + r + 1):
+			for x in range(tile.x - r, tile.x + r + 1):
+				if maxi(absi(x - tile.x), absi(y - tile.y)) == r and warning_view.is_tile_warning(Vector2i(x, y)):
+					return r
+	return max_radius + 1
 
 
 func _match_start(match_id: String, size: Vector2i, tiles: String) -> Dictionary:

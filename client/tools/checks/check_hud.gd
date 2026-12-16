@@ -292,6 +292,15 @@ func _check_countdown_and_final_stage() -> void:
 	var hud := _hud(view)
 	var timer: Label = hud._timer
 	var notice: Label = hud._final_stage
+	if DisplayServer.get_name() == "headless":
+		_check(not notice.visible and not hud._in_final_stage and timer.theme_type_variation == &"HudTimer",
+			"warmup: the headless HUD starts with the notice hidden and normal timer")
+	else:
+		_check(notice.visible and notice.modulate.a < 0.01, "warmup: submit the notice at low opacity")
+		await RenderingServer.frame_post_draw
+		await process_frame
+		_check(not notice.visible and not hud._in_final_stage and timer.theme_type_variation == &"HudTimer",
+			"warmup: hide the notice after one draw without starting the final stage")
 	_check(timer.text == "0:30", "countdown: the full time before the first snapshot")
 	_apply(view, "final", 1, [_player(YOU, 3)])
 	_check(timer.text == "0:30", "countdown: rounds up, so 29.95 s left shows 0:30")
@@ -337,6 +346,9 @@ func _check_late_arrival() -> void:
 	var view := await _start_match("late", fields)
 	var hud := _hud(view)
 	_apply(view, "late", _tick_at(FINAL_STAGE_AT_MS + 1000), [_player(YOU, 3)])
+	if DisplayServer.get_name() != "headless":
+		await RenderingServer.frame_post_draw
+		await process_frame
 	_check(hud._final_stage.visible, "late by 1 s: the notice shows")
 	_restart(view, "late-2", fields)
 	_apply(view, "late-2", _tick_at(FINAL_STAGE_AT_MS + 8000), [_player(YOU, 3)])
