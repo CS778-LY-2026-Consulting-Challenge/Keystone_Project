@@ -324,7 +324,7 @@ func _check_protocol_match_start_movement() -> void:
 		and defaults_only.movement.colliderRadius == 90
 		and defaults_only.movement.nudgeReach == 90
 		and defaults_only.movement.move2Fallback == true
-		and defaults_only.movement.hurtRadius == 48,
+		and defaults_only.movement.hurtRadius == 12,
 		"protocol: match_start.movement applies spec defaults when optional settings are omitted")
 
 	# Invalid movement objects.

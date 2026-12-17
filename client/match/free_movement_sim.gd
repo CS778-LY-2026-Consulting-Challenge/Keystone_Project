@@ -9,7 +9,7 @@ const HALF_TILE := 120
 const DEFAULT_MAX_UNITS_PER_TICK := 144
 const DEFAULT_COLLIDER_RADIUS := 90
 const DEFAULT_NUDGE_REACH := 90
-const DEFAULT_HURT_RADIUS := 48
+const DEFAULT_HURT_RADIUS := 12
 const OBSTACLE_RANK := {"wall": 4, "edge": 3, "hole": 2, "sliding": 1, "bomb": 1}
 
 

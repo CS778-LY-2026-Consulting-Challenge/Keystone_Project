@@ -44,7 +44,7 @@ The server ticks every 50 ms (20 Hz).
 4. Move sliding bombs (blocked by `occupiedTiles()`, the union of living players' `colliderTiles`), transfer eligible curses on contact (`dx² + dy² <= 240²`), and pick up power-ups on `centerTile` ([Power-ups](power-ups.md#tick-order)).
 5. Process bomb placement requests on `centerTile` in ascending `playerId` order, then Throw Glove throws, then Remote detonations.
 6. Apply collapse waves (`centerTile`), then healing for living players whose `centerTile` changed onto a ready healing tile, then erupting volcanic vent bomb triggers.
-7. Resolve timed detonations and chain reactions, apply wall changes, resolve bomb damage via `hurtbox` (the match's `hurtRadius`, default `48`), resolve erupting volcanic vent damage via the same `hurtbox`, clear curses on newly knocked-out players, and place knockout power-up drops.
+7. Resolve timed detonations and chain reactions, apply wall changes, resolve bomb damage via `hurtbox` (the match's `hurtRadius`, default `12`), resolve erupting volcanic vent damage via the same `hurtbox`, clear curses on newly knocked-out players, and place knockout power-up drops.
 8. Broadcast the resulting snapshot.
 
 The server sends bomb positions, fuse times and preview cells in `bombs`, actual blast cells and display times in `explosions`, and wall updates in `tileChanges`. With combat enabled, every player state includes `hp` and `invulnerableUntilMs`. It includes `knockout` once the player reaches zero hearts. The client draws the cells the server sends and applies wall changes from every snapshot in delivery order.

@@ -57,7 +57,8 @@ function settingsHarness(initial, { matchDurationMs = 300_000, api } = {}) {
     },
   });
   const elements = new Map();
-  for (const id of ['ghosts-enabled', 'ghost-cooldown', 'bot-fill-enabled', 'max-bots',
+  for (const id of ['movement-free', 'hurt-radius', 'collider-radius', 'nudge-reach',
+    'ghosts-enabled', 'ghost-cooldown', 'bot-fill-enabled', 'max-bots',
     'collapse-minutes', 'collapse-seconds', 'collapse-interval', 'collapse-summary', 'collapse-waves', 'collapse-preview']) {
     const control = makeControl();
     control.classList.target = control;
@@ -662,13 +663,49 @@ test('Settings compares free movement in both languages and omits the row for tw
   const free = { movement: DEFAULT_MOVEMENT };
   assert.deepEqual(compare({}, {}), []);
   assert.deepEqual(compare(free, {}), [
-    ['Movement mode', 'Free · 144/tick · collider 90 · nudge 90 · move2 on · hurt radius 48', '–'],
+    ['Movement mode', 'Free · 144/tick · collider 90 · nudge 90 · move2 on · hurt radius 12', '–'],
   ]);
   context.language = 'zh';
   const movement = { ...DEFAULT_MOVEMENT, maxUnitsPerTick: 180, colliderRadius: 80, nudgeReach: 100, move2Fallback: false, hurtRadius: 0 };
   assert.deepEqual(compare({}, { movement }), [
     ['移动模式', '–', '自由移动 · 每刻 180 · 碰撞半径 80 · 转角辅助 100 · 备用方向关 · 受击半径 0'],
   ]);
+});
+
+test('the admin settings form edits hurtRadius, colliderRadius, nudgeReach and toggles grid mode', async () => {
+  const { context, elements, writes, getPending } = settingsHarness({
+    movementFree: true,
+    hurtRadius: 12,
+    colliderRadius: 90,
+    nudgeReach: 90,
+    ghostsEnabled: true,
+    ghostBombCooldownMs: 5000,
+    botFillEnabled: true,
+    maxBots: 98,
+    collapseStartMs: 60_000,
+    collapseIntervalMs: 15_000,
+  });
+  elements.get('hurt-radius').value = '24';
+  elements.get('collider-radius').value = '72';
+  context.markChanged();
+  assert.equal(elements.get('hurt-radius').classes.has('changed'), true);
+  context.saveSettings({ preventDefault() {} });
+  await getPending();
+  assert.deepEqual(structuredClone(writes[0]), {
+    method: 'POST',
+    path: '/admin/api/config',
+    body: {
+      movement: {
+        mode: 'free', maxUnitsPerTick: 144, colliderRadius: 72, nudgeReach: 90, move2Fallback: true, hurtRadius: 24,
+      },
+    },
+  });
+  elements.get('movement-free').checked = false;
+  context.markChanged();
+  assert.equal(elements.get('hurt-radius').disabled, true);
+  context.saveSettings({ preventDefault() {} });
+  await getPending();
+  assert.deepEqual(writes[1].body, { movement: null });
 });
 
 test('formatSetting summarizes powerUpShare and enabledPowerUps cleanly in English and Chinese', () => {

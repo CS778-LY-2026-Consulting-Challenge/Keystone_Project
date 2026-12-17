@@ -148,7 +148,7 @@ When `match_start` carries `movement` with `mode: "free"`, players move freely i
 | `colliderRadius` | integer `1`–`120`, default `90` | Half-width of the player's square movement collider (`90` = `0.75 × 0.75` tile). |
 | `nudgeReach` | integer `0`–`120`, default `90` | Maximum sideways distance, in units, that corner assist slides a player around a single clipped corner into an adjacent opening. `0` disables corner assist. |
 | `move2Fallback` | boolean, default `true` | Whether a blocked `move` falls back to `move2`. |
-| `hurtRadius` | integer `0`–`120`, default `48` | Half-width of the hurtbox for bomb blasts and erupting vents. `48` is 0.20 tile; `0` means the centre tile only. |
+| `hurtRadius` | integer `0`–`120`, default `12` | Half-width of the hurtbox for bomb blasts and erupting vents. `12` is 0.05 tile; `0` means the centre tile only. |
 
 The server is the only source of these values. It can change them for a new match, for example from an environment variable or the admin API, to compare settings in a playtest without a new client build. The client predicts with the values from `match_start`, so its prediction stays exact. `movementSpeed` still sets the step interval that the speeds come from.
 
@@ -224,7 +224,7 @@ tryMove(dir, budget, canKick):   A = axis of dir, s = +1 (right/down) or -1 (lef
 - A bomb request places the bomb on the player's centre tile after movement. If that tile already holds a bomb, placement fails; it never moves to a neighbouring tile.
 - A bomb blocks a player unless the player overlaps its tile or is alive with Bomb Pass. Everyone who overlaps a new bomb can walk off it, can turn back while still overlapping it, and is blocked by it once `overlaps` is false. The server keeps no per-bomb list of players, so a client predicts this from the bomb list and its own position.
 - Blasts and erupting vents use one hit test for a living player and a tile `(cx, cy)`:
-  - With `hurtRadius` above 0 (default `48`), the player is hit when `|px - cx * 240| < 120 + hurtRadius` and `|py - cy * 240| < 120 + hurtRadius`, which is `168` by default. A player between two tiles can be hit from either.
+  - With `hurtRadius` above 0 (default `12`), the player is hit when `|px - cx * 240| < 120 + hurtRadius` and `|py - cy * 240| < 120 + hurtRadius`, which is `132` by default. A player near a tile boundary can be hit from either side.
   - With `hurtRadius` 0, the player is hit only when their centre tile is `(cx, cy)`. A player exactly half way between columns 5 and 6 (`px = 1320`) is in column 6, so a blast on column 6 hits them and a blast on column 5 does not.
 - A player still loses at most one heart per tick, credited to the lowest eligible bomb ID.
 - Other rules that depend on where a player is, such as healing, pick-ups, cover, collapse and curse transfer, are in [How to play](game-rules.md#free-movement), [Bomb rules](bomb-rules.md) and [Power-ups](power-ups.md).

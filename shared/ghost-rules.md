@@ -152,7 +152,7 @@ disconnects and combat.
   `centerTile(px, py)` (with no adjacent-tile fallback if occupied). The same
   bomb capacity, fuse, blast hit detection, friendly fire,
   wall destruction and chain reaction rules apply. Blasts use the match's
-  `hurtRadius` from `match_start.movement` (default `48`). A bomb placed before knockout
+  `hurtRadius` from `match_start.movement` (default `12`). A bomb placed before knockout
   still occupies a slot until it is removed. The first ghost placement is
   eligible immediately if the normal placement checks pass.
 - The server records the simulation time of each successful ghost placement.

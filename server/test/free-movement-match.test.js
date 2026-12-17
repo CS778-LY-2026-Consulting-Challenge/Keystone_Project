@@ -74,7 +74,7 @@ function readSnapshot(frame, match) {
 test('match_start.movement and the JSON position fields appear only in free movement matches', () => {
   const free = setup();
   assert.deepEqual(free.a.last('match_start').movement,
-    { mode: 'free', unitsPerTile: 240, maxUnitsPerTick: 144, colliderRadius: 90, nudgeReach: 90, move2Fallback: true, hurtRadius: 48 });
+    { mode: 'free', unitsPerTile: 240, maxUnitsPerTick: 144, colliderRadius: 90, nudgeReach: 90, move2Fallback: true, hurtRadius: 12 });
   assert.deepEqual(free.game.settings.movement, free.a.last('match_start').movement);
   for (const player of free.a.last().players) {
     assert.equal(player.px, player.x * 240);

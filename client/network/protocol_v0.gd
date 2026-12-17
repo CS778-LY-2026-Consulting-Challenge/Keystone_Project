@@ -21,7 +21,7 @@ const FREE_MOVE_DEFAULTS := {
 	"colliderRadius": 90,
 	"nudgeReach": 90,
 	"move2Fallback": true,
-	"hurtRadius": 48,
+	"hurtRadius": 12,
 }
 const FREE_MOVE_RANGES := {
 	"maxUnitsPerTick": [1, 239],

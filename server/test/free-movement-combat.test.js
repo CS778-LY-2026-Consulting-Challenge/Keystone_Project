@@ -92,10 +92,10 @@ test('with hurtRadius 0 only the centre tile is hit, so half way between columns
   }
 });
 
-test('the default hurtbox reaches 167 units from a blast tile\'s centre, but not 168', () => {
-  assert.equal(new Combat(openMap(3, 3), TICK_MS).hurtRadius, 48);
-  const cases = [[1367, 1200, true], [1368, 1200, false], [1033, 1200, true], [1032, 1200, false],
-    [1200, 1367, true], [1200, 1368, false], [1200, 1033, true], [1200, 1032, false]];
+test('the default hurtbox reaches 131 units from a blast tile\'s centre, but not 132', () => {
+  assert.equal(new Combat(openMap(3, 3), TICK_MS).hurtRadius, 12);
+  const cases = [[1331, 1200, true], [1332, 1200, false], [1069, 1200, true], [1068, 1200, false],
+    [1200, 1331, true], [1200, 1332, false], [1200, 1069, true], [1200, 1068, false]];
   for (const [px, py, hit] of cases) {
     const combat = new Combat(openMap(12, 12), TICK_MS);
     const player = makePlayer(1, px, py);
@@ -141,7 +141,7 @@ test('hurtboxVectors: each hit and set of hurt tiles in movement-vectors.json', 
   for (const { px, py, cells, hurtRadius } of hurtboxVectors.hurtCells) {
     const combat = new Combat(openMap(12, 12), TICK_MS, hurtRadius === undefined ? {} : { hurtRadius });
     const tiles = combat.playerHurtTiles(makePlayer(1, px, py)).map(tile => [tile % 12, Math.floor(tile / 12)]);
-    assert.deepEqual(tiles, cells, `(${px}, ${py}) hurtRadius ${hurtRadius ?? 48}`);
+    assert.deepEqual(tiles, cells, `(${px}, ${py}) hurtRadius ${hurtRadius ?? 12}`);
   }
 });
 

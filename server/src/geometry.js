@@ -5,7 +5,7 @@
 export const UNITS_PER_TILE = 240;
 export const HALF_TILE = UNITS_PER_TILE / 2;
 export const DEFAULT_COLLIDER_RADIUS = 90;
-export const DEFAULT_HURT_RADIUS = 48;
+export const DEFAULT_HURT_RADIUS = 12;
 
 // The tile a coordinate belongs to. A coordinate exactly half way between two tiles belongs to the one towards +x or +y.
 export function tileOf(units) {

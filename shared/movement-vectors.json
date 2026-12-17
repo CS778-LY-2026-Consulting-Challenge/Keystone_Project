@@ -9,7 +9,7 @@
     "colliderRadius": 90,
     "nudgeReach": 90,
     "move2Fallback": true,
-    "hurtRadius": 48
+    "hurtRadius": 12
   },
   "format": {
     "map": "Rows of tiles, row 0 at the top: \".\" floor, \"#\" solid wall, \"+\" breakable wall, \"~\" hole. Outside the map is blocked.",
@@ -1365,7 +1365,8 @@
           5,
           5
         ],
-        "hit": true
+        "hit": true,
+        "hurtRadius": 48
       },
       {
         "name": "dx 167 hits",
@@ -1375,7 +1376,8 @@
           5,
           5
         ],
-        "hit": true
+        "hit": true,
+        "hurtRadius": 48
       },
       {
         "name": "dx 168 misses",
@@ -1385,7 +1387,8 @@
           5,
           5
         ],
-        "hit": false
+        "hit": false,
+        "hurtRadius": 48
       },
       {
         "name": "dx -167 hits",
@@ -1395,7 +1398,8 @@
           5,
           5
         ],
-        "hit": true
+        "hit": true,
+        "hurtRadius": 48
       },
       {
         "name": "dx -168 misses",
@@ -1405,7 +1409,8 @@
           5,
           5
         ],
-        "hit": false
+        "hit": false,
+        "hurtRadius": 48
       },
       {
         "name": "dy 167 hits",
@@ -1415,7 +1420,8 @@
           5,
           5
         ],
-        "hit": true
+        "hit": true,
+        "hurtRadius": 48
       },
       {
         "name": "dy 168 misses",
@@ -1425,7 +1431,8 @@
           5,
           5
         ],
-        "hit": false
+        "hit": false,
+        "hurtRadius": 48
       },
       {
         "name": "midpoint hits tile 5",
@@ -1435,7 +1442,8 @@
           5,
           5
         ],
-        "hit": true
+        "hit": true,
+        "hurtRadius": 48
       },
       {
         "name": "midpoint hits tile 6",
@@ -1445,7 +1453,8 @@
           6,
           5
         ],
-        "hit": true
+        "hit": true,
+        "hurtRadius": 48
       },
       {
         "name": "midpoint misses the row below",
@@ -1455,7 +1464,8 @@
           5,
           6
         ],
-        "hit": false
+        "hit": false,
+        "hurtRadius": 48
       },
       {
         "name": "neighbour lane misses",
@@ -1465,7 +1475,8 @@
           6,
           5
         ],
-        "hit": false
+        "hit": false,
+        "hurtRadius": 48
       },
       {
         "name": "hurtRadius 0: midpoint hits only its centre tile 6",
@@ -1530,7 +1541,48 @@
           5,
           3
         ],
+        "hit": true,
+        "hurtRadius": 48
+      },
+      {
+        "name": "default hurtRadius 12: 131 units hits adjacent tile",
+        "px": 1331,
+        "py": 720,
+        "cell": [
+          5,
+          3
+        ],
         "hit": true
+      },
+      {
+        "name": "default hurtRadius 12: 132 units misses adjacent tile",
+        "px": 1332,
+        "py": 720,
+        "cell": [
+          5,
+          3
+        ],
+        "hit": false
+      },
+      {
+        "name": "default hurtRadius 12: midpoint still hits both adjacent tiles",
+        "px": 1320,
+        "py": 720,
+        "cell": [
+          5,
+          3
+        ],
+        "hit": true
+      },
+      {
+        "name": "default hurtRadius 12: 13 units into tile 6 misses tile 5",
+        "px": 1333,
+        "py": 720,
+        "cell": [
+          5,
+          3
+        ],
+        "hit": false
       }
     ],
     "hurtCells": [
@@ -1542,7 +1594,8 @@
             5,
             5
           ]
-        ]
+        ],
+        "hurtRadius": 48
       },
       {
         "px": 1272,
@@ -1552,7 +1605,8 @@
             5,
             5
           ]
-        ]
+        ],
+        "hurtRadius": 48
       },
       {
         "px": 1273,
@@ -1566,7 +1620,8 @@
             6,
             5
           ]
-        ]
+        ],
+        "hurtRadius": 48
       },
       {
         "px": 1320,
@@ -1580,7 +1635,8 @@
             6,
             5
           ]
-        ]
+        ],
+        "hurtRadius": 48
       },
       {
         "px": 1367,
@@ -1594,7 +1650,8 @@
             6,
             5
           ]
-        ]
+        ],
+        "hurtRadius": 48
       },
       {
         "px": 1368,
@@ -1604,7 +1661,8 @@
             6,
             5
           ]
-        ]
+        ],
+        "hurtRadius": 48
       },
       {
         "px": 1200,
@@ -1618,7 +1676,8 @@
             5,
             5
           ]
-        ]
+        ],
+        "hurtRadius": 48
       },
       {
         "px": 1320,
@@ -1665,7 +1724,8 @@
             5,
             4
           ]
-        ]
+        ],
+        "hurtRadius": 48
       },
       {
         "px": 1320,
@@ -1695,6 +1755,52 @@
         "py": 840,
         "hurtRadius": 0,
         "cells": [
+          [
+            6,
+            4
+          ]
+        ]
+      },
+      {
+        "px": 1331,
+        "py": 720,
+        "cells": [
+          [
+            5,
+            3
+          ],
+          [
+            6,
+            3
+          ]
+        ]
+      },
+      {
+        "px": 1332,
+        "py": 720,
+        "cells": [
+          [
+            6,
+            3
+          ]
+        ]
+      },
+      {
+        "px": 1320,
+        "py": 840,
+        "cells": [
+          [
+            5,
+            3
+          ],
+          [
+            6,
+            3
+          ],
+          [
+            5,
+            4
+          ],
           [
             6,
             4

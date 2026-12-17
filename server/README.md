@@ -36,7 +36,7 @@ These optional variables tune free movement and do nothing on the grid. A value 
 | `MOVE_COLLIDER_RADIUS` | `colliderRadius` | `90` | Half-width of the player's square movement collider, `1` to `120` units (`90` = `0.75 × 0.75` tile) |
 | `MOVE_NUDGE_REACH` | `nudgeReach` | `90` | Maximum sideways corner-assist distance into an adjacent opening, `0` to `120` units (`0` disables it) |
 | `MOVE2_FALLBACK` | `move2Fallback` | `true` | `true` or `false`: whether a blocked direction falls back to the other held key |
-| `HURT_RADIUS` | `hurtRadius` | `48` | Half-width of the blast and vent hurtbox, `0` to `120` units. `0` hits the centre tile only |
+| `HURT_RADIUS` | `hurtRadius` | `12` | Half-width of the blast and vent hurtbox, `0` to `120` units. `0` hits the centre tile only |
 
 For example, `MOVE_COLLIDER_RADIUS=84 MOVE_NUDGE_REACH=100 npm start --workspace=server`. Free movement needs a map at most 273 tiles wide and high, because binary snapshots send positions as 16-bit units. Larger maps play on the grid only: the server refuses to start or to switch to free movement on them.
 

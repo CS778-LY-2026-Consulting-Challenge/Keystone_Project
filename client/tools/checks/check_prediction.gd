@@ -31,7 +31,7 @@ const MATCH_SCENE_PATH := "res://match/match.tscn"
 const MAP_SIZE := Vector2i(16, 12)
 ## match_start.movement with the defaults from shared/protocol-v0.md.
 const FREE_MOVEMENT := {"mode": "free", "unitsPerTile": 240, "maxUnitsPerTick": 144, "colliderRadius": 90,
-	"nudgeReach": 90, "move2Fallback": true, "hurtRadius": 48}
+	"nudgeReach": 90, "move2Fallback": true, "hurtRadius": 12}
 
 var _checks := 0
 var _failures := 0
@@ -2042,7 +2042,7 @@ class FreeNetSim:
 		walked_tiles = (_drawn.x - float(start.x * 240)) / 240.0
 
 	const FREE_MOVEMENT_DEFAULTS := {"mode": "free", "unitsPerTile": 240, "maxUnitsPerTick": 144, "colliderRadius": 90,
-		"nudgeReach": 90, "move2Fallback": true, "hurtRadius": 48}
+		"nudgeReach": 90, "move2Fallback": true, "hurtRadius": 12}
 
 	func _send_up(message: Dictionary, now: float) -> void:
 		_last_up = maxf(_last_up, now + up_base_ms + _rng.randf_range(0.0, up_jitter_ms))
