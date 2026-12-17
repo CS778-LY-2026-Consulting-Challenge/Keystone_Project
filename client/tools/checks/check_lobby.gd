@@ -27,6 +27,7 @@ func _initialize() -> void:
 	await _check_board()
 	await _check_playtest()
 	await _check_layout()
+	await _check_touch_callout()
 	await _check_settings()
 	if _failures == 0:
 		print("All %d lobby checks passed." % _checks)
@@ -273,6 +274,127 @@ func _check_layout() -> void:
 	_check(position > 0 and scroll.scroll_vertical == position, "layout: lobby updates preserve manual scrolling")
 	_check(card.get_global_rect() == pinned and pinned.end.y <= scroll.global_position.y, "layout: own squad stays pinned")
 	viewport.free()
+
+
+## Touch tap and long-press reveal truncated lobby names and the readiness summary in full (#449).
+func _check_touch_callout() -> void:
+	var viewport := SubViewport.new()
+	viewport.size = Vector2i(1920, 1080)
+	root.add_child(viewport)
+	var lobby: LobbyScreen = LOBBY_SCENE.instantiate()
+	viewport.add_child(lobby)
+	await process_frame
+	lobby.open("ABC123", "https://example.test/?invite=ABC123")
+
+	var squads := _five_players()
+	squads[0].members[0] = _member(HOST, "WWWWWWWWWWWWWWWWWWWWWWWW", "knight")
+	squads[0].members[1] = _member(12, "WWWWWWWWWWWWWWWWWWWW (2)", "ninja_blue")
+	squads[0].members[1].ready = false
+	lobby.apply_state(_state(squads, SQUAD_IDS[1]), ME)
+	for i in 3:
+		await process_frame
+
+	var callout: PanelContainer = lobby.get_node("NameCallout")
+	var callout_label: Label = callout.get_node("Text")
+	var grid: GridContainer = lobby.get_node("%SquadGrid")
+	var scroll: ScrollContainer = lobby.get_node("Margin/Layout/Squads")
+	var squad1: CompactSquad = grid.get_child(0)
+	var squad3: CompactSquad = grid.get_child(1)
+	var seat2_rect: Rect2 = squad1._seats[1].name_label.get_global_rect()
+	var seat2_pos := seat2_rect.get_center()
+
+	_check(not callout.visible, "touch callout: hidden initially")
+
+	# Touch tap followed immediately by emulated mouse button must show once and not double-toggle.
+	_push_touch(viewport, seat2_pos, true)
+	_push_mouse_button(viewport, seat2_pos, true)
+	_push_touch(viewport, seat2_pos, false)
+	_push_mouse_button(viewport, seat2_pos, false)
+	await process_frame
+	_check(callout.visible and callout_label.text == "WWWWWWWWWWWWWWWWWWWW (2) (Still loading)",
+		"touch callout: tap shows full truncated duplicate name and loading status")
+	var bounds := Rect2(0, 0, 1920, 1080)
+	var callout_rect := callout.get_global_rect()
+	_check(bounds.encloses(callout_rect) and callout_rect.end.y <= squad1._seats[1].get_global_rect().position.y,
+		"touch callout: stays inside viewport above the tapped seat")
+
+	# Live lobby_state update clears '(Still loading)' while keeping the callout visible.
+	var ready_squads := _five_players()
+	ready_squads[0].members[0] = _member(HOST, "WWWWWWWWWWWWWWWWWWWWWWWW", "knight")
+	ready_squads[0].members[1] = _member(12, "WWWWWWWWWWWWWWWWWWWW (2)", "ninja_blue")
+	lobby.apply_state(_state(ready_squads, SQUAD_IDS[1]), ME)
+	await process_frame
+	_check(callout.visible and callout_label.text == "WWWWWWWWWWWWWWWWWWWW (2)",
+		"touch callout: live state update refreshes callout text")
+
+	# Tapping the same seat again toggles the callout off.
+	_push_touch(viewport, seat2_pos, true)
+	_push_touch(viewport, seat2_pos, false)
+	await process_frame
+	_check(not callout.visible, "touch callout: second tap on same seat toggles off")
+
+	# Touch drag (scroll gesture) must NOT trigger the callout.
+	_push_touch(viewport, seat2_pos, true)
+	var drag := InputEventScreenDrag.new()
+	drag.index = 0
+	drag.position = seat2_pos + Vector2(0, -40)
+	viewport.push_input(drag)
+	_push_touch(viewport, seat2_pos + Vector2(0, -40), false)
+	await process_frame
+	_check(not callout.visible, "touch callout: touch drag does not trigger callout")
+
+	# Touch tap on an open seat must NOT open a callout.
+	var open_pos: Vector2 = squad3._seats[0].get_global_rect().get_center()
+	_push_touch(viewport, open_pos, true)
+	_push_touch(viewport, open_pos, false)
+	await process_frame
+	_check(not callout.visible, "touch callout: tapping an open seat keeps callout hidden")
+
+	# Long-press opens the callout while still held and stays open on release.
+	var seat1_pos: Vector2 = squad1._seats[0].get_global_rect().get_center()
+	_push_touch(viewport, seat1_pos, true)
+	await create_timer(0.55).timeout
+	_check(callout.visible and callout_label.text == "WWWWWWWWWWWWWWWWWWWWWWWW",
+		"touch callout: long-press reveals full name while held")
+	_push_touch(viewport, seat1_pos, false)
+	await process_frame
+	_check(callout.visible, "touch callout: remains visible after releasing long-press")
+
+	# Scrolling dismisses an open callout.
+	scroll.scroll_vertical = 80
+	await process_frame
+	_check(not callout.visible, "touch callout: scrolling dismisses open callout")
+
+	# Tapping the readiness summary reveals the full summary string inside viewport bounds.
+	var readiness: Label = lobby.get_node("%Readiness")
+	var readiness_pos := readiness.get_global_rect().get_center()
+	_push_touch(viewport, readiness_pos, true)
+	_push_touch(viewport, readiness_pos, false)
+	await process_frame
+	_check(callout.visible and callout_label.text == readiness.tooltip_text and bounds.encloses(callout.get_global_rect()),
+		"touch callout: tapping readiness summary shows full summary inside screen")
+
+	# Opening Settings dismisses the callout.
+	lobby.get_node("%Settings").pressed.emit()
+	await process_frame
+	_check(not callout.visible, "touch callout: opening Settings dismisses callout")
+	viewport.free()
+
+
+func _push_touch(viewport: Viewport, pos: Vector2, pressed: bool) -> void:
+	var event := InputEventScreenTouch.new()
+	event.index = 0
+	event.position = pos
+	event.pressed = pressed
+	viewport.push_input(event)
+
+
+func _push_mouse_button(viewport: Viewport, pos: Vector2, pressed: bool) -> void:
+	var event := InputEventMouseButton.new()
+	event.button_index = MOUSE_BUTTON_LEFT
+	event.position = pos
+	event.pressed = pressed
+	viewport.push_input(event)
 
 
 ## The gear opens the same Settings window as the start screen, on Sound, and the lobby keeps the focus off its own
