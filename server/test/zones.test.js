@@ -73,37 +73,37 @@ test('arena has three balanced spawn zones, then one ring, then one arena', () =
   assert.equal(components(combat), 1);
 });
 
-test('island splits squads across 11 outer sectors, merges into 3 mid-game regions, then opens the center', () => {
+test('island splits squads across 9 outer sectors, merges into 3 mid-game regions, then opens the center', () => {
   const map = MAPS.island;
   const { room, combat, start } = match({ map });
   const { roles, inner, early, middle, minorOuter, majorOuter, center } = map.zones;
-  const sectorCounts = Array.from({ length: 11 }, () => new Set());
+  const sectorCounts = Array.from({ length: 9 }, () => new Set());
   for (const { x, y, squadId } of room.players) {
     const idx = y * map.width + x;
     const role = roles[idx];
-    assert.ok(role >= 1 && role <= 11);
+    assert.ok(role >= 1 && role <= 9);
     assert.equal(inner[idx], false);
     assert.equal(sectorCounts[role - 1].has(squadId), false, 'teammates spawn in distinct outer sectors');
     sectorCounts[role - 1].add(squadId);
   }
-  for (const set of sectorCounts) assert.equal(set.size, 9);
+  for (const set of sectorCounts) assert.equal(set.size, 11);
   assert.deepEqual(start.zones, [
-    { group: 'outer_barrier', tiles: early, openMs: 30000, warningMs: 5000 },
-    { group: 'outer_barrier', tiles: middle, openMs: 45000, warningMs: 5000 },
-    { group: 'outer_barrier', tiles: minorOuter, openMs: 45000, warningMs: 5000 },
-    { group: 'center_barrier', tiles: [...majorOuter, ...center], openMs: 75000, warningMs: 5000 },
+    { group: 'outer_barrier', tiles: early, openMs: 40000, warningMs: 5000 },
+    { group: 'outer_barrier', tiles: middle, openMs: 70000, warningMs: 5000 },
+    { group: 'outer_barrier', tiles: minorOuter, openMs: 70000, warningMs: 5000 },
+    { group: 'center_barrier', tiles: [...majorOuter, ...center], openMs: 115000, warningMs: 5000 },
   ]);
-  assert.equal(components(combat), 34);
+  assert.equal(components(combat), 28);
   const changes = new Map();
-  combat.openZones(29999, changes);
+  combat.openZones(39999, changes);
   assert.equal(changes.size, 0);
-  combat.openZones(30000, changes);
-  assert.equal(components(combat), 23);
-  combat.openZones(45000, changes);
+  combat.openZones(40000, changes);
+  assert.equal(components(combat), 19);
+  combat.openZones(70000, changes);
   assert.equal(components(combat), 4);
-  combat.openZones(74999, changes);
+  combat.openZones(114999, changes);
   assert.ok([...majorOuter, ...center].every(i => combat.tiles[i] === '#'));
-  combat.openZones(75000, changes);
+  combat.openZones(115000, changes);
   assert.ok([...early, ...middle, ...minorOuter, ...majorOuter, ...center].every(i => combat.tiles[i] === '.'));
   assert.equal(components(combat), 1);
 });

@@ -154,6 +154,8 @@ var _ghost_uses_final_warning := false
 var _ghost_cutoff_reached := false
 var _can_return_as_ghost := false
 var _showing_ghost_end_notice := false
+var _last_zone_warn_open_ms := -1
+var _last_zone_opened_ms := -1
 
 @onready var _map: MapView = $Map
 @onready var _players: Node2D = $Players
@@ -534,7 +536,10 @@ func start_match(match_start: Dictionary, local_player_id: int) -> void:
 	var use_coastline := str(match_start.get("collapseShape", "rectangle")) == "coastline"
 	if not _map.set_layout(layout, use_coastline, match_start.get("symmetricFinal", false)):
 		return
+	_map.set_zone_schedule(match_start.get("zones"))
 	_map.set_heal_cooldown_ms(_optional_ms(match_start, "healCooldownMs", 1))
+	_last_zone_warn_open_ms = -1
+	_last_zone_opened_ms = -1
 
 	_match_id = match_id
 	_local_player_id = local_player_id
@@ -726,6 +731,8 @@ func apply_snapshot(snapshot: Dictionary, full_map_loaded: bool = false) -> bool
 		_refresh_player_hud()
 		if snapshot.has("fullTiles"):
 			_map.show_collapse_warning(snapshot.get("collapseWarning"), elapsed_ms)
+			_map.show_zone_barriers(elapsed_ms)
+			_update_zone_unlock_cues(elapsed_ms)
 			_update_collapse_personal_cue()
 			_update_overlaps()
 			_update_map_overlay(snapshot)
@@ -737,6 +744,7 @@ func apply_snapshot(snapshot: Dictionary, full_map_loaded: bool = false) -> bool
 	_ghost_states = ghost_states
 	var warning: Variant = snapshot.get("collapseWarning")
 	_map.show_collapse_warning(warning, elapsed_ms)
+	_map.show_zone_barriers(elapsed_ms)
 	_map.show_heal_cooldowns(snapshot.get("healCooldowns", []))
 	_map.show_volcanic_vents(elapsed_ms)
 	_apply_entities(snapshot, ghost_play_ended)
@@ -747,6 +755,7 @@ func apply_snapshot(snapshot: Dictionary, full_map_loaded: bool = false) -> bool
 	if (final_stage_started or snapshot.get("finalStage", false)) and not _match_finished:
 		_play_sfx(&"play_final_stage_music")
 	_update_warning_cues(warning, final_stage_started, collapsed_tiles)
+	_update_zone_unlock_cues(elapsed_ms)
 	_update_collapse_personal_cue()
 	_update_map_overlay(snapshot)
 	return true
@@ -1499,6 +1508,26 @@ func _update_warning_cues(warning: Variant, final_stage_started: bool, collapsed
 	if collapsed_tiles > 0:
 		_play_sfx(&"play_collapse_fall", [_collapse_attenuation_db(_last_warning_distance_tiles)])
 	_last_warning_inset = warning_inset
+
+
+func _update_zone_unlock_cues(elapsed_ms: int) -> void:
+	if _map_overlay != null:
+		_map_overlay.show_zone_unlock_status(elapsed_ms)
+	var barriers := _map.get_zone_barriers()
+	if barriers == null or _match_finished or elapsed_ms < 0:
+		return
+	var warn := barriers.get_active_warning(elapsed_ms)
+	if not warn.is_empty():
+		var open_ms: int = warn.open_ms
+		if open_ms != _last_zone_warn_open_ms:
+			_last_zone_warn_open_ms = open_ms
+			_play_sfx(&"play_warning")
+	var opened := barriers.get_recent_unlock(elapsed_ms, 500)
+	if not opened.is_empty():
+		var open_ms: int = opened.open_ms
+		if open_ms != _last_zone_opened_ms:
+			_last_zone_opened_ms = open_ms
+			_play_sfx(&"play_countdown_go")
 
 
 func _update_collapse_personal_cue() -> void:

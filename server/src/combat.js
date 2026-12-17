@@ -212,11 +212,11 @@ export class Combat {
       );
       const pools = [pool('brs'), pool('brskf'), pool('brskfdxtw'), pool('dxtw'), pool('kfdxw')];
       const centerCaches = new Set([4249, 4957, 5750, 5042]);
-      const midCaches = new Set([3272, 3564, 7464, 7049, 3724, 4032]);
+      const midCaches = new Set([2257, 3044, 6772, 5968, 6023, 5430]);
       this.progressiveLoot = (tile, elapsedMs) => {
-        if (centerCaches.has(tile) && elapsedMs >= 75_000) return pickPowerUp(random(), pools[3]) ?? '.';
-        if (midCaches.has(tile) && elapsedMs >= 30_000) return pickPowerUp(random(), pools[4]) ?? '.';
-        const stage = elapsedMs < 30_000 ? 0 : elapsedMs < 45_000 ? 1 : elapsedMs < 75_000 ? 2 : 3;
+        if (centerCaches.has(tile) && elapsedMs >= 115_000) return pickPowerUp(random(), pools[3]) ?? '.';
+        if (midCaches.has(tile) && elapsedMs >= 40_000) return pickPowerUp(random(), pools[4]) ?? '.';
+        const stage = elapsedMs < 40_000 ? 0 : elapsedMs < 70_000 ? 1 : elapsedMs < 115_000 ? 2 : 3;
         const share = [powerUpShare, 0.32, 0.40, 0.45][stage];
         if (random() >= share) return '.';
         return pickPowerUp(random(), pools[stage === 3 ? 2 : stage]) ?? '.';

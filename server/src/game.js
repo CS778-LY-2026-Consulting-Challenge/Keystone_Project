@@ -47,7 +47,6 @@ export const COLLAPSE_WARNING_MS = 5_000;
 const COLLAPSE_START_MS = 30_000;
 const COLLAPSE_INTERVAL_MS = 15_000;
 const MATCH_DURATION_MS = 180_000;
-const ACCELERATED_ISLAND_WAVES_MS = [30_000, 42_000, 54_000, 66_000, 78_000, 92_000, 108_000, 128_000, 150_000];
 const GHOST_FREE_FINAL_MS = 60_000;
 const BOT_GHOST_EVERY_N = 4;
 const FINAL_STAGE_MAX_BOT_GHOSTS = 5;
@@ -107,10 +106,8 @@ function validCollapseTiming(collapseStartMs, collapseIntervalMs, matchDurationM
 }
 
 function buildCollapseWaves(map, collapseStartMs, collapseIntervalMs) {
-  const useAccelerated = map.name === 'island' && collapseStartMs === COLLAPSE_START_MS &&
-    collapseIntervalMs === COLLAPSE_INTERVAL_MS;
   return Array.from({ length: COLLAPSE_WAVE_COUNT }, (_, index) => ({
-    atMs: useAccelerated ? ACCELERATED_ISLAND_WAVES_MS[index] : collapseStartMs + index * collapseIntervalMs,
+    atMs: collapseStartMs + index * collapseIntervalMs,
     inset: Math.floor((index + 1) * COLLAPSE_STEP * Math.min(map.width, map.height) / MAP_WIDTH)
   })).filter((wave, index, waves) => wave.inset > (waves[index - 1]?.inset ?? 0));
 }

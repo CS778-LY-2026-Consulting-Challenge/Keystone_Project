@@ -28,6 +28,7 @@ const Island = preload("res://match/map/island.gd")
 const IslandPillars = preload("res://match/map/island_pillars.gd")
 const HealingTiles = preload("res://match/map/healing_tiles.gd")
 const VolcanicVents = preload("res://match/map/volcanic_vents.gd")
+const ZoneBarriers = preload("res://match/map/zone_barriers.gd")
 ## Above players (0 to 2) and below bombs (4), so nobody can hide a bomb behind a tree.
 const OVERHANG_Z_INDEX := 3
 ## How solid an object looks while a player is behind it, and how long it takes to change. Otherwise it is opaque.
@@ -97,6 +98,8 @@ var _collapse_warning: CollapseWarningView
 var _healing: HealingTiles
 ## The volcanic vent tiles (#290), over the ground and under holes and players.
 var _volcanic_vents: VolcanicVents
+## Locked zone energy barriers (#388), over the tiles and under collapsed holes.
+var _zone_barriers: ZoneBarriers
 ## The optional match_start.map.name and terrain (#121). "" if the server sends none.
 var _name := ""
 var _terrain := ""
@@ -132,6 +135,8 @@ func _ready() -> void:
 	add_child(_healing)
 	_volcanic_vents = VolcanicVents.new()
 	add_child(_volcanic_vents)
+	_zone_barriers = ZoneBarriers.new()
+	add_child(_zone_barriers)
 	# Drawn above Tiles so collapsing tiles never need TileMapLayer quadrant rebuilds.
 	_void_overlay = Node2D.new()
 	add_child(_void_overlay)
@@ -446,6 +451,10 @@ func _fill(layer: TileMapLayer, size: Vector2i, tiles: String, reset_warning: bo
 		_void_overlay.visible = holes
 		if holes:
 			_void_overlay.queue_redraw()
+	if _zone_barriers != null:
+		if reset_warning:
+			_zone_barriers.clear()
+		_zone_barriers.set_board(_size, tile_size(), _tiles.position, _tile_bytes)
 	if _collapse_warning != null:
 		if reset_warning:
 			_collapse_warning.clear_warning()
@@ -485,6 +494,36 @@ func is_collapse_warning_active() -> bool:
 
 func get_collapse_warning_view() -> CollapseWarningView:
 	return _collapse_warning
+
+
+## Configures the locked zone barrier schedule from match_start.zones (#388).
+func set_zone_schedule(zones: Variant) -> void:
+	if _zone_barriers == null:
+		return
+	_zone_barriers.set_board(_size, tile_size(), _tiles.position, _tile_bytes)
+	_zone_barriers.set_zones(zones)
+	# Erase TileMapLayer stone pillars on locked barrier tiles so only the glowing energy fence renders there.
+	if zones is Array and _size.x > 0:
+		for entry: Variant in zones:
+			if not (entry is Dictionary):
+				continue
+			var tiles: Variant = entry.get("tiles")
+			if not (tiles is Array):
+				continue
+			for raw_idx: Variant in tiles:
+				var idx := int(raw_idx)
+				if idx >= 0 and idx < _tile_bytes.size() and _tile_bytes[idx] == BYTE_SOLID:
+					@warning_ignore("integer_division")
+					_tiles.erase_cell(Vector2i(idx % _size.x, idx / _size.x))
+
+
+func show_zone_barriers(elapsed_ms: int) -> void:
+	if _zone_barriers != null:
+		_zone_barriers.show_elapsed(elapsed_ms)
+
+
+func get_zone_barriers() -> ZoneBarriers:
+	return _zone_barriers
 
 
 func _is_standing_land(idx: int) -> bool:
@@ -1016,6 +1055,8 @@ func apply_tile_changes(changes: Variant) -> int:
 	if collapsed_count > 0:
 		_hide_collapsed_overhangs(changed)
 	if not changed.is_empty():
+		if _zone_barriers != null:
+			_zone_barriers.set_tile_bytes(_tile_bytes)
 		if _collapse_warning != null:
 			_collapse_warning.set_tile_bytes(_tile_bytes)
 		tiles_changed.emit(changed)
@@ -1045,6 +1086,9 @@ func _set_cell_byte(layer: TileMapLayer, tile: Vector2i, tile_byte: int) -> void
 		if (tile.x + tile.y) % 2 == 1:
 			atlas = FLOOR_ALT
 	elif tile_byte == BYTE_SOLID:
+		if _zone_barriers != null and _zone_barriers.is_locked_barrier_tile(tile):
+			layer.erase_cell(tile)
+			return
 		atlas = IslandPillars.pillar_atlas_coords(tile) if _picture != null else SOLID_WALL
 	else:
 		atlas = BREAKABLE_WALL

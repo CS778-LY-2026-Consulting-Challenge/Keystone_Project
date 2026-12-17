@@ -2,7 +2,7 @@ import { shuffle } from './roster.js';
 
 export function regionOfRole(role) {
   if (role <= 0) return 0;
-  return role <= 4 ? 1 : role <= 8 ? 2 : 3;
+  return Math.ceil(role / 3);
 }
 
 // Layout for the two existing maps. Future maps can supply their own roles and barrier lists.
@@ -15,7 +15,7 @@ export function withZones(map) {
     const y = Math.floor(i / width) - (height - 1) / 2;
     const dx = Math.abs(x), dy = Math.abs(y);
     if (island ? Math.max(dx, dy) < 12 && dx + dy < 17 : Math.max(dx, dy) < 15) return 0;
-    if (island) return 1 + Math.floor((Math.atan2(x, -y) * 11 / (2 * Math.PI) + 11.5 + 35 / 180) % 11);
+    if (island) return 1 + Math.floor((Math.atan2(x, -y) * 9 / (2 * Math.PI) + 9.5 + 343 / 360) % 9);
     // Follow the arena's block passages so the divider leaves no isolated pockets.
     const north = y < -21 || (dx < 10 && y < -15);
     if (north) return 1;
@@ -60,7 +60,7 @@ export function withZones(map) {
 }
 
 export function zoneSchedule(layout, { zonesEnabled = true, zoneWarningMs = 5000,
-  outerZoneOpenMs = 45000, centerZoneOpenMs = layout?.early ? 75000 : 90000 }) {
+  outerZoneOpenMs = layout?.early ? 70000 : 45000, centerZoneOpenMs = layout?.early ? 115000 : 90000 }) {
   if (typeof zonesEnabled !== 'boolean' ||
       ![zoneWarningMs, outerZoneOpenMs, centerZoneOpenMs].every(Number.isSafeInteger) ||
       zoneWarningMs < 1000 || outerZoneOpenMs < zoneWarningMs || centerZoneOpenMs < outerZoneOpenMs) {
@@ -68,7 +68,7 @@ export function zoneSchedule(layout, { zonesEnabled = true, zoneWarningMs = 5000
   }
   if (!layout || !zonesEnabled) return [];
   if (layout.early) {
-    const earlyOpenMs = Math.min(30000, outerZoneOpenMs);
+    const earlyOpenMs = Math.min(40000, outerZoneOpenMs);
     return [
       { group: 'outer_barrier', tiles: layout.early, openMs: earlyOpenMs, warningMs: Math.min(zoneWarningMs, earlyOpenMs) },
       { group: 'outer_barrier', tiles: layout.middle, openMs: outerZoneOpenMs, warningMs: zoneWarningMs },

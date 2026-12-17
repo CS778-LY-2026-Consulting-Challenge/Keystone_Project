@@ -219,6 +219,29 @@ static func _read_match_start(message: Dictionary) -> bool:
 		return false
 	if message.has("symmetricFinal") and not message.symmetricFinal is bool:
 		return false
+	if message.has("zones"):
+		var zones: Variant = message.zones
+		if not (zones is Array):
+			return false
+		var max_tile := int(layout.width) * int(layout.height)
+		for entry: Variant in zones:
+			if not (entry is Dictionary):
+				return false
+			var group: Variant = entry.get("group")
+			var entry_tiles: Variant = entry.get("tiles")
+			if (
+				not (group is String)
+				or group not in ["outer_barrier", "center_barrier"]
+				or not _read_ints(entry, ["openMs"])
+				or not _read_ints(entry, ["warningMs"], 1)
+				or not (entry_tiles is Array)
+			):
+				return false
+			for i in entry_tiles.size():
+				var t: Variant = entry_tiles[i]
+				if not is_safe_int(t, 0) or int(t) >= max_tile:
+					return false
+				entry_tiles[i] = int(t)
 	# Optional look and special ground of the map (#121).
 	if layout.has("name") and not _non_empty_string(layout.name):
 		return false
