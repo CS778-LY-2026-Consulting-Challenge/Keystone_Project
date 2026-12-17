@@ -14,6 +14,15 @@ const HEAL_ENTRY_BYTES := 6
 const CURSES_VERSION := 7
 const CURSE_ENTRY_BYTES := 4
 const CURSE_TYPES := ["", "reverse", "slow", "no_bomb", "auto_bomb"]
+## Version 8 (#360) carries free-movement positions in 1/240-tile units plus moving/pushing flags in the 6 player bytes.
+const FREE_MOVE_VERSION := 8
+const UNITS_PER_TILE := 240
+const HALF_TILE := 120
+## Free-movement player flags: bits 0-1 facing, bit 2 moving, bit 3 pushing, bits 4-7 reserved.
+const FREE_MOVE_FACING_MASK := 0x03
+const FREE_MOVE_MOVING := 0x04
+const FREE_MOVE_PUSHING := 0x08
+const FREE_MOVE_ALLOWED_FLAGS := 0x0f
 const MATCH_STATE_BYTES := 11
 const HEADER_BYTES := 14
 const PLAYER_BYTES := 6
@@ -38,6 +47,8 @@ const KNOCKOUT_BYTES := 9
 ## Flags bit 0: the frame lists everything near the focal player, so the client drops what it kept.
 const AOI_FULL_ENTITY_STATE := 1
 const AOI_HAS_RESULT := 2
+## Flags bit 2 (#360): player records use the version 8 free-movement layout instead of whole tiles.
+const AOI_FREE_MOVE := 4
 ## Maps of up to this many cells use a u16 tile count and 3-byte delta entries in version 9.
 const AOI_SMALL_MAP_CELLS := 0xffff
 ## Bomb rangeAndFlags: bits 0 to 5 are the blast range, bit 6 is pierce and bit 7 is reserved.
@@ -54,7 +65,7 @@ static func decode(packet: PackedByteArray, roster: Array[Dictionary], map_size:
 		return _decode_aoi(packet, roster, map_size, tick_rate_hz)
 	if packet.size() < HEADER_BYTES + MAP_HEADER_BYTES + ENTITY_COUNT_BYTES:
 		return {}
-	if version not in [VERSION, COLLAPSE_VERSION, RANKED_VERSION, STANDINGS_VERSION, POWER_UPS_VERSION, HEAL_VERSION, CURSES_VERSION]:
+	if version not in [VERSION, COLLAPSE_VERSION, RANKED_VERSION, STANDINGS_VERSION, POWER_UPS_VERSION, HEAL_VERSION, CURSES_VERSION, FREE_MOVE_VERSION]:
 		return {}
 	var collapse := version >= COLLAPSE_VERSION
 	var ranked := version >= RANKED_VERSION
@@ -105,20 +116,14 @@ static func decode(packet: PackedByteArray, roster: Array[Dictionary], map_size:
 
 	var players: Array[Dictionary] = []
 	var players_by_slot := {}
+	var free_move := version == FREE_MOVE_VERSION
 	for i in range(player_count):
 		var offset := HEADER_BYTES + i * PLAYER_BYTES
-		var slot := packet[offset]
-		var x := packet.decode_u16(offset + 1)
-		var y := packet.decode_u16(offset + 3)
-		var facing := packet[offset + 5]
-		if slot >= roster.size() or players_by_slot.has(slot) or x >= map_size.x or y >= map_size.y or facing >= FACINGS.size():
+		var player := _decode_player_record(packet, offset, roster, map_size, players_by_slot, free_move, 3)
+		if player.is_empty():
 			return {}
-		var player := {
-			"playerId": roster[slot].playerId, "squadId": roster[slot].squadId,
-			"x": x, "y": y, "facing": FACINGS[facing], "hp": 3, "invulnerableUntilMs": 0,
-		}
 		players.append(player)
-		players_by_slot[slot] = player
+		players_by_slot[packet[offset]] = player
 
 	var bombs := _read_blasts(packet, entity_offset, combat_end, map_size, true)
 	if bombs.is_empty():
@@ -182,9 +187,10 @@ static func _decode_aoi(packet: PackedByteArray, roster: Array[Dictionary], map_
 	var player_count := packet[14]
 	var tick := packet.decode_u32(1)
 	var ack_seq := packet.decode_u64(5)
-	if flags & ~(AOI_FULL_ENTITY_STATE | AOI_HAS_RESULT) != 0 or player_count == 0 \
+	if flags & ~(AOI_FULL_ENTITY_STATE | AOI_HAS_RESULT | AOI_FREE_MOVE) != 0 or player_count == 0 \
 			or player_count > roster.size() or ack_seq < 0 or ack_seq > 9007199254740991:
 		return {}
+	var free_move := flags & AOI_FREE_MOVE != 0
 	var alive_ids: Array[int] = []
 	var alive_slots := {}
 	for slot in range(mask_bytes * 8):
@@ -213,16 +219,11 @@ static func _decode_aoi(packet: PackedByteArray, roster: Array[Dictionary], map_
 	for i in range(player_count):
 		var offset := header_bytes + i * PLAYER_BYTES
 		var slot := packet[offset]
-		var x := packet.decode_u16(offset + 1)
-		var y := packet.decode_u16(offset + 3)
-		var facing := packet[offset + 5]
-		if slot >= roster.size() or players_by_slot.has(slot) or x >= map_size.x or y >= map_size.y or facing >= FACINGS.size():
-			return {}
 		# The alive mask gives the hearts: 3, or 0 for the knocked out. Combat states change them.
-		var player := {
-			"playerId": roster[slot].playerId, "squadId": roster[slot].squadId,
-			"x": x, "y": y, "facing": FACINGS[facing], "hp": 3 if alive_slots.has(slot) else 0, "invulnerableUntilMs": 0,
-		}
+		var player := _decode_player_record(
+				packet, offset, roster, map_size, players_by_slot, free_move, 3 if alive_slots.has(slot) else 0)
+		if player.is_empty():
+			return {}
 		players.append(player)
 		players_by_slot[slot] = player
 
@@ -324,6 +325,56 @@ static func keep_aoi_entities(kept: Dictionary, snapshot: Dictionary, squad_id: 
 		explosions.append(explosion)
 	snapshot["explosions"] = explosions
 	snapshot["knockedOutPlayers"] = players.filter(func(player: Dictionary) -> bool: return player.hp == 0)
+
+
+## Centre tile of a free-movement position in 1/240-tile units: floor((units + 120) / 240).
+static func tile_of(units: int) -> int:
+	var shifted := units + HALF_TILE
+	return shifted / UNITS_PER_TILE if shifted >= 0 else -((-shifted + UNITS_PER_TILE - 1) / UNITS_PER_TILE)
+
+
+## Decodes one 6-byte player record. In free movement (version 8 or version 9 with AOI_FREE_MOVE),
+## x/y hold px/py in 1/240-tile units and the trailing byte packs facing, moving and pushing.
+static func _decode_player_record(
+		packet: PackedByteArray, offset: int, roster: Array[Dictionary], map_size: Vector2i,
+		players_by_slot: Dictionary, free_move: bool, initial_hp: int
+) -> Dictionary:
+	var slot := packet[offset]
+	if slot >= roster.size() or players_by_slot.has(slot):
+		return {}
+	var raw_x := packet.decode_u16(offset + 1)
+	var raw_y := packet.decode_u16(offset + 3)
+	var raw_flags := packet[offset + 5]
+	if free_move:
+		var max_px := (map_size.x - 1) * UNITS_PER_TILE
+		var max_py := (map_size.y - 1) * UNITS_PER_TILE
+		if (raw_flags & ~FREE_MOVE_ALLOWED_FLAGS) != 0 or raw_x > max_px or raw_y > max_py \
+				or (raw_x % UNITS_PER_TILE != 0 and raw_y % UNITS_PER_TILE != 0):
+			return {}
+		return {
+			"playerId": roster[slot].playerId,
+			"squadId": roster[slot].squadId,
+			"x": tile_of(raw_x),
+			"y": tile_of(raw_y),
+			"px": raw_x,
+			"py": raw_y,
+			"facing": FACINGS[raw_flags & FREE_MOVE_FACING_MASK],
+			"moving": (raw_flags & FREE_MOVE_MOVING) != 0,
+			"pushing": (raw_flags & FREE_MOVE_PUSHING) != 0,
+			"hp": initial_hp,
+			"invulnerableUntilMs": 0,
+		}
+	if raw_x >= map_size.x or raw_y >= map_size.y or raw_flags >= FACINGS.size():
+		return {}
+	return {
+		"playerId": roster[slot].playerId,
+		"squadId": roster[slot].squadId,
+		"x": raw_x,
+		"y": raw_y,
+		"facing": FACINGS[raw_flags],
+		"hp": initial_hp,
+		"invulnerableUntilMs": 0,
+	}
 
 
 ## Sets fullTiles (a full map) or tileChanges (index -> tile) on the snapshot. Delta entries are entry_bytes long: a

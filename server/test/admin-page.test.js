@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 import { COLLAPSE_WARNING_MS, COLLAPSE_WAVE_COUNT, MAX_BOTS, MIN_GHOST_BOMB_COOLDOWN_MS } from '../src/game.js';
+import { DEFAULT_MOVEMENT } from '../src/free-movement.js';
 import { DEFAULT_ENABLED_POWER_UPS, POWER_UP_WEIGHTS, POWER_UPS, RARE_POWER_UPS } from '../src/power-ups.js';
 
 const html = readFileSync(new URL('../src/admin-page/index.html', import.meta.url), 'utf8');
@@ -637,6 +638,37 @@ test('power-ups Save stays disabled while pending, preserves edits and submits t
   for (const key of Object.values(POWER_UPS)) {
     assert.equal(elements.get(`powerup-${key}`).classes.has('changed'), false);
   }
+});
+
+test('Settings compares free movement in both languages and omits the row for two grid matches', () => {
+  const { context, elements } = powerUpsHarness(DEFAULT_ENABLED_POWER_UPS);
+  const rows = [];
+  elements.set('settings-room', {});
+  elements.set('settings-rows', {
+    replaceChildren() { rows.length = 0; },
+    append(tr) { rows.push([...tr.values]); },
+  });
+  Object.assign(context, {
+    settingsRoomId: null,
+    syncSettingsForm() {},
+    setOptions() {},
+    row: values => ({ values, cells: [{}, {}, {}] }),
+  });
+  vm.runInContext(between('function showSettings(', 'function setSettingControl('), context);
+  const compare = (settings, nextMatchSettings) => {
+    context.showSettings({ rooms: [{ roomId: 'one', phase: 'playing', settings }], nextMatchSettings });
+    return rows;
+  };
+  const free = { movement: DEFAULT_MOVEMENT };
+  assert.deepEqual(compare({}, {}), []);
+  assert.deepEqual(compare(free, {}), [
+    ['Movement mode', 'Free · 144/tick · nudge 120 · move2 on · hurt radius 48', '–'],
+  ]);
+  context.language = 'zh';
+  const movement = { ...DEFAULT_MOVEMENT, maxUnitsPerTick: 180, nudgeReach: 140, move2Fallback: false, hurtRadius: 0 };
+  assert.deepEqual(compare({}, { movement }), [
+    ['移动模式', '–', '自由移动 · 每刻 180 · 转角辅助 140 · 备用方向关 · 受击半径 0'],
+  ]);
 });
 
 test('formatSetting summarizes powerUpShare and enabledPowerUps cleanly in English and Chinese', () => {

@@ -131,7 +131,7 @@ A living player standing on an intact cover tile (`g` in `map.terrain`) is conce
 Intact volcanic vent tiles (`v` in `map.terrain`) follow a deterministic 12-second cycle driven by `elapsedMs`: 8,000 ms calm (`0–7,999 ms`), 2,000 ms warning (`8,000–9,999 ms`) and 2,000 ms erupting (`10,000–11,999 ms`), repeating every `12,000 ms`. While erupting:
 
 - Any bomb on an intact vent tile (placed, kicked onto, or already resting there) detonates immediately on that tick through the normal chain-reaction and wall-destruction rules.
-- Any living, non-invulnerable player standing on an intact vent tile after bomb resolution loses their shield (if held) or 1 heart, gaining 1 second of invulnerability on a surviving hit. A knockout on a vent is recorded as `cause: "vent"` in the event log and sent as the non-bomb `cause: "collapse"` form on the wire for full snapshot compatibility.
+- Any living, non-invulnerable player standing on an intact vent tile after bomb resolution (with [free movement](#free-movement-360), whose hurtbox reaches one, as for blasts) loses their shield (if held) or 1 heart, gaining 1 second of invulnerability on a surviving hit. A knockout on a vent is recorded as `cause: "vent"` in the event log and sent as the non-bomb `cause: "collapse"` form on the wire for full snapshot compatibility.
 - Collapsed vent tiles (`~`) stop erupting and no longer trigger bomb detonation or player damage. No extra snapshot fields are needed because `elapsedMs` and `match_start.map.terrain` determine the phase on both sides.
 
 Each snapshot's `players` array contains every player and replaces the previous array. On `match_start` for a new `matchId`, reset the last accepted snapshot tick to `-1`. Compare incoming ticks only against the previous accepted `snapshot.tick`, never against `match_start.tick`, so the initial tick-0 snapshot is accepted. Ignore snapshots for other match IDs and snapshots whose tick is not newer. Tick gaps are allowed for slow clients; each v0 snapshot replaces the full player state. `elapsedMs` is simulation time derived from `floor(tick * 1000 / tickRateHz)` (50 ms per tick in v0), not wall-clock time.
@@ -246,7 +246,7 @@ The client files each input under the tick it predicts the server will use it in
 
 - In JSON snapshots each `Player` also has `px: integer >= 0` and `py: integer >= 0`, the position in units, and `moving: boolean` and `pushing: boolean` for that tick. `x` and `y` stay the centre tile, so older JSON clients keep working.
 - `moving` is true when the player's position changed this tick. `pushing` is true when the player pressed into `#`, `+` or the map edge without moving; a bomb or a hole that blocks the player does not count.
-- Binary clients add `freeMove=1` to the version 7 options for [binary version 8](binary-snapshots.md#version-8-free-movement-360), which carries the same values in the same 6 bytes per player. A binary client without `freeMove=1` gets version 7 with each player's centre tile.
+- Binary clients add `freeMove=1` to the version 7 options for [binary version 8](binary-snapshots.md#version-8-free-movement-360), which carries the same values in the same 6 bytes per player. With `aoi=1` as well, the client gets [binary version 9](binary-snapshots.md#version-9-only-what-is-near-each-player-366) with the `freeMove` flag set and every player record in the version 8 layout. A binary client without `freeMove=1` gets version 7, or version 9 without the flag, with each player's centre tile. In a grid match `freeMove=1` changes nothing.
 
 ### Combat fields (#101)
 

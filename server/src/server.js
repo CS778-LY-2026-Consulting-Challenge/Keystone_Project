@@ -163,6 +163,7 @@ export function createGameServer({ movementSpeed = 5, countdownMs, playAgainCoun
     const healSnapshots = powerUpSnapshots && standingsSnapshots && query.get('heal') === '1';
     // Binary version 7 adds Mischief Skull tiles ('c') and active player curses (#322) after version 6.
     const curseSnapshots = query.get('curses') === '1' && (healSnapshots || !binarySnapshots);
+    const freeMoveSnapshots = binarySnapshots && curseSnapshots && query.get('freeMove') === '1';
     // Binary version 9 sends each client only what is near its player (#366). It builds on version 7.
     const aoiSnapshots = binarySnapshots && curseSnapshots && query.get('aoi') === '1';
     // ghost_state carries only the changed entries after the first one (#366).
@@ -204,7 +205,7 @@ export function createGameServer({ movementSpeed = 5, countdownMs, playAgainCoun
       return typeof payload === 'string' ? Buffer.byteLength(payload) : payload.length;
     }, { binarySnapshots, collapseSnapshots, rankedSnapshots, standingsSnapshots, powerUpSnapshots, bombPassSnapshots,
       fastFuseSnapshots, healSnapshots, curseSnapshots, coastlineCollapse, symmetricFinal, ghostControls, shortGhostCooldown,
-      ghostDeadline, hitFeedback, combatStats, spectatorStats, startCountdown, aoiSnapshots, ghostDelta,
+      ghostDeadline, hitFeedback, combatStats, spectatorStats, startCountdown, freeMoveSnapshots, aoiSnapshots, ghostDelta,
       bufferedAmount: () => socket.bufferedAmount, close });
     const armAdmission = () => {
       if (stopping || admission !== null) return;

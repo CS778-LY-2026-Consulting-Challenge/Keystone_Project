@@ -10,7 +10,7 @@ The admin API lets the team check and control the server during playtests and lo
 | `POST /admin/api/match/end` | #116 | End a running match and publish its result |
 | `GET /admin/api/events` | #116 | Read recent events from memory |
 | `GET /admin/api/log` | #116 | Download the JSONL event log |
-| `POST /admin/api/config` | #111, #159, #160, #285 | Update ghost settings, bot filling and limit, the collapse schedule, the bot mix and enabled power-ups for matches that start after the request |
+| `POST /admin/api/config` | #111, #159, #160, #285, #361 | Update `movement`, ghost settings, bot filling and limit, the collapse schedule, the bot mix and enabled power-ups for matches that start after the request |
 | `GET /admin/api/bots` | #285 | List the bots of a match with their difficulty, hearts and position |
 | `POST /admin/api/bots/difficulty` | #285 | Change the difficulty of one bot or all bots in a running match |
 | `POST /admin/api/bots/mix` | #285 | Set how many bots of a running match have each difficulty |
@@ -282,7 +282,7 @@ The server runs many rooms at once: each invite link has its own room of up to 9
 | `uptimeSeconds` | Seconds since the server process started. It drops to 0 after a deploy or restart. |
 | `metrics` | The server metrics from #115 and #152. The [server README](README.md#server-metrics-115) explains each field. |
 | `metricHistory` | Up to 300 samples from the last five minutes, oldest first. `endMs` and each sample time use the same monotonic process clock. |
-| `nextMatchSettings` | The settings the next match starts with. `POST /admin/api/config` updates ghost settings, bot fill settings, collapse timing, the next-match bot mix and enabled power-ups. |
+| `nextMatchSettings` | The settings the next match starts with. `POST /admin/api/config` updates `movement`, ghost settings, bot fill settings, collapse timing, the next-match bot mix and enabled power-ups. |
 | `collapseWaveOffsets` | Interval indexes of the collapse waves a new match will run (`0` for the first wave). A small map can skip slots whose inset did not grow; the settings preview uses these offsets with a draft start and interval. |
 | `totals` | `rooms` and the number of rooms in each phase, then `humans`, `bots`, `alive` and `ghosts` added up over all rooms. |
 | `rooms` | One entry per room, oldest first. |
@@ -296,6 +296,7 @@ Match settings:
 |---|---|
 | `map` | The map's `name`, `width` and `height` in tiles. `name` is `null` for the built-in `arena` map. |
 | `movementSpeed` | Tiles per second. |
+| `movement` | Present only for free movement. The fields are `mode`, `unitsPerTile`, `maxUnitsPerTick`, `nudgeReach`, `move2Fallback` and `hurtRadius`, as in [`match_start.movement`](../shared/protocol-v0.md#free-movement-360). Send `null` to go back to grid movement. |
 | `countdownMs` | Lobby countdown: the host started the match, or the room is full and everyone is ready. |
 | `matchDurationMs` | Time limit of a match. |
 | `collapseStartMs`, `collapseIntervalMs` | When the first collapse wave hits, and the time between waves. |
@@ -335,7 +336,13 @@ curl -fsS -H "Authorization: Bearer $ADMIN_TOKEN" \
   http://127.0.0.1:3000/admin/api/config
 ```
 
-Send any of the eight fields. `ghostsEnabled` is a boolean, `ghostBombCooldownMs` is an integer of at least `5000`, `botFillEnabled` is a boolean, `maxBots` is an integer from `0` to `98`, `collapseStartMs` and `collapseIntervalMs` are integers of at least `5000` whose final collapse wave (`collapseStartMs + 8 * collapseIntervalMs`) is at most `matchDurationMs`, `botMix` is `null` or an object with exactly `beginner`, `regular` and `advanced`, each a whole number from 0, adding up to 100, and `enabledPowerUps` is a non-empty object mapping one or more power-up kinds (`bomb`, `range`, `speed`, `kick`, `shield`, `heal`, `remote`, `pierce`, `throwGlove`, `bombPass`, `fastFuse`, `skull`) to booleans (partial updates merge into the current toggles). When `botFillEnabled` is `true`, each match adds up to `min(maxBots, 99 - humans)` bots, completing human squads first and then adding bot squads of three; when `false`, no bots are added. Updating either collapse field recalculates `finalStageAtMs` automatically (five seconds before the last wave). A match splits its bots by `botMix`; leftover bots from rounding go to the tiers with the largest remainders, so 98 bots at 50/40/10 become 49/39/10. Breakable walls keep the overall `POWER_UP_SHARE` drop chance and draw only from enabled power-ups using their relative weights; when every power-up is disabled, no power-ups hide in breakable walls. Unknown fields and empty objects are rejected. The response contains the updated `nextMatchSettings`. Settings take effect when a room starts a match, including rooms already in the lobby. A running match keeps its original settings, collapse schedule and enabled power-ups, including on reconnect.
+Send one or more of the nine fields. `ghostsEnabled` is a boolean, `ghostBombCooldownMs` is an integer of at least `5000`, `botFillEnabled` is a boolean, `maxBots` is an integer from `0` to `98`, `collapseStartMs` and `collapseIntervalMs` are integers of at least `5000` whose final collapse wave (`collapseStartMs + 8 * collapseIntervalMs`) is at most `matchDurationMs`, `botMix` is `null` or an object with exactly `beginner`, `regular` and `advanced`, each a whole number from 0, adding up to 100, and `enabledPowerUps` is a non-empty object mapping one or more power-up kinds (`bomb`, `range`, `speed`, `kick`, `shield`, `heal`, `remote`, `pierce`, `throwGlove`, `bombPass`, `fastFuse`, `skull`) to booleans (partial updates merge into the current toggles). When `botFillEnabled` is `true`, each match adds up to `min(maxBots, 99 - humans)` bots, completing human squads first and then adding bot squads of three; when `false`, no bots are added. Updating either collapse field recalculates `finalStageAtMs` automatically (five seconds before the last wave). A match splits its bots by `botMix`; leftover bots from rounding go to the tiers with the largest remainders, so 98 bots at 50/40/10 become 49/39/10. Breakable walls keep the overall `POWER_UP_SHARE` drop chance and draw only from enabled power-ups using their relative weights; when every power-up is disabled, no power-ups hide in breakable walls. The server rejects unknown top-level fields and an empty request object.
+
+Send `{"movement":{"mode":"free"}}` for free movement with the defaults. Each free movement object replaces the previous one. Omitted fields take their defaults and unknown fields inside `movement` are rejected. If supplied, `unitsPerTile` must be `240`, `maxUnitsPerTick` an integer from `1` to `239` (default `144`), `nudgeReach` an integer from `120` to `239` (default `120`), `move2Fallback` a boolean (default `true`) and `hurtRadius` an integer from `0` to `120` (default `48`).
+
+Send `{"movement":null}` or `{"movement":{"mode":"grid"}}` to return to grid movement (no extra fields are allowed with `mode: "grid"`). The server rejects missing or unknown modes. Leave out `movement` to keep the current setting. A restart restores the [startup movement settings](README.md#free-movement-361).
+
+The response contains the updated `nextMatchSettings`. Settings take effect when a room starts a match, including rooms already in the lobby. A running match keeps its original settings, collapse schedule and enabled power-ups, including on reconnect.
 
 For the live server, use `https://cs778.gaoharry.com/admin/api/config` in the same command.
 

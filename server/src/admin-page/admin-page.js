@@ -221,6 +221,9 @@ const STRINGS = {
 		on: 'on',
 		off: 'off',
 		'setting.map': 'Map',
+		'setting.movement': 'Movement mode',
+		freeMovement: ({ maxUnitsPerTick, nudgeReach, move2Fallback, hurtRadius }) =>
+			`Free · ${maxUnitsPerTick}/tick · nudge ${nudgeReach} · move2 ${t(move2Fallback ? 'on' : 'off')} · hurt radius ${hurtRadius}`,
 		'setting.movementSpeed': 'Movement speed (tiles/s)',
 		'setting.countdownMs': 'Lobby countdown',
 		'setting.matchDurationMs': 'Match length',
@@ -473,6 +476,9 @@ const STRINGS = {
 		on: '开',
 		off: '关',
 		'setting.map': '地图',
+		'setting.movement': '移动模式',
+		freeMovement: ({ maxUnitsPerTick, nudgeReach, move2Fallback, hurtRadius }) =>
+			`自由移动 · 每刻 ${maxUnitsPerTick} · 转角辅助 ${nudgeReach} · 备用方向${t(move2Fallback ? 'on' : 'off')} · 受击半径 ${hurtRadius}`,
 		'setting.movementSpeed': '移动速度（格/秒）',
 		'setting.countdownMs': '大厅倒计时',
 		'setting.matchDurationMs': '对局时长',
@@ -1381,7 +1387,10 @@ function showSettings(state) {
 
 	const rows = $('settings-rows');
 	rows.replaceChildren();
-	for (const [name, value] of Object.entries(next)) {
+	const names = Object.keys(next);
+	if (current?.movement && !next.movement) names.push('movement');
+	for (const name of names) {
+		const value = next[name];
 		const differs = Boolean(current) && JSON.stringify(current[name]) !== JSON.stringify(value);
 		const tr = row([t(`setting.${name}`), current ? formatSetting(name, current[name]) : '–', formatSetting(name, value)]);
 		if (differs) tr.cells[1].className = 'differs';
@@ -1871,6 +1880,7 @@ function formatBytes(bytes) {
 
 function formatSetting(name, value) {
 	if (value === undefined) return '–';
+	if (name === 'movement') return t('freeMovement', value);
 	if (name === 'map') return `${value.name ?? 'arena'} (${value.width} × ${value.height})`;
 	if (typeof value === 'boolean') return value ? t('on') : t('off');
 	if (name === 'ghostBombCooldownMs') return `${value / 1000} ${t('seconds')}`;

@@ -5,6 +5,10 @@
 ## frame, with no short frame at each tile. The last checks play simulated matches against a model of the server's
 ## movement rules, over a network with and without Wi-Fi jitter, and count the glitches a player would see: jumps,
 ## players drawn off the grid, steps backwards and stops between tiles.
+## Free movement (#363): your player is predicted by free_predictor.gd with free_movement_sim.gd, the server's rules in
+## units of 1/240 tile. The free checks press keys at every phase of a tick, walk at 60 and 144 frames a second, correct
+## a prediction the server disagrees with, place bombs before the server confirms them, and play simulated matches
+## against a model of the server's input queue.
 ## Run from the repo root:
 ##   godot --headless --path client --script res://tools/checks/check_prediction.gd
 ## It prints each failed check and exits with code 1 if there are any. Add -- --verbose to print the simulated
@@ -15,6 +19,9 @@ const MovementSim = preload("res://match/movement_sim.gd")
 const ServerClock = preload("res://match/server_clock.gd")
 const GridFollower = preload("res://match/grid_follower.gd")
 const LocalPredictor = preload("res://match/local_predictor.gd")
+const FreePredictor = preload("res://match/free_predictor.gd")
+const FreeMovementSim = preload("res://match/free_movement_sim.gd")
+const INPUT_HANDLER_PATH := "res://match/input_handler.gd"
 const RemoteInterpolator = preload("res://match/remote_interpolator.gd")
 const ProtocolV0 = preload("res://network/protocol_v0.gd")
 ## Loaded when the checks start, not preloaded: match.gd uses the Connection autoload, which does not exist yet
@@ -22,6 +29,9 @@ const ProtocolV0 = preload("res://network/protocol_v0.gd")
 const MATCH_SCENE_PATH := "res://match/match.tscn"
 
 const MAP_SIZE := Vector2i(16, 12)
+## match_start.movement with the defaults from shared/protocol-v0.md.
+const FREE_MOVEMENT := {"mode": "free", "unitsPerTile": 240, "maxUnitsPerTick": 144, "nudgeReach": 120,
+	"move2Fallback": true, "hurtRadius": 48}
 
 var _checks := 0
 var _failures := 0
@@ -41,6 +51,13 @@ func _initialize() -> void:
 	await _check_match_view()
 	_check_even_walk()
 	_check_simulated_matches()
+	_check_free_predictor()
+	_check_free_correction()
+	_check_free_bombs()
+	_check_free_input_handler()
+	await _check_free_match_view()
+	_check_free_even_walk()
+	_check_free_simulated_matches()
 	if _failures == 0:
 		print("All %d prediction and interpolation checks passed." % _checks)
 	quit(1 if _failures > 0 else 0)
@@ -912,19 +929,23 @@ func _replay_gap(gap_ms: int, extrapolate: bool) -> Dictionary:
 # --- MatchView -------------------------------------------------------------------------------------------------
 
 ## A match on an open MAP_SIZE map with you (player 1) and a rival (player 2), its clock driven by hand from 0 ms.
-func _start_prediction_view() -> Node2D:
+## movement is match_start.movement: empty for a grid match.
+func _start_prediction_view(movement := {}) -> Node2D:
 	var view: Node2D = (load(MATCH_SCENE_PATH) as PackedScene).instantiate()
 	root.add_child(view)
 	await process_frame
 	view.clock_override_ms = 0.0
-	view.start_match({
+	var match_start := {
 		"matchId": "pred-check", "tick": 0, "movementSpeed": 5,
 		"map": {"width": MAP_SIZE.x, "height": MAP_SIZE.y, "tiles": ".".repeat(MAP_SIZE.x * MAP_SIZE.y)},
 		"roster": [
 			{"playerId": 1, "squadId": 1, "displayName": "Me"},
 			{"playerId": 2, "squadId": 2, "displayName": "Rival"},
 		],
-	}, 1)
+	}
+	if not movement.is_empty():
+		match_start["movement"] = movement.duplicate()
+	view.start_match(match_start, 1)
 	await process_frame
 	await process_frame
 	return view
@@ -1430,3 +1451,750 @@ func _check(condition: bool, label: String) -> void:
 	if not condition:
 		_failures += 1
 		printerr("FAIL: %s" % label)
+
+
+# --- Free movement (#363) --------------------------------------------------------------------------------------
+
+## blocker_at() for an open 20 x 20 map with walls: tile -> true. Outside the map is the edge.
+static func _free_blocker(walls: Dictionary) -> Callable:
+	return func(x: int, y: int) -> String:
+		if x < 0 or y < 0 or x >= 20 or y >= 20:
+			return "edge"
+		return "wall" if walls.has(Vector2i(x, y)) else ""
+
+
+static func _free_me(px: int, py: int, extra := {}) -> Dictionary:
+	var me := {"px": px, "py": py, "facing": "down", "speed": 0, "ghost": false, "knocked_out": false,
+		"bomb_pass": false, "kick": false, "bombs": 1}
+	me.merge(extra, true)
+	return me
+
+
+## A predictor on an open 20 x 20 map, standing at (px, py) after its first snapshot at tick, with a clock fed one
+## snapshot per tick 2 ms after each 50 ms. The present is then (now - 2) / 50 plus the default lead of half a tick.
+func _free_predictor_at(tick: int, px: int, py: int, walls := {}) -> FreePredictor:
+	var pred := FreePredictor.new()
+	pred.reset(20, 5.0, FREE_MOVEMENT, _fed_clock(tick), _free_blocker(walls), Callable(), Vector2i(20, 20))
+	pred.on_snapshot(tick, 0, _free_me(px, py), [], tick * 50.0 + 2.0)
+	return pred
+
+
+func _check_free_predictor() -> void:
+	# A key pressed while standing moves you on the same frame, whatever the phase of the tick, by no more than half a
+	# tick of walking: a press late in a tick is filed a tick later, so its first step is not squeezed into one frame.
+	for phase: float in [0.02, 0.3, 0.5, 0.6, 0.95]:
+		var pred := _free_predictor_at(10, 1200, 1200)
+		var now := 2.0 + (10.5 + phase) * 50.0
+		var tick := pred.file_tick("right", "none", now)
+		pred.on_input("right", "none", false, 1, tick, now)
+		var out := pred.update(now)
+		var expected := 12 if phase <= FreePredictor.LATE_PRESS else 13
+		_check(tick == expected, "free: a press at tick 11 + %.2f is filed under tick %d (got %d)" % [phase, expected, tick])
+		var moved: float = out.position.x - 1200.0
+		_check(moved >= 12.0 and moved <= 30.5 and out.position.y == 1200.0 and out.facing == "right",
+			"free: a press at phase %.2f moves you on the same frame, at most half a tick (%.1f units)" % [phase, moved])
+		var next := pred.update(now + 1000.0 / 60.0)
+		_check(next.position.x > out.position.x, "free: and further on the next frame (phase %.2f)" % phase)
+
+	# A change of keys while moving is filed a tick later, so the tick being drawn ends where it was heading.
+	var pred := _free_predictor_at(10, 1200, 1200)
+	var now := 2.0 + 10.8 * 50.0
+	pred.on_input("right", "none", false, 1, pred.file_tick("right", "none", now), now)
+	now += 50.0
+	var before := pred.update(now)
+	var tick := pred.file_tick("none", "none", now)
+	pred.on_input("none", "none", false, 2, tick, now)
+	var after := pred.update(now)
+	# The present is tick 12.3: the tick being drawn is 13, so the release is filed under 14.
+	_check(tick == 14, "free: a release while moving is filed a tick later (got %d)" % tick)
+	_check(after.position.is_equal_approx(before.position), "free: a release does not pull you back (%s -> %s)" % [
+		before.position, after.position])
+	var settled := pred.update(now + 200.0)
+	_check(settled.position == Vector2(1320, 1200), "free: you stop where the last tick took you (%s)" % settled.position)
+	_check(pred.file_tick("none", "none", now + 200.0) >= 13, "free: ticks never go backwards")
+
+	# Holding right and up along a wall: move2 slides you along it, as the server does.
+	pred = _free_predictor_at(10, 1200, 1200, {Vector2i(6, 5): true})
+	now = 2.0 + 10.6 * 50.0
+	pred.on_input("right", "up", false, 1, pred.file_tick("right", "up", now), now)
+	var slid := pred.update(now)
+	_check(slid.position.x == 1200.0 and slid.position.y < 1200.0 and slid.facing == "up",
+		"free: a blocked move falls back to move2 (%s, %s)" % [slid.position, slid.facing])
+
+
+## The server disagrees: a wall the client learns about only from a snapshot stops you. You are pulled back smoothly,
+## never further in a frame than the correction speed allows, and end where the server has you.
+func _check_free_correction() -> void:
+	var walls := {}
+	var clock := _fed_clock(10)
+	var pred := FreePredictor.new()
+	pred.reset(20, 5.0, FREE_MOVEMENT, clock, _free_blocker(walls), Callable(), Vector2i(20, 20))
+	pred.on_snapshot(10, 0, _free_me(1200, 1200), [], 502.0)
+	var now := 510.0
+	pred.on_input("right", "none", false, 1, pred.file_tick("right", "none", now), now)
+	var last: Vector2 = pred.update(now).position
+	var frame := 1000.0 / 60.0
+	var max_step := 0.0
+	var backwards_steps := 0
+	var furthest: float = last.x
+	var tick := 10
+	while now < 1200.0:
+		now += frame
+		while (tick + 1) * 50.0 + 2.0 <= now:
+			tick += 1
+			clock.observe(tick, tick * 50.0 + 2.0)
+			if tick == 12:
+				walls[Vector2i(6, 5)] = true
+			# The server had the wall all along: you stand still, pushing into it.
+			pred.on_snapshot(tick, 1, _free_me(1200, 1200, {"facing": "right"}), [], now)
+		var drawn: Vector2 = pred.update(now).position
+		max_step = maxf(max_step, drawn.distance_to(last))
+		if drawn.x < last.x - 0.001:
+			backwards_steps += 1
+		furthest = maxf(furthest, drawn.x)
+		last = drawn
+	var limit := FreePredictor.MAX_CORRECTION_SPEED * frame + 60.0 * frame / 50.0
+	_check(furthest > 1200.0, "free correction: you walked ahead before the server's answer (%.0f)" % furthest)
+	_check(max_step <= limit, "free correction: no frame moves more than %.0f units (max %.1f)" % [limit, max_step])
+	_check(backwards_steps >= 2, "free correction: pulled back over several frames, not at once (%d)" % backwards_steps)
+	_check(last == Vector2(1200, 1200) and pred.get_offset() == Vector2.ZERO,
+		"free correction: you end where the server has you (%s)" % last)
+
+	# Further than SNAP_UNITS: put there at once.
+	pred = _free_predictor_at(10, 1200, 1200)
+	_check(pred.on_snapshot(11, 0, _free_me(1200 + 3 * 240, 1200), [], 560.0) and pred.get_offset() == Vector2.ZERO,
+		"free correction: a jump of 3 tiles puts you there at once")
+	_check(pred.update(560.0).position == Vector2(1920, 1200), "free correction: drawn at the new position")
+	# Becoming a ghost puts you on the server's tile at once.
+	pred = _free_predictor_at(10, 1200, 1200)
+	_check(pred.on_snapshot(11, 0, _free_me(1440, 1200, {"ghost": true}), [], 560.0),
+		"free correction: a ghost landing puts you there at once")
+	# After a resume, the next snapshot puts you where it says.
+	pred = _free_predictor_at(10, 1200, 1200)
+	pred.suspend_input()
+	_check(pred.on_snapshot(11, 0, _free_me(1260, 1200), [], 560.0), "free correction: a resume puts you there at once")
+
+
+func _check_free_bombs() -> void:
+	# Space shows your bomb at once, on your centre tile at the tick the press is filed under.
+	var pred := _free_predictor_at(10, 1200, 1200)
+	var now := 2.0 + 10.6 * 50.0
+	pred.on_input("none", "none", true, 1, pred.file_tick("none", "none", now), now)
+	pred.update(now)
+	var bombs := pred.predicted_bombs()
+	_check(bombs.size() == 1 and bombs.has(1) and bombs[1].cell == Vector2i(5, 5),
+		"free bombs: Space shows a bomb on your tile at once (%s)" % [bombs])
+	# One bomb slot: a second press shows nothing until the first is confirmed.
+	pred.on_input("none", "none", true, 2, pred.file_tick("none", "none", now + 20.0), now + 20.0)
+	pred.update(now + 20.0)
+	_check(pred.predicted_bombs().size() == 1, "free bombs: no second bomb without a free slot")
+	# The snapshot that used the press has the bomb: confirmed, and the real bomb takes its place.
+	var real := [{"bombId": 7, "x": 5, "y": 5, "fuseRemainingMs": 1950, "fuseDurationMs": 2000}]
+	pred._clock.observe(11, 552.0)
+	pred.on_snapshot(11, 2, _free_me(1200, 1200), real, 560.0)
+	var confirmed := pred.take_confirmed_bombs()
+	pred.update(560.0)
+	_check(confirmed == {1: 7} and pred.predicted_bombs().is_empty(),
+		"free bombs: the server's bomb confirms the predicted one (%s)" % [confirmed])
+	_check(pred.take_confirmed_bombs().is_empty(), "free bombs: a confirmation is handed over once")
+
+	# The server has no bomb there: removed.
+	pred = _free_predictor_at(10, 1200, 1200)
+	pred.on_input("none", "none", true, 1, pred.file_tick("none", "none", now), now)
+	pred.update(now)
+	pred._clock.observe(11, 552.0)
+	pred.on_snapshot(11, 1, _free_me(1200, 1200), [], 560.0)
+	pred.update(560.0)
+	_check(pred.predicted_bombs().is_empty() and pred.take_confirmed_bombs().is_empty(),
+		"free bombs: a bomb the server did not place is removed")
+	# A tile that already has a bomb, or a knocked-out player, shows none.
+	pred = _free_predictor_at(10, 1200, 1200)
+	pred.on_snapshot(10, 0, _free_me(1200, 1200), [{"bombId": 3, "x": 5, "y": 5, "fuseRemainingMs": 900}], 503.0)
+	pred.on_input("none", "none", true, 1, pred.file_tick("none", "none", now), now)
+	pred.update(now)
+	_check(pred.predicted_bombs().is_empty(), "free bombs: none on a tile that already has a bomb")
+
+	# Walking right: the bomb goes on the tile the server will use, where your walk takes you at that tick.
+	pred = _free_predictor_at(10, 1200, 1200)
+	now = 2.0 + 10.5 * 50.0
+	pred.on_input("right", "none", false, 1, pred.file_tick("right", "none", now), now)
+	now += 100.0
+	var tick := pred.file_tick("right", "none", now)
+	pred.on_input("right", "none", true, 2, tick, now)
+	pred.update(now)
+	bombs = pred.predicted_bombs()
+	var expected := FreeMovementSim.center_tile(1200 + 60 * (tick - 10), 1200)
+	_check(bombs.has(2) and bombs[2].cell == expected and int(bombs[2].tick) == tick,
+		"free bombs: the bomb goes on your centre tile at its tick (%s, expected %s)" % [bombs, expected])
+	# Once you leave it, your own bomb blocks you, as on the server: walking back stops at its edge.
+	pred.on_input("left", "none", false, 3, pred.file_tick("left", "none", now + 400.0), now + 400.0)
+	var back := pred.update(now + 1200.0)
+	_check(back.position.x == float((expected.x + 1) * 240),
+		"free bombs: your predicted bomb blocks you once you have left it (x %.0f)" % back.position.x)
+
+	# Remote interpolator in free mode: an L-shaped corner turn between two snapshots stays on tile lanes, so
+	# GridFollower walks monotonically left then up without reversing or cutting the corner.
+	var rclock := _fed_clock(10)
+	var interp := RemoteInterpolator.new()
+	interp.reset(20, 5.0, rclock)
+	interp.set_free_movement(true)
+	var r0 := [{"playerId": 2, "x": 5, "y": 5, "px": 1260, "py": 1200, "facing": "left", "hp": 3}]
+	interp.push_snapshot(10, r0, 1, {})
+	rclock.observe(11, 552.0)
+	var r1 := [{"playerId": 2, "x": 5, "y": 5, "px": 1200, "py": 1180, "facing": "up", "hp": 3}]
+	interp.push_snapshot(11, r1, 1, {})
+	# A duplicate snapshot on the same tick updates in place without inserting a zero-length interval.
+	interp.push_snapshot(11, r1, 1, {})
+	var follower := GridFollower.new()
+	follower.place(Vector2(5.25, 5.0))
+	var off_lane := false
+	var reversed := false
+	var prev_x := follower.position.x
+	var prev_y := follower.position.y
+	for step in range(1, 13):
+		var at_ms := 552.0 + float(step) * (1000.0 / 60.0)
+		var sample := interp.sample(2, at_ms)
+		var pos: Vector2 = sample.position
+		if absf(pos.x - roundf(pos.x)) > 0.001 and absf(pos.y - roundf(pos.y)) > 0.001:
+			off_lane = true
+		var dir := follower.follow(pos, float(sample.speed), 1.0 / 60.0)
+		if dir.x > 0.01 or follower.position.x > prev_x + 0.0001 or follower.position.y > prev_y + 0.0001:
+			reversed = true
+		prev_x = follower.position.x
+		prev_y = follower.position.y
+	_check(not off_lane, "free remote: L-shaped corner turn stays on tile lanes")
+	_check(not reversed, "free remote: GridFollower never bounces backwards on a corner turn")
+
+	# Lead adaptation: one isolated 300 ms hiccup does not inflate the lead; a sustained spike decays back down during
+	# active play (filed inputs arriving on time, with no heartbeats).
+	var lclock := _fed_clock(10)
+	var lpred := FreePredictor.new()
+	lpred.reset(20, 5.0, FREE_MOVEMENT, lclock, _free_blocker({}), Callable(), Vector2i(20, 20))
+	lpred.on_snapshot(10, 0, _free_me(1200, 1200), [], 502.0)
+	var seq := 1
+	var sent_at := 510.0
+	var f0 := lpred.file_tick("right", "none", sent_at)
+	lpred.on_input("right", "none", false, seq, f0, sent_at)
+	for t in range(11, 18):
+		lclock.observe(t, t * 50.0 + 2.0)
+		lpred.on_snapshot(t, seq if t >= 17 else 0, _free_me(1200, 1200), [], t * 50.0 + 2.0)
+	_check(lpred.get_lead_ticks() <= FreePredictor.DEFAULT_LEAD + 0.01,
+		"free lead: one isolated 300 ms hiccup does not pin the lead (got %.2f)" % lpred.get_lead_ticks())
+	# Sustained spike: 4 late inputs raise the lead, then active on-time inputs decay it back toward DEFAULT_LEAD.
+	var cur_tick := 17
+	for _i in 4:
+		seq += 1
+		var t_ms := cur_tick * 50.0 + 10.0
+		var ft := lpred.file_tick("right", "none", t_ms)
+		lpred.on_input("right", "none", false, seq, ft, t_ms)
+		for _j in 5:
+			cur_tick += 1
+			lclock.observe(cur_tick, cur_tick * 50.0 + 2.0)
+			lpred.on_snapshot(cur_tick, seq if _j == 4 else seq - 1, _free_me(1200, 1200), [], cur_tick * 50.0 + 2.0)
+	var spiked := lpred.get_lead_ticks()
+	_check(spiked > 2.0, "free lead: sustained latency raises the lead (got %.2f)" % spiked)
+	for i in 64:
+		seq += 1
+		var t_ms := cur_tick * 50.0 + 10.0
+		var move := "left" if i % 2 == 0 else "right"
+		var ft := lpred.file_tick(move, "none", t_ms)
+		lpred.on_input(move, "none", false, seq, ft, t_ms)
+		# Snapshot confirms the input on its filed tick (arrived on time, no heartbeats).
+		while cur_tick < ft:
+			cur_tick += 1
+			lclock.observe(cur_tick, cur_tick * 50.0 + 2.0)
+			lpred.on_snapshot(cur_tick, seq if cur_tick == ft else seq - 1, _free_me(1200, 1200), [], cur_tick * 50.0 + 2.0)
+	_check(lpred.get_lead_ticks() < spiked - 1.0,
+		"free lead: active on-time play decays lead back down without heartbeats (from %.2f to %.2f)" % [spiked, lpred.get_lead_ticks()])
+
+	# Frame hitch guard: a long frame gap before a snapshot introduces a correction must not collapse the offset on
+	# that same frame.
+	var hclock := _fed_clock(10)
+	var hpred := FreePredictor.new()
+	hpred.reset(20, 5.0, FREE_MOVEMENT, hclock, _free_blocker({}), Callable(), Vector2i(20, 20))
+	hpred.on_snapshot(10, 0, _free_me(1200, 1200), [], 502.0)
+	hpred.update(502.0)
+	hclock.observe(11, 652.0)
+	var snapped := hpred.on_snapshot(11, 0, _free_me(1080, 1200), [], 652.0)
+	var first_frame := hpred.update(652.0)
+	_check(not snapped and first_frame.position.x > 1190.0,
+		"free correction: a frame hitch before a snapshot does not cut the correction on frame 0 (x %.1f)" % first_frame.position.x)
+
+	# Terrain speed (ice/mud/quicksand), curses (slow/reverse/no_bomb), ghost mode, and kick-then-place on same cell.
+	var terrains := {Vector2i(5, 5): "i", Vector2i(6, 5): "m", Vector2i(7, 5): "q"}
+	var tpred := FreePredictor.new()
+	tpred.reset(20, 5.0, FREE_MOVEMENT, _fed_clock(10), _free_blocker({}),
+		func(cell: Vector2i) -> String: return str(terrains.get(cell, ".")), Vector2i(20, 20))
+	tpred.on_snapshot(10, 0, _free_me(1200, 1200), [], 502.0)
+	tpred.on_input("right", "none", false, 1, 11, 502.0)
+	_check(tpred.update(552.0).position.x > 1275.0, "free terrain: ice accelerates predicted movement")
+	# Reverse curse flips predicted direction; no_bomb blocks predicted bomb placement.
+	var rpred := _free_predictor_at(10, 1200, 1200)
+	rpred.on_snapshot(11, 0, _free_me(1200, 1200, {"curse_type": "reverse", "curse_remaining_ms": 5000}), [], 552.0)
+	rpred.on_input("right", "none", false, 1, 12, 552.0)
+	_check(rpred.update(602.0).position.x < 1200.0, "free curses: reverse curse flips predicted direction")
+	var npred := _free_predictor_at(10, 1200, 1200)
+	npred.on_snapshot(11, 0, _free_me(1200, 1200, {"curse_type": "no_bomb", "curse_remaining_ms": 5000}), [], 552.0)
+	npred.on_input("none", "none", true, 1, 12, 552.0)
+	npred.update(602.0)
+	_check(npred.predicted_bombs().is_empty(), "free curses: no_bomb suppresses predicted bomb placement")
+	# Ghost mode ignores stale speed upgrades (4/5 base speed = 48 units/tick -> at tick 12.5, 1200 + 1.5*48 = 1272)
+	# and suppresses predicted bombs.
+	var gpred := _free_predictor_at(10, 1200, 1200)
+	gpred.on_snapshot(11, 0, _free_me(1200, 1200, {"ghost": true, "knocked_out": true, "speed": 2}), [], 552.0)
+	gpred.on_input("right", "none", true, 1, 12, 552.0)
+	var gpos := gpred.update(602.0)
+	_check(absf(gpos.position.x - 1272.0) < 2.0 and gpred.predicted_bombs().is_empty(),
+		"free ghost: moves at 4/5 base speed ignoring speed upgrades and suppresses predicted bombs (x %.1f)" % gpos.position.x)
+	# Kick-then-place on the same cell: tick 11 kicks (6, 5), tick 15 places a new bomb on (6, 5), tick 21 turns left
+	# to 1680, and tick 22 stops at 1680 to kick the newly placed bomb instead of walking straight through to 1620.
+	var kpred := _free_predictor_at(10, 1200, 1200)
+	kpred.on_snapshot(10, 0, _free_me(1200, 1200, {"kick": true, "bombs": 2}),
+		[{"bombId": 1, "x": 6, "y": 5, "fuseRemainingMs": 2000}], 502.0)
+	kpred.on_input("right", "none", false, 1, 11, 502.0)
+	kpred.on_input("right", "none", true, 2, 15, 702.0)
+	kpred.on_input("left", "none", false, 3, 21, 1002.0)
+	var kout := kpred.update(1077.0) # present = 22.0
+	_check(kpred.predicted_bombs().has(2) and kpred.predicted_bombs()[2].cell == Vector2i(6, 5)
+		and absf(kout.position.x - 1680.0) < 1.0,
+		"free kick+place: a bomb placed where an old bomb was kicked still blocks once left (x %.1f)" % kout.position.x)
+
+
+func _check_free_input_handler() -> void:
+	var handler: Node = (load(INPUT_HANDLER_PATH) as GDScript).new()
+	root.add_child(handler)
+	var sent: Array[Dictionary] = []
+	handler.free_input_sent.connect(func(move: String, move2: String, bomb: bool, seq: int, tick: int) -> void:
+		sent.append({"move": move, "move2": move2, "bomb": bomb, "seq": seq, "tick": tick}))
+	handler.set_free_movement(true, func(_move: String, _move2: String) -> int: return 42)
+	var hold := func(keys: Array) -> void:
+		handler._held_keys.clear()
+		for pair: Array in keys:
+			handler._held_keys[pair[0]] = pair[1]
+	hold.call([[KEY_D, "right"], [KEY_W, "up"]])
+	_check(handler._current_move() == "up" and handler._current_move2() == "right",
+		"input: the newest key is move, the newest on the other axis move2")
+	hold.call([[KEY_D, "right"], [KEY_A, "left"], [KEY_W, "up"]])
+	_check(handler._current_move() == "up" and handler._current_move2() == "left",
+		"input: move2 is the newest held key on the other axis")
+	handler._held_keys.erase(KEY_W)
+	_check(handler._current_move() == "left" and handler._current_move2() == "none",
+		"input: releasing the newest key falls back to the one held before it")
+	hold.call([[KEY_S, "down"]])
+	handler._dispatch_input("down", true, false, false)
+	handler._dispatch_input("down", false, false, false, true)
+	_check(sent.size() == 2 and sent[0].tick == 42 and sent[0].move2 == "none" and sent[0].bomb,
+		"input: free inputs carry the tick the prediction files them under")
+	_check(sent.size() == 2 and sent[1].tick == -1, "input: the heartbeat goes without a tick")
+	handler.set_free_movement(false)
+	sent.clear()
+	handler._dispatch_input("down", false, false, false)
+	_check(sent.is_empty(), "input: grid matches send inputs as before")
+	handler.free()
+
+
+func _free_snapshot(tick: int, ack: int, me: Vector2i, rival: Vector2i, bombs := []) -> Dictionary:
+	return {
+		"matchId": "pred-check", "tick": tick, "ackSeq": ack, "elapsedMs": tick * 50,
+		"players": [
+			{"playerId": 1, "squadId": 1, "x": FreeMovementSim.tile_of(me.x), "y": FreeMovementSim.tile_of(me.y),
+				"px": me.x, "py": me.y, "facing": "down", "hp": 3},
+			{"playerId": 2, "squadId": 2, "x": FreeMovementSim.tile_of(rival.x), "y": FreeMovementSim.tile_of(rival.y),
+				"px": rival.x, "py": rival.y, "facing": "left", "hp": 3},
+		],
+		"bombs": bombs, "explosions": [], "tileChanges": [],
+	}
+
+
+func _check_free_match_view() -> void:
+	var view := await _start_prediction_view(FREE_MOVEMENT)
+	var map: Node = view.get_node("Map")
+	var run := _run_frames.bind(view)
+	_check(view._free_movement, "free match: match_start.movement turns free movement on")
+	view.clock_override_ms = 2.0
+	_check(view.apply_snapshot(_free_snapshot(0, 0, Vector2i(960, 960), Vector2i(2520, 960))), "free match: first snapshot applied")
+	var me: Node2D = view._player_views[1]
+	var rival: Node2D = view._player_views[2]
+	_check(me.position == map.tile_center(Vector2i(4, 4)), "free match: you start at your position")
+	var rival_at: Vector2 = map.tile_center(Vector2i(10, 4)).lerp(map.tile_center(Vector2i(11, 4)), 0.5)
+	_check(rival.position.is_equal_approx(rival_at), "free match: the rival is drawn between tiles at px (%s, expected %s)"
+		% [rival.position, rival_at])
+
+	# A key press moves you on the next frame.
+	view.clock_override_ms = 20.0
+	view._on_free_input_sent("right", "none", false, 1, view._file_free_input("right", "none"))
+	run.call(17.0)
+	var start_x: float = map.tile_center(Vector2i(4, 4)).x
+	_check(me.position.x > start_x and me.is_sliding(), "free match: a key moves you on the next frame")
+	view._on_free_input_sent("none", "none", false, 2, view._file_free_input("none", "none"))
+	run.call(200.0)
+
+	# Space: your bomb shows at once, and the server's bomb takes over the same view.
+	var tick: int = view._file_free_input("none", "none")
+	view._on_free_input_sent("none", "none", true, 3, tick)
+	run.call(17.0)
+	_check(view._predicted_bomb_views.size() == 1 and view._bomb_views.is_empty(), "free match: Space shows your bomb at once")
+	var shown: Node2D = view._predicted_bomb_views.values()[0] if not view._predicted_bomb_views.is_empty() else null
+	var cell: Vector2i = shown.get_cell() if shown != null else Vector2i(-1, -1)
+	var me_px := int(roundf(view._free_predictor.update(view.clock_override_ms).position.x))
+	view.clock_override_ms += 30.0
+	view.apply_snapshot(_free_snapshot(tick, 3, Vector2i(me_px, 960), Vector2i(2520, 960),
+		[{"bombId": 9, "x": cell.x, "y": cell.y, "fuseRemainingMs": 1950, "fuseDurationMs": 2000}]))
+	_check(view._predicted_bomb_views.is_empty() and view._bomb_views.size() == 1 and view._bomb_views.get(9) == shown,
+		"free match: the server's bomb takes over the predicted one, with no second bomb")
+	# A bomb the server does not place disappears.
+	view.clock_override_ms += 20.0
+	tick = view._file_free_input("none", "none")
+	view._on_free_input_sent("none", "none", true, 4, tick)
+	run.call(17.0)
+	_check(view._predicted_bomb_views.is_empty(), "free match: no predicted bomb without a free slot")
+	view.clock_override_ms += 30.0
+	view.apply_snapshot(_free_snapshot(tick + 1, 4, Vector2i(me_px, 960), Vector2i(2520, 960)))
+	_check(view._predicted_bomb_views.is_empty() and view._bomb_views.is_empty(),
+		"free match: the bomb is gone when the server's snapshot has none")
+	view.free()
+
+	# A grid match ignores free inputs and keeps the grid prediction.
+	view = await _start_prediction_view()
+	_check(not view._free_movement and view._file_free_input("right", "none") == -1,
+		"free match: a match without movement stays on the grid")
+	view.free()
+
+
+## Holds right along an open row, drawn at 60 and 144 frames a second, with snapshots from a server ticking every
+## 51.4 ms. Free movement has no steps: every frame should move about as far as a steady walk does, tile edges included.
+func _check_free_even_walk() -> void:
+	for fps: int in [60, 144]:
+		var sim := FreeNetSim.new()
+		sim.label = "even walk %d fps" % fps
+		sim.frame_ms = 1000.0 / fps
+		sim.hold_right = true
+		sim.duration_ms = 7000.0
+		sim.run()
+		if _verbose:
+			print("%s: %s" % [sim.label, sim])
+			for event in sim.events:
+				print("  ", event)
+		_check(sim.walked_tiles > 25.0, "free even walk at %d fps: keeps walking (%.1f tiles)" % [fps, sim.walked_tiles])
+		_check(sim.steady_frames > 0 and sim.uneven_frames == 0,
+			"free even walk at %d fps: every frame moves 70%% to 130%% of a steady walk (%d of %d did not)"
+				% [fps, sim.uneven_frames, sim.steady_frames])
+		_check(sim.corrections == 0, "free even walk at %d fps: the server never disagrees (%d)" % [fps, sim.corrections])
+
+
+func _check_free_simulated_matches() -> void:
+	var lan := FreeNetSim.new()
+	lan.label = "free, localhost"
+	lan.run()
+	if _verbose:
+		print("%s: %s" % [lan.label, lan])
+		for event in lan.events:
+			print("  ", event)
+	_check(lan.jumps == 0, "free, localhost: no jumps (%d)" % lan.jumps)
+	_check(lan.reversals == 0, "free, localhost: no steps back (%d)" % lan.reversals)
+	_check(lan.stops == 0, "free, localhost: no stops while a key is held (%d)" % lan.stops)
+	_check(lan.presses > 10 and lan.still_presses == 0,
+		"free, localhost: every press from standing moves you on the same frame (%d of %d did not)"
+			% [lan.still_presses, lan.presses])
+	_check(lan.corrections * 20 <= lan.key_changes,
+		"free, localhost: the server rarely disagrees (%d corrections in %d key changes)" % [lan.corrections, lan.key_changes])
+	_check(lan.end_matches, "free, localhost: you end where the server has you")
+
+	var wifi := FreeNetSim.new()
+	wifi.label = "free, Wi-Fi"
+	wifi.seed = 5
+	wifi.up_base_ms = 15.0
+	wifi.up_jitter_ms = 50.0
+	wifi.down_base_ms = 15.0
+	wifi.down_jitter_ms = 50.0
+	wifi.run()
+	if _verbose:
+		print("%s: %s" % [wifi.label, wifi])
+		for event in wifi.events:
+			print("  ", event)
+	_check(wifi.jumps == 0, "free, Wi-Fi: no jumps (%d)" % wifi.jumps)
+	_check(wifi.max_frame_units <= wifi.frame_limit_units,
+		"free, Wi-Fi: no frame moves more than %.0f units (max %.1f)" % [wifi.frame_limit_units, wifi.max_frame_units])
+	_check(wifi.reversals * 10 <= wifi.key_changes,
+		"free, Wi-Fi: steps back after at most 1 in 10 key changes (%d in %d)" % [wifi.reversals, wifi.key_changes])
+	_check(wifi.presses > 5 and wifi.still_presses == 0,
+		"free, Wi-Fi: every press from standing moves you on the same frame (%d of %d did not)"
+			% [wifi.still_presses, wifi.presses])
+	_check(wifi.end_matches, "free, Wi-Fi: you end where the server has you")
+
+
+## A free movement match against a model of the server's input queue (shared/protocol-v0.md, Input timing): you press
+## random keys, two at a time sometimes, on a walled map, and messages cross a network with optional delay and jitter, in
+## order. The client side is wired like match.gd: one ServerClock and a FreePredictor. Counts what you would see:
+## jumps, steps back, stops while a key is held, presses that do not move you at once, and snapshots that disagree.
+class FreeNetSim:
+	extends RefCounted
+
+	const SIZE := Vector2i(24, 24)
+	const DIRS: Array[String] = ["up", "down", "left", "right"]
+	const OPTIONS := {"budget": 60, "nudgeReach": 120, "move2Fallback": true}
+
+	var label := ""
+	var seed := 1
+	var duration_ms := 30000.0
+	var frame_ms := 1000.0 / 60.0
+	var server_period_ms := 51.4
+	var up_base_ms := 1.0
+	var up_jitter_ms := 0.0
+	var down_base_ms := 1.0
+	var down_jitter_ms := 0.0
+	## Hold right on a long open row for the whole run instead of random keys.
+	var hold_right := false
+
+	var clock := ServerClock.new()
+	var predictor := FreePredictor.new()
+	var key_changes := 0
+	var jumps := 0
+	var reversals := 0
+	var stops := 0
+	var presses := 0
+	var still_presses := 0
+	var corrections := 0
+	var max_frame_units := 0.0
+	var frame_limit_units := 0.0
+	var steady_frames := 0
+	var uneven_frames := 0
+	var walked_tiles := 0.0
+	var end_matches := false
+
+	var _rng := RandomNumberGenerator.new()
+	var _walls: Dictionary[Vector2i, bool] = {}
+	var _size := SIZE
+	var _world := {}
+	# Server
+	var _tick := 0
+	var _me := {}
+	var _move := "none"
+	var _move2 := "none"
+	var _ack := 0
+	var _queue: Array[Dictionary] = []
+	var _to_server: Array[Dictionary] = []
+	var _to_client: Array[Dictionary] = []
+	var _last_up := 0.0
+	var _last_down := 0.0
+	# Client
+	var _seq := 0
+	var _held := ["none", "none"]
+	var _wanted := ["none", "none"]
+	var _next_action_at := 0.0
+	var _tap_release_at := -1.0
+	var _heartbeat_at := 0.0
+	var _drawn := Vector2.ZERO
+	var _last_dir := Vector2.ZERO
+	var _last_move_frame := -1000
+	var _frame := 0
+	var _still_run := 0
+	var _still_since := 0.0
+	var _key_frame := -1000
+	## The first few glitches, for --verbose.
+	var events: Array[String] = []
+
+	func note(what: String) -> void:
+		if events.size() < 12:
+			events.append(what)
+
+	func _to_string() -> String:
+		return ("{key changes %d, jumps %d, steps back %d, stops %d, presses %d (still %d), corrections %d, " \
+			+ "max frame %.1f units, lead %.2f ticks, uneven %d of %d}") % [key_changes, jumps, reversals, stops, presses,
+			still_presses, corrections, max_frame_units, predictor.get_lead_ticks(), uneven_frames, steady_frames]
+
+	func run() -> void:
+		_rng.seed = seed
+		if hold_right:
+			_size = Vector2i(400, 3)
+		for x in _size.x:
+			_walls[Vector2i(x, 0)] = true
+			_walls[Vector2i(x, _size.y - 1)] = true
+		for y in _size.y:
+			_walls[Vector2i(0, y)] = true
+			_walls[Vector2i(_size.x - 1, y)] = true
+		if not hold_right:
+			for wall: Vector2i in [Vector2i(6, 6), Vector2i(7, 6), Vector2i(10, 15), Vector2i(4, 18), Vector2i(9, 10),
+					Vector2i(12, 12), Vector2i(3, 9), Vector2i(15, 7), Vector2i(16, 7), Vector2i(18, 14)]:
+				_walls[wall] = true
+		var size := _size
+		var walls := _walls
+		var blocker := func(x: int, y: int) -> String:
+			if x < 0 or y < 0 or x >= size.x or y >= size.y:
+				return "edge"
+			return "wall" if walls.has(Vector2i(x, y)) else ""
+		_world = {"width": _size.x, "height": _size.y, "blocker_at": blocker, "bomb_at": func(_x: int, _y: int) -> Variant: return null}
+		clock.reset(20)
+		predictor.reset(20, 5.0, FREE_MOVEMENT_DEFAULTS, clock, blocker, Callable(), _size)
+		var start := Vector2i(1, 1) if hold_right else Vector2i(6, 12)
+		_me = {"px": start.x * 240, "py": start.y * 240, "facing": "down", "alive": true, "ghost": false,
+			"bombPass": false, "kick": false, "reverseCurse": false}
+		_drawn = Vector2(_me.px, _me.py)
+		frame_limit_units = FreePredictor.MAX_CORRECTION_SPEED * frame_ms + 60.0 * frame_ms / server_period_ms * 1.5 + 60.0
+		_send_snapshot(0.0)
+		var frame_at := 0.0
+		var tick_at := server_period_ms
+		var end := duration_ms + 1500.0
+		while frame_at < end:
+			if tick_at <= frame_at:
+				_server_tick(tick_at)
+				tick_at += server_period_ms + _rng.randf_range(0.0, 1.5)
+			else:
+				_client_frame(frame_at, frame_at < duration_ms)
+				frame_at += frame_ms
+		end_matches = _drawn == Vector2(_me.px, _me.py)
+		walked_tiles = (_drawn.x - float(start.x * 240)) / 240.0
+
+	const FREE_MOVEMENT_DEFAULTS := {"mode": "free", "unitsPerTile": 240, "maxUnitsPerTick": 144, "nudgeReach": 120,
+		"move2Fallback": true, "hurtRadius": 48}
+
+	func _send_up(message: Dictionary, now: float) -> void:
+		_last_up = maxf(_last_up, now + up_base_ms + _rng.randf_range(0.0, up_jitter_ms))
+		message["at"] = _last_up
+		_to_server.append(message)
+
+	func _send_snapshot(now: float) -> void:
+		_last_down = maxf(_last_down, now + down_base_ms + _rng.randf_range(0.0, down_jitter_ms))
+		_to_client.append({"at": _last_down, "tick": _tick, "ack": _ack, "px": _me.px, "py": _me.py, "facing": _me.facing})
+
+	## Input timing from shared/protocol-v0.md: target tick N..N+10 (N without a tick), later queued inputs pulled
+	## forward to it, and everything due folded at the start of each tick.
+	func _server_tick(now: float) -> void:
+		while not _to_server.is_empty() and _to_server[0].at <= now:
+			var input: Dictionary = _to_server.pop_front()
+			var next := _tick + 1
+			var target := next if int(input.tick) < 0 else clampi(int(input.tick), next, next + 10)
+			for queued in _queue:
+				queued.target = mini(int(queued.target), target)
+			input["target"] = target
+			_queue.append(input)
+		_tick += 1
+		while not _queue.is_empty() and int(_queue[0].target) <= _tick:
+			var used: Dictionary = _queue.pop_front()
+			_move = used.move
+			_move2 = used.move2
+			_ack = used.seq
+		var result := FreeMovementSim.step_player(_me, _move, _move2, _world, OPTIONS)
+		_me.px = result.px
+		_me.py = result.py
+		_me.facing = result.facing
+		_send_snapshot(now)
+
+	func _client_frame(now: float, playing: bool) -> void:
+		_frame += 1
+		# Keys first, as Godot handles input events before _process.
+		if not playing:
+			_wanted = ["none", "none"]
+		elif hold_right:
+			_wanted = ["right", "none"]
+		else:
+			_choose_keys(now)
+		var press_from_standing := false
+		if _wanted != _held:
+			press_from_standing = _held[0] == "none" and _wanted[0] != "none" and now - _still_since >= 250.0 \
+				and _still_run > 0 and _opens(_wanted[0], _wanted[1])
+			_held = _wanted.duplicate()
+			key_changes += 1
+			_key_frame = _frame
+			_send_input(now, false)
+		elif _held[0] != "none" and now >= _heartbeat_at:
+			_send_input(now, true)
+		# Snapshots read this frame, as Connection does before MatchView._process.
+		while not _to_client.is_empty() and _to_client[0].at <= now:
+			var s: Dictionary = _to_client.pop_front()
+			clock.observe(s.tick, now)
+			var offset := predictor.get_offset()
+			predictor.on_snapshot(s.tick, s.ack, {"px": s.px, "py": s.py, "facing": s.facing}, [], now)
+			# Less than a screen pixel (4 units) is the clock catching up with a snapshot, not a disagreement.
+			if predictor.get_offset().distance_to(offset) > 4.0:
+				corrections += 1
+				note("correction at %.0f ms, tick %d: offset %s -> %s, keys %s" % [now, s.tick, offset,
+					predictor.get_offset(), _held])
+		if not clock.has_samples():
+			return
+		var drawn: Vector2 = predictor.update(now).position
+		var step := drawn - _drawn
+		var length := absf(step.x) + absf(step.y)
+		max_frame_units = maxf(max_frame_units, length)
+		if press_from_standing:
+			presses += 1
+			if length < 0.5:
+				still_presses += 1
+		if length > 0.45 * 240.0:
+			jumps += 1
+			note("jump at %.0f ms: %s -> %s" % [now, _drawn, drawn])
+		if hold_right and now >= 2000.0 and now < duration_ms:
+			steady_frames += 1
+			var steady := 60.0 * frame_ms / server_period_ms
+			if step.x < steady * 0.7 or step.x > steady * 1.3:
+				uneven_frames += 1
+		if length < 0.001:
+			if _still_run == 0:
+				_still_since = now
+			_still_run += 1
+		else:
+			var dir := step.normalized()
+			# Turning back is a step back unless you hold that way, or hold a key across it: corner nudging then moves
+			# you to the nearest lane, which can be behind you.
+			if _frame - _last_move_frame <= 15 and dir.dot(_last_dir) < -0.5 and not _held.has(_dir_name(dir)) \
+					and not _holds_across(dir):
+				reversals += 1
+				note("step back at %.0f ms: %s -> %s, keys %s" % [now, _drawn, drawn, _held])
+			# A pause between moves the same way with the same keys held throughout is a stutter.
+			if _still_run > 0 and _still_run <= 6 and dir.is_equal_approx(_last_dir) \
+					and _key_frame < _frame - _still_run - 1:
+				stops += 1
+				note("stop of %d frames at %.0f ms at %s" % [_still_run, now, _drawn])
+			_still_run = 0
+			_last_dir = dir
+			_last_move_frame = _frame
+		_drawn = drawn
+
+	func _holds_across(dir: Vector2) -> bool:
+		for key: String in _held:
+			if key != "none" and absf(Vector2(MovementSim.direction_vector(key)).dot(dir)) < 0.5:
+				return true
+		return false
+
+	## Whether holding move and move2 would move you from where the server last had you.
+	func _opens(move: String, move2: String) -> bool:
+		var result := FreeMovementSim.step_player(_me, move, move2, _world, OPTIONS)
+		return int(result.px) != int(_me.px) or int(result.py) != int(_me.py)
+
+	func _send_input(now: float, heartbeat: bool) -> void:
+		_seq += 1
+		var tick := -1 if heartbeat else predictor.file_tick(_held[0], _held[1], now)
+		_send_up({"seq": _seq, "move": _held[0], "move2": _held[1], "tick": tick}, now)
+		predictor.on_input(_held[0], _held[1], false, _seq, tick, now)
+		_heartbeat_at = now + 1000.0
+
+	## Long walks, turns, a second key on the other axis, taps and pauses, in random order.
+	func _choose_keys(now: float) -> void:
+		if _tap_release_at >= 0.0 and now >= _tap_release_at:
+			_wanted = ["none", "none"]
+			_tap_release_at = -1.0
+		if now < _next_action_at:
+			return
+		var roll := _rng.randf()
+		var dir: String = DIRS[_rng.randi_range(0, 3)]
+		var other := "none"
+		if _rng.randf() < 0.3:
+			other = ["left", "right"][_rng.randi_range(0, 1)] if dir in ["up", "down"] else ["up", "down"][_rng.randi_range(0, 1)]
+		if roll < 0.45:
+			_wanted = [dir, other]
+			_next_action_at = now + _rng.randf_range(400.0, 1600.0)
+		elif roll < 0.75:
+			_wanted = [dir, other]
+			_next_action_at = now + _rng.randf_range(150.0, 700.0)
+		elif roll < 0.9:
+			_wanted = [dir, "none"]
+			_tap_release_at = now + _rng.randf_range(30.0, 120.0)
+			_next_action_at = _tap_release_at + _rng.randf_range(300.0, 600.0)
+		else:
+			_wanted = ["none", "none"]
+			_next_action_at = now + _rng.randf_range(300.0, 600.0)
+
+	static func _dir_name(dir: Vector2) -> String:
+		if absf(dir.x) > absf(dir.y):
+			return "right" if dir.x > 0.0 else "left"
+		return "down" if dir.y > 0.0 else "up"

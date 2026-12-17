@@ -38,7 +38,11 @@ export function decode(data, binary = false) {
     if (!positive(message.seq) || typeof message.move !== 'string' ||
         !Object.hasOwn(directions, message.move) || typeof message.placeBomb !== 'boolean' ||
         (message.detonate !== undefined && typeof message.detonate !== 'boolean') ||
-        (message.throwBomb !== undefined && typeof message.throwBomb !== 'boolean')) return fail();
+        (message.throwBomb !== undefined && typeof message.throwBomb !== 'boolean') ||
+        (message.tick !== undefined && (!Number.isSafeInteger(message.tick) || message.tick < 0)) ||
+        (message.move2 !== undefined && (typeof message.move2 !== 'string' || !Object.hasOwn(directions, message.move2)))) {
+      return fail();
+    }
     return { message };
   }
   if (type === 'start_match' || type === 'cancel_matchmaking') return { message };

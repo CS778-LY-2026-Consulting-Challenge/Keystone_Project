@@ -85,4 +85,4 @@ These steps join the [bomb rules](bomb-rules.md#server-tick-and-snapshots) order
 5. Transfer eligible active curses on contact (`dx² + dy² <= 240²` to an uncursed living player).
 6. Pick up power-ups on `centerTile` (including `c`, which rolls a new `8000 ms` curse).
 7. Process placement requests on `centerTile` (including automatic attempts from `auto_bomb` and blocking `no_bomb`), then throw-key presses from living players with the throw glove, then detonate-key presses from players with the remote.
-8. Apply collapse waves (`centerTile`), healing (`centerTile` changed onto a ready spring), erupting vent bomb triggers, timed detonations and chain reactions, wall changes, bomb and vent damage via `hurtbox` (`hurtRadius = 48`), then clear curses on newly knocked-out players and drop held power-ups.
+8. Apply collapse waves (`centerTile`), healing (`centerTile` changed onto a ready spring), erupting vent bomb triggers, timed detonations and chain reactions, wall changes, bomb and vent damage via `hurtbox` (the match's `hurtRadius` from `match_start.movement`, default `48`), then clear curses on newly knocked-out players and drop held power-ups.

@@ -149,13 +149,19 @@ function readAoiPlayerStates(view, offset, end, tick, elapsedMs, roster, players
   return offset === end;
 }
 
+const UNITS_PER_TILE = 240;
+
+function tileOf(units) {
+  return Math.floor((units + UNITS_PER_TILE / 2) / UNITS_PER_TILE);
+}
+
 function decodeBinarySnapshot(bytes, match, localPlayerId = match.localPlayerId) {
   const { matchId, roster, map } = match;
   const view = new DataView(bytes);
   const facings = ['up', 'down', 'left', 'right'];
   if (!view.byteLength) return null;
   const version = view.getUint8(0);
-  if ((version < 1 || version > 7) && version !== 9) return null;
+  if (version < 1 || version > 9) return null;
   // Version 9 (#366) adds a flags byte and the alive mask to the header, and on maps of up to 65,535 cells
   // shortens the tile count to a u16 and each delta entry to 3 bytes.
   const aoi = version === 9;
@@ -193,10 +199,11 @@ function decodeBinarySnapshot(bytes, match, localPlayerId = match.localPlayerId)
   const dataOffset = mapOffset + mapHeaderBytes;
   if (!Number.isSafeInteger(ackSeq) || count > roster.length || dataOffset + entityBytes > combatEnd) return null;
   const flags = aoi ? view.getUint8(13) : 0;
+  const freeMove = version === 8 || (flags & 4) !== 0;
   const aliveIds = [], aliveSlots = new Set();
   if (aoi) {
-    // Bits 0 and 1 are fullEntityState and hasResult, the others are reserved, as are the mask bits past the roster.
-    if (!count || flags & ~3) return null;
+    // Only fullEntityState, hasResult and freeMove are defined.
+    if (!count || flags & ~7) return null;
     for (let slot = 0; slot < maskBytes * 8; slot++) {
       if (!(view.getUint8(15 + (slot >> 3)) & (1 << (slot & 7)))) continue;
       if (slot >= roster.length) return null;
@@ -216,10 +223,18 @@ function decodeBinarySnapshot(bytes, match, localPlayerId = match.localPlayerId)
     const offset = headerBytes + i * playerBytes;
     const slot = view.getUint8(offset);
     const x = view.getUint16(offset + 1, true), y = view.getUint16(offset + 3, true);
-    const facing = facings[view.getUint8(offset + 5)];
-    if (!roster[slot] || playersBySlot.has(slot) || x >= map.width || y >= map.height || !facing) return null;
+    const playerFlags = view.getUint8(offset + 5);
+    if (!roster[slot] || playersBySlot.has(slot) || playerFlags & ~(freeMove ? 15 : 3)) return null;
     const { playerId, squadId } = roster[slot];
-    const player = { playerId, squadId, x, y, facing, hp: !aoi || aliveSlots.has(slot) ? 3 : 0, invulnerableUntilMs: 0 };
+    const player = { playerId, squadId, x, y, facing: facings[playerFlags & 3],
+      hp: !aoi || aliveSlots.has(slot) ? 3 : 0, invulnerableUntilMs: 0 };
+    if (freeMove) {
+      if (x > (map.width - 1) * UNITS_PER_TILE || y > (map.height - 1) * UNITS_PER_TILE) return null;
+      // At least one axis must be on a lane centre.
+      if (x % UNITS_PER_TILE && y % UNITS_PER_TILE) return null;
+      Object.assign(player, { px: x, py: y, x: tileOf(x), y: tileOf(y),
+        moving: Boolean(playerFlags & 4), pushing: Boolean(playerFlags & 8) });
+    } else if (x >= map.width || y >= map.height) return null;
     players.push(player);
     playersBySlot.set(slot, player);
   }
