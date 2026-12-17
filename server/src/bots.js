@@ -139,6 +139,8 @@ export class BotController {
     this.random = random;
     this.difficulty = difficulty;
     this.move = 'none';
+    // With free movement (#361), the direction the game holds until the next tile centre.
+    this.freeMove = 'none';
     this.nextMoveTick = 1;
     this.nextTurnTick = 1;
     this.nextBombTick = 14 + Math.floor(this.random() * 42);
@@ -146,6 +148,7 @@ export class BotController {
 
   startGhost(tick) {
     this.move = 'none';
+    this.freeMove = 'none';
     this.nextMoveTick = Math.max(this.nextMoveTick, tick + 1);
     this.nextTurnTick = tick + 1;
     this.recentGhostTiles = [];

@@ -240,6 +240,22 @@
 						<h2 data-i18n="nextMatch">Next match</h2>
 						<p class="muted" data-i18n="settingsHelp">These apply to matches that start after you save, including rooms already in the lobby. Ghost settings survive a restart; bot fill and collapse timing reset to defaults.</p>
 						<div class="field">
+							<label for="movement-free" data-i18n="setting.movementFree">Free movement</label>
+							<label class="switch"><input id="movement-free" name="movementFree" type="checkbox"><span aria-hidden="true"></span></label>
+						</div>
+						<div class="field">
+							<label for="hurt-radius" data-i18n="setting.hurtRadius">Blast hurtbox radius</label>
+							<span class="with-unit"><input id="hurt-radius" name="hurtRadius" type="number" min="0" max="120" step="1" required><span data-i18n="unitUnits">units</span></span>
+						</div>
+						<div class="field">
+							<label for="collider-radius" data-i18n="setting.colliderRadius">Wall collider radius</label>
+							<span class="with-unit"><input id="collider-radius" name="colliderRadius" type="number" min="1" max="120" step="1" required><span data-i18n="unitUnits">units</span></span>
+						</div>
+						<div class="field">
+							<label for="nudge-reach" data-i18n="setting.nudgeReach">Corner assist</label>
+							<span class="with-unit"><input id="nudge-reach" name="nudgeReach" type="number" min="0" max="120" step="1" required><span data-i18n="unitUnits">units</span></span>
+						</div>
+						<div class="field">
 							<label for="ghosts-enabled" data-i18n="setting.ghostsEnabled">Ghosts</label>
 							<label class="switch"><input id="ghosts-enabled" name="ghostsEnabled" type="checkbox"><span aria-hidden="true"></span></label>
 						</div>

@@ -10,6 +10,8 @@ extends Node
 ## "up" but keep their own place in the press order.
 ## Heartbeat: resends the held direction every second so the server does not
 ## clear it (the server times out after 2 seconds of no new accepted input).
+## Free movement (#363): each input also carries move2, the newest held key on
+## the other axis, and the tick the prediction files it under (set_free_movement()).
 
 const HEARTBEAT_SEC := 1.0
 const ACTIONS: Array[String] = ["move_up", "move_down", "move_left", "move_right"]
@@ -27,12 +29,18 @@ var _sample_held_on_start := true
 ## Set by hold(): start() waits for release() before it reads the keys.
 var _held_back := false
 var _heartbeat: Timer
+## Set by set_free_movement(): free movement is on, and the Callable gives each input's tick.
+var _free_movement := false
+var _file_tick: Callable = Callable()
 
 ## Emitted with each input sent to the server. Checks listen to it.
 signal input_sent(move: String, place_bomb: bool, detonate: bool, throw_bomb: bool)
 ## Emitted with each input's direction and sequence number, for movement prediction (local_predictor.gd). seq is 0
 ## when the input could not be sent.
 signal move_input_changed(move: String, seq: int)
+## Free movement only (#363): emitted with every input sent, heartbeats too. tick is the tick sent with it, or -1 when
+## none was (the heartbeat, used on the server's next tick), and seq is 0 when the input could not be sent.
+signal free_input_sent(move: String, move2: String, place_bomb: bool, seq: int, tick: int)
 
 
 func _ready() -> void:
@@ -42,6 +50,13 @@ func _ready() -> void:
 	_heartbeat.timeout.connect(_on_heartbeat)
 	add_child(_heartbeat)
 	Connection.match_input_suspended.connect(_clear_held_input)
+
+
+## Turns free movement on or off for the match (#363). file_tick(move, move2) returns the tick to send with an input,
+## or -1 to leave it out. Call before start().
+func set_free_movement(enabled: bool, file_tick: Callable = Callable()) -> void:
+	_free_movement = enabled
+	_file_tick = file_tick if enabled else Callable()
 
 
 ## Call once the match_start message has been processed. Defers key sampling
@@ -165,7 +180,7 @@ func _clear_held_input() -> void:
 func _on_heartbeat() -> void:
 	if _in_match:
 		var move := _current_move()
-		var seq := _dispatch_input(move, false, false, false)
+		var seq := _dispatch_input(move, false, false, false, true)
 		move_input_changed.emit(move, seq)
 
 
@@ -181,15 +196,41 @@ func _send_current(place_bomb: bool, detonate := false, throw_bomb := false) -> 
 		_heartbeat.start()
 
 
-## Sends one input. Returns its sequence number, or 0 if it could not be sent.
-func _dispatch_input(move: String, place_bomb: bool, detonate: bool, throw_bomb: bool) -> int:
-	return Connection.get_input_seq() if Connection.send_input(move, place_bomb, detonate, throw_bomb) else 0
+## Sends one input. Returns its sequence number, or 0 if it could not be sent. With free movement the input carries
+## move2 and, except for the heartbeat, the tick the prediction files it under. The heartbeat goes without one: it
+## changes nothing, and the tick the server uses it in measures the lead.
+func _dispatch_input(move: String, place_bomb: bool, detonate: bool, throw_bomb: bool, heartbeat := false) -> int:
+	if not _free_movement:
+		return Connection.get_input_seq() if Connection.send_input(move, place_bomb, detonate, throw_bomb) else 0
+	var move2 := _current_move2()
+	var tick := -1
+	if not heartbeat and _file_tick.is_valid():
+		tick = int(_file_tick.call(move, move2))
+	var seq := Connection.get_input_seq() if Connection.send_input(move, place_bomb, detonate, throw_bomb, move2, tick) else 0
+	free_input_sent.emit(move, move2, place_bomb, seq, tick)
+	return seq
 
 
+## The newest held key that is still held: Last-Key-Wins.
 func _current_move() -> String:
 	if _held_keys.is_empty():
 		return "none"
 	return _held_keys.values().back()
+
+
+## The newest held key on the other axis from _current_move(), or "none".
+func _current_move2() -> String:
+	var move := _current_move()
+	var keys := _held_keys.values()
+	for i in range(keys.size() - 1, -1, -1):
+		var other: String = keys[i]
+		if _is_vertical(other) != _is_vertical(move):
+			return other
+	return "none"
+
+
+static func _is_vertical(move: String) -> bool:
+	return move == "up" or move == "down"
 
 
 static func _action_to_move(action: String) -> String:

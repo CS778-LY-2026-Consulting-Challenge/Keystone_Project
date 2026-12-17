@@ -722,7 +722,7 @@ test('binary v9 round trip: alive mask, compact bombs, relative explosion cells,
   const decode = bytes => snapshotReader.decodeBinarySnapshot(bytes.buffer.slice(0), match);
   const broken = (at, value) => { const bytes = Uint8Array.from(frame); bytes[at] = value; return decode(bytes); };
   assert.equal(broken(13, 3), null, 'result flag without result');
-  assert.equal(broken(13, 5), null, 'reserved flag bit');
+  assert.equal(broken(13, 9), null, 'reserved flag bit');
   assert.equal(broken(16, 0x02), null, 'mask bit past the roster');
   assert.equal(broken(15, 0xff ^ 0x04), null, 'a living player with a combat state missing from the mask');
   assert.equal(broken(15, 0xff), null, 'a knockout record for a player the mask lists alive');

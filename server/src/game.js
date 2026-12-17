@@ -16,6 +16,9 @@ import {
   encodeMatchSections, encodePlayers, encodeSnapshot,
 } from './snapshot-codec.js';
 import { activitySummary, countUse, positions, startActivity, trackActivity } from './playtest.js';
+import { DEFAULT_MOVEMENT, normalizeMovement, setPlayerTile, stepPlayer, syncTile, unitsPerTick } from './free-movement.js';
+import { colliderTiles, overlaps, UNITS_PER_TILE } from './geometry.js';
+import { InputQueue } from './input-queue.js';
 
 export const TICK_RATE = 20;
 export const RECENT_RESULT_LIMIT = 10;
@@ -105,6 +108,75 @@ export function ventPhaseAt(elapsedMs) {
 }
 // Map coordinates grow to the right and down. Use a fixed order for adjacent landings.
 const GHOST_LANDING_OFFSETS = [directions.up, directions.left, directions.right, directions.down];
+// Free movement (#361): curse transfer reaches one tile centre to centre, dx² + dy² <= 240².
+const CURSE_TRANSFER_REACH_SQ = UNITS_PER_TILE * UNITS_PER_TILE;
+const RESTING_BOMB = Object.freeze({ sliding: false });
+const SLIDING_BOMB = Object.freeze({ sliding: true });
+
+// Binary snapshots send free movement positions as u16 units, so a map can be at most 273 tiles wide and high
+// (272 * 240 = 65,280). Larger maps play on the grid only.
+export const MAX_FREE_MOVEMENT_TILES = 273;
+function fitsFreeMovement({ width, height }) {
+  return width <= MAX_FREE_MOVEMENT_TILES && height <= MAX_FREE_MOVEMENT_TILES;
+}
+
+// null for grid movement, or the free movement settings sent in match_start.movement.
+function movementSetting(movement) {
+  if (movement === undefined || movement === null || movement?.mode === 'grid') return null;
+  return normalizeMovement(movement);
+}
+
+const MOVEMENT_KEYS = new Set(Object.keys(DEFAULT_MOVEMENT));
+
+function validMovementConfig(movement) {
+  if (movement === null) return true;
+  if (!movement || typeof movement !== 'object' || Array.isArray(movement)) return false;
+  if (!Object.hasOwn(movement, 'mode')) return false;
+  const keys = Object.keys(movement);
+  if (movement.mode === 'grid') return keys.length === 1;
+  return movement.mode === 'free' && keys.every(key => MOVEMENT_KEYS.has(key));
+}
+
+// The read-only view of the map that stepPlayer needs, built once per match. It reads the live tiles and bombs,
+// so it allocates nothing per tick.
+function movementWorld(combat) {
+  const { width, height } = combat;
+  return {
+    width, height,
+    blockerAt(x, y) {
+      if (x < 0 || y < 0 || x >= width || y >= height) return 'edge';
+      const tile = combat.tiles[y * width + x];
+      if (tile === '#' || tile === '+') return 'wall';
+      return tile === '~' ? 'hole' : null;
+    },
+    bombAt(x, y) {
+      if (x < 0 || y < 0 || x >= width || y >= height) return null;
+      const bomb = combat.bombs.get(y * width + x);
+      if (!bomb) return null;
+      return bomb.slide ? SLIDING_BOMB : RESTING_BOMB;
+    },
+  };
+}
+
+// How far a bot may go this tick along dir before it reaches the next tile centre.
+function distanceToCentre(player, dir) {
+  const [dx, dy] = directions[dir];
+  const offset = (dx ? player.px : player.py) % UNITS_PER_TILE;
+  if (offset === 0) return UNITS_PER_TILE;
+  return dx + dy > 0 ? UNITS_PER_TILE - offset : offset;
+}
+
+function onTileCentre(player) {
+  return player.px % UNITS_PER_TILE === 0 && player.py % UNITS_PER_TILE === 0;
+}
+
+// The direction back to the centre of the player's own tile, or 'none' when already there.
+function towardsCentre(player) {
+  const dx = player.x * UNITS_PER_TILE - player.px, dy = player.y * UNITS_PER_TILE - player.py;
+  if (dx) return dx > 0 ? 'right' : 'left';
+  if (dy) return dy > 0 ? 'down' : 'up';
+  return 'none';
+}
 
 function validGhostConfig(config) {
   if (!config || typeof config !== 'object' || Array.isArray(config)) return false;
@@ -150,20 +222,29 @@ function validEnabledPowerUps(config) {
   );
 }
 
-// The next match settings the admin API may change (#111, #159, #160, #285). botMix is null for the
+// The next match settings the admin API may change (#111, #159, #160, #285, #361). botMix is null for the
 // usual split between bot tiers (#269), or the percentage of bots in each tier, adding up to 100.
 function validMatchConfig(config, currentSettings) {
   if (!config || typeof config !== 'object' || Array.isArray(config)) return false;
-  const { botMix, botFillEnabled, maxBots, collapseStartMs, collapseIntervalMs, enabledPowerUps, ...ghostConfig } = config;
+  const { botMix, botFillEnabled, maxBots, collapseStartMs, collapseIntervalMs, enabledPowerUps, movement, ...ghostConfig } = config;
   const hasBotMix = Object.hasOwn(config, 'botMix');
   const hasBotFill = Object.hasOwn(config, 'botFillEnabled');
   const hasMaxBots = Object.hasOwn(config, 'maxBots');
   const hasCollapseStart = Object.hasOwn(config, 'collapseStartMs');
   const hasCollapseInterval = Object.hasOwn(config, 'collapseIntervalMs');
   const hasEnabledPowerUps = Object.hasOwn(config, 'enabledPowerUps');
+  const hasMovement = Object.hasOwn(config, 'movement');
   const hasGhost = Object.keys(ghostConfig).length > 0;
-  if (!hasBotMix && !hasBotFill && !hasMaxBots && !hasCollapseStart && !hasCollapseInterval && !hasEnabledPowerUps && !hasGhost) {
+  if (!hasBotMix && !hasBotFill && !hasMaxBots && !hasCollapseStart && !hasCollapseInterval && !hasEnabledPowerUps && !hasMovement &&
+      !hasGhost) {
     return false;
+  }
+  if (hasMovement) {
+    // null or { mode: 'grid' } for grid movement, or free movement settings (#361).
+    if (!validMovementConfig(movement)) return false;
+    let free;
+    try { free = movementSetting(movement); } catch { return false; }
+    if (free && !fitsFreeMovement(currentSettings.map)) return false;
   }
   if (hasBotMix && botMix !== null && !validBotMix(botMix, 100)) return false;
   if (hasBotFill && typeof botFillEnabled !== 'boolean') return false;
@@ -311,7 +392,11 @@ function setGhostMode(client, mode) {
   client.pendingGhostReturnTargetId = undefined;
   if (client.pending) client.ackSeq = client.pending.lastSeq;
   client.pending = null;
+  // Free movement queues inputs instead (#361): acknowledge them all without using them.
+  const queued = client.inputQueue.fold(Infinity);
+  if (queued) client.ackSeq = queued.lastSeq;
   client.move = 'none';
+  client.move2 = 'none';
 }
 
 function endGhostPlay(room) {
@@ -358,7 +443,15 @@ function ensureGhostFloor(player, combat) {
     }
   }
   if (nearest === -1) return false;
-  Object.assign(player, combat.coordinates(nearest));
+  const { x, y } = combat.coordinates(nearest);
+  setPlayerTile(player, x, y);
+  return true;
+}
+
+// A new ghost lands on the centre of its tile, or of the nearest open floor when that tile has gone (#361).
+function landGhost(player, combat) {
+  if (!ensureGhostFloor(player, combat)) return false;
+  setPlayerTile(player, player.x, player.y);
   return true;
 }
 
@@ -394,7 +487,7 @@ function updateBotGhosts(room, botRandom = Math.random) {
       continue;
     }
     room.botKnockoutCount = (room.botKnockoutCount ?? 0) + 1;
-    if (room.botKnockoutCount % BOT_GHOST_EVERY_N !== 0 || !ensureGhostFloor(bot, room.combat)) {
+    if (room.botKnockoutCount % BOT_GHOST_EVERY_N !== 0 || !landGhost(bot, room.combat)) {
       setPlayerGhostMode(room, bot, 'spectating');
       continue;
     }
@@ -416,8 +509,8 @@ function updateBotGhosts(room, botRandom = Math.random) {
 
 function becomeGhost(client, landing = null) {
   const { room, player } = client;
-  if (landing) Object.assign(player, landing);
-  if (!ensureGhostFloor(player, room.combat)) return setGhostMode(client, 'spectating');
+  if (landing) setPlayerTile(player, landing.x, landing.y);
+  if (!landGhost(player, room.combat)) return setGhostMode(client, 'spectating');
   player.wasGhost = true;
   setGhostMode(client, 'ghost');
   client.nextMoveTick = Math.max(client.nextMoveTick, room.tick + 1);
@@ -455,7 +548,7 @@ export class Game {
     now = () => performance.now(), botRandom = Math.random,
     powerUpShare = POWER_UP_SHARE, powerUpRandom = Math.random, curseRandom = powerUpRandom,
     curseDurationMs = CURSE_DURATION_MS, curseTransferCooldownMs = CURSE_TRANSFER_COOLDOWN_MS,
-    fuseMs = FUSE_MS, startRange = START.range, onEvent } = {}) {
+    fuseMs = FUSE_MS, startRange = START.range, movement, onEvent } = {}) {
     if (![1, 2, 4, 5, 10, 20].includes(movementSpeed)) throw new Error('Movement speed must be one of 1, 2, 4, 5, 10, 20');
     if (!Number.isSafeInteger(countdownMs) || countdownMs <= 0) throw new Error('Countdown must be a positive number of milliseconds');
     if (!Number.isSafeInteger(playAgainCountdownMs) || playAgainCountdownMs <= 0) {
@@ -499,6 +592,11 @@ export class Game {
     this.curseTransferCooldownMs = curseTransferCooldownMs;
     this.fuseMs = fuseMs;
     this.startRange = startRange;
+    // Free movement (#361) is per match: absent means grid movement. normalizeMovement throws a RangeError on bad values.
+    const movementSettings = movementSetting(movement);
+    // Reused for every stepPlayer call. stepPlayer never keeps them, so one of each is enough.
+    this.stepView = { px: 0, py: 0, facing: 'down', alive: false, bombPass: false, kick: false, ghost: false, reverseCurse: false };
+    this.stepOptions = { budget: 0, nudgeReach: 0, move2Fallback: true };
     const invitePage = new URL(inviteBaseUrl);
     if (!['http:', 'https:'].includes(invitePage.protocol) || invitePage.username || invitePage.password) {
       throw new Error('Invite base URL must be an HTTP(S) URL without credentials');
@@ -527,6 +625,9 @@ export class Game {
     // name and terrain are optional. Clients use name to pick the art.
     this.map = { width: map.width, height: map.height, tiles: initialTiles,
       ...(map.name && { name: map.name }), ...(map.terrain && { terrain: map.terrain }) };
+    if (movementSettings && !fitsFreeMovement(map)) {
+      throw new RangeError(`Free movement needs a map at most ${MAX_FREE_MOVEMENT_TILES} tiles wide and high`);
+    }
     this.collapseWaves = buildCollapseWaves(map, collapseStartMs, collapseIntervalMs);
     this.finalStageMs = finalStageAt(this.collapseWaves, matchDurationMs);
     if (!validGhostConfig(ghostDefaults) || Object.keys(ghostDefaults).length !== 2) {
@@ -539,7 +640,9 @@ export class Game {
       ghostPlayEndsAtMs: Math.max(0, matchDurationMs - GHOST_FREE_FINAL_MS),
       ...ghostDefaults, botFillEnabled: true, maxBots: MAX_BOTS, botMix: null,
       powerUpShare,
-      enabledPowerUps: DEFAULT_ENABLED_POWER_UPS
+      enabledPowerUps: DEFAULT_ENABLED_POWER_UPS,
+      // Absent on the grid, so grid settings look exactly as before #361.
+      ...(movementSettings && { movement: movementSettings })
     });
     this.spawnTiles = Array.from(initialTiles).flatMap((tile, index) => {
       if (tile !== '.' || map.zones?.roles[index] === 0 || map.zones?.inner?.[index]) return [];
@@ -612,7 +715,8 @@ export class Game {
     return this.configure(config, saveGhostConfig);
   }
   // Updates next-match settings, persisting ghost fields before publishing any change.
-  // Collapse timing, bot settings (botFillEnabled, maxBots, botMix) and power-up toggles stay in memory and reset on restart.
+  // Collapse timing, bot settings (botFillEnabled, maxBots, botMix), power-up toggles and movement stay in memory and
+  // reset on restart.
   configure(config, saveGhostConfig) {
     if (!validMatchConfig(config, this.settings)) return false;
     const botMix = config.botMix ? Object.freeze(Object.fromEntries(BOT_DIFFICULTIES.map(tier => [tier, config.botMix[tier]]))) : config.botMix;
@@ -633,6 +737,11 @@ export class Game {
       ...(enabledPowerUps !== undefined && { enabledPowerUps }),
       finalStageAtMs
     };
+    if (Object.hasOwn(config, 'movement')) {
+      const movement = movementSetting(config.movement);
+      if (movement) nextSettings.movement = movement;
+      else delete nextSettings.movement;
+    }
     if (Object.hasOwn(config, 'ghostsEnabled') || Object.hasOwn(config, 'ghostBombCooldownMs')) {
       const { ghostsEnabled, ghostBombCooldownMs } = nextSettings;
       saveGhostConfig?.({ ghostsEnabled, ghostBombCooldownMs });
@@ -677,7 +786,7 @@ export class Game {
     powerUpSnapshots = false, bombPassSnapshots = false, fastFuseSnapshots = false, healSnapshots = false,
     curseSnapshots = false, coastlineCollapse = false, symmetricFinal = false, ghostControls = false, shortGhostCooldown = false,
     ghostDeadline = false, hitFeedback = false, combatStats = false, spectatorStats = false, startCountdown = false,
-    aoiSnapshots = false, ghostDelta = false, bufferedAmount = () => 0, close } = {}) {
+    aoiSnapshots = false, freeMoveSnapshots = false, ghostDelta = false, bufferedAmount = () => 0, close } = {}) {
     const canSeeBombPass = powerUpSnapshots && bombPassSnapshots;
     const canSeeFastFuse = powerUpSnapshots && fastFuseSnapshots;
     const client = { send, close, bufferedAmount, binarySnapshots, collapseSnapshots, rankedSnapshots, standingsSnapshots, powerUpSnapshots,
@@ -685,11 +794,15 @@ export class Game {
       startCountdown,
       // Version 9 needs binary-v2. aoi* fields track what this client was sent (#366).
       aoiSnapshots: aoiSnapshots && binarySnapshots && collapseSnapshots && curseSnapshots, aoiMatchId: null, aoiFocusId: 0, aoiKnockoutsSent: null,
+      // Binary version 8, or version 9 with the freeMove flag, in a free movement match (#361). Needs the version 7 options.
+      freeMoveSnapshots: freeMoveSnapshots && binarySnapshots && collapseSnapshots && curseSnapshots,
       spectateTarget: null, ghostDelta,
       ghostControls, shortGhostCooldown, ghostDeadline, hitFeedback, lastGhostRevision: -1, combatStats, lastCombatDamage: -1,
       spectatorStats, lastSpectatorStatsRevision: -1,
       room: null, queueEntry: null, player: null, ready: false, startPending: false, highestSeq: 0, ackSeq: 0,
       pending: null, pendingGhostReturnTargetId: undefined, move: 'none', lastInput: 0, nextMoveTick: 1,
+      // Free movement matches queue inputs by tick and hold a second direction (#361).
+      inputQueue: new InputQueue(), move2: 'none',
       connected: true, disconnectKnockoutAt: null, resumeToken: null, resumeUntil: 0,
       lastAckTick: -1, lastSentTick: -1, fullMapTick: -1, lastAckAt: 0, lastSyncAt: -SYNC_COOLDOWN_MS };
     resetSnapshotRate(client);
@@ -770,11 +883,18 @@ export class Game {
       // During the start countdown only the held direction counts, so it moves the player from the first tick.
       // Bombs, detonations and throws pressed before GO are dropped.
       const actions = !this.startCountingDown(client.room);
+      client.lastInput = this.now();
+      if (client.room.movement) {
+        // Free movement (#361): every input joins the queue for its tick. The next tick to run is room.tick + 1.
+        client.inputQueue.push({ seq: message.seq, move: message.move, move2: message.move2,
+          placeBomb: actions && message.placeBomb, detonate: actions && message.detonate === true,
+          throwBomb: actions && message.throwBomb === true, tick: message.tick }, client.room.tick + 1);
+        return;
+      }
       client.pending = { move: message.move,
         placeBomb: (client.pending?.placeBomb ?? false) || (actions && message.placeBomb),
         detonate: (client.pending?.detonate ?? false) || (actions && message.detonate === true),
         throwBomb: (client.pending?.throwBomb ?? false) || (actions && message.throwBomb === true), lastSeq: message.seq };
-      client.lastInput = this.now();
       return;
     }
     if (type === 'start_match') {
@@ -1055,6 +1175,7 @@ export class Game {
       pending: null,
       pendingGhostReturnTargetId: undefined,
       move: 'none',
+      move2: 'none',
       lastInput: 0,
       nextMoveTick: 1,
       lastGhostRevision: -1,
@@ -1067,6 +1188,7 @@ export class Game {
       lastSyncAt: -SYNC_COOLDOWN_MS
     });
     resetSnapshotRate(client);
+    client.inputQueue.clear();
     nextRoom.members.add(client);
     nextRoom.squads.get(squadId).add(client);
     nextRoom.startRequested = false;
@@ -1192,12 +1314,16 @@ export class Game {
     const useCoastline = this.map.name === 'island'
       && members.length > 0
       && members.every(member => member.coastlineCollapse);
+    // Each match keeps the movement it started with: null on the grid, or the free movement settings (#361).
+    room.movement = room.settings.movement ?? null;
     room.combat = new Combat(this.map, TICK_MS, { coastlineCollapse: useCoastline,
       layout: this.zoneLayout, zoneSchedule: this.zoneSchedule,
       symmetricFinal: useCoastline && members.every(member => member.symmetricFinal),
       powerUpShare: this.powerUpShare, enabledPowerUps: room.settings.enabledPowerUps,
       random: this.powerUpRandom, fuseMs: this.fuseMs, defaultRange: this.startRange,
-      finalStageMs: this.map.name === 'island' ? (room.collapseWaves.at(-1)?.atMs ?? Infinity) : Infinity });
+      finalStageMs: this.map.name === 'island' ? (room.collapseWaves.at(-1)?.atMs ?? Infinity) : Infinity,
+      ...(room.movement && { colliderRadius: room.movement.colliderRadius, hurtRadius: room.movement.hurtRadius }) });
+    room.moveWorld = room.movement ? movementWorld(room.combat) : null;
     room.collapseShape = room.combat.islandDistSq ? 'coastline' : 'rectangle';
     // Hold tick 0 for the start countdown only when every human can show it, so an older client never stands still
     // without knowing why.
@@ -1240,7 +1366,8 @@ export class Game {
     const tiles = this.spawnPools ? squadSpawns(players, this.spawnPools, this.map.width) : shuffle([...this.spawnTiles]);
     players.forEach((player, index) => {
       const tile = tiles[index];
-      Object.assign(player, { x: tile % this.map.width, y: Math.floor(tile / this.map.width), facing: 'down',
+      setPlayerTile(player, tile % this.map.width, Math.floor(tile / this.map.width));
+      Object.assign(player, { facing: 'down', moving: false, pushing: false, lastPx: player.px, lastPy: player.py,
         hp: MAX_HEARTS, invulnerableUntilMs: 0, character: player.chosenCharacter ?? randomCharacter(), maxBombs: START.bombs,
         blastRange: this.startRange, speed: START.speed, kick: START.kick, shield: START.shield, remote: START.remote,
         pierce: START.pierce, bombPass: START.bombPass, throwGlove: START.throwGlove, fastFuse: START.fastFuse,
@@ -1266,8 +1393,9 @@ export class Game {
       gitSha: /^[a-f0-9]{7,40}$/i.test(process.env.GIT_SHA ?? '') ? process.env.GIT_SHA : 'unknown' });
     for (const client of room.members) {
       // Input sequence numbers belong to the socket. Discard any queued input from the old match.
+      client.inputQueue.clear();
       Object.assign(client, { startPending: false, pending: null, pendingGhostReturnTargetId: undefined,
-        move: 'none', nextMoveTick: 1, ackSeq: client.highestSeq, lastGhostRevision: -1, lastCombatDamage: -1,
+        move: 'none', move2: 'none', nextMoveTick: 1, ackSeq: client.highestSeq, lastGhostRevision: -1, lastCombatDamage: -1,
         lastSpectatorStatsRevision: -1,
         resumeUntil: 0, lastAckTick: -1, lastSentTick: -1, fullMapTick: -1, lastSyncAt: -SYNC_COOLDOWN_MS });
       resetSnapshotRate(client);
@@ -1304,6 +1432,8 @@ export class Game {
       ...(hasMatchGhostControls(client) && { ghostControls: true }),
       ...(room.collapseShape === 'coastline' && { collapseShape: 'coastline' }),
       ...(room.combat?.symmetricFinal && { symmetricFinal: true }),
+      // Only free movement matches send movement, so a grid match looks the same to every client (#361).
+      ...(room.movement && { movement: room.movement }),
       ...(client.resumeToken && { resumeToken: client.resumeToken }) });
   }
   resumeMatch(client, token) {
@@ -1500,10 +1630,14 @@ export class Game {
       ? { currentInset: room.collapseWaves[room.collapseWave - 1]?.inset ?? 0, nextInset: wave.inset }
       : null;
     const startPowerUps = { ...START, range: this.startRange };
+    const free = Boolean(room.movement);
     const players = room.players.map(player => {
       const { playerId, squadId, x, y, facing, hp, invulnerableUntilMs, knockout } = player;
       const curse = activeCurse(player, elapsedMs);
-      return { playerId, squadId, x, y, facing, hp, invulnerableUntilMs,
+      // Free movement (#361) adds the position in units and this tick's moving and pushing. x and y stay the centre tile.
+      return { playerId, squadId, x, y,
+        ...(free && { px: player.px, py: player.py, moving: player.moving, pushing: player.pushing }),
+        facing, hp, invulnerableUntilMs,
         // Legacy snapshots use the non-bomb knockout form. ghost_state adds the disconnect reason.
         ...(knockout && { knockout: knockout.cause === 'disconnect' || knockout.cause === 'vent'
           ? { ...knockout, cause: 'collapse' } : knockout }),
@@ -1633,7 +1767,7 @@ export class Game {
       client.fullMapTick = room.tick;
       return { tiles };
     };
-    let playerBytes, combatBytes, legacyPlayers, legacyPlayerBytes, legacyCombatBytes, spectatorStats, aoiShared;
+    let playerBytes, freePlayerBytes, combatBytes, legacyPlayers, legacyPlayerBytes, legacyCombatBytes, spectatorStats, aoiShared;
     for (const client of clients) {
       if (!client.connected) continue;
       if (!sync && !room.result && client.binarySnapshots && now - client.lastAckAt >= ACK_TIMEOUT_MS) {
@@ -1774,10 +1908,13 @@ export class Game {
         }
         this.sendSnapshot(client, room, this.aoiSnapshot(room, client, snapshot, map, aoiShared, forceFull || sync));
       } else if (client.collapseSnapshots) {
-        playerBytes ??= encodePlayers(players, room.rosterSlots);
+        // Version 8 carries positions in units for clients that asked with freeMove=1 (#361).
+        const freeMove = free && client.freeMoveSnapshots;
+        const records = freeMove ? (freePlayerBytes ??= encodePlayers(players, room.rosterSlots, true))
+          : (playerBytes ??= encodePlayers(players, room.rosterSlots));
         combatBytes ??= encodeCombat(players, room.rosterSlots, combatState());
-        this.sendSnapshot(client, room, encodeSnapshot(snapshot, room.rosterSlots, map, playerBytes, combatBytes,
-          client.curseSnapshots ? 7 : client.healSnapshots ? 6 : client.powerUpSnapshots ? 5
+        this.sendSnapshot(client, room, encodeSnapshot(snapshot, room.rosterSlots, map, records, combatBytes,
+          freeMove ? 8 : client.curseSnapshots ? 7 : client.healSnapshots ? 6 : client.powerUpSnapshots ? 5
             : client.standingsSnapshots ? 4 : client.rankedSnapshots ? 3 : 2));
       } else {
         legacyPlayers ??= players.filter(player => player.knockout?.cause !== 'collapse');
@@ -1908,6 +2045,7 @@ export class Game {
     const healCooldowns = everything ? snapshot.healCooldowns : snapshot.healCooldowns.filter(near);
     return encodeAoiSnapshot({ ...snapshot, healCooldowns }, room.rosterSlots, map, this.map.width * this.map.height, shared,
       { fullEntityState, slots, knockoutSlots, bombIndexes, explosionIndexes,
+        freeMove: Boolean(room.movement) && client.freeMoveSnapshots,
         matchSections: shared.matchSections.get(snapshot.squadRank ?? 0) });
   }
   // The special ground at a tile: a key of TERRAIN in maps.js, or '.' (also off the map).
@@ -1964,11 +2102,14 @@ export class Game {
     }
   }
   // During an eruption, living non-invulnerable players on intact volcanic vents take 1 heart of damage (or lose shield) (#290).
+  // A vent hits the same hurtbox as a blast, so a player between two tiles is hit if either is an erupting vent (#362).
   applyVentDamage(room, elapsedMs) {
     if (!this.ventTiles.length || ventPhaseAt(elapsedMs) !== 'erupting') return;
+    const { combat } = room;
+    const onVent = tile => this.isIntactVent(tile % combat.width, Math.floor(tile / combat.width), combat);
     for (const player of room.players) {
       if (player.hp === 0 || player.invulnerableUntilMs > elapsedMs) continue;
-      if (!this.isIntactVent(player.x, player.y, room.combat)) continue;
+      if (!combat.playerHurtTiles(player).some(onVent)) continue;
       if (player.shield) {
         player.shield = false;
         player.invulnerableUntilMs = elapsedMs + INVULNERABILITY_MS;
@@ -2015,6 +2156,7 @@ export class Game {
   }
   // Contact transfer (#322): a cursed living player sharing a tile with or orthogonally adjacent to an uncursed
   // living eligible player passes the remaining curse, with a transfer cooldown on the receiver to avoid ping-ponging.
+  // With free movement the reach is one tile centre to centre instead (#361).
   transferCurses(room, elapsedMs, curseEligible = null) {
     const wasCursed = new Set();
     const senders = [];
@@ -2034,8 +2176,16 @@ export class Game {
         if (candidate === sender || candidate.hp === 0 || wasCursed.has(candidate)) continue;
         if (curseEligible && !curseEligible.has(candidate)) continue;
         if (candidate.curse && candidate.curse.expiresAtMs > elapsedMs) continue;
-        const dist = Math.abs(candidate.x - sender.x) + Math.abs(candidate.y - sender.y);
-        if (dist > 1) continue;
+        let dist;
+        if (room.movement) {
+          // Free movement (#361): one tile centre to centre, dx² + dy² <= 240².
+          const dx = candidate.px - sender.px, dy = candidate.py - sender.py;
+          dist = dx * dx + dy * dy;
+          if (dist > CURSE_TRANSFER_REACH_SQ) continue;
+        } else {
+          dist = Math.abs(candidate.x - sender.x) + Math.abs(candidate.y - sender.y);
+          if (dist > 1) continue;
+        }
         if (dist < bestDist || (dist === bestDist && candidate.playerId < target.playerId)) {
           bestDist = dist;
           target = candidate;
@@ -2083,7 +2233,7 @@ export class Game {
         player.stepFromTile = player.y * room.combat.width + player.x;
         player.stepEndsAtTick = movement.nextMoveTick;
       }
-      Object.assign(player, { x, y });
+      setPlayerTile(player, x, y);
       return true;
     }
     if (player.kick || player.ghostMode === 'ghost') {
@@ -2091,6 +2241,147 @@ export class Game {
       room.combat.kickBomb(x, y, [dx, dy], room.tick, player, () => countUse(room, player, kind));
     }
     return false;
+  }
+  // One tick of free movement for one player (#361). budgetCap stops a bot at the next tile centre.
+  // Returns true when the player's centre tile changed.
+  stepFree(room, player, move, move2, budgetCap = Infinity) {
+    const { movement, combat } = room;
+    const alive = player.hp > 0;
+    const ghost = player.ghostMode === 'ghost';
+    const curseType = alive ? this.activeCurseType(player, room.tick * TICK_MS) : null;
+    // The speed comes from the ground under the centre tile at the start of the tick.
+    const interval = this.ticksPerStep(player.x, player.y, player.speed, combat, curseType === 'slow');
+    const view = this.stepView;
+    view.px = player.px;
+    view.py = player.py;
+    view.facing = player.facing;
+    view.alive = alive;
+    view.bombPass = alive && Boolean(player.bombPass);
+    view.kick = Boolean(player.kick);
+    view.ghost = ghost;
+    view.reverseCurse = curseType === 'reverse';
+    const options = this.stepOptions;
+    options.budget = Math.min(budgetCap, unitsPerTick(interval, { ghost, maxUnitsPerTick: movement.maxUnitsPerTick }));
+    options.colliderRadius = movement.colliderRadius;
+    options.nudgeReach = movement.nudgeReach;
+    options.move2Fallback = movement.move2Fallback;
+    const result = stepPlayer(view, move, move2, room.moveWorld, options);
+    const { x, y, px, py } = player;
+    player.px = result.px;
+    player.py = result.py;
+    player.facing = result.facing;
+    player.moving = result.moving;
+    player.pushing = result.pushing;
+    // Combat trusts x and y over px and py, so the centre tile must follow every position change.
+    syncTile(player);
+    if (result.kick) {
+      // Ghosts kick without the power-up. The use counts once the bomb actually slides, as on the grid.
+      const kind = alive ? 'kick' : 'ghostKick';
+      combat.kickBomb(result.kick.x, result.kick.y, directions[result.kick.dir], room.tick, player,
+        () => countUse(room, player, kind));
+    }
+    const arrived = player.x !== x || player.y !== y;
+    if (alive && result.moving) {
+      // One use per tile reached, as on the grid.
+      if (arrived && player.speed > START.speed) countUse(room, player, 'speed');
+      if (view.bombPass) this.countBombPass(room, player, px, py);
+    }
+    return arrived;
+  }
+  // Human players with free movement (#361): fold each connection's queued inputs for this tick, then step every
+  // player who can move in ascending playerId order, before bombs slide or are placed.
+  moveFreePlayers(room, now, bombPlacements, bombThrows, detonations, arrivals) {
+    for (const player of room.players) {
+      player.moving = false;
+      player.pushing = false;
+    }
+    const movers = [];
+    for (const client of room.members) {
+      const pending = client.inputQueue.fold(room.tick);
+      if (pending) {
+        client.move = pending.move;
+        client.move2 = pending.move2;
+        client.ackSeq = pending.lastSeq;
+      }
+      if (!client.connected || (client.player.hp === 0 && client.player.ghostMode !== 'ghost')) continue;
+      if (now - client.lastInput >= 2000) {
+        client.move = 'none';
+        client.move2 = 'none';
+      }
+      movers.push({ client, pending });
+    }
+    movers.sort((a, b) => a.client.player.playerId - b.client.player.playerId);
+    for (const { client, pending } of movers) {
+      const { player } = client;
+      if (this.stepFree(room, player, client.move, client.move2)) arrivals.push(player);
+      trackActivity(room, client, pending, player.moving, this.terrainAt(player.x, player.y), TICK_MS);
+      if (pending?.placeBomb) bombPlacements.push(player);
+      // Throw Glove and Remote are checked after pick-ups, so a player who steps onto one can use it the same tick.
+      if (pending?.throwBomb && player.hp > 0) bombThrows.push(player);
+      if (pending?.detonate) detonations.push(player);
+    }
+  }
+  // moving says whether the position changed since the last tick, so it also covers ghost landings, returns beside a
+  // target and moves off collapsed ground, which happen outside the step and even between ticks (#361).
+  // A player who was moved somewhere else is not pushing.
+  settleMovementFlags(room) {
+    for (const player of room.players) {
+      const moved = player.px !== player.lastPx || player.py !== player.lastPy;
+      player.moving = moved;
+      if (moved) player.pushing = false;
+      player.lastPx = player.px;
+      player.lastPy = player.py;
+    }
+  }
+  // Bomb Pass counts a use when the collider reaches a bomb tile it was not overlapping before the step.
+  countBombPass(room, player, fromPx, fromPy) {
+    const { bombs, width, colliderRadius } = room.combat;
+    for (const { x, y } of colliderTiles(player.px, player.py, colliderRadius)) {
+      if (bombs.has(y * width + x) && !overlaps(fromPx, fromPy, x, y, colliderRadius)) {
+        countUse(room, player, 'bombPass');
+        return;
+      }
+    }
+  }
+  // Ticks a bot needs to cross one tile with free movement, for the grid bot planning.
+  freeTicksPerTile(room, player, elapsedMs) {
+    const interval = this.ticksPerStep(player.x, player.y, player.speed, room.combat,
+      this.activeCurseType(player, elapsedMs) === 'slow');
+    return Math.ceil(UNITS_PER_TILE / unitsPerTick(interval, { maxUnitsPerTick: room.movement.maxUnitsPerTick }));
+  }
+  // Bots with free movement (#361) keep their grid logic: a bot decides only on a tile centre, holds that direction
+  // to the next centre and stops exactly there. A living bot considers a bomb whenever it stands on a centre.
+  moveFreeBots(room, dangerAt, elapsedMs, arrivals, activeBots) {
+    for (const [bot, controller] of room.botControllers) {
+      if (bot.ghostMode === 'ghost') {
+        const ready = ghostBombReady(bot, room);
+        if (onTileCentre(bot)) {
+          controller.freeMove = controller.chooseGhostMove(bot, room, ready,
+            opponent => !this.isConcealedFromSquad(opponent, bot.squadId, room));
+        }
+        this.stepFreeBot(room, bot, controller, false);
+        // Placement is independent of movement, just like a human's input.
+        if (ready) activeBots.push([bot, controller]);
+        continue;
+      }
+      if (bot.hp === 0) continue;
+      const reversed = this.activeCurseType(bot, elapsedMs) === 'reverse';
+      if (onTileCentre(bot)) {
+        const command = controller.chooseMove(bot, room, dangerAt, this.freeTicksPerTile(room, bot, elapsedMs));
+        // chooseMove returns the key to press, which the reverse curse turns around. Hold the way the bot means to go.
+        controller.freeMove = reversed ? reverseMove(command) : command;
+      }
+      if (this.stepFreeBot(room, bot, controller, reversed)) arrivals.push(bot);
+      if (onTileCentre(bot)) activeBots.push([bot, controller]);
+    }
+  }
+  stepFreeBot(room, bot, controller, reversed) {
+    const move = controller.freeMove;
+    if (move === 'none') return this.stepFree(room, bot, 'none', 'none');
+    const arrived = this.stepFree(room, bot, reversed ? reverseMove(move) : move, 'none', distanceToCentre(bot, move));
+    // Ground that collapsed ahead can stop a bot between two centres. It goes back to the centre of its own tile.
+    if (!bot.moving && !onTileCentre(bot)) controller.freeMove = towardsCentre(bot);
+    return arrived;
   }
   // Players heal only on the tick they step onto a ready healing tile, so standing still does nothing.
   // When several arrive together, the lowest playerId gets the heart. Full-health players leave the tile ready.
@@ -2162,6 +2453,13 @@ export class Game {
         }
       }
       const elapsedMs = room.tick * TICK_MS;
+      // On the grid px and py follow x and y. Tests and tools that move a player by setting x and y stay in step.
+      if (!room.movement) {
+        for (const player of room.players) {
+          player.px = player.x * UNITS_PER_TILE;
+          player.py = player.y * UNITS_PER_TILE;
+        }
+      }
       const ghostEndsAtMs = room.settings.ghostPlayEndsAtMs;
       const ghostCutoffBegins = elapsedMs >= ghostEndsAtMs && elapsedMs - TICK_MS < ghostEndsAtMs;
       // Shut down ghost controls before consuming this tick's queued input.
@@ -2193,7 +2491,9 @@ export class Game {
       const bombThrows = [];
       const detonations = [];
       const arrivals = [];
-      for (const client of room.members) {
+      if (room.movement) {
+        this.moveFreePlayers(room, now, bombPlacements, bombThrows, detonations, arrivals);
+      } else for (const client of room.members) {
         const pending = client.pending;
         if (pending) {
           client.move = pending.move;
@@ -2214,7 +2514,9 @@ export class Game {
       const warnedWave = nextWave && elapsedMs >= nextWave.atMs - COLLAPSE_WARNING_MS ? nextWave : null;
       const dangerAt = forecastDanger(room.combat, warnedWave, this.ventDangerForBots(room, elapsedMs));
       const activeBots = [];
-      for (const [bot, controller] of room.botControllers) {
+      if (room.movement) {
+        this.moveFreeBots(room, dangerAt, elapsedMs, arrivals, activeBots);
+      } else for (const [bot, controller] of room.botControllers) {
         if (bot.ghostMode === 'ghost') {
           const ready = ghostBombReady(bot, room);
           if (room.tick >= controller.nextMoveTick) {
@@ -2271,7 +2573,8 @@ export class Game {
         }
         const curseType = this.activeCurseType(bot, elapsedMs);
         if (curseType === 'no_bomb') continue;
-        const moveInterval = this.ticksPerStep(bot.x, bot.y, bot.speed, room.combat, curseType === 'slow');
+        const moveInterval = room.movement ? this.freeTicksPerTile(room, bot, elapsedMs)
+          : this.ticksPerStep(bot.x, bot.y, bot.speed, room.combat, curseType === 'slow');
         if (controller.wantsBomb(bot, room, dangerAt, moveInterval, canSeeOpponent)) bombPlacements.push(bot);
       }
       const placementSet = new Set(bombPlacements);
@@ -2394,6 +2697,7 @@ export class Game {
       // Landing uses settled combat tiles and only runs while the match is still playing.
       updateBotGhosts(room, this.botRandom);
       for (const client of room.members) this.updateGhostAfterCombat(client);
+      if (room.movement) this.settleMovementFlags(room);
       this.snapshot(room, room.members, { tileChanges: [...tileChanges.values()], hitsByAttacker });
     }
   }
@@ -2445,8 +2749,10 @@ export class Game {
     const wasConnected = client.connected;
     client.connected = false;
     client.pending = null;
+    client.inputQueue.clear();
     client.pendingGhostReturnTargetId = undefined;
     client.move = 'none';
+    client.move2 = 'none';
     if (this.removeQueueEntry(client)) {
       this.drainMatchmakingQueue(this.now());
     }

@@ -3,7 +3,7 @@ import { CURSE_TYPES } from './power-ups.js';
 const FACINGS = ['up', 'down', 'left', 'right'];
 const PLAYER_BYTES = 6;
 
-export function encodePlayers(players, rosterSlots) {
+export function encodePlayers(players, rosterSlots, freeMove = false) {
   const bytes = Buffer.alloc(players.length * PLAYER_BYTES);
 
   for (const [index, player] of players.entries()) {
@@ -16,9 +16,10 @@ export function encodePlayers(players, rosterSlots) {
     }
 
     bytes.writeUInt8(slot, offset);
-    bytes.writeUInt16LE(player.x, offset + 1);
-    bytes.writeUInt16LE(player.y, offset + 3);
-    bytes.writeUInt8(facing, offset + 5);
+    bytes.writeUInt16LE(freeMove ? player.px : player.x, offset + 1);
+    bytes.writeUInt16LE(freeMove ? player.py : player.y, offset + 3);
+    const flags = freeMove ? (player.moving ? 4 : 0) | (player.pushing ? 8 : 0) : 0;
+    bytes.writeUInt8(facing | flags, offset + 5);
   }
 
   return bytes;
@@ -170,7 +171,8 @@ function encodeHealCooldowns(healCooldowns) {
 }
 
 export function encodeSnapshot(snapshot, rosterSlots, map,
-  playerBytes = encodePlayers(snapshot.players, rosterSlots), combatBytes = EMPTY_ENTITY_COUNTS, version = 1) {
+  playerBytes, combatBytes = EMPTY_ENTITY_COUNTS, version = 1) {
+  playerBytes ??= encodePlayers(snapshot.players, rosterSlots, version === 8);
   const { tick, ackSeq, players, healCooldowns } = snapshot;
   const header = Buffer.alloc(HEADER_BYTES);
 
@@ -296,7 +298,7 @@ export function encodeAoiTick(players, rosterSlots, bombs, explosions, elapsedMs
 // cells is the map's width * height. matchSections can pass encodeMatchSections(snapshot, rosterSlots, AOI_VERSION)
 // when several frames share them.
 export function encodeAoiSnapshot(snapshot, rosterSlots, map, cells, shared,
-  { fullEntityState, slots, knockoutSlots, bombIndexes, explosionIndexes,
+  { fullEntityState, freeMove = false, slots, knockoutSlots, bombIndexes, explosionIndexes,
     matchSections = encodeMatchSections(snapshot, rosterSlots, AOI_VERSION) }) {
   const { tick, ackSeq, players, healCooldowns } = snapshot;
   const { stateSlots, knockoutFlags } = shared;
@@ -323,10 +325,13 @@ export function encodeAoiSnapshot(snapshot, rosterSlots, map, cells, shared,
   bytes[0] = AOI_VERSION;
   bytes.writeUInt32LE(tick, 1);
   bytes.writeBigUInt64LE(BigInt(ackSeq), 5);
-  bytes[13] = (fullEntityState ? 1 : 0) | (snapshot.result ? 2 : 0);
+  bytes[13] = (fullEntityState ? 1 : 0) | (snapshot.result ? 2 : 0) | (freeMove ? 4 : 0);
   bytes[14] = slots.length;
   let offset = AOI_HEADER_BYTES + shared.alive.copy(bytes, AOI_HEADER_BYTES);
-  for (const slot of slots) offset += shared.records.copy(bytes, offset, slot * PLAYER_BYTES, (slot + 1) * PLAYER_BYTES);
+  // Both layouts can be requested in one tick. Share each across all its recipients.
+  if (freeMove) shared.freeRecords ??= encodePlayers(players, rosterSlots, true);
+  const records = freeMove ? shared.freeRecords : shared.records;
+  for (const slot of slots) offset += records.copy(bytes, offset, slot * PLAYER_BYTES, (slot + 1) * PLAYER_BYTES);
   bytes[offset] = full ? 1 : 0;
   bytes.writeUInt32LE(full ? tick : map.baseTick, offset + 1);
   if (wide) bytes.writeUInt32LE(tileCount, offset + 5);
