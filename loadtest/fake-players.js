@@ -36,6 +36,7 @@ const DEFAULT_SNAPSHOT_PARAMS = [
   ['bombPass', '1'],
   ['fastFuse', '1'],
   ['curses', '1'],
+  ['freeMove', '1'],
   // Binary version 9: only what is near the player (#366).
   ['aoi', '1']
 ];

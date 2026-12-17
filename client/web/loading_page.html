@@ -141,31 +141,33 @@ body {
 
 		<script src="$GODOT_URL"></script>
 		<script>
-// Caps the canvas resolution on high-DPI and large screens (#429). With canvas_resize_policy=2 Godot sizes the
-// canvas to the window times window.devicePixelRatio, so a 1920×1080 window at a ratio of 2 or a 4K window at 1.5
-// draws 8.3 million pixels a frame. Godot reads the ratio from window.devicePixelRatio and offers no limit of its own,
-// so the page caps what that returns by both MAX_PIXEL_RATIO and MAX_CANVAS_PIXELS (2560×1440, ~3.7M pixels).
-// Standard 1080p and 1440p screens at up to 1.5× scaling keep their sharpness; the browser scales the canvas up on
-// sharper or larger screens such as 4K and 5K displays. Godot maps the mouse with the canvas's real size against its
-// size on the page, so clicks still land where they should. window.keystoneScreenPixelRatio keeps the screen's own ratio.
+// With canvas_resize_policy=2, Godot multiplies the CSS window size by devicePixelRatio.
+// Limit both scaling and total pixels on every resize (#429). At native 1.5×, a 1920×1080
+// viewport gets 1⅓× and 2560×1440 gets 1×. Both draw 2560×1440 pixels.
+// Godot maps clicks using the actual canvas size. keystoneScreenPixelRatio exposes the native ratio.
 const MAX_PIXEL_RATIO = 1.5;
 const MAX_CANVAS_PIXELS = 2560 * 1440;
-const MIN_PIXEL_RATIO = 0.25;
 (function () {
 	const owner = [window, Window.prototype].find((o) => Object.getOwnPropertyDescriptor(o, 'devicePixelRatio')?.get);
 	if (!owner) {
 		return;
 	}
 	const screenRatio = Object.getOwnPropertyDescriptor(owner, 'devicePixelRatio').get;
-	const read = () => screenRatio.call(window) || 1;
+	const read = () => {
+		const ratio = screenRatio.call(window);
+		return Number.isFinite(ratio) && ratio > 0 ? ratio : 1;
+	};
 	const capped = () => {
-		let ratio = Math.min(read(), MAX_PIXEL_RATIO);
-		const area = window.innerWidth * window.innerHeight;
-		if (area > 0) {
-			const pixelCap = Math.max(MIN_PIXEL_RATIO, Math.sqrt(MAX_CANVAS_PIXELS / area));
-			ratio = Math.min(ratio, pixelCap);
+		const ratio = Math.min(read(), MAX_PIXEL_RATIO);
+		const { innerWidth: width, innerHeight: height } = window;
+		if (!(width > 0 && height > 0 && Number.isFinite(width) && Number.isFinite(height))) {
+			return ratio;
 		}
-		return ratio;
+		const area = width * height;
+		// If the product overflows, take the roots separately to keep the cap positive.
+		const cap = Number.isFinite(area) ? Math.sqrt(MAX_CANVAS_PIXELS / area)
+			: Math.sqrt(MAX_CANVAS_PIXELS) / Math.sqrt(width) / Math.sqrt(height);
+		return Math.min(ratio, cap);
 	};
 	try {
 		Object.defineProperty(window, 'devicePixelRatio', {

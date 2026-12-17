@@ -397,6 +397,19 @@ test('a spectator returning beside a player is moving on that tick and still the
   assert.deepEqual([c.A.px, c.A.moving, shown(c.a, c.A).moving], [720, true, true]);
 });
 
+test('a survivor can retreat on either axis at a newly collapsed corner', () => {
+  const map = { width: 15, height: 15, tiles: '.'.repeat(225) };
+  for (const [move, px, py] of [['left', 2880, 2940], ['up', 2940, 2880], ['right', 2940, 2940], ['down', 2940, 2940]]) {
+    const { room, A, B, input, tick } = setup({ map });
+    Object.assign(A, { px: 2940, py: 2940 });
+    syncTile(A);
+    room.combat.collapse(2, room.tick, [A, B], () => assert.fail('both centre tiles survive'));
+    input({ move });
+    tick();
+    assert.deepEqual([A.px, A.py], [px, py], move);
+  }
+});
+
 test('a ghost pushing into the edge is moving, not pushing, when collapse moves it to floor', () => {
   const options = { ghostControls: true, ghostDeadline: true };
   const s = setup({ ghosts: true, first: options, second: options,

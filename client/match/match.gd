@@ -730,6 +730,8 @@ func is_start_counting_down() -> bool:
 
 
 func _exit_tree() -> void:
+	if Engine.is_editor_hint():
+		return
 	if Connection.match_input_suspended.is_connected(_local_predictor.suspend_input):
 		Connection.match_input_suspended.disconnect(_local_predictor.suspend_input)
 	if Connection.match_input_suspended.is_connected(_free_predictor.suspend_input):
@@ -963,7 +965,7 @@ func _predict_local(state: Dictionary, snapshot: Dictionary, now: float) -> bool
 			"knocked_out": hp == 0 or state.has("knockout"), "bomb_pass": bool(power_ups.get("bombPass", false)),
 			"kick": bool(power_ups.get("kick", false)), "bombs": int(power_ups.get("bombs", 1)),
 			"curse_type": str(curse.get("type", "")), "curse_remaining_ms": int(curse.get("remainingMs", 0)),
-		}, bombs if bombs is Array else [], now)
+		}, bombs if bombs is Array else [], now, snapshot.players, _local_player_id)
 	return _local_predictor.on_snapshot(int(snapshot.tick), int(snapshot.get("ackSeq", 0)),
 			_local_server_tile, str(state.facing), int(power_ups.get("speed", 0)), ghost.get("mode") == "ghost",
 			hp == 0 or state.has("knockout"), now, str(curse.get("type", "")), int(curse.get("remainingMs", 0)))
@@ -1401,10 +1403,8 @@ func _apply_entities(snapshot: Dictionary, ghost_play_ended: bool, pending: Snap
 				var latest: Variant = _remote_interpolator.latest_position(player_id)
 				_place_at(player_id, player, latest if latest != null else Vector2(tile), facing)
 			if not knocked_out or is_ghost:
-				var track: Dictionary = _remote_interpolator._players[player_id]
-				if not track.slides.is_empty() or not track.turns.is_empty() or track.samples.size() > 1 \
-						or player.is_sliding() or _followers[player_id].position != Vector2(track.position) \
-						or player.get_facing() != facing:
+				if player.is_sliding() or player.get_facing() != facing \
+						or _remote_interpolator.needs_sampling(player_id, _followers[player_id].position):
 					_active_remote_ids.append(player_id)
 
 		if knocked_out and player.is_knocked_out():
@@ -1495,13 +1495,16 @@ func _move_players(delta: float) -> bool:
 	elif me != null:
 		_local_predictor.set_can_control(_can_control_player())
 		moved = _move_player(_local_player_id, me, _local_predictor.update(now, _can_enter_tile), delta)
-	for player_id in _active_remote_ids:
+	for index in range(_active_remote_ids.size() - 1, -1, -1):
+		var player_id := _active_remote_ids[index]
 		var where := _remote_interpolator.sample(player_id, now)
 		if where.is_empty():
 			continue
 		if _free_movement:
 			if _move_remote_free(player_id, _player_views[player_id], where, delta):
 				moved = true
+			elif not _remote_interpolator.needs_sampling(player_id, _followers[player_id].position):
+				_active_remote_ids.remove_at(index)
 		elif _move_player(player_id, _player_views[player_id], where, delta):
 			moved = true
 	return moved

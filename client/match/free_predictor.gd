@@ -51,7 +51,7 @@ const CORRECTION_TIME_MS := 40.0
 const MAX_CORRECTION_SPEED := 2.4
 ## A correction longer than this, in units (2 tiles), puts you there at once.
 const SNAP_UNITS := 2 * UNITS_PER_TILE
-const RESTING_BOMB := {"sliding": false}
+const SLIDE_TICKS := 2
 
 var _clock: ServerClock
 var _tick_rate_hz := MovementSim.DEFAULT_TICK_RATE_HZ
@@ -77,7 +77,7 @@ var _last_seq := 0
 ## sent (clock tick when sent, NAN before the first snapshot)}.
 var _pending: Array[Dictionary] = []
 
-## The bombs in the last snapshot: cell -> {sliding, until (the last tick it blocks)}.
+## The bombs in the last snapshot: cell -> {id, sliding, until (the last tick it blocks)}.
 var _bombs: Dictionary[Vector2i, Dictionary] = {}
 ## bombId -> {cell, moved (the tick it last moved)}, to tell sliding bombs from resting ones.
 var _bomb_tracks: Dictionary[int, Dictionary] = {}
@@ -91,10 +91,12 @@ var _states: Array[Dictionary] = []
 var _predicted: Dictionary[int, Dictionary] = {}
 var _replayed_until := -1
 var _replay_dirty := true
-## While replaying: the tick being run, bombs placed (cell -> tick) and kicked (cell -> tick).
+## Replay owns the cell map. Copy a snapshot bomb before changing its slide state.
 var _replay_tick := 0
-var _placed: Dictionary[Vector2i, int] = {}
-var _kicked: Dictionary[Vector2i, int] = {}
+var _replay_bombs: Dictionary[Vector2i, Dictionary] = {}
+var _slides: Array[Dictionary] = []
+var _snapshot_players: Array = []
+var _local_id := -1
 
 var _lead_samples: Array[float] = []
 var _on_time_streak := 0
@@ -140,6 +142,9 @@ func reset(
 	_last_seq = 0
 	_pending.clear()
 	_bombs.clear()
+	_replay_bombs.clear()
+	_slides.clear()
+	_snapshot_players = []
 	_bomb_tracks.clear()
 	_own_bomb_ids.clear()
 	_confirmed.clear()
@@ -250,7 +255,10 @@ func on_input(move: String, move2: String, place_bomb: bool, seq: int, tick: int
 ## knocked_out, bomb_pass, kick, bombs (how many you can have out), curse_type and curse_remaining_ms. Returns true
 ## when the drawn player should be put where the prediction has them at once: the first snapshot, a knockout, a switch
 ## to or from ghost mode, a resume, or a correction of more than SNAP_UNITS.
-func on_snapshot(tick: int, ack_seq: int, me: Dictionary, bombs: Array, now_ms: float) -> bool:
+func on_snapshot(
+		tick: int, ack_seq: int, me: Dictionary, bombs: Array, now_ms: float,
+		players: Array = [], local_id := -1
+) -> bool:
 	if tick < _auth_tick:
 		return false
 	var ghost := bool(me.get("ghost", false))
@@ -275,6 +283,8 @@ func on_snapshot(tick: int, ack_seq: int, me: Dictionary, bombs: Array, now_ms: 
 		_acked_move2 = "none"
 	_confirm_bombs(ack_seq, bombs)
 	_read_bombs(tick, bombs)
+	_snapshot_players = players
+	_local_id = local_id
 
 	var curse_type := str(me.get("curse_type", ""))
 	var curse_ms := int(me.get("curse_remaining_ms", 0))
@@ -396,8 +406,8 @@ func _replay_to(present: float) -> void:
 	_replayed_until = until
 	_states.clear()
 	_predicted = {}
-	_placed.clear()
-	_kicked.clear()
+	_replay_bombs = _bombs.duplicate()
+	_slides.clear()
 	_states.append({"px": int(_auth.px), "py": int(_auth.py), "facing": str(_auth.facing), "pushing": false})
 	if not _can_control or (bool(_auth.knocked_out) and not bool(_auth.ghost)):
 		return
@@ -431,30 +441,64 @@ func _replay_to(present: float) -> void:
 		player.py = int(result.py)
 		player.facing = str(result.facing)
 		if result.kick != null:
-			# The kicked bomb slides away: it no longer blocks its tile from the next tick.
-			_kicked[Vector2i(int(result.kick.x), int(result.kick.y))] = tick
+			var source := Vector2i(result.kick.x, result.kick.y)
+			var bomb := _replay_bombs[source].duplicate()
+			bomb.sliding = true
+			_replay_bombs[source] = bomb
+			_slides.append({"cell": source, "dir": MovementSim.direction_vector(result.kick.dir),
+				"due": tick + SLIDE_TICKS, "id": bomb.id})
+			_slides.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return a.id < b.id)
+		# The server moves players first, then slides bombs, then handles placements.
+		if not _slides.is_empty():
+			_slide_bombs(player)
 		_states.append({"px": player.px, "py": player.py, "facing": player.facing, "pushing": bool(result.pushing)})
 		if bomb_seq > 0:
 			# The server places the bomb on your centre tile after moving, unless a bomb is there already.
 			var cell := FreeMovementSim.center_tile(int(player.px), int(player.py))
 			if _bomb_at(cell.x, cell.y) == null:
-				_placed[cell] = tick
+				_replay_bombs[cell] = {"sliding": false, "until": _auth_tick + MAX_PREDICT_TICKS,
+					"id": 0x100000000 + bomb_seq}
 				_predicted[bomb_seq] = {"cell": cell, "tick": tick}
 
 
-## The world's bomb_at() for the tick being replayed: a bomb from the last snapshot until it goes off, or one the
-## replay placed on an earlier tick, unless the replay kicked it away.
+func _slide_bombs(player: Dictionary) -> void:
+	for slide in _slides.duplicate():
+		if _replay_tick < slide.due:
+			continue
+		var source: Vector2i = slide.cell
+		var target: Vector2i = source + slide.dir
+		var bomb: Variant = _bomb_at(source.x, source.y)
+		if bomb == null or bomb.id != slide.id:
+			_slides.erase(slide)
+			continue
+		if _world.blocker_at.call(target.x, target.y) != "" or _bomb_at(target.x, target.y) != null \
+				or _occupied(source, player) or _occupied(target, player):
+			bomb.sliding = false
+			_slides.erase(slide)
+			continue
+		_replay_bombs.erase(source)
+		_replay_bombs[target] = bomb
+		slide.cell = target
+		slide.due += SLIDE_TICKS
+
+
+## Remote players stay at their last known positions until the next snapshot.
+func _occupied(cell: Vector2i, player: Dictionary) -> bool:
+	if player.alive and FreeMovementSim.overlaps(player.px, player.py, cell.x, cell.y, _options.colliderRadius):
+		return true
+	for other: Dictionary in _snapshot_players:
+		if other.playerId == _local_id or other.get("hp", 3) <= 0 or other.has("knockout"):
+			continue
+		var px := int(other.get("px", other.x * UNITS_PER_TILE))
+		var py := int(other.get("py", other.y * UNITS_PER_TILE))
+		if FreeMovementSim.overlaps(px, py, cell.x, cell.y, _options.colliderRadius):
+			return true
+	return false
+
+
 func _bomb_at(x: int, y: int) -> Variant:
-	var cell := Vector2i(x, y)
-	var kicked_at := int(_kicked.get(cell, -1))
-	if _placed.has(cell) and _replay_tick > _placed[cell] and _placed[cell] > kicked_at:
-		return RESTING_BOMB
-	if kicked_at >= 0 and _replay_tick > kicked_at:
-		return null
-	var bomb: Variant = _bombs.get(cell)
-	if bomb != null and _replay_tick <= int(bomb.until):
-		return bomb
-	return null
+	var bomb: Variant = _replay_bombs.get(Vector2i(x, y))
+	return bomb if bomb != null and _replay_tick <= int(bomb.until) else null
 
 
 func _curse_active(curse_type: String, tick: int) -> bool:
@@ -516,7 +560,7 @@ func _read_bombs(tick: int, bombs: Array) -> void:
 			moved = tick if Vector2i(known.cell) != cell else int(known.moved)
 		tracks[bomb_id] = {"cell": cell, "moved": moved}
 		var fuse_ms := maxf(0.0, float(entry.get("fuseRemainingMs", 0.0)))
-		_bombs[cell] = {"sliding": tick - moved <= 2,
+		_bombs[cell] = {"id": bomb_id, "sliding": tick - moved <= SLIDE_TICKS,
 			"until": tick + ceili(fuse_ms * float(_tick_rate_hz) / 1000.0)}
 	_bomb_tracks = tracks
 

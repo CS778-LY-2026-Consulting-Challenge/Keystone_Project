@@ -189,7 +189,7 @@ step(p, move, move2):
 
 tryMove(dir, budget, canKick):   A = axis of dir, s = +1 (right/down) or -1 (left/up), Q = other axis, R = colliderRadius
   sweep along A from start toward clamp(start + s * budget, 0, (dimA - 1) * 240):
-    1. If p already overlaps a hole "~" whose centre is strictly ahead along s, stop at start (blocked by hole).
+    1. If p already overlaps a hole "~" whose index along A is strictly ahead of tileOf(start) in direction s, stop at start (blocked by hole).
     2. Check every newly entered tile along A against all 1 or 2 tiles spanned on Q (|Q - lane * 240| < 120 + R).
        At the first blocked step along A, clamp target to along * 240 - s * (120 + R) (never moving backwards)
        and record the blocked lane(s) and obstacle kinds.
@@ -216,7 +216,7 @@ tryMove(dir, budget, canKick):   A = axis of dir, s = +1 (right/down) or -1 (lef
 - **True 2D freedom without lane snapping.** When nothing blocks the forward sweep, `Q` never changes—you can walk through open ground and stop at any `(px, py)`, including the exact intersection of four tiles.
 - **Corner assist into narrow openings.** Only when the sweep clips a single corner tile does corner assist slide sideways by the minimum distance needed to clear that corner (`clearQ`), never snapping further to a tile centre. With default `colliderRadius = 90` and `nudgeReach = 90`, any player whose centre is inside a 1-tile opening slips smoothly into the corridor, while a player squarely facing a wall stops cleanly against it.
 - **No overlap at any speed.** The sweep checks every tile the collider would reach along `A`, so whatever the budget, the collider never enters a wall, hole or unoverlapped bomb.
-- **Holes never trap.** A player whose collider already overlaps a newly collapsed `~` tile cannot move further toward its centre, but can always move away from it back toward safe ground.
+- **Holes never trap.** A player whose collider already overlaps a newly collapsed `~` tile cannot advance into its sunk row or column. A hole sharing the player's tile index on the movement axis never blocks retreat toward the safe tile centre.
 - **Kick.** Kick triggers when pressing `move` into a resting bomb directly ahead of `tileOf(Q)` with zero forward displacement (`canKick = (kick || ghost) && !(alive && bombPass)`). Kick takes priority over corner assist and `move2` fallback. A sliding bomb cannot be kicked, so corner assist or `move2` still applies.
 
 #### Bombs and hits

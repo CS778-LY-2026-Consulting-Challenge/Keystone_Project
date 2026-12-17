@@ -382,7 +382,7 @@ export class Combat {
     return true;
   }
 
-  // Tiles that stop sliding and thrown bombs: the one or two tiles each living player's collider overlaps (#362) and,
+  // Tiles that stop sliding and thrown bombs: up to four tiles per living player's collider (#362) and,
   // on the grid, the tile a stepping player is still leaving. Free movement has no steps, so it never sets stepEndsAtTick.
   occupiedTiles(tick, players) {
     const occupied = new Set();

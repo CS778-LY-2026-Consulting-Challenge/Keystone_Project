@@ -134,7 +134,10 @@ func push_snapshot(tick: int, players: Array, local_player_id: int, ghost_states
 		player.bomb_pass = bomb_pass
 		if _free:
 			var samples: Array = player.samples
-			if not samples.is_empty() and is_equal_approx(float(samples.back().tick), float(tick)):
+			if samples.back().position == position and (samples.size() == 1 or samples[-2].position == position):
+				# Keep the start time of the next move current even while sampling is asleep.
+				samples.back().tick = float(tick)
+			elif float(samples.back().tick) == float(tick):
 				samples[-1].position = position
 			else:
 				samples.append({"tick": float(tick), "position": position})
@@ -175,6 +178,19 @@ func push_snapshot(tick: int, players: Array, local_player_id: int, ghost_states
 		if not present.has(player_id):
 			_players.erase(player_id)
 	return placed
+
+
+## A buffered out-and-back still needs frames even when the newest position matches.
+func needs_sampling(player_id: int, follower: Vector2) -> bool:
+	var player := _players[player_id]
+	if not player.turns.is_empty() or not player.slides.is_empty() or player.position != follower:
+		return true
+	if not _free:
+		return false
+	for point: Dictionary in player.samples:
+		if point.position != follower:
+			return true
+	return false
 
 
 ## Where to draw a player at now_ms: {position: Vector2 in tiles, facing: String, speed: float, their walking speed in

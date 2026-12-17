@@ -1741,16 +1741,37 @@ func _check_free_bombs() -> void:
 	var gpos := gpred.update(602.0)
 	_check(absf(gpos.position.x - 1272.0) < 2.0 and gpred.predicted_bombs().is_empty(),
 		"free ghost: moves at 4/5 base speed ignoring speed upgrades and suppresses predicted bombs (x %.1f)" % gpos.position.x)
-	# Kick-then-place on the same cell: starting flush at 1230, tick 11 kicks (6, 5), ticks 12..15 reach 1470 and place
-	# a new bomb on (6, 5), ticks 16..20 reach 1770, tick 21 turns left to 1710, tick 22 stops flush at 1650 (1440+210)
-	# and tick 23 kicks the newly placed bomb at 1650 instead of walking straight through to 1590.
+	# A kick on tick 11 still blocks movement on tick 13, even if the slide succeeds.
+	var kicker := _free_me(1230, 1200, {"kick": true, "bombs": 2})
+	var bomb := {"bombId": 1, "x": 6, "y": 5, "fuseRemainingMs": 2000}
+	for obstacle in ["wall", "bomb", "player", "open"]:
+		var kick_walls := {Vector2i(7, 5): true} if obstacle == "wall" else {}
+		var kick_bombs := [bomb]
+		if obstacle == "bomb":
+			kick_bombs.append({"bombId": 2, "x": 7, "y": 5, "fuseRemainingMs": 2000})
+		var kick_players := [{"playerId": 2, "x": 7, "y": 5, "hp": 3}] if obstacle == "player" else []
+		var kick_pred := _free_predictor_at(10, 1230, 1200, kick_walls)
+		kick_pred.on_snapshot(10, 0, kicker, kick_bombs, 502.0, kick_players, 1)
+		kick_pred.on_input("right", "none", false, 1, 11, 502.0)
+		for kick_tick in range(11, 17):
+			var kick_x := 1230 + (maxi(0, kick_tick - 13) * 60 if obstacle == "open" else 0)
+			var kick_pos := kick_pred.update(kick_tick * 50.0 - 23.0)
+			_check(absf(kick_pos.position.x - kick_x) < 1.0, "free kick %s tick %d: x %.1f expected %d" %
+				[obstacle, kick_tick, kick_pos.position.x, kick_x])
+
+	# A second wall stops the bomb after one step. It still blocks its new cell.
+	var stopped := _free_predictor_at(10, 1230, 1200, {Vector2i(8, 5): true})
+	stopped.on_snapshot(10, 0, kicker, [bomb], 502.0)
+	stopped.on_input("right", "none", false, 1, 11, 502.0)
+	_check(stopped.update(927.0).position.x == 1470.0, "free kick: stopped slide blocks its destination")
+
+	# Place on the vacated cell at tick 17, leave, then turn back and kick the new bomb at tick 25.
 	var kpred := _free_predictor_at(10, 1230, 1200)
-	kpred.on_snapshot(10, 0, _free_me(1230, 1200, {"kick": true, "bombs": 2}),
-		[{"bombId": 1, "x": 6, "y": 5, "fuseRemainingMs": 2000}], 502.0)
+	kpred.on_snapshot(10, 0, kicker, [bomb], 502.0)
 	kpred.on_input("right", "none", false, 1, 11, 502.0)
-	kpred.on_input("right", "none", true, 2, 15, 702.0)
-	kpred.on_input("left", "none", false, 3, 21, 1002.0)
-	var kout := kpred.update(1127.0) # present = 23.0
+	kpred.on_input("right", "none", true, 2, 17, 802.0)
+	kpred.on_input("left", "none", false, 3, 23, 1102.0)
+	var kout := kpred.update(1227.0) # present = 25.0
 	_check(kpred.predicted_bombs().has(2) and kpred.predicted_bombs()[2].cell == Vector2i(6, 5)
 		and absf(kout.position.x - 1650.0) < 1.0,
 		"free kick+place: a bomb placed where an old bomb was kicked still blocks once left (x %.1f)" % kout.position.x)
@@ -1848,6 +1869,27 @@ func _check_free_match_view() -> void:
 	view.apply_snapshot(_free_snapshot(tick + 1, 4, Vector2i(me_px, 960), Vector2i(2520, 960)))
 	_check(view._predicted_bomb_views.is_empty() and view._bomb_views.is_empty(),
 		"free match: the bomb is gone when the server's snapshot has none")
+	view.free()
+
+	# A long idle keeps the last stationary tick, then a short move drains and sleeps again.
+	view = await _start_prediction_view(FREE_MOVEMENT)
+	for idle_tick in range(6):
+		view.clock_override_ms = idle_tick * 50.0 + 2.0
+		view.apply_snapshot(_free_snapshot(idle_tick, 0, Vector2i(960, 960), Vector2i(2520, 960)))
+		_check(view._active_remote_ids.is_empty(), "idle remote needs no frames at tick %d" % idle_tick)
+	view.clock_override_ms = 302.0
+	view.apply_snapshot(_free_snapshot(6, 0, Vector2i(960, 960), Vector2i(2580, 960)))
+	_check(view._active_remote_ids == [2], "remote starts sampling on movement")
+	var track: Dictionary = view._remote_interpolator._players[2]
+	_check(track.samples[0].tick == 5.0, "remote starts moving from the latest idle tick")
+	view.clock_override_ms = 352.0
+	view.apply_snapshot(_free_snapshot(7, 0, Vector2i(960, 960), Vector2i(2580, 960)))
+	_check(view._active_remote_ids == [2], "stop preserves buffered motion")
+	_run_frames(150.0, view)
+	_check(view._active_remote_ids.is_empty(), "remote stops sampling even before a new snapshot arrives")
+	view.apply_snapshot(_free_snapshot(10, 0, Vector2i(960, 960), Vector2i(2580, 960)))
+	_check(view._active_remote_ids.is_empty() and view._followers[2].position == Vector2(10.75, 4),
+		"stopped remote settles before leaving the frame loop")
 	view.free()
 
 	# A grid match ignores free inputs and keeps the grid prediction.

@@ -87,10 +87,10 @@ function primaryObstacle(byLane) {
 function sweepAxis(start, perp, horizontal, sign, budget, maxCoord, player, world, colliderRadius) {
   const [startMin, startMax] = spanBounds(start, colliderRadius);
   const [perpMin, perpMax] = spanBounds(perp, colliderRadius);
-  // A player whose collider already overlaps a newly collapsed hole cannot move deeper toward its centre,
-  // but can always retreat away from it back toward safe ground.
+  // A hole in the same column (horizontal sweep) or row (vertical sweep)
+  // must not block retreat toward the surviving tile's centre at a corner.
   for (let a = startMin; a <= startMax; a++) {
-    if (sign * (tileCentre(a) - start) <= 0) continue;
+    if (a === tileOf(start) || sign * (tileCentre(a) - start) <= 0) continue;
     for (let l = perpMin; l <= perpMax; l++) {
       const x = horizontal ? a : l;
       const y = horizontal ? l : a;

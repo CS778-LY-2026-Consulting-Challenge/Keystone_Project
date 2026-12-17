@@ -121,7 +121,8 @@ static func _sweep_axis(
 	var start_span := _span_bounds(start, collider_radius)
 	var perp_span := _span_bounds(perp, collider_radius)
 	for a in range(start_span.x, start_span.y + 1):
-		if sign_dir * (tile_centre(a) - start) <= 0:
+		# A hole beside the safe tile must not block retreat to its centre.
+		if a == tile_of(start) or sign_dir * (tile_centre(a) - start) <= 0:
 			continue
 		for l in range(perp_span.x, perp_span.y + 1):
 			var x := a if horizontal else l

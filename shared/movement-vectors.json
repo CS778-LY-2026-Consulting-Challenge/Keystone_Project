@@ -1106,6 +1106,110 @@
       ]
     },
     {
+      "name": "collapse-corner-retreat",
+      "covers": "Both inward directions escape a collapsed corner. Neither outward direction enters a hole.",
+      "map": [
+        ".......",
+        ".......",
+        ".......",
+        ".......",
+        ".......",
+        ".......",
+        "......."
+      ],
+      "player": {
+        "px": 1020,
+        "py": 1020,
+        "facing": "down",
+        "speedLevel": 0,
+        "isGhost": false,
+        "bombPass": false,
+        "kick": false,
+        "slowCurse": false,
+        "reverseCurse": false
+      },
+      "ticks": [
+        {
+          "collapse": [
+            [
+              5,
+              4
+            ],
+            [
+              4,
+              5
+            ],
+            [
+              5,
+              5
+            ]
+          ],
+          "move": "right",
+          "expect": {
+            "px": 1020,
+            "py": 1020,
+            "facing": "right",
+            "moving": false,
+            "pushing": false,
+            "x": 4,
+            "y": 4
+          }
+        },
+        {
+          "move": "down",
+          "expect": {
+            "px": 1020,
+            "py": 1020,
+            "facing": "down",
+            "moving": false,
+            "pushing": false,
+            "x": 4,
+            "y": 4
+          }
+        },
+        {
+          "move": "left",
+          "expect": {
+            "px": 960,
+            "py": 1020,
+            "facing": "left",
+            "moving": true,
+            "pushing": false,
+            "x": 4,
+            "y": 4
+          }
+        },
+        {
+          "player": {
+            "px": 1020,
+            "py": 1020
+          },
+          "move": "up",
+          "expect": {
+            "px": 1020,
+            "py": 960,
+            "facing": "up",
+            "moving": true,
+            "pushing": false,
+            "x": 4,
+            "y": 4
+          }
+        },
+        {
+          "move": "left",
+          "expect": {
+            "px": 960,
+            "py": 960,
+            "facing": "left",
+            "moving": true,
+            "pushing": false,
+            "x": 4,
+            "y": 4
+          }
+        }
+      ]
+    },
+    {
       "name": "terrain-speed-and-cap-on-ice",
       "covers": "Speed 2 + ice caps at maxUnitsPerTick (144); mud and quicksand slow down based on centre tile at start of tick.",
       "map": [

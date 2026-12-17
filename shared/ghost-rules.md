@@ -123,9 +123,9 @@ disconnects and combat.
 
 ## Movement, power-ups and bombs
 
-- A ghost appears translucent and uses the same continuous lane movement model
-  as living players (`UNITS_PER_TILE = 240`, four cardinal directions, `1 × 1`
-  collider, corner nudging with `nudgeReach = 120`, and `move2Fallback` with
+- A ghost appears translucent and uses the same free 2D movement model
+  as living players (`UNITS_PER_TILE = 240`, four cardinal directions, default
+  `colliderRadius = 90` and `nudgeReach = 90`, and `move2Fallback` with
   Kick priority) at `4/5` (`80%`) of base speed:
   `unitsPerTick = clamp(floor(240 * 4 / (5 * ticksPerStep)), 1, 144)` (`48`
   units/tick = `4.0` tiles/s on plain floor; speed upgrades dropped with the
@@ -141,8 +141,9 @@ disconnects and combat.
 - Ghosts have zero hearts and take no damage from their own or other players’
   bombs. A knockout [drops every power-up on the floor](power-ups.md#dropping-on-knockout-270).
   Ghosts have the starting bomb capacity and range, and retain innate Kick
-  without the Kick pickup: when lane-aligned and pressing `move` into a
-  non-overlapped stationary (non-sliding) bomb, Kick takes priority over
+  without the Kick pickup: when a resting bomb in the ghost’s row (horizontal move)
+  or column (vertical move) blocks all forward motion, Kick needs no exact
+  alignment and takes priority over corner assist and
   `move2` fallback; if the blocking bomb is already sliding (not kickable
   again), Kick does not trigger and `move2` fallback is allowed (sideways corner
   nudging never triggers Kick). Only living players can

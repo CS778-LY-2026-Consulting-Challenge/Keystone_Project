@@ -130,7 +130,7 @@ test('real WebSocket negotiates freeMove=1 for v8 and v9 on top of curses=1 only
   const noCurses = await connect('snapshot=binary-v2&squadRank=1&standings=1&powerUps=1&heal=1&freeMove=1');
   for (const [client, name] of [[v9Free, 'V9F'], [v9Grid, 'V9G'], [noCurses, 'V6']]) {
     client.send('join_room', { requestId: 1, displayName: name, inviteCode: joined.inviteCode });
-    await next(client, 'joined');
+    client.playerId = (await next(client, 'joined')).playerId;
   }
   const clients = [v8, v9Free, v9Grid, noCurses];
   for (const client of clients) client.send('client_ready', { ready: true });
@@ -157,5 +157,15 @@ test('real WebSocket negotiates freeMove=1 for v8 and v9 on top of curses=1 only
   assert.equal(typeof decoded8.players[0].px, 'number');
   assert.equal(typeof decoded9Free.players[0].px, 'number');
   assert.equal('px' in decoded9Grid.players[0], false);
+  // Exercise a real sub-tile step alongside the legacy whole-tile v9 client.
+  const self = decoded9Free.players.find(p => p.playerId === v9Free.playerId);
+  v9Free.send('input', { seq: 1, move: self.x < arena.width / 2 ? 'right' : 'left', placeBomb: false });
+  let moved;
+  do {
+    const frame = await next(v9Free, 'snapshot');
+    assert.equal(frame[13] & 0x04, 0x04);
+    moved = snapshotReader.decodeBinarySnapshot(Uint8Array.from(frame).buffer, start9Free);
+  } while (moved.ackSeq < 1);
+  assert.notEqual(moved.players.find(p => p.playerId === self.playerId).px % 240, 0);
   await Promise.all(clients.map(c => c.stream.return()));
 });

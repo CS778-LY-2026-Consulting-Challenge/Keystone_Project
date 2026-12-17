@@ -6,7 +6,8 @@ import vm from 'node:vm';
 // Execute the diagnostic page's real handlers with browser event payloads.
 // Network and drawing are stubbed here; actual browser smoke checks are separate.
 function harness() {
-  const script = readFileSync(new URL('./smoke.html', import.meta.url), 'utf8').match(/<script>([\s\S]*?)<\/script>/)[1];
+  const html = readFileSync(new URL('./smoke.html', import.meta.url), 'utf8');
+  const script = html.match(/<script>([\s\S]*?)<\/script>/)[1];
   const elements = new Map();
   const events = new Map();
   const sent = [];
@@ -22,12 +23,14 @@ function harness() {
       assert.equal(url.searchParams.get('ghostCooldown5s'), '1');
       assert.equal(url.searchParams.get('ghostDeadline'), '1');
       assert.equal(url.searchParams.get('spectatorStats'), '1');
+      assert.equal(url.searchParams.get('freeMove'), '1');
+      assert.equal(url.searchParams.get('aoi'), '1');
       socket = this;
       this.readyState = 1;
     }
     send(data) { sent.push(JSON.parse(data)); }
   }
-  element('url').value = 'ws://127.0.0.1:3000/ws?snapshot=binary-v2';
+  element('url').value = html.match(/id="url" value="([^"]+)"/)[1].replaceAll('&amp;', '&');
   vm.runInNewContext(script, {
     URL, location: { href: 'http://127.0.0.1:8000/smoke.html' },
     document: { getElementById: element, addEventListener() {} },
