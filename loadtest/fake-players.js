@@ -35,12 +35,16 @@ const DEFAULT_SNAPSHOT_PARAMS = [
   ['heal', '1'],
   ['bombPass', '1'],
   ['fastFuse', '1'],
-  ['curses', '1']
+  ['curses', '1'],
+  // Binary version 9: only what is near the player (#366).
+  ['aoi', '1']
 ];
 const DEFAULT_FEATURE_PARAMS = [
   ['ghosts', '1'],
   ['ghostCooldown5s', '1'],
   ['ghostDeadline', '1'],
+  // ghost_state lists only the changed players after the first one (#366).
+  ['ghostDelta', '1'],
   ['hits', '1'],
   ['spectatorStats', '1'],
   ['combatStats', '1'],
@@ -191,7 +195,7 @@ class FakePlayer {
         if (singleRoom && message.type === 'lobby_state') recordLobbyPayload(Buffer.byteLength(data));
         this.receive(message);
       } else if (this.match) {
-        const snapshot = snapshotReader.decodeBinarySnapshot(data, this.match);
+        const snapshot = snapshotReader.decodeBinarySnapshot(data, this.match, this.playerId);
         if (snapshot) this.onSnapshot(snapshot);
         else this.giveUp('invalid binary snapshot');
       }
@@ -303,6 +307,10 @@ class FakePlayer {
         this.matchId = message.matchId;
         this.match = message;
         this.map = message.map;
+        // Version 9 snapshots leave out what the client already has (#366). Keep it like the Godot client.
+        this.kept = {};
+        this.ghostModes = new Map();
+        this.squadId = message.roster?.find((member) => member.playerId === this.playerId)?.squadId;
         this.lastTick = -1;
         this.startedAt ??= performance.now() + countdownMs;
         this.lastSnapshotAt = performance.now();
@@ -323,6 +331,12 @@ class FakePlayer {
       case 'snapshot':
         this.onSnapshot(message);
         break;
+      case 'ghost_state':
+        // With ghostDelta=1, a delta lists only the players that changed (#366).
+        if (message.matchId !== this.matchId) break;
+        if (!message.delta) this.ghostModes = new Map();
+        for (const { playerId, mode } of message.players) this.ghostModes.set(playerId, mode);
+        break;
       case 'error':
         // INVALID_ACTION can answer start_match if the lobby changed; the host retries on the next lobby_state.
         if (message.code === 'INVALID_ACTION' && this.state === 'lobby') { this.startSent = false; break; }
@@ -332,12 +346,13 @@ class FakePlayer {
     }
   }
 
-  onSnapshot(snapshot) {
-    if (snapshot.matchId !== this.matchId || snapshot.tick <= this.lastTick) return;
-    if (snapshot.mapBaseTick !== undefined && !snapshotReader.applySnapshotMap(this.map, snapshot, this.lastTick)) {
+  onSnapshot(decoded) {
+    if (decoded.matchId !== this.matchId || decoded.tick <= this.lastTick) return;
+    if (decoded.mapBaseTick !== undefined && !snapshotReader.applySnapshotMap(this.map, decoded, this.lastTick)) {
       this.requestSync(-1, performance.now());
       return;
     }
+    const snapshot = snapshotReader.keepAoiEntities(this.kept, decoded, { squadId: this.squadId, ghostModes: this.ghostModes });
     if (Array.isArray(snapshot.tileChanges) && snapshot.tileChanges.length) {
       if (typeof this.map.tiles === 'string') this.map.tiles = Array.from(this.map.tiles);
       for (const { x, y, tile } of snapshot.tileChanges) this.map.tiles[y * this.map.width + x] = tile;

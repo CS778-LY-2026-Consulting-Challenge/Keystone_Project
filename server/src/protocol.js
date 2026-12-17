@@ -2,6 +2,7 @@ import { CHARACTERS } from './roster.js';
 
 const positive = (n) => Number.isSafeInteger(n) && n > 0;
 export const MATCH_LEFT_CLOSE_CODE = 4001;
+export const OVERLOADED_CLOSE_CODE = 4002;
 export const directions = { up: [0, -1], down: [0, 1], left: [-1, 0], right: [1, 0], none: [0, 0] };
 
 // Return normalized input or a protocol error; never coerce JSON field types.
@@ -20,11 +21,14 @@ export function decode(data, binary = false) {
     if (typeof message.matchId !== 'string' || message.matchId.length !== 36) return fail();
     if (type === 'sample_ping') return positive(message.sentMs) ? { message } : fail();
     if (message.sentMs !== undefined && !positive(message.sentMs)) return fail();
-    const { pingMs, fps, browser, width, height } = message;
-    for (const key of ['minFps', 'lowFpsMs', 'maxSnapshotGapMs', 'skippedTicks', 'snapshots']) {
+    const { pingMs, fps, browser, width, height, dpr, canvasWidth, canvasHeight } = message;
+    for (const key of ['minFps', 'lowFpsMs', 'maxSnapshotGapMs', 'maxSocketGapMs', 'skippedTicks', 'snapshots',
+      'maxFrameMs', 'maxSnapshotsPerFrame']) {
       const value = message[key];
       if (value !== undefined && (!Number.isSafeInteger(value) || value < 0 || value > (key === 'minFps' ? 1000 : 60000))) return fail();
     }
+    if (dpr !== undefined && (!Number.isFinite(dpr) || dpr < 0.25 || dpr > 16)) return fail();
+    if (![canvasWidth, canvasHeight].every(n => n === undefined || (positive(n) && n <= 32768))) return fail();
     if (![pingMs, fps].every(n => Number.isSafeInteger(n) && n >= 0) || pingMs > 60000 || fps > 1000 ||
         ![width, height].every(n => positive(n) && n <= 32768) ||
         !['chrome', 'edge', 'firefox', 'safari', 'opera', 'other', 'native'].includes(browser)) return fail();
@@ -44,6 +48,7 @@ export function decode(data, binary = false) {
     if (message.targetPlayerId !== undefined && (message.choice !== 'ghost' || !positive(message.targetPlayerId))) return fail();
     return { message };
   }
+  if (type === 'spectate_target') return positive(message.targetPlayerId) ? { message } : fail();
   if (type === 'snapshot_ack' || type === 'snapshot_sync') {
     const minimum = type === 'snapshot_ack' ? 0 : -1;
     return Number.isSafeInteger(message.tick) && message.tick >= minimum ? { message } : fail();

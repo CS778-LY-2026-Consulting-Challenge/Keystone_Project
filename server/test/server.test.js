@@ -390,7 +390,7 @@ function captureServerPeers(t) {
   return peers;
 }
 
-test('backpressure closes with 1008 and its deferred lobby update is not overwritten', async t => {
+test('backpressure closes with 4002 and its deferred lobby update is not overwritten', async t => {
   const peers = captureServerPeers(t);
   const { server, connect } = await fixture(t, { maxBuffered: 1024 });
   const { a, b, joined } = await joinPair(connect);
@@ -405,7 +405,7 @@ test('backpressure closes with 1008 and its deferred lobby update is not overwri
   queued++;
   // Broadcasting to A hits the limit while B is still awaiting this same broadcast.
   b.send({ type: 'client_ready', ready: true });
-  assert.equal((await closed)[0], 1008);
+  assert.equal((await closed)[0], 4002);
   await b.wait(m => m.type === 'lobby_state' && m.seatCount === 1);
   b.send({ type: 'create_room', requestId: 2, displayName: 'B' });
   await b.wait(m => m.code === 'INVALID_ACTION');
@@ -428,7 +428,7 @@ test('backpressure in a match clears pending input and stops the player', async 
   // Queue another input then trigger an immediate reply/close before the next tick.
   a.send({ type: 'input', seq: 2, move: 'right', placeBomb: false });
   a.send({ type: 'client_ready', ready: false });
-  assert.equal((await closed)[0], 1008);
+  assert.equal((await closed)[0], 4002);
   assert.equal(player.pending, null); assert.equal(player.move, 'none'); assert.equal(player.connected, false);
   const position = { x: player.player.x, y: player.player.y }, tick = room.tick;
   const later = await b.wait(m => m.type === 'snapshot' && m.tick >= tick + 6);
@@ -481,7 +481,7 @@ test('backpressure removes a ready lobby member before another synchronous messa
   peers[0].emit('message', Buffer.from(JSON.stringify({ v: 0, type: 'start_match' })), false);
   assert.equal(leaving.connected, false);
   assert.equal(room.members.size, 2);
-  assert.equal((await closed)[0], 1008);
+  assert.equal((await closed)[0], 4002);
   for (const client of [a, c]) {
     const start = await client.wait(m => m.type === 'match_start');
     assert.equal(start.roster.length, 99);

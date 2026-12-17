@@ -79,6 +79,17 @@ var _local_server_tile := Vector2i(-1, -1)
 var _shake_tween: Tween
 var _punch_tween: Tween
 var _last_snapshot_tick := -1
+var _active_remote_ids: Array[int] = []
+var _squadmate_ids: Array[int] = []
+var _alive_count := 0
+var _mate_tiles: Array[Vector2i] = []
+var _ghost_mate_tiles: Array[Vector2i] = []
+var _overlaps_dirty := false
+var _markers_dirty := false
+var _last_overlap_rect := Rect2()
+var _last_cue_ref_tile := Vector2i(-1, -1)
+var _last_cue_warning_inset := -1
+var _escape_hazard_version := 0
 var _display_names: Dictionary[int, String] = {}
 ## playerId -> squadId from the roster. 0 means the roster gave no squad.
 var _squad_ids: Dictionary[int, int] = {}
@@ -137,7 +148,9 @@ var _knockout_cause := ""
 var _match_finished := false
 var _combat_stats: Dictionary = {}
 ## The HUD follows the camera while spectating. Keep local totals separate for results and feedback.
-var _hud_players: Array = []
+var _hud_players: Dictionary[int, Dictionary] = {}
+var _aoi_alive_ids: Variant = null
+var _spectator_pool_dirty := true
 var _spectator_stats: Variant
 var _hud_subject_id := -1
 var _shown_hp := -1
@@ -310,12 +323,13 @@ func _process(delta: float) -> void:
 	# Keep overlaps on the players while anyone slides, and the overlap markers of hidden players blinking with
 	# them. Update once more on the frame the last slide or blink ends.
 	var animating := moved
-	for player: PlayerView in _player_views.values():
-		if player.is_sliding() or player.is_blinking():
-			animating = true
-			break
-	if animating or _was_animating:
-		_update_overlaps()
+	if not moved:
+		for id: int in _player_views:
+			var candidate := _player_views[id]
+			if candidate.is_sliding() or candidate.is_blinking():
+				animating = true
+				break
+	_overlaps_dirty = _overlaps_dirty or animating or _was_animating
 	_was_animating = animating
 
 	# Follow the current target as they slide. The drag margins decide when the view moves.
@@ -327,7 +341,7 @@ func _process(delta: float) -> void:
 		_spectator_target_id = 0
 		_clear_spectator_focus()
 		_refresh_player_hud()
-		_update_overlaps()
+		_overlaps_dirty = true
 	var player: PlayerView = _player_views.get(target_id)
 	if player != null:
 		if watching:
@@ -339,6 +353,8 @@ func _process(delta: float) -> void:
 			_camera_player_id = target_id
 		# The camera would scroll only after every _process(). Scroll now, so the squad markers use this frame's view.
 		_camera.force_update_scroll()
+	if _overlaps_dirty or _last_overlap_rect != visible_world_rect():
+		_update_overlaps()
 	_update_collapse_personal_cue()
 	_update_squad_markers()
 
@@ -371,8 +387,8 @@ func _update_spectator_camera_target() -> int:
 func _spectator_pool() -> Array[int]:
 	var squadmates: Array[int] = []
 	var others: Array[int] = []
-	for player_id: int in _player_views:
-		if player_id == _local_player_id or _player_views[player_id].is_knocked_out():
+	for player_id: int in (_aoi_alive_ids if _aoi_alive_ids != null else _player_views):
+		if player_id == _local_player_id or (_aoi_alive_ids == null and _player_views[player_id].is_knocked_out()):
 			continue
 		if _side_of(player_id) == ArtStyle.Side.SQUAD:
 			squadmates.append(player_id)
@@ -432,8 +448,12 @@ func _update_watched_player(index: int) -> void:
 	if _hud_subject_id != _spectator_target_id:
 		_refresh_player_hud()
 	if _spectator_target_id != previous_target:
-		_update_overlaps()
+		_overlaps_dirty = true
 	if _spectator_target_id != previous_target or not _spectator_focus.visible:
+		if _aoi_alive_ids != null:
+			Connection.watch_player(_spectator_target_id)
+		if not _player_views.has(_spectator_target_id):
+			return
 		var player: PlayerView = _player_views[_spectator_target_id]
 		_spectator_focus.highlight(player.global_position, float(_map.tile_size().y))
 
@@ -544,6 +564,7 @@ func start_match(match_start: Dictionary, local_player_id: int) -> void:
 	_match_id = match_id
 	_local_player_id = local_player_id
 	_last_snapshot_tick = -1
+	_aoi_alive_ids = null
 	_camera_player_id = 0
 	_spectator_target_id = 0
 	_spectator_candidates.clear()
@@ -556,6 +577,12 @@ func start_match(match_start: Dictionary, local_player_id: int) -> void:
 	_clear_explosions()
 	_display_names = display_names
 	_squad_ids = _read_squads(match_start.get("roster"))
+	_active_remote_ids.clear()
+	_squadmate_ids.clear()
+	for id: int in _squad_ids:
+		if _side_of(id) == ArtStyle.Side.SQUAD:
+			_squadmate_ids.append(id)
+	_last_cue_warning_inset = -1
 	_characters = _read_characters(match_start.get("roster"))
 
 	# A knockout's camera punch and shake, and its burst, from a match before do not carry over.
@@ -585,10 +612,11 @@ func start_match(match_start: Dictionary, local_player_id: int) -> void:
 	var movement_speed := float(raw_speed) if _is_positive_number(raw_speed) else MovementSim.DEFAULT_MOVEMENT_SPEED
 	_clock.reset(tick_rate_hz)
 	_local_predictor.reset(tick_rate_hz, movement_speed, _clock, _terrain_at)
-	_remote_interpolator.reset(tick_rate_hz, movement_speed, _clock, _terrain_at)
+	_remote_interpolator.reset(tick_rate_hz, movement_speed, _clock, _terrain_at, _remote_can_enter)
 	_followers.clear()
 	_combat_stats = {}
-	_hud_players = []
+	_hud_players.clear()
+	_spectator_pool_dirty = true
 	_spectator_stats = null
 	_hud_subject_id = -1
 	_shown_hp = -1
@@ -691,29 +719,87 @@ func _exit_tree() -> void:
 	_play_sfx(&"stop_match_music")
 
 
-## Apply a validated full snapshot from the current match.
+## Direct callers inspect the scene immediately. Network batches finish visibility after the camera moves.
 func apply_snapshot(snapshot: Dictionary, full_map_loaded: bool = false) -> bool:
-	if not is_inside_tree() or not is_node_ready():
-		push_error("MatchView.apply_snapshot() must be called while the node is ready in the scene tree.")
-		return false
+	var applied := apply_snapshots([snapshot], full_map_loaded)
+	if applied.applied:
+		_update_overlaps()
+		_update_collapse_personal_cue()
+	return applied.applied
 
-	var match_id: Variant = snapshot.get("matchId")
-	if _match_id.is_empty() or not (match_id is String) or match_id != _match_id:
-		return false
 
+class SnapshotBatch:
+	var placed := {}
+	var local_placed := false
+	var audible_bomb := false
+	var audible_explosion := false
+	var collapsed := 0
+	var has_changes := false
+	var advanced := false
+	var full_map := false
+	var earlier_drops: Array[Vector2i] = []
+	var credited_knockouts: Dictionary = {}
+	# Only needed if a match opens with a burst before any player nodes exist.
+	var initially_alive: Dictionary[int, bool] = {}
+	var opening_feedback: Array[Dictionary] = []
+
+
+## Keep every movement sample and local transition, but build the visible scene only at the end of the drain.
+func apply_snapshots(batch: Array[Dictionary], first_full_loaded: bool = false) -> Dictionary:
+	if batch.is_empty() or _match_id.is_empty() or not is_node_ready() or not is_inside_tree():
+		return {"applied": false}
+	var pending := SnapshotBatch.new()
+	var now := _now_ms()
+	if batch.size() == 1:
+		var single := batch[0]
+		if single.get("matchId") != _match_id or int(single.tick) < _last_snapshot_tick:
+			return {"applied": false}
+		return _consume_snapshot(single, pending, now, true, true, first_full_loaded)
+
+	var latest_full := -1
+	var valid: Array[int] = []
+	var tick := _last_snapshot_tick
+	for i in batch.size():
+		var snapshot := batch[i]
+		if snapshot.get("matchId") != _match_id or int(snapshot.tick) < tick:
+			continue
+		tick = int(snapshot.tick)
+		valid.append(i)
+		if snapshot.has("fullTiles"):
+			latest_full = i
+		if snapshot.get("result") is Dictionary:
+			break
+	for i in valid:
+		var last: bool = i == valid.back()
+		var result := _consume_snapshot(batch[i], pending, now, last, i >= latest_full, i == 0 and first_full_loaded)
+		if last or result.has("error"):
+			return result
+	return {"applied": false}
+
+
+func _consume_snapshot(snapshot: Dictionary, pending: SnapshotBatch, now: float, last: bool,
+		apply_map: bool, loaded: bool) -> Dictionary:
 	var tick := int(snapshot.tick)
-	if tick < _last_snapshot_tick:
-		return false
-	var collapsed_tiles := 0
-	if snapshot.has("fullTiles"):
-		if not full_map_loaded and not _map.apply_full_tiles(snapshot.fullTiles):
-			return false
-	elif tick > _last_snapshot_tick and snapshot.has("tileChanges"):
-		collapsed_tiles = _map.apply_tile_changes(snapshot.tileChanges)
+	var changes: Variant = snapshot.get("tileChanges")
+	var has_changes: bool = (changes is Dictionary or changes is Array) and not changes.is_empty()
+	pending.has_changes = pending.has_changes or has_changes
+	if apply_map and snapshot.has("fullTiles"):
+		pending.full_map = true
+		if not loaded and not _map.apply_full_tiles(snapshot.fullTiles):
+			return {"applied": false, "error": true}
+		_markers_dirty = true
+	elif tick > _last_snapshot_tick and has_changes:
+		if apply_map:
+			pending.collapsed += _map.apply_tile_changes(changes)
+		else:
+			_collect_superseded_events(changes, pending)
 	# Apply totals before _apply_entities can open results for the final tick.
 	# These belong to the local seat regardless of which player the camera follows.
 	_combat_stats = snapshot.get("combatStats", {})
-	_hud_players = snapshot.players
+	var next_alive_ids: Variant = snapshot.get("aliveIds")
+	if next_alive_ids != _aoi_alive_ids:
+		_aoi_alive_ids = next_alive_ids
+		_spectator_pool_dirty = true
 	_spectator_stats = snapshot.get("spectatorStats")
 	var elapsed_ms := int(snapshot.elapsedMs) if snapshot.has("elapsedMs") else -1
 	var final_warning: bool = _final_warning_started or snapshot.get("finalStage") == true \
@@ -726,39 +812,111 @@ func apply_snapshot(snapshot: Dictionary, full_map_loaded: bool = false) -> bool
 	if ghost_play_ended:
 		ghost_states = _ghost_states_after_cutoff(ghost_states)
 	var new_result := has_result and not _match_finished
-	if tick == _last_snapshot_tick and ghost_states == _ghost_states and final_warning == _final_warning_started \
-			and ghost_cutoff == _ghost_cutoff_reached and not new_result:
+	var duplicate := tick == _last_snapshot_tick and ghost_states == _ghost_states and final_warning == _final_warning_started \
+			and ghost_cutoff == _ghost_cutoff_reached and not new_result
+	if duplicate and not pending.advanced:
+		if not last:
+			return {}
 		_refresh_player_hud()
-		if snapshot.has("fullTiles"):
-			_map.show_collapse_warning(snapshot.get("collapseWarning"), elapsed_ms)
-			_map.show_zone_barriers(elapsed_ms)
-			_update_zone_unlock_cues(elapsed_ms)
-			_update_collapse_personal_cue()
-			_update_overlaps()
-			_update_map_overlay(snapshot)
-		return snapshot.has("fullTiles")
+		if not pending.full_map:
+			return {"applied": false}
+		_map.show_collapse_warning(snapshot.get("collapseWarning"), elapsed_ms)
+		_map.show_zone_barriers(elapsed_ms)
+		_update_zone_unlock_cues(elapsed_ms)
+		_overlaps_dirty = true
+		_update_map_overlay(snapshot)
+		return _snapshot_summary(snapshot, pending)
 
+	_markers_dirty = _markers_dirty or pending.collapsed > 0 or final_warning != _final_warning_started or new_result
 	_last_snapshot_tick = tick
 	_final_warning_started = final_warning
 	_ghost_cutoff_reached = ghost_cutoff
 	_ghost_states = ghost_states
+	if not duplicate:
+		if not last and not pending.advanced and _player_views.is_empty():
+			for state: Dictionary in snapshot.players:
+				if int(state.get("hp", 3)) > 0 and not state.has("knockout"):
+					pending.initially_alive[int(state.playerId)] = true
+		if tick > 0 or _start_countdown_ends_ms < 0.0:
+			_clock.observe(tick, now)
+		var placed := _remote_interpolator.push_snapshot(tick, snapshot.players, _local_player_id, _ghost_states)
+		if pending.placed.is_empty():
+			pending.placed = placed
+		else:
+			pending.placed.merge(placed, true)
+		pending.advanced = true
+	if not last:
+		if not duplicate:
+			for state: Dictionary in snapshot.players:
+				if int(state.playerId) == _local_player_id:
+					pending.local_placed = _predict_local(state, snapshot, now) or pending.local_placed
+					if _player_views.has(_local_player_id):
+						_apply_local_feedback(state, elapsed_ms)
+					else:
+						pending.opening_feedback.append({"state": state, "elapsed": elapsed_ms})
+				elif state.has("knockout"):
+					var knockout: Dictionary = state.knockout
+					if int(knockout.get("tick", -1)) == tick and int(knockout.get("ownerPlayerId", 0)) == _local_player_id:
+						pending.credited_knockouts[int(state.playerId)] = true
+			_collect_batch_sounds(snapshot, pending)
+		return {}
+
 	var warning: Variant = snapshot.get("collapseWarning")
 	_map.show_collapse_warning(warning, elapsed_ms)
 	_map.show_zone_barriers(elapsed_ms)
 	_map.show_heal_cooldowns(snapshot.get("healCooldowns", []))
 	_map.show_volcanic_vents(elapsed_ms)
-	_apply_entities(snapshot, ghost_play_ended)
-	_show_power_up_drops()
+	_apply_entities(snapshot, ghost_play_ended, pending, now)
+	_show_power_up_drops(pending.earlier_drops)
 	var final_stage_started := _update_hud(snapshot)
 	# Switch on the snapshot's finalStage, not the 3-second notice, so a player who joins or returns late still
 	# gets the final-stage track. play_final_stage_music() does nothing once that track is playing.
 	if (final_stage_started or snapshot.get("finalStage", false)) and not _match_finished:
 		_play_sfx(&"play_final_stage_music")
-	_update_warning_cues(warning, final_stage_started, collapsed_tiles)
+	_update_warning_cues(warning, final_stage_started, pending.collapsed)
 	_update_zone_unlock_cues(elapsed_ms)
-	_update_collapse_personal_cue()
+	_overlaps_dirty = true
 	_update_map_overlay(snapshot)
-	return true
+	return _snapshot_summary(snapshot, pending)
+
+
+func _snapshot_summary(snapshot: Dictionary, pending: SnapshotBatch) -> Dictionary:
+	return {"applied": true, "tick": int(snapshot.tick), "full_map": pending.full_map,
+		"has_tile_changes": pending.has_changes, "has_map_base_tick": snapshot.has("mapBaseTick")}
+
+
+## A later full map replaces the terrain, but it cannot tell us which changes were drops or a wave.
+func _collect_superseded_events(changes: Variant, pending: SnapshotBatch) -> void:
+	var width := _map.map_size().x
+	for entry: Variant in changes:
+		var tile: Vector2i
+		var value: String
+		if changes is Dictionary:
+			@warning_ignore("integer_division")
+			tile = Vector2i(entry % width, entry / width)
+			value = changes[entry]
+		else:
+			tile = Vector2i(int(entry.x), int(entry.y))
+			value = entry.tile
+		if value == "~" and _map.tile_at(tile) != "~":
+			pending.collapsed += 1
+		elif not value.is_empty() and MapView.is_power_up_byte(value.unicode_at(0)) and _map.tile_at(tile) == ".":
+			pending.earlier_drops.append(tile)
+
+
+func _collect_batch_sounds(snapshot: Dictionary, pending: SnapshotBatch) -> void:
+	var audible := _audible_rect()
+	if not pending.audible_bomb:
+		for bomb: Dictionary in snapshot.get("bombs", []):
+			if not _bomb_views.has(int(bomb.bombId)) and audible.has_point(_map.to_global(
+					_map.tile_center(Vector2i(int(bomb.x), int(bomb.y))))):
+				pending.audible_bomb = true
+				break
+	if not pending.audible_explosion:
+		for blast: Dictionary in snapshot.get("explosions", []):
+			if not _explosion_views.has(int(blast.explosionId)) and _any_cell_in_rect(_resolve_explosion_cells(blast), audible):
+				pending.audible_explosion = true
+				break
 
 
 ## Prefer the ghost deadline or an earlier result to a cached mode when the
@@ -775,31 +933,32 @@ func _ghost_states_after_cutoff(states: Dictionary) -> Dictionary:
 	return resolved
 
 
-## Updates local combat feedback, the viewed player HUD, and the match time.
-## Returns true when the HUD just showed the final-stage notice.
-func _update_hud(snapshot: Dictionary) -> bool:
-	var alive_ids: Dictionary[int, bool] = {}
+func _predict_local(state: Dictionary, snapshot: Dictionary, now: float) -> bool:
+	_local_server_tile = Vector2i(int(state.x), int(state.y))
+	var hp := int(state.get("hp", HudView.ProtocolV0.MAX_HEARTS))
+	var power_ups: Dictionary = state.powerUps if state.get("powerUps") is Dictionary else {}
+	var curse: Dictionary = state.curse if state.get("curse") is Dictionary else {}
+	var ghost: Dictionary = _ghost_states.get(_local_player_id, {})
+	return _local_predictor.on_snapshot(int(snapshot.tick), int(snapshot.get("ackSeq", 0)),
+			_local_server_tile, str(state.facing), int(power_ups.get("speed", 0)), ghost.get("mode") == "ghost",
+			hp == 0 or state.has("knockout"), now, str(curse.get("type", "")), int(curse.get("remainingMs", 0)))
+
+
+func _apply_local_feedback(state: Dictionary, elapsed_ms: int) -> void:
+	var hp := int(state.get("hp", HudView.ProtocolV0.MAX_HEARTS))
+	var power_ups: Dictionary = state.powerUps if state.get("powerUps") is Dictionary else {}
+	var curse: Dictionary = state.curse if state.get("curse") is Dictionary else {}
 	var tick_ms := ceili(1000.0 / float(maxi(1, Connection.get_tick_rate_hz())))
-	var elapsed_ms := int(snapshot.elapsedMs) if snapshot.has("elapsedMs") else -1
-	for state: Dictionary in snapshot.players:
-		if int(state.get("hp", HudView.ProtocolV0.MAX_HEARTS)) > 0 and not state.has("knockout"):
-			alive_ids[int(state.playerId)] = true
-		if int(state.playerId) == _local_player_id:
-			_local_server_tile = Vector2i(int(state.x), int(state.y))
-			var hp := int(state.get("hp", HudView.ProtocolV0.MAX_HEARTS))
-			var power_ups: Variant = state.get("powerUps", {})
-			if not power_ups is Dictionary:
-				power_ups = {}
-			var curse: Variant = state.get("curse", {})
-			if not curse is Dictionary:
-				curse = {}
-			_react_to_local_changes(hp, power_ups, curse, elapsed_ms, tick_ms)
-			_local_hp = hp
-			_local_power_ups = power_ups
-			_local_curse = curse
-			_local_curse_elapsed_ms = elapsed_ms
+	_react_to_local_changes(hp, power_ups, curse, elapsed_ms, tick_ms)
+	_local_hp = hp
+	_local_power_ups = power_ups
+	_local_curse = curse
+	_local_curse_elapsed_ms = elapsed_ms
+
+
+func _update_hud(snapshot: Dictionary) -> bool:
 	_refresh_player_hud()
-	_hud.set_player_count(alive_ids.size(), _display_names.size())
+	_hud.set_player_count(int(snapshot.get("aliveCount", _alive_count)), _display_names.size())
 	_hud.set_controls_visible(_can_control_player())
 	if snapshot.has("elapsedMs"):
 		return _hud.set_elapsed(int(snapshot.elapsedMs))
@@ -821,18 +980,16 @@ func _refresh_player_hud() -> void:
 		power_ups = {}
 		curse = {}
 		totals = {}
-		if _spectator_candidates.has(_spectator_target_id):
-			for player: Dictionary in _hud_players:
-				if int(player.playerId) == _spectator_target_id:
-					subject = _spectator_target_id
-					var watched_hp := int(player.get("hp", HudView.ProtocolV0.MAX_HEARTS))
-					var watched_items: Dictionary = player.get("powerUps", {"bombs": 1, "range": 1})
-					var watched_totals: Dictionary = {}
-					if _spectator_stats is Dictionary:
-						watched_totals = _spectator_stats.get(subject, {"kills": 0, "damage": 0})
-					_results.set_spectator_profile(_characters.get(subject, ""), _side_of(subject) == ArtStyle.Side.SQUAD,
-						subject == _knockout_attacker_id, watched_hp, watched_items, watched_totals)
-					break
+		if _spectator_candidates.has(_spectator_target_id) and _hud_players.has(_spectator_target_id):
+			var player := _hud_players[_spectator_target_id]
+			subject = _spectator_target_id
+			var watched_hp := int(player.get("hp", HudView.ProtocolV0.MAX_HEARTS))
+			var watched_items: Dictionary = player.get("powerUps", {"bombs": 1, "range": 1})
+			var watched_totals: Dictionary = {}
+			if _spectator_stats is Dictionary:
+				watched_totals = _spectator_stats.get(subject, {"kills": 0, "damage": 0})
+			_results.set_spectator_profile(_characters.get(subject, ""), _side_of(subject) == ArtStyle.Side.SQUAD,
+				subject == _knockout_attacker_id, watched_hp, watched_items, watched_totals)
 
 	if not watching and _local_ghost_mode == "ghost" and not power_ups.get("kick", false):
 		power_ups = power_ups.merged({"kick": true})
@@ -905,8 +1062,11 @@ func _punch_camera() -> void:
 ## Power-ups that knocked-out players dropped in this snapshot spill out of them (#270). Each drop goes with the
 ## nearest player knocked out in the same snapshot within DROP_RADIUS steps. A drop with nobody to come from, such as
 ## one from a player out of view, just lands where it is.
-func _show_power_up_drops() -> void:
+func _show_power_up_drops(earlier_drops: Array[Vector2i]) -> void:
 	var dropped := _map.take_dropped_power_ups()
+	for tile in earlier_drops:
+		if _map.power_up_icon(tile) != null and not dropped.has(tile):
+			dropped.append(tile)
 	if dropped.is_empty():
 		return
 	var groups: Dictionary[int, Array] = {}
@@ -924,23 +1084,30 @@ func _show_power_up_drops() -> void:
 		groups[from].append(tile)
 	var tile_height := float(_map.tile_size().y)
 	var sound := false
+	var bounds := visible_world_rect().grow(tile_height * 4.0)
 	for from: int in groups:
 		var tiles: Array = groups[from]
 		var drops: Array[Dictionary] = []
+		var on_screen := false
+		if from >= 0:
+			sound = sound or _fallen[from].sound
+			on_screen = bounds.has_point(_fallen[from].view.position)
 		for tile: Vector2i in tiles:
 			var icon := _map.power_up_icon(tile)
 			if icon != null:
-				drops.append({"to": to_local(_map.to_global(_map.tile_center(tile))), "map_icon": icon})
-		if drops.is_empty():
+				var destination := to_local(_map.to_global(_map.tile_center(tile)))
+				on_screen = on_screen or bounds.has_point(destination)
+				drops.append({"to": destination, "map_icon": icon})
+		if drops.is_empty() or not on_screen:
 			continue
 		if from < 0:
 			# Nothing to fly from: each one pops up on its own tile.
 			for drop in drops:
-				PowerUpDropEffect.play(self, drop.to, [drop], tile_height)
+				if bounds.has_point(drop.to):
+					PowerUpDropEffect.play(self, drop.to, [drop], tile_height)
 			continue
 		var view: Node2D = _fallen[from].view
 		PowerUpDropEffect.play(self, to_local(view.global_position), drops, tile_height)
-		sound = sound or _fallen[from].sound
 	if sound:
 		_play_sfx(&"play_power_up")
 
@@ -1083,10 +1250,12 @@ func _shake_camera(strength: float) -> void:
 ## still lies. While you watch someone else, they are still your own squad's. Nothing once the match is over.
 func _update_squad_markers() -> void:
 	var mates: Array[Dictionary] = []
+	var screen := get_viewport().get_visible_rect()
+	var needs_panels := false
 	if not _match_id.is_empty() and not _match_finished:
 		var canvas := get_viewport().get_canvas_transform()
-		for player_id: int in _player_views:
-			if _side_of(player_id) != ArtStyle.Side.SQUAD:
+		for player_id in _squadmate_ids:
+			if not _player_views.has(player_id):
 				continue
 			var player := _player_views[player_id]
 			var state := SquadMarker.State.ALIVE
@@ -1099,8 +1268,16 @@ func _update_squad_markers() -> void:
 				if not player.visible:
 					continue
 				state = SquadMarker.State.FALLEN
-			mates.append({"id": player_id, "state": state, "at": canvas * player.global_position})
-	_squad_markers.update_markers(mates, get_viewport().get_visible_rect(), _screen_panel_rects())
+			var at := canvas * player.global_position
+			mates.append({"id": player_id, "state": state, "at": at})
+			var marker := _squad_markers.marker_for(player_id)
+			var shown := marker != null and marker.visible and not marker.is_fading()
+			var margin := -SquadMarkers.HIDE_INSIDE if shown else SquadMarkers.SHOW_OUTSIDE
+			needs_panels = needs_panels or not screen.grow(margin).has_point(at)
+	var panels: Array[Rect2] = []
+	if needs_panels:
+		panels = _screen_panel_rects()
+	_squad_markers.update_markers(mates, screen, panels)
 
 
 ## Where the HUD, the minimap and the knockout and spectator panels are on screen, for the squad markers.
@@ -1118,30 +1295,15 @@ func _screen_panel_rects() -> Array[Rect2]:
 
 ## Shows you and your squadmates who are still in (including active ghosts) on the minimap (#121, #112).
 func _update_map_overlay(snapshot: Dictionary) -> void:
-	var squadmates: Array[Vector2i] = []
-	var ghost_squadmates: Array[Vector2i] = []
 	var me := Vector2i(-1, -1)
-	var self_is_ghost := false
-	for state: Dictionary in snapshot.players:
-		var player_id := int(state.playerId)
-		var tile := Vector2i(int(state.x), int(state.y))
-		var ghost_state: Dictionary = _ghost_states.get(player_id, {})
-		var is_ghost: bool = ghost_state.get("mode") == "ghost"
-		match _side_of(player_id):
-			ArtStyle.Side.SELF:
-				var is_gone: bool = not is_ghost and ghost_state.get("wasGhost") == true
-				var view: PlayerView = _player_views.get(player_id)
-				var hidden_marker := view != null and view.is_knocked_out() and not view.visible
-				if not is_gone and not hidden_marker:
-					me = tile
-					self_is_ghost = is_ghost
-			ArtStyle.Side.SQUAD:
-				if int(state.get("hp", HudView.ProtocolV0.MAX_HEARTS)) > 0:
-					squadmates.append(tile)
-				elif is_ghost:
-					ghost_squadmates.append(tile)
+	var view: PlayerView = _player_views.get(_local_player_id)
+	var self_is_ghost := view != null and view.is_ghost()
+	if view != null and not view.is_ghost_gone():
+		if self_is_ghost or not view.is_knocked_out() or (
+				not _final_warning_started and not _match_finished and not _map.is_collapsed_at(view.position)):
+			me = _local_server_tile
 	var self_color := ArtStyle.GHOST_TINT if self_is_ghost else ArtStyle.SELF_COLOR
-	_map_overlay.show_players(me, squadmates, self_color, ghost_squadmates)
+	_map_overlay.show_players(me, _mate_tiles, self_color, _ghost_mate_tiles)
 	_map_overlay.show_collapse_warning(snapshot.get("collapseWarning"))
 
 
@@ -1153,28 +1315,26 @@ func _optional_ms(match_start: Dictionary, key: String, minimum: int) -> int:
 	return -1
 
 
-func _apply_entities(snapshot: Dictionary, ghost_play_ended: bool) -> void:
+func _apply_entities(snapshot: Dictionary, ghost_play_ended: bool, pending: SnapshotBatch, now: float) -> void:
 	_fallen.clear()
 	_refresh_bomb_cells(snapshot.get("bombs", []))
 	var local_state: Dictionary = {}
-	var present_players: Dictionary[int, bool] = {}
+	_hud_players.clear()
 	var tick := int(snapshot.tick)
-	var now := _now_ms()
-	# The server holds tick 0 through the countdown. The clock starts with the first tick after it, so it does not take
-	# that pause for time passing at tick 0.
-	if tick > 0 or _start_countdown_ends_ms < 0.0:
-		_clock.observe(tick, now)
-	# Others who spawned, were knocked out, changed ghost mode or jumped: put on their tile at once.
-	var placed := _remote_interpolator.push_snapshot(tick, snapshot.players, _local_player_id, _ghost_states)
+	_alive_count = 0
+	_mate_tiles.clear()
+	_ghost_mate_tiles.clear()
+	_active_remote_ids.clear()
 	for state: Dictionary in snapshot.players:
 		var player_id := int(state.playerId)
-		if present_players.has(player_id):
+		if _hud_players.has(player_id):
 			continue
-		present_players[player_id] = true
+		_hud_players[player_id] = state
 		var player: PlayerView = _player_views.get(player_id)
 		# A player seen for the first time may already be knocked out (after a reconnect): no knockout sound.
 		var is_new := player == null
 		if is_new:
+			_spectator_pool_dirty = true
 			player = PLAYER_SCENE.instantiate() as PlayerView
 			_players.add_child(player)
 			player.configure(_display_names.get(player_id, ""), player_id == _local_player_id)
@@ -1189,29 +1349,52 @@ func _apply_entities(snapshot: Dictionary, ghost_play_ended: bool) -> void:
 		var facing := str(state.facing)
 		# Servers without combat send no hp: 3 hearts, never invulnerable (shared/protocol-v0.md).
 		var knocked_out := int(state.get("hp", 3)) == 0 or state.has("knockout")
-		if knocked_out and player_id == _local_player_id:
-			local_state = state
+		if not knocked_out:
+			_alive_count += 1
+		if player_id == _local_player_id:
+			if knocked_out:
+				local_state = state
+			if _predict_local(state, snapshot, now) or pending.local_placed or is_new:
+				_place(player_id, player, tile, facing)
+			for feedback in pending.opening_feedback:
+				_apply_local_feedback(feedback.state, feedback.elapsed)
+			_apply_local_feedback(state, int(snapshot.get("elapsedMs", -1)))
+		else:
+			if player_id in _squadmate_ids:
+				if not knocked_out:
+					_mate_tiles.append(tile)
+				elif is_ghost:
+					_ghost_mate_tiles.append(tile)
+			if pending.placed.has(player_id):
+				# A spawn or jump earlier in the drain can have buffered steps after it.
+				var placement: Dictionary = pending.placed[player_id]
+				_place(player_id, player, placement.tile, placement.facing)
+			elif is_new:
+				_place(player_id, player, tile, facing)
+			if not knocked_out or is_ghost:
+				var track: Dictionary = _remote_interpolator._players[player_id]
+				if not track.slides.is_empty() or not track.turns.is_empty() or player.is_sliding() \
+						or _followers[player_id].position != Vector2(tile) or player.get_facing() != facing:
+					_active_remote_ids.append(player_id)
 
+		if knocked_out and player.is_knocked_out():
+			continue
 		var curse: Variant = state.get("curse", {})
 		var curse_type := str(curse.get("type", "")) if curse is Dictionary else ""
 		var curse_remaining_ms := int(curse.get("remainingMs", 0)) if curse is Dictionary else 0
-		if player_id == _local_player_id:
-			var power_ups: Variant = state.get("powerUps", {})
-			var speed := int(power_ups.get("speed", 0)) if power_ups is Dictionary else 0
-			var ack_seq := int(snapshot.get("ackSeq", 0))
-			if _local_predictor.on_snapshot(tick, ack_seq, tile, facing, speed, is_ghost, knocked_out, now,
-					curse_type, curse_remaining_ms) or is_new:
-				_place(player_id, player, tile, facing)
-		elif is_new or placed.has(player_id):
-			_place(player_id, player, tile, facing)
-
 		if knocked_out != player.is_knocked_out():
-			var by_you := knocked_out and not is_new and player_id != _local_player_id \
+			var fell: bool = knocked_out and (not is_new or pending.initially_alive.has(player_id)
+				or pending.credited_knockouts.has(player_id)
+				or (_aoi_alive_ids != null and snapshot.get("fullEntityState") == false
+					and int(state.get("knockout", {}).get("tick", -1)) == tick))
+			var by_you: bool = fell and player_id != _local_player_id \
 					and int(state.get("knockout", {}).get("ownerPlayerId", 0)) == _local_player_id
 			# Before the celebration: set_knocked_out snaps the player onto their tile, so the burst is where they
 			# fell, not where they were still sliding from.
 			player.set_knocked_out(knocked_out)
-			if knocked_out and not is_new:
+			_spectator_pool_dirty = true
+			_markers_dirty = true
+			if fell:
 				_fallen.append({"tile": tile, "view": player, "sound": by_you or player_id == _local_player_id})
 			if by_you and not _results.is_spectating():
 				_play_sfx(&"play_knockout")
@@ -1224,25 +1407,27 @@ func _apply_entities(snapshot: Dictionary, ghost_play_ended: bool) -> void:
 			invulnerable_ms = float(state.get("invulnerableUntilMs", 0)) - float(snapshot.elapsedMs)
 		player.set_invulnerable(invulnerable_ms / 1000.0)
 
-	for player_id: int in _player_views.keys():
-		if not present_players.has(player_id):
-			var player := _player_views[player_id]
-			_players.remove_child(player)
-			player.queue_free()
-			_player_views.erase(player_id)
-			_followers.erase(player_id)
-			_remote_interpolator.remove_player(player_id)
+	if _hud_players.size() != _player_views.size():
+		_spectator_pool_dirty = true
+		for player_id: int in _player_views.keys():
+			if not _hud_players.has(player_id):
+				var player := _player_views[player_id]
+				_players.remove_child(player)
+				player.queue_free()
+				_player_views.erase(player_id)
+				_followers.erase(player_id)
+				_remote_interpolator.remove_player(player_id)
 
-	apply_bombs(snapshot.get("bombs", []))
-	apply_explosions(snapshot.get("explosions", []))
+	apply_bombs(snapshot.get("bombs", []), pending.audible_bomb)
+	apply_explosions(snapshot.get("explosions", []), pending.audible_explosion)
 	_update_match_status(snapshot, local_state)
 	# The server's first tick after the countdown ends it here, if it comes before the countdown runs out here. Last, so
 	# the keys it lets through start from this tick's clock and player, and a match that ended during the countdown has
 	# already cancelled it.
 	if tick > 0:
 		_end_start_countdown()
-	_update_overlaps()
-	if _results.visible:
+	if _results.visible and _spectator_pool_dirty:
+		_spectator_pool_dirty = false
 		_update_spectator_candidates()
 
 
@@ -1261,11 +1446,10 @@ func _move_players(delta: float) -> bool:
 	if me != null:
 		_local_predictor.set_can_control(_can_control_player())
 		moved = _move_player(_local_player_id, me, _local_predictor.update(now, _can_enter_tile), delta)
-	for player_id: int in _player_views:
-		if player_id != _local_player_id:
-			var where := _remote_interpolator.sample(player_id, now)
-			if not where.is_empty() and _move_player(player_id, _player_views[player_id], where, delta):
-				moved = true
+	for player_id in _active_remote_ids:
+		var where := _remote_interpolator.sample(player_id, now)
+		if not where.is_empty() and _move_player(player_id, _player_views[player_id], where, delta):
+			moved = true
 	return moved
 
 
@@ -1324,6 +1508,10 @@ func _now_ms() -> float:
 
 func _local_can_pass_bombs() -> bool:
 	return _local_hp > 0 and bool(_local_power_ups.get("bombPass", false))
+
+
+func _remote_can_enter(tile: Vector2i, bomb_pass: bool) -> bool:
+	return _map.is_floor_tile(tile) and (bomb_pass or not _bomb_cells.has(tile))
 
 
 func _can_enter_tile(tile: Vector2i) -> bool:
@@ -1439,7 +1627,8 @@ func _show_match_result(snapshot: Dictionary, result: Dictionary, was_ghost: boo
 	_clear_spectator_focus()
 	_can_return_as_ghost = false
 	_showing_ghost_end_notice = false
-	_update_overlaps()
+	_markers_dirty = true
+	_overlaps_dirty = true
 	_cancel_start_countdown()
 	_input_handler.stop()
 	_match_menu.close()
@@ -1498,6 +1687,8 @@ func _update_warning_cues(warning: Variant, final_stage_started: bool, collapsed
 		_collapse_last_tick_second = 4
 		_was_in_collapse_danger = false
 		_escape_route_cache_key = ""
+		_last_cue_ref_tile = _collapse_audio_reference_tile()
+		_last_cue_warning_inset = warning_inset
 		var dist := _distance_to_collapse_warning()
 		_last_warning_distance_tiles = dist
 		_play_sfx(&"play_collapse_rumble", [_collapse_attenuation_db(dist)])
@@ -1544,8 +1735,11 @@ func _update_collapse_personal_cue() -> void:
 	var me: PlayerView = _player_views.get(_local_player_id)
 	var alive_local := me != null and not me.is_knocked_out() and not watching
 	var ref_tile := _collapse_audio_reference_tile()
-	var dist := warning_view.distance_to_warning_band(ref_tile)
-	_last_warning_distance_tiles = dist
+	if ref_tile != _last_cue_ref_tile or _last_cue_warning_inset != _last_warning_inset:
+		_last_cue_ref_tile = ref_tile
+		_last_cue_warning_inset = _last_warning_inset
+		_last_warning_distance_tiles = warning_view.distance_to_warning_band(ref_tile)
+	var dist := _last_warning_distance_tiles
 
 	var in_danger := false
 	var route: Dictionary = {}
@@ -1599,14 +1793,12 @@ func _update_collapse_personal_cue() -> void:
 
 
 func _on_map_tiles_changed(_tiles: Array[Vector2i]) -> void:
-	_escape_route_cache_key = ""
+	_escape_hazard_version += 1
+	_last_cue_warning_inset = -1
 
 
 func _cached_escape_route(local_tile: Vector2i, warning_view: CollapseWarningView) -> Dictionary:
-	var key := "%d,%d:%d:%d:%d" % [
-		local_tile.x, local_tile.y, _last_snapshot_tick,
-		_bomb_hazard_cells.size(), _explosion_hazard_cells.size(),
-	]
+	var key := "%d,%d:%d" % [local_tile.x, local_tile.y, _escape_hazard_version]
 	if key == _escape_route_cache_key and not _escape_route_cache.is_empty():
 		return _escape_route_cache
 	var hazards: Dictionary = {}
@@ -1765,7 +1957,7 @@ func _describe_knockout(knockout: Dictionary, local_state: Dictionary = {}) -> S
 
 ## Replaces the visible bombs for the active match (#105).
 ## Each entry expects {bombId, x, y, fuseRemainingMs} plus optional fuseDurationMs and blastCells or blastRange.
-func apply_bombs(bombs: Variant) -> void:
+func apply_bombs(bombs: Variant, spawned_audible_bomb: bool = false) -> void:
 	if not is_inside_tree() or not is_node_ready() or _match_id.is_empty():
 		return
 	if not (bombs is Array):
@@ -1778,7 +1970,6 @@ func apply_bombs(bombs: Variant) -> void:
 	var audible_rect := _audible_rect()
 	var present_bombs: Dictionary[int, bool] = {}
 	var next_bomb_hazards: Dictionary[Vector2i, bool] = {}
-	var spawned_audible_bomb := false
 
 	for entry: Variant in bombs:
 		if not (entry is Dictionary):
@@ -1837,14 +2028,16 @@ func apply_bombs(bombs: Variant) -> void:
 			bomb.queue_free()
 			_bomb_views.erase(bomb_id)
 
-	_bomb_hazard_cells = next_bomb_hazards
+	if _bomb_hazard_cells != next_bomb_hazards:
+		_escape_hazard_version += 1
+		_bomb_hazard_cells = next_bomb_hazards
 	if spawned_audible_bomb:
 		_play_sfx(&"play_bomb_place")
 
 
 ## Replaces the visible explosions for the active match (#105).
 ## Each entry expects {explosionId} plus cells (or blastCells), or {x, y, blastRange}, and optional remainingMs/durationMs.
-func apply_explosions(explosions: Variant) -> void:
+func apply_explosions(explosions: Variant, spawned_audible_explosion: bool = false) -> void:
 	if not is_inside_tree() or not is_node_ready() or _match_id.is_empty():
 		return
 	if not (explosions is Array):
@@ -1855,7 +2048,6 @@ func apply_explosions(explosions: Variant) -> void:
 	var audible_rect := _audible_rect()
 	var present_explosions: Dictionary[int, bool] = {}
 	var next_explosion_hazards: Dictionary[Vector2i, bool] = {}
-	var spawned_audible_explosion := false
 
 	for entry: Variant in explosions:
 		if not (entry is Dictionary):
@@ -1903,7 +2095,9 @@ func apply_explosions(explosions: Variant) -> void:
 			explosion.queue_free()
 			_explosion_views.erase(explosion_id)
 
-	_explosion_hazard_cells = next_explosion_hazards
+	if _explosion_hazard_cells != next_explosion_hazards:
+		_escape_hazard_version += 1
+		_explosion_hazard_cells = next_explosion_hazards
 	if spawned_audible_explosion:
 		_play_sfx(&"play_bomb_explode")
 
@@ -1961,7 +2155,7 @@ func _resolve_bomb_blast_cells(entry: Dictionary, cell: Vector2i) -> Array[Vecto
 		if not parsed.is_empty():
 			return parsed
 	if _is_non_negative_int(entry.get("blastRange")):
-		return _map.compute_blast_cells(cell, int(entry.get("blastRange")))
+		return _map.compute_blast_cells(cell, int(entry.get("blastRange")), entry.get("pierce") == true)
 	return [cell]
 
 
@@ -1996,11 +2190,22 @@ func _read_cells(raw_cells: Array) -> Array[Vector2i]:
 ## Updates stealth tint and rival visibility for living players standing on intact cover ("g") tiles (#289).
 ## Friendly players (self and squad) stay visible with a stealth tint; rivals are hidden unless within
 ## COVER_REVEAL_DISTANCE Manhattan tiles of a living squadmate, an active squad ghost, or the spectated target.
-func _update_cover_visibility() -> void:
+func _update_cover_visibility(bounds: Rect2) -> Array[int]:
+	var visible_ids: Array[int] = []
 	var tiles_by_id: Dictionary[int, Vector2i] = {}
 	var observer_tiles: Array[Vector2i] = []
 	for player_id: int in _player_views:
 		var player := _player_views[player_id]
+		if bounds.has_point(player.position):
+			visible_ids.append(player_id)
+		else:
+			if _markers_dirty and player.is_knocked_out() and not player.is_ghost_gone():
+				player.set_hidden_in_cover(false)
+				player.visible = player.is_ghost() or (not _final_warning_started and not _match_finished
+						and not _map.is_collapsed_at(player.position))
+			# A spotter just outside the viewport can still reveal someone at its edge.
+			if player_id != _local_player_id and player_id != _spectator_target_id and player_id not in _squadmate_ids:
+				continue
 		var tile := _map.tile_at_position(player.position)
 		tiles_by_id[player_id] = tile
 		var side := _side_of(player_id)
@@ -2011,7 +2216,7 @@ func _update_cover_visibility() -> void:
 		if is_friendly_spotter or is_spectated_spotter:
 			observer_tiles.append(tile)
 
-	for player_id: int in _player_views:
+	for player_id in visible_ids:
 		var player := _player_views[player_id]
 		if player.is_knocked_out():
 			player.set_in_cover(false)
@@ -2038,6 +2243,7 @@ func _update_cover_visibility() -> void:
 				break
 		player.set_in_cover(false)
 		player.set_hidden_in_cover(not revealed)
+	return visible_ids
 
 
 ## Where players stand on the same spot, shows only the one with the highest priority and puts the overlap
@@ -2045,11 +2251,14 @@ func _update_cover_visibility() -> void:
 ## a player sliding onto someone's tile stays visible until they get there, and players walking together
 ## keep their badge with them.
 func _update_overlaps() -> void:
-	_update_cover_visibility()
+	_last_overlap_rect = visible_world_rect()
+	var visible_ids := _update_cover_visibility(_last_overlap_rect.grow(float(_map.tile_size().y) * 2.0))
+	_overlaps_dirty = false
+	_markers_dirty = false
 	var players_by_spot: Dictionary[Vector2, Array] = {}
 	var spots: Array[Vector2] = []
 	var clear_knockouts := _final_warning_started or _match_finished
-	for player_id: int in _player_views:
+	for player_id in visible_ids:
 		var player := _player_views[player_id]
 		if player.is_hidden_in_cover():
 			player.visible = false

@@ -28,6 +28,7 @@ var _map: MapView
 var _area := ""
 var _area_notice_suppressed := false
 var _warning_active := false
+var _upload_pending := false
 ## Positions on the map, in tiles, and the colour of each dot. Yours is last, so it is on top.
 var _dots: Array[Dictionary] = []
 var _spectator_tile := NO_SPECTATOR_TILE
@@ -193,6 +194,13 @@ func _on_tiles_changed(tiles: Array[Vector2i]) -> void:
 		if not run.has_area():
 			return
 		_image.fill_rect(run, run_color)
+	if not _upload_pending:
+		_upload_pending = true
+		get_tree().process_frame.connect(_upload_minimap, CONNECT_ONE_SHOT)
+
+
+func _upload_minimap() -> void:
+	_upload_pending = false
 	if Vector2i(_texture.get_size()) == _image.get_size():
 		_texture.update(_image)
 	else:
@@ -207,13 +215,16 @@ func show_players(
 		self_color: Color = ArtStyle.SELF_COLOR,
 		ghost_squadmates: Array[Vector2i] = []
 ) -> void:
-	_dots.clear()
+	var dots: Array[Dictionary] = []
 	for ghost_mate in ghost_squadmates:
-		_dots.append({"tile": ghost_mate, "color": ArtStyle.GHOST_TINT})
+		dots.append({"tile": ghost_mate, "color": ArtStyle.GHOST_TINT})
 	for mate in squadmates:
-		_dots.append({"tile": mate, "color": ArtStyle.SQUAD_COLOR})
+		dots.append({"tile": mate, "color": ArtStyle.SQUAD_COLOR})
 	if tile.x >= 0 and tile.y >= 0:
-		_dots.append({"tile": tile, "color": self_color})
+		dots.append({"tile": tile, "color": self_color})
+	if dots == _dots:
+		return
+	_dots = dots
 	_marks.queue_redraw()
 
 	if tile.x < 0 or tile.y < 0:

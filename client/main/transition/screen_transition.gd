@@ -79,6 +79,8 @@ var _anim_time := 0.0
 var _last_click := Vector2(-1, -1)
 var _last_click_msec := -CLICK_MEMORY_MSEC
 var _rng := RandomNumberGenerator.new()
+## Holds the frozen picture while the cover closes, from _freeze() to _on_covered().
+var _freeze_viewport: SubViewport
 
 @onready var _frozen: TextureRect = $Frozen
 @onready var _cover: ColorRect = $Cover
@@ -245,6 +247,7 @@ func _on_covered() -> void:
 	_covered_at_msec = Time.get_ticks_msec()
 	_frozen.hide()
 	_frozen.texture = null
+	_free_frozen_picture()
 	if _finish_when_covered:
 		_reveal()
 
@@ -274,15 +277,45 @@ func _on_revealed() -> void:
 
 ## Copies what is on screen now into Frozen, so the screens can change under the cover while it closes.
 ## Headless runs (the checks) have nothing to copy and cover the live screen instead.
+##
+## The copy stays on the GPU (#429). A SubViewport that updates once draws the screen's texture into its own: Godot
+## draws a SubViewport before the window, so it copies the last frame shown, the old screen, even when the screens
+## change straight after begin(). get_image() read the screen back to the CPU instead, which stalls the page for a
+## frame while the GPU catches up, and then sent it back to the GPU as a new texture.
 func _freeze() -> void:
 	if DisplayServer.get_name() == "headless":
 		return
 	# The picture holds the game's area only, without the bars a window of another shape adds.
-	var image := get_viewport().get_texture().get_image()
-	if image == null or image.is_empty():
+	var viewport := get_viewport()
+	var screen := viewport.get_texture()
+	if screen == null:
 		return
-	_frozen.texture = ImageTexture.create_from_image(image)
+	# The texture's pixel size. Its get_size() is not that on a high-DPI Mac: it gave half.
+	var size := Vector2i((viewport.get_visible_rect().size * viewport.get_stretch_transform().get_scale()).round())
+	if size.x <= 0 or size.y <= 0:
+		return
+	_free_frozen_picture()
+	_freeze_viewport = SubViewport.new()
+	_freeze_viewport.name = "FrozenPicture"
+	_freeze_viewport.size = size
+	_freeze_viewport.disable_3d = true
+	_freeze_viewport.render_target_update_mode = SubViewport.UPDATE_ONCE
+	var copy := TextureRect.new()
+	copy.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	copy.texture = screen
+	copy.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	copy.size = Vector2(size)
+	_freeze_viewport.add_child(copy)
+	add_child(_freeze_viewport)
+	_frozen.texture = _freeze_viewport.get_texture()
 	_frozen.show()
+
+
+## Frees the frozen picture's SubViewport, and with it the screen-sized texture it holds.
+func _free_frozen_picture() -> void:
+	if _freeze_viewport != null:
+		_freeze_viewport.queue_free()
+		_freeze_viewport = null
 
 
 func _show_loading() -> void:
