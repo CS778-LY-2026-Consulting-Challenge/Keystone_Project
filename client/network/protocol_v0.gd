@@ -14,6 +14,21 @@ const POWER_UP_FLAGS := ["kick", "shield", "remote", "pierce"]
 ## Optional boolean flags added after #145 so older servers omitting them stay compatible (#318, #319, #320).
 const OPTIONAL_POWER_UP_FLAGS := ["bombPass", "throwGlove", "fastFuse"]
 const CURSE_TYPES := ["reverse", "slow", "no_bomb", "auto_bomb"]
+## Free-movement settings (#360) from shared/protocol-v0.md.
+const FREE_MOVE_UNITS_PER_TILE := 240
+const FREE_MOVE_DEFAULTS := {
+	"maxUnitsPerTick": 144,
+	"colliderRadius": 90,
+	"nudgeReach": 90,
+	"move2Fallback": true,
+	"hurtRadius": 12,
+}
+const FREE_MOVE_RANGES := {
+	"maxUnitsPerTick": [1, 239],
+	"colliderRadius": [1, 120],
+	"nudgeReach": [0, 120],
+	"hurtRadius": [0, 120],
+}
 
 
 static func is_safe_int(value: Variant, minimum := 0) -> bool:
@@ -22,6 +37,23 @@ static func is_safe_int(value: Variant, minimum := 0) -> bool:
 	if value is float:
 		return is_finite(value) and value >= minimum and value <= MAX_SAFE_INT and value == floor(value)
 	return false
+
+
+## Builds a client->server `input` message. Optional fields are omitted when unset so grid-mode payloads stay unchanged.
+static func build_input(
+		seq: int, move: String, place_bomb: bool, detonate := false, throw_bomb := false,
+		move2 := "", tick := -1
+) -> Dictionary:
+	var message := {"type": "input", "seq": seq, "move": move, "placeBomb": place_bomb}
+	if detonate:
+		message["detonate"] = true
+	if throw_bomb:
+		message["throwBomb"] = true
+	if not move2.is_empty() and move2 != "none":
+		message["move2"] = move2
+	if tick >= 0:
+		message["tick"] = tick
+	return message
 
 
 static func decode_fields(message: Dictionary, map_size: Vector2i) -> bool:
@@ -219,6 +251,9 @@ static func _read_match_start(message: Dictionary) -> bool:
 		return false
 	if message.has("symmetricFinal") and not message.symmetricFinal is bool:
 		return false
+	# Optional free-movement settings (#360); absent means grid movement.
+	if message.has("movement") and not _read_movement(message.movement):
+		return false
 	# Optional look and special ground of the map (#121).
 	if layout.has("name") and not _non_empty_string(layout.name):
 		return false
@@ -364,6 +399,17 @@ static func _read_player(player: Variant, map_size: Vector2i) -> bool:
 		return false
 	player.hp = int(hp)
 	player.invulnerableUntilMs = int(invulnerable_until)
+	if player.has("px") or player.has("py"):
+		if not _read_ints(player, ["px", "py"]):
+			return false
+		var max_px := (map_size.x - 1) * FREE_MOVE_UNITS_PER_TILE
+		var max_py := (map_size.y - 1) * FREE_MOVE_UNITS_PER_TILE
+		if player.px > max_px or player.py > max_py:
+			return false
+	if player.has("moving") and not (player.moving is bool):
+		return false
+	if player.has("pushing") and not (player.pushing is bool):
+		return false
 	if player.has("powerUps") and not _read_power_ups(player.powerUps):
 		return false
 	if player.has("curse") and not _read_curse(player.curse):
@@ -380,6 +426,30 @@ static func _read_player(player: Variant, map_size: Vector2i) -> bool:
 			return _read_ints(knockout, ["bombId", "ownerPlayerId", "ownerSquadId"], 1)
 		_:
 			return false
+
+
+## Optional match_start.movement (#360): validates free-movement settings and converts integer fields in place.
+static func _read_movement(movement: Variant) -> bool:
+	if not (movement is Dictionary):
+		return false
+	var mode: Variant = movement.get("mode")
+	if not (mode is String) or mode != "free":
+		return false
+	var units_per_tile: Variant = movement.get("unitsPerTile")
+	if not is_safe_int(units_per_tile, FREE_MOVE_UNITS_PER_TILE) or int(units_per_tile) != FREE_MOVE_UNITS_PER_TILE:
+		return false
+	movement["unitsPerTile"] = FREE_MOVE_UNITS_PER_TILE
+	for key: String in FREE_MOVE_RANGES:
+		var value: Variant = movement.get(key, FREE_MOVE_DEFAULTS[key])
+		var bounds: Array = FREE_MOVE_RANGES[key]
+		if not is_safe_int(value, bounds[0]) or int(value) > bounds[1]:
+			return false
+		movement[key] = int(value)
+	var move2_fallback: Variant = movement.get("move2Fallback", FREE_MOVE_DEFAULTS.move2Fallback)
+	if not (move2_fallback is bool):
+		return false
+	movement["move2Fallback"] = move2_fallback
+	return true
 
 
 ## Optional player.powerUps (#145): every count within its range and every flag a boolean.

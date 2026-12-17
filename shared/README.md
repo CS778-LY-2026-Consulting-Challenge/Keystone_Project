@@ -16,7 +16,7 @@ See [Protocol v0](protocol-v0.md) for the JSON v0 messages, field types, sequenc
 
 ## Free movement (#360)
 
-See [Free movement](protocol-v0.md#free-movement-360) for the fixed-point lane model, speeds, corner nudging, the optional `input` fields `tick` and `move2`, and `match_start.movement`, and [binary version 8](binary-snapshots.md#version-8-free-movement-360) for positions in snapshots. [How to play](game-rules.md#free-movement) explains the rules for players. [`movement-vectors.json`](movement-vectors.json) holds test vectors: the server and the client movement code must both reproduce every expected value exactly, so add a vector when you change a movement rule.
+See [Free movement](protocol-v0.md#free-movement-360) for the fixed-point 2D model, speeds, 90-unit default corner assist, the optional `input` fields `tick` and `move2`, and `match_start.movement`, and [binary v8 and v9 (v9 uses the freeMove flag)](binary-snapshots.md) for positions in snapshots. [How to play](game-rules.md#free-movement) explains the rules for players. [`movement-vectors.json`](movement-vectors.json) holds test vectors: the server and the client movement code must both reproduce every expected value exactly, so add a vector when you change a movement rule.
 
 ## Bomb rules (#101)
 

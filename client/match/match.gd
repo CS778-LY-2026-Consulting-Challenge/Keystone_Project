@@ -10,6 +10,7 @@ const InputHandler = preload("res://match/input_handler.gd")
 const MovementSim = preload("res://match/movement_sim.gd")
 const ServerClock = preload("res://match/server_clock.gd")
 const LocalPredictor = preload("res://match/local_predictor.gd")
+const FreePredictor = preload("res://match/free_predictor.gd")
 const RemoteInterpolator = preload("res://match/remote_interpolator.gd")
 const GridFollower = preload("res://match/grid_follower.gd")
 const ArtStyle = preload("res://match/art_style.gd")
@@ -35,6 +36,9 @@ const DROP_RADIUS := 2
 const CAMERA_PUNCH_ZOOM := 1.08
 const CAMERA_PUNCH_TIME := 0.3
 const BOMB_SCENE := preload("res://match/bomb/bomb.tscn")
+## The fuse a predicted bomb shows until the server confirms it (shared/bomb-rules.md): 2 s, or 1.2 s with Fast Fuse.
+const PREDICTED_FUSE_MS := 2000.0
+const PREDICTED_FAST_FUSE_MS := 1200.0
 const EXPLOSION_SCENE := preload("res://match/bomb/explosion.tscn")
 const HUD_SCENE := preload("res://match/hud/hud.tscn")
 const RESULTS_SCENE := preload("res://screens/results/results.tscn")
@@ -116,6 +120,12 @@ var _clock := ServerClock.new()
 var _local_predictor := LocalPredictor.new()
 var _remote_interpolator := RemoteInterpolator.new()
 var _followers: Dictionary[int, GridFollower] = {}
+## Free movement (#363): set when match_start has movement. Your player is then predicted by FreePredictor and drawn
+## at its position in units, and your bombs show at once as predicted bomb views until a snapshot confirms them.
+var _free_movement := false
+var _free_predictor := FreePredictor.new()
+## seq of the bomb press -> its bomb, shown before the server confirms it.
+var _predicted_bomb_views: Dictionary[int, BombView] = {}
 ## Checks set this to drive the match's clock by hand, in milliseconds. Below 0, the real clock is used.
 var clock_override_ms := -1.0
 var _overlap_badges: OverlapBadges
@@ -201,7 +211,9 @@ func _ready() -> void:
 	_input_handler = InputHandler.new()
 	add_child(_input_handler)
 	_input_handler.move_input_changed.connect(_on_move_input_changed)
+	_input_handler.free_input_sent.connect(_on_free_input_sent)
 	Connection.match_input_suspended.connect(_local_predictor.suspend_input)
+	Connection.match_input_suspended.connect(_free_predictor.suspend_input)
 	_overlap_badges = OverlapBadges.new()
 	add_child(_overlap_badges)
 	# The HUD has its own scene (#106), added here so match.tscn stays as it is.
@@ -609,6 +621,13 @@ func start_match(match_start: Dictionary, local_player_id: int) -> void:
 	_local_predictor.reset(tick_rate_hz, movement_speed, _clock, _terrain_at)
 	_remote_interpolator.reset(tick_rate_hz, movement_speed, _clock, _terrain_at, _remote_can_enter)
 	_followers.clear()
+	# Free movement (#363): match_start.movement, validated by ProtocolV0. Without it the grid rules apply.
+	var movement: Variant = match_start.get("movement")
+	_free_movement = movement is Dictionary and movement.get("mode") == "free"
+	if _free_movement:
+		_free_predictor.reset(tick_rate_hz, movement_speed, movement, _clock, _blocker_at, _terrain_at, _map.map_size())
+	_remote_interpolator.set_free_movement(_free_movement)
+	_input_handler.set_free_movement(_free_movement, _file_free_input)
 	_combat_stats = {}
 	_hud_players.clear()
 	_spectator_pool_dirty = true
@@ -711,6 +730,12 @@ func is_start_counting_down() -> bool:
 
 
 func _exit_tree() -> void:
+	if Engine.is_editor_hint():
+		return
+	if Connection.match_input_suspended.is_connected(_local_predictor.suspend_input):
+		Connection.match_input_suspended.disconnect(_local_predictor.suspend_input)
+	if Connection.match_input_suspended.is_connected(_free_predictor.suspend_input):
+		Connection.match_input_suspended.disconnect(_free_predictor.suspend_input)
 	_play_sfx(&"stop_match_music")
 
 
@@ -899,8 +924,9 @@ func _collect_batch_sounds(snapshot: Dictionary, pending: SnapshotBatch) -> void
 	var audible := _audible_rect()
 	if not pending.audible_bomb:
 		for bomb: Dictionary in snapshot.get("bombs", []):
-			if not _bomb_views.has(int(bomb.bombId)) and audible.has_point(_map.to_global(
-					_map.tile_center(Vector2i(int(bomb.x), int(bomb.y))))):
+			var bomb_cell := Vector2i(int(bomb.x), int(bomb.y))
+			if not _bomb_views.has(int(bomb.bombId)) and not _is_predicted_bomb_cell(bomb_cell) \
+					and audible.has_point(_map.to_global(_map.tile_center(bomb_cell))):
 				pending.audible_bomb = true
 				break
 	if not pending.audible_explosion:
@@ -930,6 +956,16 @@ func _predict_local(state: Dictionary, snapshot: Dictionary, now: float) -> bool
 	var power_ups: Dictionary = state.powerUps if state.get("powerUps") is Dictionary else {}
 	var curse: Dictionary = state.curse if state.get("curse") is Dictionary else {}
 	var ghost: Dictionary = _ghost_states.get(_local_player_id, {})
+	if _free_movement:
+		var bombs: Variant = snapshot.get("bombs", [])
+		return _free_predictor.on_snapshot(int(snapshot.tick), int(snapshot.get("ackSeq", 0)), {
+			"px": int(state.get("px", int(state.x) * FreePredictor.UNITS_PER_TILE)),
+			"py": int(state.get("py", int(state.y) * FreePredictor.UNITS_PER_TILE)),
+			"facing": str(state.facing), "speed": int(power_ups.get("speed", 0)), "ghost": ghost.get("mode") == "ghost",
+			"knocked_out": hp == 0 or state.has("knockout"), "bomb_pass": bool(power_ups.get("bombPass", false)),
+			"kick": bool(power_ups.get("kick", false)), "bombs": int(power_ups.get("bombs", 1)),
+			"curse_type": str(curse.get("type", "")), "curse_remaining_ms": int(curse.get("remainingMs", 0)),
+		}, bombs if bombs is Array else [], now, snapshot.players, _local_player_id)
 	return _local_predictor.on_snapshot(int(snapshot.tick), int(snapshot.get("ackSeq", 0)),
 			_local_server_tile, str(state.facing), int(power_ups.get("speed", 0)), ghost.get("mode") == "ghost",
 			hp == 0 or state.has("knockout"), now, str(curse.get("type", "")), int(curse.get("remainingMs", 0)))
@@ -1346,7 +1382,10 @@ func _apply_entities(snapshot: Dictionary, ghost_play_ended: bool, pending: Snap
 			if knocked_out:
 				local_state = state
 			if _predict_local(state, snapshot, now) or pending.local_placed or is_new:
-				_place(player_id, player, tile, facing)
+				if _free_movement:
+					_place_local_free(player)
+				else:
+					_place(player_id, player, tile, facing)
 			for feedback in pending.opening_feedback:
 				_apply_local_feedback(feedback.state, feedback.elapsed)
 			_apply_local_feedback(state, int(snapshot.get("elapsedMs", -1)))
@@ -1359,13 +1398,13 @@ func _apply_entities(snapshot: Dictionary, ghost_play_ended: bool, pending: Snap
 			if pending.placed.has(player_id):
 				# A spawn or jump earlier in the drain can have buffered steps after it.
 				var placement: Dictionary = pending.placed[player_id]
-				_place(player_id, player, placement.tile, placement.facing)
+				_place_at(player_id, player, placement.get("position", Vector2(placement.tile)), placement.facing)
 			elif is_new:
-				_place(player_id, player, tile, facing)
+				var latest: Variant = _remote_interpolator.latest_position(player_id)
+				_place_at(player_id, player, latest if latest != null else Vector2(tile), facing)
 			if not knocked_out or is_ghost:
-				var track: Dictionary = _remote_interpolator._players[player_id]
-				if not track.slides.is_empty() or not track.turns.is_empty() or player.is_sliding() \
-						or _followers[player_id].position != Vector2(tile) or player.get_facing() != facing:
+				if player.is_sliding() or player.get_facing() != facing \
+						or _remote_interpolator.needs_sampling(player_id, _followers[player_id].position):
 					_active_remote_ids.append(player_id)
 
 		if knocked_out and player.is_knocked_out():
@@ -1409,7 +1448,11 @@ func _apply_entities(snapshot: Dictionary, ghost_play_ended: bool, pending: Snap
 				_followers.erase(player_id)
 				_remote_interpolator.remove_player(player_id)
 
+	if _free_movement:
+		_adopt_confirmed_bombs()
 	apply_bombs(snapshot.get("bombs", []), pending.audible_bomb)
+	if _free_movement:
+		_sync_predicted_bombs()
 	apply_explosions(snapshot.get("explosions", []), pending.audible_explosion)
 	_update_match_status(snapshot, local_state)
 	# The server's first tick after the countdown ends it here, if it comes before the countdown runs out here. Last, so
@@ -1424,8 +1467,19 @@ func _apply_entities(snapshot: Dictionary, ghost_play_ended: bool, pending: Snap
 
 ## Each input sent to the server. The next frame draws its effect, as _process() runs after input events.
 func _on_move_input_changed(move: String, seq: int) -> void:
-	if not _match_id.is_empty():
+	if not _match_id.is_empty() and not _free_movement:
 		_local_predictor.on_input(move, seq, _now_ms())
+
+
+## Each input sent in a free movement match (#363), with the tick sent with it.
+func _on_free_input_sent(move: String, move2: String, place_bomb: bool, seq: int, tick: int) -> void:
+	if not _match_id.is_empty() and _free_movement:
+		_free_predictor.on_input(move, move2, place_bomb, seq, tick, _now_ms())
+
+
+## The tick to send with an input of move and move2, for InputHandler (#363).
+func _file_free_input(move: String, move2: String) -> int:
+	return _free_predictor.file_tick(move, move2, _now_ms()) if _free_movement else -1
 
 
 ## Draws you where the prediction has you now, and everyone else where the snapshot buffer has them (#97).
@@ -1434,14 +1488,58 @@ func _move_players(delta: float) -> bool:
 	var now := _now_ms()
 	var moved := false
 	var me: PlayerView = _player_views.get(_local_player_id)
-	if me != null:
+	if me != null and _free_movement:
+		_free_predictor.set_can_control(_can_control_player())
+		moved = _move_local_free(me, _free_predictor.update(now))
+		_sync_predicted_bombs()
+	elif me != null:
 		_local_predictor.set_can_control(_can_control_player())
 		moved = _move_player(_local_player_id, me, _local_predictor.update(now, _can_enter_tile), delta)
-	for player_id in _active_remote_ids:
+	for index in range(_active_remote_ids.size() - 1, -1, -1):
+		var player_id := _active_remote_ids[index]
 		var where := _remote_interpolator.sample(player_id, now)
-		if not where.is_empty() and _move_player(player_id, _player_views[player_id], where, delta):
+		if where.is_empty():
+			continue
+		if _free_movement:
+			if _move_remote_free(player_id, _player_views[player_id], where, delta):
+				moved = true
+			elif not _remote_interpolator.needs_sampling(player_id, _followers[player_id].position):
+				_active_remote_ids.remove_at(index)
+		elif _move_player(player_id, _player_views[player_id], where, delta):
 			moved = true
 	return moved
+
+
+## Moves a remote player directly in 2D toward where.position (in tiles) without snapping to tile lanes (#363).
+func _move_remote_free(player_id: int, player: PlayerView, where: Dictionary, delta: float) -> bool:
+	var follower: GridFollower = _followers.get(player_id)
+	if follower == null:
+		follower = GridFollower.new()
+		_followers[player_id] = follower
+	var target: Vector2 = where.position
+	var facing := str(where.facing)
+	if facing != player.get_facing():
+		player.set_facing(facing)
+	if not follower.placed:
+		follower.place(target)
+		player.place_at(_tile_point(target))
+		return false
+	var offset := target - follower.position
+	var distance := offset.length()
+	if distance <= GridFollower.EPSILON:
+		follower.position = target
+		if player.is_sliding():
+			player.show_motion(_tile_point(target), facing, false)
+		return false
+	if distance > GridFollower.SNAP_TILES:
+		follower.place(target)
+		player.place_at(_tile_point(target))
+		return true
+	var step := maxf(float(where.speed), 1.0) * GridFollower.CATCH_UP * maxf(delta, 0.0)
+	var direction := offset / distance
+	follower.position = target if step >= distance else follower.position + direction * step
+	player.show_motion(_tile_point(follower.position), _facing_of(direction), true)
+	return true
 
 
 ## Walks one player's sprite towards where = {position (in tiles), facing, speed (tiles a second)}.
@@ -1466,15 +1564,41 @@ func _move_player(player_id: int, player: PlayerView, where: Dictionary, delta: 
 	return moving
 
 
+## Draws you where the free movement prediction has you (#363): where = {position (in units), facing, moving, pushing}.
+## Wall-push visual/audio polish (lean, dust, bump) is left to its dedicated follow-up issue. Returns true if you moved.
+func _move_local_free(player: PlayerView, where: Dictionary) -> bool:
+	var facing := str(where.facing)
+	if facing != player.get_facing():
+		player.set_facing(facing)
+	var at := _units_point(where.position)
+	var moving := not player.position.is_equal_approx(at)
+	if moving or player.is_sliding():
+		player.show_motion(at, facing, moving)
+	return moving
+
+
+## Puts you where the free movement prediction has you at once (#363): a spawn, a knockout, a ghost landing, a resume
+## or a correction too long to draw.
+func _place_local_free(player: PlayerView) -> void:
+	var where := _free_predictor.update(_now_ms())
+	player.set_facing(str(where.facing))
+	player.place_at(_units_point(where.position))
+
+
 ## Puts a player on a tile at once: a spawn, a knockout, a ghost landing or a jump.
 func _place(player_id: int, player: PlayerView, tile: Vector2i, facing: String) -> void:
+	_place_at(player_id, player, Vector2(tile), facing)
+
+
+## Puts a player at a point in tiles at once, as _place() does. With free movement the point can be between tiles.
+func _place_at(player_id: int, player: PlayerView, position: Vector2, facing: String) -> void:
 	var follower: GridFollower = _followers.get(player_id)
 	if follower == null:
 		follower = GridFollower.new()
 		_followers[player_id] = follower
-	follower.place(Vector2(tile))
+	follower.place(position)
 	player.set_facing(facing)
-	player.place_at(_map.tile_center(tile))
+	player.place_at(_tile_point(position))
 
 
 ## A point in tiles, where tile (x, y) is Vector2(x, y), in this node's pixels.
@@ -1485,6 +1609,11 @@ func _tile_point(point: Vector2) -> Vector2:
 	if absf(part.x) < 0.0005 and absf(part.y) < 0.0005:
 		return centre
 	return centre + (_map.tile_center(tile + Vector2i.ONE) - centre) * part
+
+
+## A position in free movement units (240 a tile, tile (x, y) centred on (x * 240, y * 240)) in this node's pixels.
+func _units_point(units: Vector2) -> Vector2:
+	return _tile_point(units / float(FreePredictor.UNITS_PER_TILE))
 
 
 static func _facing_of(direction: Vector2) -> String:
@@ -1507,6 +1636,17 @@ func _remote_can_enter(tile: Vector2i, bomb_pass: bool) -> bool:
 
 func _can_enter_tile(tile: Vector2i) -> bool:
 	return _map.is_floor_tile(tile) and (_local_can_pass_bombs() or not _bomb_cells.has(tile))
+
+
+## What blocks a tile for free movement, ignoring bombs (free_movement_sim.gd): "edge" outside the map, "hole" for a
+## collapsed tile, "wall" for solid and breakable walls, "" for floor and power-ups.
+func _blocker_at(x: int, y: int) -> String:
+	var tile := Vector2i(x, y)
+	if not _map.is_in_bounds(tile):
+		return "edge"
+	if _map.is_floor_tile(tile):
+		return ""
+	return "hole" if _map.tile_at(tile) == "~" else "wall"
 
 
 func _terrain_at(tile: Vector2i) -> String:
@@ -2079,6 +2219,69 @@ func _clear_bombs() -> void:
 		bomb.queue_free()
 	_bomb_views.clear()
 	_bomb_hazard_cells.clear()
+	for bomb: BombView in _predicted_bomb_views.values():
+		_bombs.remove_child(bomb)
+		bomb.queue_free()
+	_predicted_bomb_views.clear()
+
+
+## Free movement (#363): a predicted bomb that a snapshot confirmed becomes that real bomb, so the same view stays on
+## screen and apply_bombs() updates it instead of drawing a second one.
+func _adopt_confirmed_bombs() -> void:
+	var confirmed := _free_predictor.take_confirmed_bombs()
+	for seq: int in confirmed:
+		var view: BombView = _predicted_bomb_views.get(seq)
+		if view == null:
+			continue
+		_predicted_bomb_views.erase(seq)
+		var bomb_id := confirmed[seq]
+		if _bomb_views.has(bomb_id):
+			_bombs.remove_child(view)
+			view.queue_free()
+		else:
+			_bomb_views[bomb_id] = view
+
+
+## Free movement (#363): shows each bomb you pressed Space for and the server has not confirmed yet, on the tile the
+## prediction says it will use, and removes those the prediction no longer has.
+func _sync_predicted_bombs() -> void:
+	var predicted := _free_predictor.predicted_bombs()
+	if predicted.is_empty() and _predicted_bomb_views.is_empty():
+		return
+	for seq: int in _predicted_bomb_views.keys():
+		if not predicted.has(seq):
+			var stale := _predicted_bomb_views[seq]
+			_bombs.remove_child(stale)
+			stale.queue_free()
+			_predicted_bomb_views.erase(seq)
+	var tile_size := float(_map.tile_size().y)
+	for seq: int in predicted:
+		var cell: Vector2i = predicted[seq].cell
+		var view: BombView = _predicted_bomb_views.get(seq)
+		if view != null and view.get_cell() == cell:
+			continue
+		var fuse_ms := PREDICTED_FAST_FUSE_MS if bool(_local_power_ups.get("fastFuse", false)) else PREDICTED_FUSE_MS
+		var fuse_duration_ms := fuse_ms
+		var blast_cells := _map.compute_blast_cells(cell, int(_local_power_ups.get("range", 1)),
+			bool(_local_power_ups.get("pierce", false)))
+		if view == null:
+			view = BOMB_SCENE.instantiate() as BombView
+			_bombs.add_child(view)
+			_predicted_bomb_views[seq] = view
+			if _audible_rect().has_point(_map.to_global(_map.tile_center(cell))):
+				_play_sfx(&"play_bomb_place")
+		else:
+			fuse_ms = view.get_fuse_remaining_ms()
+			fuse_duration_ms = view.get_fuse_duration_ms()
+		view.position = _map.tile_center(cell)
+		view.configure(cell, fuse_ms, fuse_duration_ms, blast_cells, tile_size, _camera_zoom())
+
+
+func _is_predicted_bomb_cell(cell: Vector2i) -> bool:
+	for view: BombView in _predicted_bomb_views.values():
+		if view.get_cell() == cell:
+			return true
+	return false
 
 
 func _clear_explosions() -> void:

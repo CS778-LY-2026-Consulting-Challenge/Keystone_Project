@@ -7,6 +7,10 @@ extends RefCounted
 ## than the recent jitter, so the snapshot with a step has nearly always arrived before the slide is due. Turns on
 ## the spot wait for the render tick too. Spawns, knockouts, ghost mode changes and jumps of more than one tile are
 ## not buffered: push_snapshot() returns them so match.gd puts the player there at once.
+##
+## In a free movement match (set_free_movement(), #363) players have positions between tiles: each snapshot's px and
+## py become a sample, and players are drawn between the samples on either side of the render tick. Walking smoothly
+## through late snapshots is #364.
 
 const MovementSim = preload("res://match/movement_sim.gd")
 const ServerClock = preload("res://match/server_clock.gd")
@@ -22,6 +26,8 @@ const BUFFER_SLEW := 2.0
 const HISTORY_TICKS := 8.0
 ## Limit how far a player may need to walk back if a late snapshot reveals a stop.
 const MAX_EXTRAPOLATE_TILES := 0.5
+## Position units per tile in a free movement match (match_start.movement.unitsPerTile).
+const FREE_UNITS_PER_TILE := 240
 
 var _clock: ServerClock
 var _tick_rate_hz := MovementSim.DEFAULT_TICK_RATE_HZ
@@ -32,8 +38,10 @@ var _buffer := 1.0
 var _buffer_target := 1.0
 var _buffer_at_ms := -1.0
 var _render_tick := 0.0
+var _free := false
 
-## player_id -> {tile: Vector2i (latest), knocked_out, is_ghost, speed: int, slow_until_tick: int, step_ticks: float,
+## player_id -> {tile: Vector2i (latest), position: Vector2 (latest, in tiles), samples: Array[{tick, position}] (free
+## movement only), knocked_out, is_ghost, speed: int, slow_until_tick: int, step_ticks: float,
 ## last_step_dir, last_step_end, last_seen_tick, bomb_pass, slides: Array[{start, end, from: Vector2i, to: Vector2i}],
 ## turns: Array[{tick, facing}], facing (shown)}
 var _players: Dictionary[int, Dictionary] = {}
@@ -53,7 +61,13 @@ func reset(
 	_buffer_target = 1.0
 	_buffer_at_ms = -1.0
 	_render_tick = 0.0
+	_free = false
 	_players.clear()
+
+
+## Free movement (#363): players are drawn at their px and py. Call after reset().
+func set_free_movement(enabled: bool) -> void:
+	_free = enabled
 
 
 func get_buffer_ticks() -> float:
@@ -64,8 +78,8 @@ func remove_player(player_id: int) -> void:
 	_players.erase(player_id)
 
 
-## Takes the other players from a snapshot. Returns player_id -> {tile, facing} for each player to put on their tile
-## at once. ghost_states is the snapshot's ghostStates.
+## Takes the other players from a snapshot. Returns player_id -> {tile, facing, position (in tiles)} for each player
+## to put on their tile, or at their position, at once. ghost_states is the snapshot's ghostStates.
 func push_snapshot(tick: int, players: Array, local_player_id: int, ghost_states: Dictionary) -> Dictionary:
 	var placed := {}
 	var present: Dictionary[int, bool] = {}
@@ -93,22 +107,46 @@ func push_snapshot(tick: int, players: Array, local_player_id: int, ghost_states
 		var slow_until_tick := tick + ceili(float(curse_remaining_ms) * float(_tick_rate_hz) / 1000.0) if cursed_slow else -1
 		var step_ticks := MovementSim.step_interval_ticks(_move_interval, speed, is_ghost, _terrain_of(tile), cursed_slow)
 
+		var position := Vector2(tile)
+		if _free and state.has("px") and state.has("py"):
+			position = Vector2(float(state.px), float(state.py)) / float(FREE_UNITS_PER_TILE)
+
 		var known: Variant = _players.get(player_id)
 		var offset := Vector2i.ZERO if known == null else tile - Vector2i(known.tile)
+		var jumped := absi(offset.x) + absi(offset.y) > 1
+		if _free and known != null:
+			# Faster than one tile a tick is a jump: a ghost landing, or a long gap.
+			var moved: Vector2 = position - Vector2(known.position)
+			jumped = absf(moved.x) + absf(moved.y) > float(maxi(1, tick - int(known.last_seen_tick)))
 		if known == null or bool(known.knocked_out) != knocked_out or bool(known.is_ghost) != is_ghost \
-				or (knocked_out and not is_ghost) or absi(offset.x) + absi(offset.y) > 1:
-			if known == null or tile != Vector2i(known.tile) or bool(known.knocked_out) != knocked_out \
+				or (knocked_out and not is_ghost) or jumped:
+			if known == null or position != Vector2(known.position) or bool(known.knocked_out) != knocked_out \
 					or bool(known.is_ghost) != is_ghost:
-				placed[player_id] = {"tile": tile, "facing": facing}
-			_players[player_id] = {"tile": tile, "knocked_out": knocked_out, "is_ghost": is_ghost, "speed": speed,
-				"slow_until_tick": slow_until_tick, "step_ticks": step_ticks, "slides": [], "turns": [], "facing": facing,
+				placed[player_id] = {"tile": tile, "facing": facing, "position": position}
+			_players[player_id] = {"tile": tile, "position": position, "knocked_out": knocked_out, "is_ghost": is_ghost,
+				"speed": speed, "slow_until_tick": slow_until_tick, "step_ticks": step_ticks, "slides": [], "turns": [],
+				"samples": [{"tick": float(tick), "position": position}], "facing": facing,
 				"last_step_dir": Vector2i.ZERO, "last_step_end": -1.0, "last_seen_tick": tick, "bomb_pass": bomb_pass}
 			continue
 
 		var player: Dictionary = known
 		player.last_seen_tick = tick
 		player.bomb_pass = bomb_pass
-		if tile != Vector2i(player.tile):
+		if _free:
+			var samples: Array = player.samples
+			if samples.back().position == position and (samples.size() == 1 or samples[-2].position == position):
+				# Keep the start time of the next move current even while sampling is asleep.
+				samples.back().tick = float(tick)
+			elif float(samples.back().tick) == float(tick):
+				samples[-1].position = position
+			else:
+				samples.append({"tick": float(tick), "position": position})
+			# Players standing still are not sampled every frame: drop what the render tick has passed here too.
+			while samples.size() > 1 and (float(samples[1].tick) <= _render_tick or samples.size() > 64):
+				samples.pop_front()
+			player.tile = tile
+			player.position = position
+		elif tile != Vector2i(player.tile):
 			var slides: Array = player.slides
 			if not slides.is_empty() and float(slides.back().end) > float(tick):
 				# The server stepped again sooner than the last slide assumed: finish that one by now.
@@ -122,6 +160,7 @@ func push_snapshot(tick: int, players: Array, local_player_id: int, ghost_states
 			slides.append({"start": float(tick), "end": float(tick) + slide_ticks,
 				"duration": slide_ticks, "from": Vector2i(player.tile), "to": tile})
 			player.tile = tile
+			player.position = position
 			player.last_step_dir = offset
 			player.last_step_end = float(tick) + slide_ticks
 		elif player.last_step_dir != Vector2i.ZERO:
@@ -141,6 +180,19 @@ func push_snapshot(tick: int, players: Array, local_player_id: int, ghost_states
 	return placed
 
 
+## A buffered out-and-back still needs frames even when the newest position matches.
+func needs_sampling(player_id: int, follower: Vector2) -> bool:
+	var player := _players[player_id]
+	if not player.turns.is_empty() or not player.slides.is_empty() or player.position != follower:
+		return true
+	if not _free:
+		return false
+	for point: Dictionary in player.samples:
+		if point.position != follower:
+			return true
+	return false
+
+
 ## Where to draw a player at now_ms: {position: Vector2 in tiles, facing: String, speed: float, their walking speed in
 ## tiles a second}, or {} for a player not in the last snapshot.
 func sample(player_id: int, now_ms: float) -> Dictionary:
@@ -148,6 +200,8 @@ func sample(player_id: int, now_ms: float) -> Dictionary:
 	if player == null:
 		return {}
 	var render := _render_tick_at(now_ms)
+	if _free:
+		return _sample_free(player, render)
 	var slides: Array = player.slides
 	var position := Vector2(player.tile)
 	var step_ticks := float(player.step_ticks)
@@ -177,6 +231,29 @@ func sample(player_id: int, now_ms: float) -> Dictionary:
 	while not turns.is_empty() and float(turns[0].tick) <= render:
 		player.facing = turns.pop_front().facing
 	return {"position": position, "facing": str(player.facing), "speed": float(_tick_rate_hz) / step_ticks}
+
+
+## Free movement: interpolate directly in 2D between the samples on either side of the render tick.
+func _sample_free(player: Dictionary, render: float) -> Dictionary:
+	var samples: Array = player.samples
+	while samples.size() > 1 and float(samples[1].tick) <= render:
+		samples.pop_front()
+	var position: Vector2 = player.position
+	if not samples.is_empty():
+		position = samples[0].position
+		if samples.size() > 1 and render > float(samples[0].tick):
+			var t := (render - float(samples[0].tick)) / (float(samples[1].tick) - float(samples[0].tick))
+			position = Vector2(samples[0].position).lerp(samples[1].position, clampf(t, 0.0, 1.0))
+	var turns: Array = player.turns
+	while not turns.is_empty() and float(turns[0].tick) <= render:
+		player.facing = turns.pop_front().facing
+	return {"position": position, "facing": str(player.facing), "speed": float(_tick_rate_hz) / float(player.step_ticks)}
+
+
+## The newest position the snapshots gave a player, in tiles, or null for a player not in the last snapshot.
+func latest_position(player_id: int) -> Variant:
+	var player: Variant = _players.get(player_id)
+	return null if player == null else Vector2(player.position)
 
 
 func _may_enter(tile: Vector2i, bomb_pass: bool) -> bool:

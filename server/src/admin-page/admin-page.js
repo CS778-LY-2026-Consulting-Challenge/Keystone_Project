@@ -221,6 +221,15 @@ const STRINGS = {
 		on: 'on',
 		off: 'off',
 		'setting.map': 'Map',
+		'setting.movement': 'Movement mode',
+		'setting.movementFree': 'Free movement',
+		'setting.hurtRadius': 'Blast hurtbox radius',
+		'setting.colliderRadius': 'Wall collider radius',
+		'setting.nudgeReach': 'Corner assist',
+		unitUnits: 'units',
+		invalidMovement: 'Hurt radius and corner assist must be 0–120, and collider radius 1–120.',
+		freeMovement: ({ maxUnitsPerTick, colliderRadius = 90, nudgeReach, move2Fallback, hurtRadius }) =>
+			`Free · ${maxUnitsPerTick}/tick · collider ${colliderRadius} · nudge ${nudgeReach} · move2 ${t(move2Fallback ? 'on' : 'off')} · hurt radius ${hurtRadius}`,
 		'setting.movementSpeed': 'Movement speed (tiles/s)',
 		'setting.countdownMs': 'Lobby countdown',
 		'setting.matchDurationMs': 'Match length',
@@ -473,6 +482,15 @@ const STRINGS = {
 		on: '开',
 		off: '关',
 		'setting.map': '地图',
+		'setting.movement': '移动模式',
+		'setting.movementFree': '自由移动',
+		'setting.hurtRadius': '受击判定半径',
+		'setting.colliderRadius': '碰墙碰撞半径',
+		'setting.nudgeReach': '转角辅助',
+		unitUnits: '单位',
+		invalidMovement: '受击半径和转角辅助需为 0–120 的整数，碰撞半径需为 1–120 的整数。',
+		freeMovement: ({ maxUnitsPerTick, colliderRadius = 90, nudgeReach, move2Fallback, hurtRadius }) =>
+			`自由移动 · 每刻 ${maxUnitsPerTick} · 碰撞半径 ${colliderRadius} · 转角辅助 ${nudgeReach} · 备用方向${t(move2Fallback ? 'on' : 'off')} · 受击半径 ${hurtRadius}`,
 		'setting.movementSpeed': '移动速度（格/秒）',
 		'setting.countdownMs': '大厅倒计时',
 		'setting.matchDurationMs': '对局时长',
@@ -1381,7 +1399,10 @@ function showSettings(state) {
 
 	const rows = $('settings-rows');
 	rows.replaceChildren();
-	for (const [name, value] of Object.entries(next)) {
+	const names = Object.keys(next);
+	if (current?.movement && !next.movement) names.push('movement');
+	for (const name of names) {
+		const value = next[name];
 		const differs = Boolean(current) && JSON.stringify(current[name]) !== JSON.stringify(value);
 		const tr = row([t(`setting.${name}`), current ? formatSetting(name, current[name]) : '–', formatSetting(name, value)]);
 		if (differs) tr.cells[1].className = 'differs';
@@ -1390,7 +1411,12 @@ function showSettings(state) {
 }
 
 function editableSettings(next) {
+	const free = next.movement;
 	return {
+		movementFree: Boolean(free),
+		hurtRadius: free?.hurtRadius ?? 12,
+		colliderRadius: free?.colliderRadius ?? 90,
+		nudgeReach: free?.nudgeReach ?? 90,
 		ghostsEnabled: next.ghostsEnabled,
 		ghostBombCooldownMs: next.ghostBombCooldownMs,
 		botFillEnabled: next.botFillEnabled,
@@ -1401,7 +1427,11 @@ function editableSettings(next) {
 }
 
 function setSettingControl(name, value) {
-	if (name === 'ghostsEnabled') $('ghosts-enabled').checked = value;
+	if (name === 'movementFree') $('movement-free').checked = value;
+	else if (name === 'hurtRadius') $('hurt-radius').value = value;
+	else if (name === 'colliderRadius') $('collider-radius').value = value;
+	else if (name === 'nudgeReach') $('nudge-reach').value = value;
+	else if (name === 'ghostsEnabled') $('ghosts-enabled').checked = value;
 	else if (name === 'ghostBombCooldownMs') $('ghost-cooldown').value = value / 1000;
 	else if (name === 'botFillEnabled') $('bot-fill-enabled').checked = value;
 	else if (name === 'maxBots') $('max-bots').value = value;
@@ -1430,6 +1460,11 @@ function recordSettingEdits(values) {
 
 function renderSettingsState(values) {
 	if (!shownSettings) return;
+	$('movement-free').classList.toggle('changed', values.movementFree !== shownSettings.movementFree);
+	for (const [id, key] of [['hurt-radius', 'hurtRadius'], ['collider-radius', 'colliderRadius'], ['nudge-reach', 'nudgeReach']]) {
+		$(id).disabled = !values.movementFree;
+		$(id).classList.toggle('changed', values.movementFree && values[key] !== shownSettings[key]);
+	}
 	$('ghosts-enabled').classList.toggle('changed', values.ghostsEnabled !== shownSettings.ghostsEnabled);
 	$('ghost-cooldown').classList.toggle('changed', values.ghostBombCooldownMs !== shownSettings.ghostBombCooldownMs);
 	$('bot-fill-enabled').classList.toggle('changed', values.botFillEnabled !== shownSettings.botFillEnabled);
@@ -1441,15 +1476,26 @@ function renderSettingsState(values) {
 	updateCollapseSummary(values);
 }
 
+function withMovementDefaults(next) {
+	return {
+		movementFree: false,
+		hurtRadius: 12,
+		colliderRadius: 90,
+		nudgeReach: 90,
+		...next,
+	};
+}
+
 function fillSettingsForm(next) {
-	shownSettings = next;
+	shownSettings = withMovementDefaults(next);
 	editedSettings.clear();
-	for (const [name, value] of Object.entries(next)) setSettingControl(name, value);
+	for (const [name, value] of Object.entries(shownSettings)) setSettingControl(name, value);
 	lastSettingValues = settingsFormValues();
 	renderSettingsState(lastSettingValues);
 }
 
 function syncSettingsForm(next, submitted = null, submittedSeq = null) {
+	next = withMovementDefaults(next);
 	if (!shownSettings) return fillSettingsForm(next);
 	const values = settingsFormValues();
 	recordSettingEdits(values);
@@ -1483,10 +1529,19 @@ function readCollapseStartMs() {
 	return min * 60000 + Math.round(sec * 1000);
 }
 
+function readIntInput(id) {
+	const raw = String($(id).value).trim();
+	return raw === '' ? NaN : Number(raw);
+}
+
 function settingsFormValues() {
 	const maxBotsRaw = String($('max-bots').value).trim();
 	const collapseIntervalRaw = String($('collapse-interval').value).trim();
 	return {
+		movementFree: $('movement-free').checked,
+		hurtRadius: readIntInput('hurt-radius'),
+		colliderRadius: readIntInput('collider-radius'),
+		nudgeReach: readIntInput('nudge-reach'),
 		ghostsEnabled: $('ghosts-enabled').checked,
 		ghostBombCooldownMs: Math.round(Number($('ghost-cooldown').value) * 1000),
 		botFillEnabled: $('bot-fill-enabled').checked,
@@ -1573,8 +1628,34 @@ function saveSettings(event) {
 	const values = settingsFormValues();
 	recordSettingEdits(values);
 	const changed = {};
+	const movementKeys = new Set(['movementFree', 'hurtRadius', 'colliderRadius', 'nudgeReach']);
+	const tracked = {};
 	for (const [name, value] of Object.entries(values)) {
-		if (value !== shownSettings[name]) changed[name] = value;
+		if (value !== shownSettings[name]) {
+			tracked[name] = value;
+			if (!movementKeys.has(name)) changed[name] = value;
+		}
+	}
+	const movementChanged = Object.keys(tracked).some((name) => movementKeys.has(name));
+	if (movementChanged) {
+		if (values.movementFree) {
+			if (!Number.isSafeInteger(values.hurtRadius) || values.hurtRadius < 0 || values.hurtRadius > 120
+				|| !Number.isSafeInteger(values.colliderRadius) || values.colliderRadius < 1 || values.colliderRadius > 120
+				|| !Number.isSafeInteger(values.nudgeReach) || values.nudgeReach < 0 || values.nudgeReach > 120) {
+				return toast(t('invalidMovement'), true);
+			}
+			const base = lastState?.nextMatchSettings?.movement;
+			changed.movement = {
+				mode: 'free',
+				maxUnitsPerTick: base?.maxUnitsPerTick ?? 144,
+				colliderRadius: values.colliderRadius,
+				nudgeReach: values.nudgeReach,
+				move2Fallback: base?.move2Fallback ?? true,
+				hurtRadius: values.hurtRadius,
+			};
+		} else {
+			changed.movement = null;
+		}
 	}
 	if (Object.keys(changed).length === 0) return;
 	if (Object.hasOwn(changed, 'collapseStartMs') || Object.hasOwn(changed, 'collapseIntervalMs')) {
@@ -1582,7 +1663,7 @@ function saveSettings(event) {
 		if (error) return toast(error, true);
 	}
 	const submittedSeq = {};
-	for (const name of Object.keys(changed)) {
+	for (const name of Object.keys(tracked)) {
 		submittedSeq[name] = settingEditSeq[name] ?? 0;
 		inFlightSettings[name] = (inFlightSettings[name] ?? 0) + 1;
 	}
@@ -1598,7 +1679,7 @@ function saveSettings(event) {
 			throw error;
 		} finally {
 			if (mine === session) {
-				for (const name of Object.keys(changed)) {
+				for (const name of Object.keys(tracked)) {
 					if ((inFlightSettings[name] ?? 0) <= 1) delete inFlightSettings[name];
 					else inFlightSettings[name]--;
 				}
@@ -1607,9 +1688,9 @@ function saveSettings(event) {
 		}
 		if (mine !== session) return;
 		if (saved?.nextMatchSettings) {
-			syncSettingsForm(editableSettings(saved.nextMatchSettings), changed, submittedSeq);
+			syncSettingsForm(editableSettings(saved.nextMatchSettings), tracked, submittedSeq);
 		} else if (shownSettings) {
-			syncSettingsForm({ ...shownSettings, ...changed }, changed, submittedSeq);
+			syncSettingsForm({ ...shownSettings, ...tracked }, tracked, submittedSeq);
 		}
 	});
 }
@@ -1871,6 +1952,7 @@ function formatBytes(bytes) {
 
 function formatSetting(name, value) {
 	if (value === undefined) return '–';
+	if (name === 'movement') return t('freeMovement', value);
 	if (name === 'map') return `${value.name ?? 'arena'} (${value.width} × ${value.height})`;
 	if (typeof value === 'boolean') return value ? t('on') : t('off');
 	if (name === 'ghostBombCooldownMs') return `${value / 1000} ${t('seconds')}`;

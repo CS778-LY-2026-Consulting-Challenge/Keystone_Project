@@ -1,5 +1,8 @@
 import { directions } from './protocol.js';
 import {
+  colliderTiles, DEFAULT_COLLIDER_RADIUS, DEFAULT_HURT_RADIUS, hurtTiles, tileOf, UNITS_PER_TILE,
+} from './geometry.js';
+import {
   applyPowerUp, DEFAULT_ENABLED_POWER_UPS, hasEnabledPowerUps, isPowerUp, pickPowerUp, SLIDE_TICKS, START, THROW_DISTANCE,
 } from './power-ups.js';
 
@@ -239,14 +242,38 @@ function buildIslandCollapseGeometry(width, height, tiles) {
   return { legacy, symmetric: variant(true, legacy) };
 }
 
+// Where a player is (#362). A server player has a position (px, py) in units and its centre tile (x, y): with free
+// movement x = tileOf(px), on the grid px = x * 240. Where the two disagree, x and y win, so code and tests that move a
+// player by setting only x and y, such as `{ ...player, x, y }`, still act on that tile. A player with only px and py
+// works too.
+function playerUnits({ px, py, x, y }) {
+  return { px: unitsOn(px, x), py: unitsOn(py, y) };
+}
+
+function unitsOn(units, tile) {
+  if (units === undefined) return tile * UNITS_PER_TILE;
+  return tile === undefined || tileOf(units) === tile ? units : tile * UNITS_PER_TILE;
+}
+
+// The player's centre tile: the tile their bomb goes on, that they pick up from and that a collapse knocks them out on.
+function playerTile({ px, py, x, y }) {
+  return { x: x ?? tileOf(px), y: y ?? tileOf(py) };
+}
+
 export class Combat {
   constructor({ width, height, tiles, name }, tickMs, { coastlineCollapse = false, symmetricFinal = false, powerUpShare = 0,
     enabledPowerUps = DEFAULT_ENABLED_POWER_UPS, random = Math.random, fuseMs = FUSE_MS,
-    fastFuseMs = Math.min(FAST_FUSE_MS, fuseMs), defaultRange = START.range } = {}) {
+    fastFuseMs = Math.min(FAST_FUSE_MS, fuseMs), defaultRange = START.range,
+    colliderRadius = DEFAULT_COLLIDER_RADIUS, hurtRadius = DEFAULT_HURT_RADIUS } = {}) {
     // How long a fuse burns (normally and with Fast Fuse), and the blast range of a player with no blastRange of their own.
     this.fuseMs = fuseMs;
     this.fastFuseMs = fastFuseMs;
     this.defaultRange = defaultRange;
+    // Half-width of the square movement collider (match_start.movement.colliderRadius) for blocking sliding/thrown bombs.
+    this.colliderRadius = colliderRadius;
+    // Half-width of the hurtbox that blasts and erupting vents hit (match_start.movement.hurtRadius); 0 means the centre
+    // tile only. On the grid every player stands on a tile centre, where every allowed value (0-120) hits that tile alone.
+    this.hurtRadius = hurtRadius;
     this.width = width;
     this.height = height;
     this.tiles = Array.from(tiles);
@@ -308,8 +335,10 @@ export class Combat {
     return player?.fastFuse ? this.fastFuseMs : this.fuseMs;
   }
 
+  // Places a bomb on the player's centre tile. It fails if that tile already holds one, even when the player overlaps
+  // an open neighbour: a bomb never moves to another tile (#362).
   placeBomb(player, tick) {
-    const { x, y } = player;
+    const { x, y } = playerTile(player);
     if (!this.hasBombLeft(player) || !this.isOpenFloor(x, y)) return false;
     const tile = y * this.width + x;
     const fuseMs = this.fuseFor(player);
@@ -353,23 +382,29 @@ export class Combat {
     return true;
   }
 
-  // Tiles occupied by living players, including the tile a stepping player is still leaving.
+  // Tiles that stop sliding and thrown bombs: up to four tiles per living player's collider (#362) and,
+  // on the grid, the tile a stepping player is still leaving. Free movement has no steps, so it never sets stepEndsAtTick.
   occupiedTiles(tick, players) {
     const occupied = new Set();
     for (const player of players) {
       if (player.hp > 0) {
-        occupied.add(player.y * this.width + player.x);
+        const { px, py } = playerUnits(player);
+        for (const { x, y } of colliderTiles(px, py, this.colliderRadius)) {
+          if (this.inBounds(x, y)) occupied.add(y * this.width + x);
+        }
         if (player.stepEndsAtTick > tick) occupied.add(player.stepFromTile);
       }
     }
     return occupied;
   }
 
-  // Moves sliding bombs one tile through open floor. Living players block the path during a step.
+  // Moves sliding bombs one tile through open floor. Living players block the path, and keep a bomb they overlap.
   slideBombs(tick, players) {
-    const occupied = this.occupiedTiles(tick, players);
+    let occupied = null;
     for (const bomb of [...this.bombs.values()].sort((a, b) => a.bombId - b.bombId)) {
       if (!bomb.slide || bomb.slide.nextTick > tick) continue;
+      // Built for the first bomb due this tick, so most ticks skip it. Players stand still meanwhile, so one set serves all.
+      occupied ??= this.occupiedTiles(tick, players);
       const fromTile = bomb.y * this.width + bomb.x;
       const x = bomb.x + bomb.slide.dx, y = bomb.y + bomb.slide.dy;
       const tile = y * this.width + x;
@@ -391,7 +426,7 @@ export class Combat {
     }
   }
 
-  // Lobs a resting bomb under or directly in front of the player along their facing direction (#319).
+  // Lobs a resting bomb on the player's centre tile, or else the one next to it in their facing direction (#319).
   // Passes over walls, bombs and players; bounces forward 1 tile at a time if the landing tile is blocked,
   // stopping safely before map bounds or collapsed '~' tiles. Keeps fuse, owner, range and pierce.
   throwBomb(player, tick, players = []) {
@@ -400,12 +435,13 @@ export class Combat {
     if (!delta || (delta[0] === 0 && delta[1] === 0)) return false;
     const [dx, dy] = delta;
 
-    let fromX = player.x, fromY = player.y;
+    const centre = playerTile(player);
+    let fromX = centre.x, fromY = centre.y;
     let fromTile = fromY * this.width + fromX;
     let bomb = this.bombs.get(fromTile);
     if (!bomb || bomb.slide) {
-      fromX = player.x + dx;
-      fromY = player.y + dy;
+      fromX = centre.x + dx;
+      fromY = centre.y + dy;
       if (!this.inBounds(fromX, fromY)) return false;
       fromTile = fromY * this.width + fromX;
       bomb = this.bombs.get(fromTile);
@@ -455,13 +491,14 @@ export class Combat {
     return true;
   }
 
-  // Gives a player the power-up under them. Returns the tile change, or null.
+  // Gives a player the power-up on their centre tile. Returns the tile change, or null.
   collect(player, maxHearts, isBot = false, options = {}) {
-    const tile = player.y * this.width + player.x;
+    const { x, y } = playerTile(player);
+    const tile = y * this.width + x;
     const powerUp = this.tiles[tile];
     if (!isPowerUp(powerUp) || !applyPowerUp(player, powerUp, maxHearts, isBot, options)) return null;
     this.tiles[tile] = '.';
-    return { x: player.x, y: player.y, tile: '.' };
+    return { x, y, tile: '.' };
   }
 
   // Lays power-up tiles on the empty floor nearest (x, y) (#270): plain floor with no power-up, no bomb and no
@@ -508,6 +545,18 @@ export class Combat {
     return { x: tile % this.width, y: Math.floor(tile / this.width) };
   }
 
+  // The tiles on the map where a blast or an erupting vent hits the player (#362): their centre tile, plus the tile
+  // next to it while their hurtbox reaches into it. Testing these few against the burning tiles is cheaper than
+  // testing every burning tile against every player.
+  playerHurtTiles(player) {
+    const { px, py } = playerUnits(player);
+    const tiles = [];
+    for (const { x, y } of hurtTiles(px, py, this.hurtRadius)) {
+      if (this.inBounds(x, y)) tiles.push(y * this.width + x);
+    }
+    return tiles;
+  }
+
   collapseSafeMask(inset) {
     if (!this.islandDistSq) return null;
     let mask = this.safeMasks.get(inset);
@@ -546,8 +595,11 @@ export class Combat {
         }
       }
     }
+    // Only a sunk centre tile knocks a player out; one who merely overlaps a sunk neighbour can walk back (#362).
     for (const player of players) {
-      if (player.hp === 0 || this.tiles[player.y * this.width + player.x] !== '~') continue;
+      if (player.hp === 0) continue;
+      const { x, y } = playerTile(player);
+      if (this.tiles[y * this.width + x] !== '~') continue;
       player.hp = 0;
       player.curse = null;
       player.knockout = { cause: 'collapse', tick };
@@ -607,12 +659,16 @@ export class Combat {
     }
     for (const player of players) {
       if (player.hp === 0 || player.invulnerableUntilMs > elapsedMs) continue;
-      const nearbyBombs = hits.get(player.y * this.width + player.x);
-      if (!nearbyBombs) continue;
+      // A player between two tiles can be hit from either. They still lose one heart at most, and the lowest eligible
+      // bomb over all their hurt tiles takes the credit.
       let source;
-      for (const bomb of nearbyBombs) {
-        if (bomb.ownerPlayerId !== player.playerId && bomb.ownerSquadId === player.squadId) continue;
-        if (!source || bomb.bombId < source.bombId) source = bomb;
+      for (const tile of this.playerHurtTiles(player)) {
+        const nearbyBombs = hits.get(tile);
+        if (!nearbyBombs) continue;
+        for (const bomb of nearbyBombs) {
+          if (bomb.ownerPlayerId !== player.playerId && bomb.ownerSquadId === player.squadId) continue;
+          if (!source || bomb.bombId < source.bombId) source = bomb;
+        }
       }
       if (!source) continue;
 

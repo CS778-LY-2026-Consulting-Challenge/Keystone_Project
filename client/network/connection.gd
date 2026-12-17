@@ -49,6 +49,8 @@ const PLAYTEST_ROOM := "playtest"
 const PROTOCOL_VERSION := 0
 const ProtocolV0 := preload("res://network/protocol_v0.gd")
 const SnapshotCodec := preload("res://network/snapshot_codec.gd")
+## Opts into binary free-movement snapshots (version 8 or version 9 with freeMove bit, #363).
+const REQUEST_FREE_MOVEMENT := true
 const ACK_INTERVAL_MSEC := 150
 const SYNC_INTERVAL_MSEC := 750
 const RESUME_WINDOW_MSEC := 30000
@@ -361,18 +363,16 @@ func send(message: Dictionary) -> bool:
 	return _socket.send_text(JSON.stringify(data)) == OK
 
 
-## Sends an `input` message with the next `seq`. `seq` starts at 1 on each connection. `detonate` and `throwBomb` are
-## only sent when true, so older servers without those power-ups (#145, #319) see the same message as before.
-func send_input(move: String, place_bomb: bool, detonate := false, throw_bomb := false) -> bool:
+## Sends an `input` message with the next `seq`. `seq` starts at 1 on each connection. Optional fields (`detonate`,
+## `throwBomb`, `move2`, `tick`) are only included when set, so grid-mode messages and older servers stay unchanged.
+func send_input(
+		move: String, place_bomb: bool, detonate := false, throw_bomb := false,
+		move2 := "", tick := -1
+) -> bool:
 	if _socket == null or _socket.get_ready_state() != WebSocketPeer.STATE_OPEN:
 		return false
 	_input_seq += 1
-	var message := {"type": "input", "seq": _input_seq, "move": move, "placeBomb": place_bomb}
-	if detonate:
-		message["detonate"] = true
-	if throw_bomb:
-		message["throwBomb"] = true
-	return send(message)
+	return send(ProtocolV0.build_input(_input_seq, move, place_bomb, detonate, throw_bomb, move2, tick))
 
 
 func get_input_seq() -> int:
@@ -720,9 +720,24 @@ func _open_socket() -> void:
 	_socket = WebSocketPeer.new()
 	_socket.inbound_buffer_size = INBOUND_BUFFER_BYTES
 	_socket_opened_msec = Time.get_ticks_msec()
-	var url := server_url
+	var url := _build_socket_url(server_url)
+	var err := _socket.connect_to_url(url)
+	if err != OK:
+		push_warning("Connection: could not open %s (error %d)." % [server_url, err])
+		_socket = null
+		if _finding_match:
+			_stop(StopReason.LEFT if _cancel_matchmaking_pending else StopReason.MATCHMAKING_LOST)
+		else:
+			_schedule_retry()
+
+
+static func _build_socket_url(base_url: String, request_free_move := REQUEST_FREE_MOVEMENT) -> String:
+	var url := base_url
 	if not url.contains("snapshot="):
-		url += ("&" if url.contains("?") else "?") + "snapshot=binary-v2&squadRank=1&standings=1&collapseShape=1&symmetricFinal=1&powerUps=1&heal=1&bombPass=1&fastFuse=1&curses=1&aoi=1"
+		var snapshot_query := "snapshot=binary-v2&squadRank=1&standings=1&collapseShape=1&symmetricFinal=1&powerUps=1&heal=1&bombPass=1&fastFuse=1&curses=1&aoi=1"
+		if request_free_move:
+			snapshot_query += "&freeMove=1"
+		url += ("&" if url.contains("?") else "?") + snapshot_query
 	if not url.contains("ghosts="):
 		url += ("&" if url.contains("?") else "?") + "ghosts=1"
 	if not url.contains("ghostCooldown5s="):
@@ -742,14 +757,7 @@ func _open_socket() -> void:
 	# The match shows a 3, 2, 1 countdown while the server holds tick 0 (match_start.startCountdownMs).
 	if not url.contains("startCountdown="):
 		url += ("&" if url.contains("?") else "?") + "startCountdown=1"
-	var err := _socket.connect_to_url(url)
-	if err != OK:
-		push_warning("Connection: could not open %s (error %d)." % [server_url, err])
-		_socket = null
-		if _finding_match:
-			_stop(StopReason.LEFT if _cancel_matchmaking_pending else StopReason.MATCHMAKING_LOST)
-		else:
-			_schedule_retry()
+	return url
 
 
 ## Creates a room, joins one, or enters the matchmaking queue. After the first `joined` it always joins,
