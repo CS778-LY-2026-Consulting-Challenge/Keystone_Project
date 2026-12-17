@@ -60,7 +60,7 @@ var _max_units_per_tick := 144
 var _terrain_at: Callable = Callable()
 ## step_player()'s world and options. The world reads bombs through _bomb_at() at _replay_tick.
 var _world := {}
-var _options := {"budget": 0, "nudgeReach": 120, "move2Fallback": true}
+var _options := {"budget": 0, "colliderRadius": 90, "nudgeReach": 90, "move2Fallback": true}
 var _can_control := true
 
 ## The server's state at _auth_tick: px, py, facing, speed, ghost, knocked_out, bomb_pass, kick, curse_type,
@@ -125,7 +125,8 @@ func reset(
 	_max_units_per_tick = int(movement.get("maxUnitsPerTick", 144))
 	_options = {
 		"budget": 0,
-		"nudgeReach": int(movement.get("nudgeReach", 120)),
+		"colliderRadius": int(movement.get("colliderRadius", FreeMovementSim.DEFAULT_COLLIDER_RADIUS)),
+		"nudgeReach": int(movement.get("nudgeReach", FreeMovementSim.DEFAULT_NUDGE_REACH)),
 		"move2Fallback": bool(movement.get("move2Fallback", true)),
 	}
 	_terrain_at = terrain_at

@@ -138,14 +138,15 @@ Each snapshot's `players` array contains every player and replaces the previous 
 
 ### Free movement (#360)
 
-When `match_start` carries `movement` with `mode: "free"`, players move continuously along tile lanes instead of one tile per step. Without `movement`, the grid rules above apply. [How to play](game-rules.md#free-movement) describes the rules for players and [Bomb rules](bomb-rules.md) covers bomb placement, collision and hits. [`movement-vectors.json`](movement-vectors.json) holds test vectors: the server and the client prediction must both reproduce every expected value exactly.
+When `match_start` carries `movement` with `mode: "free"`, players move freely in 2D space instead of one tile per step or along locked tile lanes. Without `movement`, the grid rules above apply. [How to play](game-rules.md#free-movement) describes the rules for players and [Bomb rules](bomb-rules.md) covers bomb placement, collision and hits. [`movement-vectors.json`](movement-vectors.json) holds test vectors: the server and the client prediction must both reproduce every expected value exactly.
 
 | `movement` field | Value | Meaning |
 |---|---|---|
 | `mode` | `"free"` | Free movement is on. |
 | `unitsPerTile` | `240` | Position units per tile. Always `240` in this version, because [binary version 8](binary-snapshots.md#version-8-free-movement-360) sends positions in these units. |
 | `maxUnitsPerTick` | integer `1`–`239`, default `144` | Speed cap per tick. `144` is 12 tiles per second at 20 Hz. `tryMove` checks every tile the collider reaches on the way, so movement needs no sub-steps at any speed. |
-| `nudgeReach` | integer `120`–`239`, default `120` | How far, in units, corner nudging may move a player sideways to reach the farther lane. |
+| `colliderRadius` | integer `1`–`120`, default `90` | Half-width of the player's square movement collider (`90` = `0.75 × 0.75` tile). |
+| `nudgeReach` | integer `0`–`120`, default `90` | Maximum sideways distance, in units, that corner assist slides a player around a single clipped corner into an adjacent opening. `0` disables corner assist. |
 | `move2Fallback` | boolean, default `true` | Whether a blocked `move` falls back to `move2`. |
 | `hurtRadius` | integer `0`–`120`, default `48` | Half-width of the hurtbox for bomb blasts and erupting vents. `48` is 0.20 tile; `0` means the centre tile only. |
 
@@ -153,10 +154,10 @@ The server is the only source of these values. It can change them for a new matc
 
 #### Positions
 
-- A position is `(px, py)` in integer units. Tile `(x, y)` has its centre at `(x * 240, y * 240)`. `tileOf(p) = floor((p + 120) / 240)`, so a position exactly half way between two tiles belongs to the tile towards `+x` or `+y`: `1319` is in tile 5 and `1320` in tile 6. A player's centre tile is `(tileOf(px), tileOf(py))`, and snapshots report it as `x` and `y`.
-- After every tick at least one axis is on a lane: `px % 240 == 0 || py % 240 == 0`. Players move in four directions only, never diagonally.
-- Each player's collider is one tile square, and players do not block each other. `overlaps(p, T)` is true when `|px - T.x * 240| < 240` and `|py - T.y * 240| < 240`. The one or two tiles a living player overlaps are its `colliderTiles`; they stop sliding and thrown bombs, as the tile of a standing player does on the grid.
-- A position stays within `0 <= px <= (map.width - 1) * 240` and `0 <= py <= (map.height - 1) * 240`. Spawns, ghost landings and other placements put a player on a tile centre.
+- A position is `(px, py)` in integer units. Tile `(x, y)` has its centre at `(x * 240, y * 240)` and covers `[x * 240 - 120, x * 240 + 120) × [y * 240 - 120, y * 240 + 120)`. `tileOf(p) = floor((p + 120) / 240)`, so a position exactly half way between two tiles belongs to the tile towards `+x` or `+y`: `1319` is in tile 5 and `1320` in tile 6. A player's centre tile is `(tileOf(px), tileOf(py))`, and snapshots report it as `x` and `y`.
+- Positions are **not** locked to tile lanes: both `px` and `py` can take any integer value in `0 <= px <= (map.width - 1) * 240` and `0 <= py <= (map.height - 1) * 240`, including four-tile intersections such as `(x * 240 + 120, y * 240 + 120)`. Players move in four cardinal directions (`up`, `down`, `left`, `right`) with Last-Key-Wins and optional `move2` wall-sliding, never diagonally.
+- Each player's movement collider is a square of half-width `colliderRadius` (default `90`, i.e. `0.75 × 0.75` tile), and players do not block each other. `overlaps(p, T)` is true when `|px - T.x * 240| < 120 + colliderRadius` and `|py - T.y * 240| < 120 + colliderRadius` (`< 210` by default). The 1, 2 or 4 tiles a living player overlaps are its `colliderTiles`; they stop sliding and thrown bombs, as the tile of a standing player does on the grid.
+- Spawns, ghost landings and other placements put a player on a tile centre.
 
 #### Speed
 
@@ -172,45 +173,51 @@ A ghost moves 48 units per tick on plain floor.
 
 #### One tick of movement
 
-A tile is passable for player `p` when it is inside the map, is floor (`.` or a power-up) and holds no bomb, or holds a bomb that `p` overlaps, or holds a bomb and `p` is alive with Bomb Pass. `#`, `+`, `~` and tiles outside the map are never passable. Each tick the server runs `step` once for every player who can move, before bombs slide or are placed ([Bomb rules](bomb-rules.md#server-tick-and-snapshots) gives the order):
+A tile is passable for player `p` when it is inside the map, is floor (`.` or a power-up) and holds no bomb, or holds a bomb that `p` overlapped at the start of the tick, or holds a bomb and `p` is alive with Bomb Pass. `#`, `+`, `~` and tiles outside the map are never passable. Each tick the server runs `step` once for every player who can move, before bombs slide or are placed ([Bomb rules](bomb-rules.md#server-tick-and-snapshots) gives the order):
 
 ```text
 step(p, move, move2):
-  if p has the reverse curse: reverse move and move2
+  if p has the reverse curse and is not a ghost: reverse move and move2
   moving = false, pushing = false
   if move is "none": stop, keeping facing
   budget = unitsPerTick
-  if tryMove(move, budget) changes the position: facing = move, moving = true, stop
-  if p is on a lane across move, the tile that blocked move holds a resting (not sliding) bomb,
-  and p has Kick or is a ghost:
-    facing = move, kick that bomb, stop
-  if move2Fallback, move2 is on the other axis and tryMove(move2, budget) changes the position:
+  if tryMove(move, budget, canKick) moves p or kicks a bomb: stop
+  if move2Fallback, move2 is on the other axis and tryMove(move2, budget, false) moves p:
     facing = move2, moving = true, stop
   facing = move
-  pushing = the tile that blocked move is "#", "+" or outside the map
+  pushing = any tile blocking move at start is "#", "+" or the map edge
 
-tryMove(dir, budget):   A = the axis of dir, s = +1 for right or down and -1 for left or up, Q = the other axis
-  if p is off its lane on Q (p is then on a lane on A):
-    L0 = tileOf(Q), the nearest lane; L1 = the next lane on the side p is off towards
-    take the first of L0 and L1, L1 only if |L1 * 240 - Q| <= nudgeReach, for which the tile in that lane
-      at p's position along A and the next tile along A in that lane are both passable
-    if there is none: blocked by the next tile along A in lane L0
-    move along Q towards that lane by up to budget, and subtract the distance from budget
-    if p is not on that lane yet: done
-  start = p's position on A, target = start + s * budget
-  sweep the tiles along A in p's lane, nearest first; the collider reaches tile t
-  once p's centre passes the centre of the tile before it:
-    s = +1: t = floor(start / 240) + 1, then t + 1, ..., while target > (t - 1) * 240
-    s = -1: t = ceil(start / 240) - 1, then t - 1, ..., while target < (t + 1) * 240
-    at the first tile t that is not passable: target = max(start, (t - 1) * 240) if s = +1,
-      or min(start, (t + 1) * 240) if s = -1; t is the tile that blocked the move; stop sweeping
-  move p to target on A
+tryMove(dir, budget, canKick):   A = axis of dir, s = +1 (right/down) or -1 (left/up), Q = other axis, R = colliderRadius
+  sweep along A from start toward clamp(start + s * budget, 0, (dimA - 1) * 240):
+    1. If p already overlaps a hole "~" whose centre is strictly ahead along s, stop at start (blocked by hole).
+    2. Check every newly entered tile along A against all 1 or 2 tiles spanned on Q (|Q - lane * 240| < 120 + R).
+       At the first blocked step along A, clamp target to along * 240 - s * (120 + R) (never moving backwards)
+       and record the blocked lane(s) and obstacle kinds.
+  moved = |target - start|, remBudget = budget - moved
+  if moved > 0 and (not blocked or remBudget == 0):
+    move p to (target, Q), facing = dir, moving = true, done
+  if moved == 0 and canKick and blocked lane tileOf(Q) holds a resting (not sliding) bomb:
+    facing = dir, kick that bomb, done
+  if blocked and remBudget > 0 and nudgeReach > 0 and exactly one lane b is blocked:
+    if Q != b * 240:
+      slideSign = sign(Q - b * 240), openLane = b + slideSign
+      clearQ = b * 240 + slideSign * (120 + R)
+      if 0 <= clearQ <= (dimQ - 1) * 240 and |clearQ - Q| <= nudgeReach and (along, openLane) is passable:
+        sweep sideways along Q from Q toward clearQ by up to min(remBudget, |clearQ - Q|) at A = target
+        if sideways sweep moved by slid > 0:
+          if reached clearQ and remBudget > slid:
+            sweep forward again along A by remBudget - slid at the new Q
+          move p to the final (A, Q), facing = dir, moving = true, done
+  if moved > 0:
+    move p to (target, Q), facing = dir, moving = true, done
+  return the blocking obstacle kind ("wall" > "edge" > "hole" > "sliding"/"bomb")
 ```
 
-- **Corner nudging.** Nudging moves at the normal speed and never kicks. A turn can take one tick: sideways onto the lane, then forward with the rest of the budget. With the default `nudgeReach` of 120 a player only nudges into the nearest lane, or into either lane from exactly half way.
-- **No overlap at any speed.** The sweep checks every tile the collider would reach, so whatever the budget, the collider never moves onto a wall, a hole or a bomb it was not already overlapping. For example, with `maxUnitsPerTick` 144 a player at `px = 1319` moving right towards a wall in column 7 stops at `1440`, the centre of column 6, instead of `1463`. A move that cannot start reports the first tile in the way, which decides Kick and `pushing`.
-- **Holes and walls never trap.** The tile in the target lane at the player's position must be passable, so nudging never moves a player into a tile that has just collapsed. A player whose collider already overlaps a tile that has just collapsed cannot move further into it, because the sweep starts with that tile and keeps `target` at `start`, but can always move back towards the centre of its own tile.
-- **Kick.** Kick needs the player on a lane and pressing straight into a resting bomb, so Kick wins over `move2`. The server then starts the bomb sliding as on the grid ([Power-ups](power-ups.md#kicking)). A sliding bomb blocks like any other bomb but cannot be kicked, so `move2` still applies; with nothing else to do the player stops with `pushing` false.
+- **True 2D freedom without lane snapping.** When nothing blocks the forward sweep, `Q` never changes—you can walk through open ground and stop at any `(px, py)`, including the exact intersection of four tiles.
+- **Corner assist into narrow openings.** Only when the sweep clips a single corner tile does corner assist slide sideways by the minimum distance needed to clear that corner (`clearQ`), never snapping further to a tile centre. With default `colliderRadius = 90` and `nudgeReach = 90`, any player whose centre is inside a 1-tile opening slips smoothly into the corridor, while a player squarely facing a wall stops cleanly against it.
+- **No overlap at any speed.** The sweep checks every tile the collider would reach along `A`, so whatever the budget, the collider never enters a wall, hole or unoverlapped bomb.
+- **Holes never trap.** A player whose collider already overlaps a newly collapsed `~` tile cannot move further toward its centre, but can always move away from it back toward safe ground.
+- **Kick.** Kick triggers when pressing `move` into a resting bomb directly ahead of `tileOf(Q)` with zero forward displacement (`canKick = (kick || ghost) && !(alive && bombPass)`). Kick takes priority over corner assist and `move2` fallback. A sliding bomb cannot be kicked, so corner assist or `move2` still applies.
 
 #### Bombs and hits
 

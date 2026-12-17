@@ -1309,7 +1309,7 @@ export class Game {
       symmetricFinal: useCoastline && members.every(member => member.symmetricFinal),
       powerUpShare: this.powerUpShare, enabledPowerUps: room.settings.enabledPowerUps,
       random: this.powerUpRandom, fuseMs: this.fuseMs, defaultRange: this.startRange,
-      ...(room.movement && { hurtRadius: room.movement.hurtRadius }) });
+      ...(room.movement && { colliderRadius: room.movement.colliderRadius, hurtRadius: room.movement.hurtRadius }) });
     room.moveWorld = room.movement ? movementWorld(room.combat) : null;
     room.collapseShape = room.combat.islandDistSq ? 'coastline' : 'rectangle';
     // Hold tick 0 for the start countdown only when every human can show it, so an older client never stands still
@@ -2247,6 +2247,7 @@ export class Game {
     view.reverseCurse = curseType === 'reverse';
     const options = this.stepOptions;
     options.budget = Math.min(budgetCap, unitsPerTick(interval, { ghost, maxUnitsPerTick: movement.maxUnitsPerTick }));
+    options.colliderRadius = movement.colliderRadius;
     options.nudgeReach = movement.nudgeReach;
     options.move2Fallback = movement.move2Fallback;
     const result = stepPlayer(view, move, move2, room.moveWorld, options);
@@ -2319,9 +2320,9 @@ export class Game {
   }
   // Bomb Pass counts a use when the collider reaches a bomb tile it was not overlapping before the step.
   countBombPass(room, player, fromPx, fromPy) {
-    const { bombs, width } = room.combat;
-    for (const { x, y } of colliderTiles(player.px, player.py)) {
-      if (bombs.has(y * width + x) && !overlaps(fromPx, fromPy, x, y)) {
+    const { bombs, width, colliderRadius } = room.combat;
+    for (const { x, y } of colliderTiles(player.px, player.py, colliderRadius)) {
+      if (bombs.has(y * width + x) && !overlaps(fromPx, fromPy, x, y, colliderRadius)) {
         countUse(room, player, 'bombPass');
         return;
       }

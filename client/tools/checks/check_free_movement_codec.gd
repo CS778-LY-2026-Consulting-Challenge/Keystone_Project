@@ -197,8 +197,10 @@ func _check_binary_rejections() -> void:
 		_check(SnapshotCodec.decode(bad_py, roster, MAP_SIZE).is_empty(), "%s: rejects py > (height - 1) * 240" % label)
 
 		var off_lane := base.duplicate()
-		off_lane.encode_u16(player_start + 3, 721) # px=1320 (%240=120), py=721 (%240=1)
-		_check(SnapshotCodec.decode(off_lane, roster, MAP_SIZE).is_empty(), "%s: rejects off-lane on both axes" % label)
+		off_lane.encode_u16(player_start + 3, 840) # px=1320, py=840 (four-tile intersection)
+		var decoded_off := SnapshotCodec.decode(off_lane, roster, MAP_SIZE)
+		_check(not decoded_off.is_empty() and decoded_off.players[0].px == 1320 and decoded_off.players[0].py == 840,
+			"%s: accepts off-lane four-tile intersection" % label)
 
 		for bit: int in [0x10, 0x20, 0x40, 0x80]:
 			var bad_pflags := base.duplicate()
@@ -271,7 +273,8 @@ func _check_protocol_match_start_movement() -> void:
 			"mode": "free",
 			"unitsPerTile": 240,
 			"maxUnitsPerTick": 144,
-			"nudgeReach": 120,
+			"colliderRadius": 90,
+			"nudgeReach": 90,
 			"move2Fallback": true,
 			"hurtRadius": 48,
 		}
@@ -281,7 +284,8 @@ func _check_protocol_match_start_movement() -> void:
 	_check(mv.get("mode") == "free"
 		and mv.get("unitsPerTile") is int and mv.unitsPerTile == 240
 		and mv.get("maxUnitsPerTick") is int and mv.maxUnitsPerTick == 144
-		and mv.get("nudgeReach") is int and mv.nudgeReach == 120
+		and mv.get("colliderRadius") is int and mv.colliderRadius == 90
+		and mv.get("nudgeReach") is int and mv.nudgeReach == 90
 		and mv.get("move2Fallback") is bool and mv.move2Fallback == true
 		and mv.get("hurtRadius") is int and mv.hurtRadius == 48,
 		"protocol: match_start.movement converts numbers to int and exposes every field")
@@ -290,22 +294,24 @@ func _check_protocol_match_start_movement() -> void:
 	var min_bounds := _round_trip(_base_match_start().merged({
 		"movement": {
 			"mode": "free", "unitsPerTile": 240, "maxUnitsPerTick": 1,
-			"nudgeReach": 120, "move2Fallback": false, "hurtRadius": 0,
+			"colliderRadius": 1, "nudgeReach": 0, "move2Fallback": false, "hurtRadius": 0,
 		}
 	}))
 	_check(ProtocolV0.decode_fields(min_bounds, Vector2i.ZERO)
-		and min_bounds.movement.maxUnitsPerTick == 1 and min_bounds.movement.nudgeReach == 120
+		and min_bounds.movement.maxUnitsPerTick == 1 and min_bounds.movement.colliderRadius == 1
+		and min_bounds.movement.nudgeReach == 0
 		and min_bounds.movement.move2Fallback == false and min_bounds.movement.hurtRadius == 0,
 		"protocol: match_start.movement accepts lower range bounds")
 
 	var max_bounds := _round_trip(_base_match_start().merged({
 		"movement": {
 			"mode": "free", "unitsPerTile": 240, "maxUnitsPerTick": 239,
-			"nudgeReach": 239, "move2Fallback": true, "hurtRadius": 120,
+			"colliderRadius": 120, "nudgeReach": 120, "move2Fallback": true, "hurtRadius": 120,
 		}
 	}))
 	_check(ProtocolV0.decode_fields(max_bounds, Vector2i.ZERO)
-		and max_bounds.movement.maxUnitsPerTick == 239 and max_bounds.movement.nudgeReach == 239
+		and max_bounds.movement.maxUnitsPerTick == 239 and max_bounds.movement.colliderRadius == 120
+		and max_bounds.movement.nudgeReach == 120
 		and max_bounds.movement.hurtRadius == 120,
 		"protocol: match_start.movement accepts upper range bounds")
 
@@ -315,7 +321,8 @@ func _check_protocol_match_start_movement() -> void:
 	}))
 	_check(ProtocolV0.decode_fields(defaults_only, Vector2i.ZERO)
 		and defaults_only.movement.maxUnitsPerTick == 144
-		and defaults_only.movement.nudgeReach == 120
+		and defaults_only.movement.colliderRadius == 90
+		and defaults_only.movement.nudgeReach == 90
 		and defaults_only.movement.move2Fallback == true
 		and defaults_only.movement.hurtRadius == 48,
 		"protocol: match_start.movement applies spec defaults when optional settings are omitted")
@@ -334,8 +341,10 @@ func _check_protocol_match_start_movement() -> void:
 		{"mode": "free", "unitsPerTile": 240, "maxUnitsPerTick": 240},
 		{"mode": "free", "unitsPerTile": 240, "maxUnitsPerTick": 10.5},
 		{"mode": "free", "unitsPerTile": 240, "maxUnitsPerTick": null},
-		{"mode": "free", "unitsPerTile": 240, "nudgeReach": 119},
-		{"mode": "free", "unitsPerTile": 240, "nudgeReach": 240},
+		{"mode": "free", "unitsPerTile": 240, "colliderRadius": 0},
+		{"mode": "free", "unitsPerTile": 240, "colliderRadius": 121},
+		{"mode": "free", "unitsPerTile": 240, "nudgeReach": -1},
+		{"mode": "free", "unitsPerTile": 240, "nudgeReach": 121},
 		{"mode": "free", "unitsPerTile": 240, "nudgeReach": null},
 		{"mode": "free", "unitsPerTile": 240, "move2Fallback": 1},
 		{"mode": "free", "unitsPerTile": 240, "move2Fallback": "true"},
@@ -360,11 +369,11 @@ func _check_protocol_json_snapshot_free_fields() -> void:
 
 	var free_snap := _round_trip(_base_json_snapshot([{
 		"playerId": 1, "squadId": 1, "x": 2, "y": 3, "facing": "right", "hp": 3, "invulnerableUntilMs": 0,
-		"px": 540, "py": 720, "moving": true, "pushing": false,
+		"px": 540, "py": 780, "moving": true, "pushing": false,
 	}]))
-	_check(ProtocolV0.decode_fields(free_snap, size), "protocol json snapshot: free player decodes")
+	_check(ProtocolV0.decode_fields(free_snap, size), "protocol json snapshot: free 2D off-lane player decodes")
 	var fp: Dictionary = free_snap.players[0]
-	_check(fp.px is int and fp.px == 540 and fp.py is int and fp.py == 720
+	_check(fp.px is int and fp.px == 540 and fp.py is int and fp.py == 780
 		and fp.moving == true and fp.pushing == false,
 		"protocol json snapshot: converts px/py to int and preserves moving/pushing")
 
@@ -374,7 +383,6 @@ func _check_protocol_json_snapshot_free_fields() -> void:
 		{"playerId": 1, "squadId": 1, "x": 2, "y": 3, "facing": "right", "px": -1, "py": 720},
 		{"playerId": 1, "squadId": 1, "x": 2, "y": 3, "facing": "right", "px": 9 * 240 + 1, "py": 0},
 		{"playerId": 1, "squadId": 1, "x": 2, "y": 3, "facing": "right", "px": 0, "py": 7 * 240 + 1},
-		{"playerId": 1, "squadId": 1, "x": 2, "y": 3, "facing": "right", "px": 100, "py": 100}, # off-lane
 		{"playerId": 1, "squadId": 1, "x": 2, "y": 3, "facing": "right", "px": 480.5, "py": 720},
 		{"playerId": 1, "squadId": 1, "x": 2, "y": 3, "facing": "right", "px": 480, "py": 720, "moving": 1},
 		{"playerId": 1, "squadId": 1, "x": 2, "y": 3, "facing": "right", "px": 480, "py": 720, "pushing": "no"},

@@ -26,14 +26,17 @@ func _initialize() -> void:
 	_check("negative midpoint", FreeMovement.tile_of(-120), 0)
 	_check("below negative midpoint", FreeMovement.tile_of(-121), -1)
 	_check("collider at centre", FreeMovement.collider_tiles(0, 0), [Vector2i.ZERO])
-	_check("collider between rows", FreeMovement.collider_tiles(0, -1), [Vector2i.UP, Vector2i.ZERO])
+	_check("collider flush before next row", FreeMovement.collider_tiles(0, -30), [Vector2i.ZERO])
+	_check("collider crossing into next row", FreeMovement.collider_tiles(0, -31), [Vector2i.UP, Vector2i.ZERO])
+	_check("collider at four-tile intersection", FreeMovement.collider_tiles(120, 120),
+		[Vector2i(0, 0), Vector2i(1, 0), Vector2i(0, 1), Vector2i(1, 1)])
 	_map = ["..."]
 	_bombs = {Vector2i(2, 0): {"sliding": false}}
 	var ghost_kick := FreeMovement.step_player(
-		{"px": 240, "py": 0, "facing": "down", "alive": false, "ghost": true, "bombPass": true},
+		{"px": 270, "py": 0, "facing": "down", "alive": false, "ghost": true, "bombPass": true},
 		"right", "none",
 		{"width": 3, "height": 1, "blocker_at": _blocker_at, "bomb_at": _bomb_at},
-		{"budget": 48, "nudgeReach": 120, "move2Fallback": true},
+		{"budget": 48, "colliderRadius": 90, "nudgeReach": 90, "move2Fallback": true},
 	)
 	_check("ghost with stale bombPass still kicks resting bomb", ghost_kick.kick, {"x": 2, "y": 0, "dir": "right"})
 	if _failures == 0:

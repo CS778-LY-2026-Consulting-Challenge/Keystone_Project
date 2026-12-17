@@ -662,12 +662,12 @@ test('Settings compares free movement in both languages and omits the row for tw
   const free = { movement: DEFAULT_MOVEMENT };
   assert.deepEqual(compare({}, {}), []);
   assert.deepEqual(compare(free, {}), [
-    ['Movement mode', 'Free · 144/tick · nudge 120 · move2 on · hurt radius 48', '–'],
+    ['Movement mode', 'Free · 144/tick · collider 90 · nudge 90 · move2 on · hurt radius 48', '–'],
   ]);
   context.language = 'zh';
-  const movement = { ...DEFAULT_MOVEMENT, maxUnitsPerTick: 180, nudgeReach: 140, move2Fallback: false, hurtRadius: 0 };
+  const movement = { ...DEFAULT_MOVEMENT, maxUnitsPerTick: 180, colliderRadius: 80, nudgeReach: 100, move2Fallback: false, hurtRadius: 0 };
   assert.deepEqual(compare({}, { movement }), [
-    ['移动模式', '–', '自由移动 · 每刻 180 · 转角辅助 140 · 备用方向关 · 受击半径 0'],
+    ['移动模式', '–', '自由移动 · 每刻 180 · 碰撞半径 80 · 转角辅助 100 · 备用方向关 · 受击半径 0'],
   ]);
 });
 

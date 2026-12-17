@@ -13,8 +13,8 @@ test('movement settings are frozen and accept the protocol limits', () => {
   assert.deepEqual(normalizeMovement(), DEFAULT_MOVEMENT);
   assert.ok(Object.isFrozen(DEFAULT_MOVEMENT));
   for (const overrides of [
-    { maxUnitsPerTick: 1, nudgeReach: 120, hurtRadius: 0, move2Fallback: false },
-    { maxUnitsPerTick: 239, nudgeReach: 239, hurtRadius: 120 },
+    { maxUnitsPerTick: 1, colliderRadius: 1, nudgeReach: 0, hurtRadius: 0, move2Fallback: false },
+    { maxUnitsPerTick: 239, colliderRadius: 120, nudgeReach: 120, hurtRadius: 120 },
   ]) {
     const settings = normalizeMovement(overrides);
     assert.deepEqual(settings, { ...DEFAULT_MOVEMENT, ...overrides });
@@ -27,7 +27,8 @@ test('invalid movement settings throw RangeError', () => {
     assert.throws(() => normalizeMovement(input), RangeError);
   }
   for (const [key, values] of Object.entries({
-    maxUnitsPerTick: [0, 240, 1.5, '144'], nudgeReach: [119, 240, 120.5], hurtRadius: [-1, 121, 0.5],
+    maxUnitsPerTick: [0, 240, 1.5, '144'], colliderRadius: [0, 121, 90.5],
+    nudgeReach: [-1, 121, 90.5], hurtRadius: [-1, 121, 0.5],
   })) {
     for (const value of values) assert.throws(() => normalizeMovement({ [key]: value }), RangeError);
   }
@@ -126,26 +127,26 @@ for (const vector of vectors.movementVectors) {
   });
 }
 
-test('a sweep beyond the speed cap stops at the first obstacle in either direction', () => {
+test('a sweep beyond the speed cap stops flush against the first obstacle in either direction', () => {
   const world = vectorWorld(['..~..#..']);
   const options = { budget: 2000 };
-  assert.equal(stepPlayer({ px: 0, py: 0 }, 'right', 'none', world, options).px, 240);
-  assert.equal(stepPlayer({ px: 1680, py: 0 }, 'left', 'none', world, options).px, 1440);
+  assert.equal(stepPlayer({ px: 0, py: 0 }, 'right', 'none', world, options).px, 270);
+  assert.equal(stepPlayer({ px: 1680, py: 0 }, 'left', 'none', world, options).px, 1410);
 });
 
 test('a blocked fallback cannot kick or change the primary push', () => {
   const world = vectorWorld(['.#.', '...'], [{ x: 2, y: 1 }]);
-  const player = { px: 240, py: 240, alive: true, kick: true };
+  const player = { px: 270, py: 210, alive: true, kick: true };
   assert.deepEqual(stepPlayer(player, 'up', 'right', world, { budget: 60 }), {
-    px: 240, py: 240, facing: 'up', moving: false, pushing: true, kick: null,
+    px: 270, py: 210, facing: 'up', moving: false, pushing: true, kick: null,
   });
 });
 
 test('a ghost carrying stale bombPass still kicks a resting bomb', () => {
   const world = vectorWorld(['...'], [{ x: 2, y: 0 }]);
-  const ghost = { px: 240, py: 0, facing: 'down', alive: false, ghost: true, bombPass: true };
+  const ghost = { px: 270, py: 0, facing: 'down', alive: false, ghost: true, bombPass: true };
   assert.deepEqual(stepPlayer(ghost, 'right', 'none', world, { budget: 48 }), {
-    px: 240, py: 0, facing: 'right', moving: false, pushing: false, kick: { x: 2, y: 0, dir: 'right' },
+    px: 270, py: 0, facing: 'right', moving: false, pushing: false, kick: { x: 2, y: 0, dir: 'right' },
   });
 });
 

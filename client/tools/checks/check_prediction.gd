@@ -30,8 +30,8 @@ const MATCH_SCENE_PATH := "res://match/match.tscn"
 
 const MAP_SIZE := Vector2i(16, 12)
 ## match_start.movement with the defaults from shared/protocol-v0.md.
-const FREE_MOVEMENT := {"mode": "free", "unitsPerTile": 240, "maxUnitsPerTick": 144, "nudgeReach": 120,
-	"move2Fallback": true, "hurtRadius": 48}
+const FREE_MOVEMENT := {"mode": "free", "unitsPerTile": 240, "maxUnitsPerTick": 144, "colliderRadius": 90,
+	"nudgeReach": 90, "move2Fallback": true, "hurtRadius": 48}
 
 var _checks := 0
 var _failures := 0
@@ -1513,12 +1513,12 @@ func _check_free_predictor() -> void:
 	_check(settled.position == Vector2(1320, 1200), "free: you stop where the last tick took you (%s)" % settled.position)
 	_check(pred.file_tick("none", "none", now + 200.0) >= 13, "free: ticks never go backwards")
 
-	# Holding right and up along a wall: move2 slides you along it, as the server does.
-	pred = _free_predictor_at(10, 1200, 1200, {Vector2i(6, 5): true})
+	# Holding right and up flush against a wall (px = 1230): move2 slides you along it, as the server does.
+	pred = _free_predictor_at(10, 1230, 1200, {Vector2i(6, 5): true})
 	now = 2.0 + 10.6 * 50.0
 	pred.on_input("right", "up", false, 1, pred.file_tick("right", "up", now), now)
 	var slid := pred.update(now)
-	_check(slid.position.x == 1200.0 and slid.position.y < 1200.0 and slid.facing == "up",
+	_check(slid.position.x == 1230.0 and slid.position.y < 1200.0 and slid.facing == "up",
 		"free: a blocked move falls back to move2 (%s, %s)" % [slid.position, slid.facing])
 
 
@@ -1529,7 +1529,7 @@ func _check_free_correction() -> void:
 	var clock := _fed_clock(10)
 	var pred := FreePredictor.new()
 	pred.reset(20, 5.0, FREE_MOVEMENT, clock, _free_blocker(walls), Callable(), Vector2i(20, 20))
-	pred.on_snapshot(10, 0, _free_me(1200, 1200), [], 502.0)
+	pred.on_snapshot(10, 0, _free_me(1230, 1200), [], 502.0)
 	var now := 510.0
 	pred.on_input("right", "none", false, 1, pred.file_tick("right", "none", now), now)
 	var last: Vector2 = pred.update(now).position
@@ -1545,8 +1545,8 @@ func _check_free_correction() -> void:
 			clock.observe(tick, tick * 50.0 + 2.0)
 			if tick == 12:
 				walls[Vector2i(6, 5)] = true
-			# The server had the wall all along: you stand still, pushing into it.
-			pred.on_snapshot(tick, 1, _free_me(1200, 1200, {"facing": "right"}), [], now)
+			# The server had the wall all along: you stand flush against it at 1230, pushing.
+			pred.on_snapshot(tick, 1, _free_me(1230, 1200, {"facing": "right"}), [], now)
 		var drawn: Vector2 = pred.update(now).position
 		max_step = maxf(max_step, drawn.distance_to(last))
 		if drawn.x < last.x - 0.001:
@@ -1554,10 +1554,10 @@ func _check_free_correction() -> void:
 		furthest = maxf(furthest, drawn.x)
 		last = drawn
 	var limit := FreePredictor.MAX_CORRECTION_SPEED * frame + 60.0 * frame / 50.0
-	_check(furthest > 1200.0, "free correction: you walked ahead before the server's answer (%.0f)" % furthest)
+	_check(furthest > 1230.0, "free correction: you walked ahead before the server's answer (%.0f)" % furthest)
 	_check(max_step <= limit, "free correction: no frame moves more than %.0f units (max %.1f)" % [limit, max_step])
 	_check(backwards_steps >= 2, "free correction: pulled back over several frames, not at once (%d)" % backwards_steps)
-	_check(last == Vector2(1200, 1200) and pred.get_offset() == Vector2.ZERO,
+	_check(last == Vector2(1230, 1200) and pred.get_offset() == Vector2.ZERO,
 		"free correction: you end where the server has you (%s)" % last)
 
 	# Further than SNAP_UNITS: put there at once.
@@ -1626,44 +1626,39 @@ func _check_free_bombs() -> void:
 	var expected := FreeMovementSim.center_tile(1200 + 60 * (tick - 10), 1200)
 	_check(bombs.has(2) and bombs[2].cell == expected and int(bombs[2].tick) == tick,
 		"free bombs: the bomb goes on your centre tile at its tick (%s, expected %s)" % [bombs, expected])
-	# Once you leave it, your own bomb blocks you, as on the server: walking back stops at its edge.
+	# Once you leave it, your own bomb blocks you flush at tileCentre + 210 (colliderRadius 90).
 	pred.on_input("left", "none", false, 3, pred.file_tick("left", "none", now + 400.0), now + 400.0)
 	var back := pred.update(now + 1200.0)
-	_check(back.position.x == float((expected.x + 1) * 240),
+	_check(back.position.x == float(expected.x * 240 + 210),
 		"free bombs: your predicted bomb blocks you once you have left it (x %.0f)" % back.position.x)
 
-	# Remote interpolator in free mode: an L-shaped corner turn between two snapshots stays on tile lanes, so
-	# GridFollower walks monotonically left then up without reversing or cutting the corner.
+	# Remote interpolator in free mode: interpolates smoothly in 2D through off-lane positions (including a four-tile
+	# intersection) without snapping to tile lanes or reversing.
 	var rclock := _fed_clock(10)
 	var interp := RemoteInterpolator.new()
 	interp.reset(20, 5.0, rclock)
 	interp.set_free_movement(true)
-	var r0 := [{"playerId": 2, "x": 5, "y": 5, "px": 1260, "py": 1200, "facing": "left", "hp": 3}]
+	var r0 := [{"playerId": 2, "x": 6, "y": 5, "px": 1320, "py": 1200, "facing": "down", "hp": 3}]
 	interp.push_snapshot(10, r0, 1, {})
 	rclock.observe(11, 552.0)
-	var r1 := [{"playerId": 2, "x": 5, "y": 5, "px": 1200, "py": 1180, "facing": "up", "hp": 3}]
+	var r1 := [{"playerId": 2, "x": 6, "y": 6, "px": 1320, "py": 1320, "facing": "down", "hp": 3}]
 	interp.push_snapshot(11, r1, 1, {})
 	# A duplicate snapshot on the same tick updates in place without inserting a zero-length interval.
 	interp.push_snapshot(11, r1, 1, {})
-	var follower := GridFollower.new()
-	follower.place(Vector2(5.25, 5.0))
-	var off_lane := false
 	var reversed := false
-	var prev_x := follower.position.x
-	var prev_y := follower.position.y
+	var saw_off_both := false
+	var prev_y := 5.0
 	for step in range(1, 13):
 		var at_ms := 552.0 + float(step) * (1000.0 / 60.0)
 		var sample := interp.sample(2, at_ms)
 		var pos: Vector2 = sample.position
-		if absf(pos.x - roundf(pos.x)) > 0.001 and absf(pos.y - roundf(pos.y)) > 0.001:
-			off_lane = true
-		var dir := follower.follow(pos, float(sample.speed), 1.0 / 60.0)
-		if dir.x > 0.01 or follower.position.x > prev_x + 0.0001 or follower.position.y > prev_y + 0.0001:
+		if absf(pos.x - roundf(pos.x)) > 0.1 and absf(pos.y - roundf(pos.y)) > 0.1:
+			saw_off_both = true
+		if pos.y < prev_y - 0.0001:
 			reversed = true
-		prev_x = follower.position.x
-		prev_y = follower.position.y
-	_check(not off_lane, "free remote: L-shaped corner turn stays on tile lanes")
-	_check(not reversed, "free remote: GridFollower never bounces backwards on a corner turn")
+		prev_y = pos.y
+	_check(saw_off_both, "free remote: interpolates cleanly through a four-tile intersection without lane snapping")
+	_check(not reversed, "free remote: monotonic 2D interpolation never bounces backwards")
 
 	# Lead adaptation: one isolated 300 ms hiccup does not inflate the lead; a sustained spike decays back down during
 	# active play (filed inputs arriving on time, with no heartbeats).
@@ -1746,17 +1741,18 @@ func _check_free_bombs() -> void:
 	var gpos := gpred.update(602.0)
 	_check(absf(gpos.position.x - 1272.0) < 2.0 and gpred.predicted_bombs().is_empty(),
 		"free ghost: moves at 4/5 base speed ignoring speed upgrades and suppresses predicted bombs (x %.1f)" % gpos.position.x)
-	# Kick-then-place on the same cell: tick 11 kicks (6, 5), tick 15 places a new bomb on (6, 5), tick 21 turns left
-	# to 1680, and tick 22 stops at 1680 to kick the newly placed bomb instead of walking straight through to 1620.
-	var kpred := _free_predictor_at(10, 1200, 1200)
-	kpred.on_snapshot(10, 0, _free_me(1200, 1200, {"kick": true, "bombs": 2}),
+	# Kick-then-place on the same cell: starting flush at 1230, tick 11 kicks (6, 5), ticks 12..15 reach 1470 and place
+	# a new bomb on (6, 5), ticks 16..20 reach 1770, tick 21 turns left to 1710, tick 22 stops flush at 1650 (1440+210)
+	# and tick 23 kicks the newly placed bomb at 1650 instead of walking straight through to 1590.
+	var kpred := _free_predictor_at(10, 1230, 1200)
+	kpred.on_snapshot(10, 0, _free_me(1230, 1200, {"kick": true, "bombs": 2}),
 		[{"bombId": 1, "x": 6, "y": 5, "fuseRemainingMs": 2000}], 502.0)
 	kpred.on_input("right", "none", false, 1, 11, 502.0)
 	kpred.on_input("right", "none", true, 2, 15, 702.0)
 	kpred.on_input("left", "none", false, 3, 21, 1002.0)
-	var kout := kpred.update(1077.0) # present = 22.0
+	var kout := kpred.update(1127.0) # present = 23.0
 	_check(kpred.predicted_bombs().has(2) and kpred.predicted_bombs()[2].cell == Vector2i(6, 5)
-		and absf(kout.position.x - 1680.0) < 1.0,
+		and absf(kout.position.x - 1650.0) < 1.0,
 		"free kick+place: a bomb placed where an old bomb was kicked still blocks once left (x %.1f)" % kout.position.x)
 
 
@@ -1932,7 +1928,7 @@ class FreeNetSim:
 
 	const SIZE := Vector2i(24, 24)
 	const DIRS: Array[String] = ["up", "down", "left", "right"]
-	const OPTIONS := {"budget": 60, "nudgeReach": 120, "move2Fallback": true}
+	const OPTIONS := {"budget": 60, "colliderRadius": 90, "nudgeReach": 90, "move2Fallback": true}
 
 	var label := ""
 	var seed := 1
@@ -2045,8 +2041,8 @@ class FreeNetSim:
 		end_matches = _drawn == Vector2(_me.px, _me.py)
 		walked_tiles = (_drawn.x - float(start.x * 240)) / 240.0
 
-	const FREE_MOVEMENT_DEFAULTS := {"mode": "free", "unitsPerTile": 240, "maxUnitsPerTick": 144, "nudgeReach": 120,
-		"move2Fallback": true, "hurtRadius": 48}
+	const FREE_MOVEMENT_DEFAULTS := {"mode": "free", "unitsPerTile": 240, "maxUnitsPerTick": 144, "colliderRadius": 90,
+		"nudgeReach": 90, "move2Fallback": true, "hurtRadius": 48}
 
 	func _send_up(message: Dictionary, now: float) -> void:
 		_last_up = maxf(_last_up, now + up_base_ms + _rng.randf_range(0.0, up_jitter_ms))

@@ -230,8 +230,6 @@ function decodeBinarySnapshot(bytes, match, localPlayerId = match.localPlayerId)
       hp: !aoi || aliveSlots.has(slot) ? 3 : 0, invulnerableUntilMs: 0 };
     if (freeMove) {
       if (x > (map.width - 1) * UNITS_PER_TILE || y > (map.height - 1) * UNITS_PER_TILE) return null;
-      // At least one axis must be on a lane centre.
-      if (x % UNITS_PER_TILE && y % UNITS_PER_TILE) return null;
       Object.assign(player, { px: x, py: y, x: tileOf(x), y: tileOf(y),
         moving: Boolean(playerFlags & 4), pushing: Boolean(playerFlags & 8) });
     } else if (x >= map.width || y >= map.height) return null;

@@ -12,7 +12,6 @@ extends RefCounted
 ## py become a sample, and players are drawn between the samples on either side of the render tick. Walking smoothly
 ## through late snapshots is #364.
 
-const GridFollower = preload("res://match/grid_follower.gd")
 const MovementSim = preload("res://match/movement_sim.gd")
 const ServerClock = preload("res://match/server_clock.gd")
 
@@ -218,7 +217,7 @@ func sample(player_id: int, now_ms: float) -> Dictionary:
 	return {"position": position, "facing": str(player.facing), "speed": float(_tick_rate_hz) / step_ticks}
 
 
-## Free movement: between the samples on either side of the render tick, or at the last one until the next arrives.
+## Free movement: interpolate directly in 2D between the samples on either side of the render tick.
 func _sample_free(player: Dictionary, render: float) -> Dictionary:
 	var samples: Array = player.samples
 	while samples.size() > 1 and float(samples[1].tick) <= render:
@@ -228,38 +227,11 @@ func _sample_free(player: Dictionary, render: float) -> Dictionary:
 		position = samples[0].position
 		if samples.size() > 1 and render > float(samples[0].tick):
 			var t := (render - float(samples[0].tick)) / (float(samples[1].tick) - float(samples[0].tick))
-			position = _lerp_lane_path(Vector2(samples[0].position), Vector2(samples[1].position), clampf(t, 0.0, 1.0))
+			position = Vector2(samples[0].position).lerp(samples[1].position, clampf(t, 0.0, 1.0))
 	var turns: Array = player.turns
 	while not turns.is_empty() and float(turns[0].tick) <= render:
 		player.facing = turns.pop_front().facing
 	return {"position": position, "facing": str(player.facing), "speed": float(_tick_rate_hz) / float(player.step_ticks)}
-
-
-## Interpolates along the tile-lane path from a to b by fraction t in [0, 1], so a remote player turning a corner
-## between snapshots stays on tile lanes and never cuts across wall corners or reverses GridFollower.
-static func _lerp_lane_path(a: Vector2, b: Vector2, t: float) -> Vector2:
-	if t <= 0.0 or a.is_equal_approx(b):
-		return a
-	if t >= 1.0:
-		return b
-	var path := GridFollower.grid_path(a, b)
-	var total := 0.0
-	var prev := a
-	for point in path:
-		total += absf(point.x - prev.x) + absf(point.y - prev.y)
-		prev = point
-	if total <= 0.0001:
-		return b
-	var remaining := total * t
-	prev = a
-	for point in path:
-		var seg := absf(point.x - prev.x) + absf(point.y - prev.y)
-		if remaining <= seg or seg <= 0.0001:
-			var seg_t := 0.0 if seg <= 0.0001 else remaining / seg
-			return prev.lerp(point, seg_t)
-		remaining -= seg
-		prev = point
-	return b
 
 
 ## The newest position the snapshots gave a player, in tiles, or null for a player not in the last snapshot.

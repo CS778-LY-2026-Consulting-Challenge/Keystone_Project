@@ -74,7 +74,7 @@ function readSnapshot(frame, match) {
 test('match_start.movement and the JSON position fields appear only in free movement matches', () => {
   const free = setup();
   assert.deepEqual(free.a.last('match_start').movement,
-    { mode: 'free', unitsPerTile: 240, maxUnitsPerTick: 144, nudgeReach: 120, move2Fallback: true, hurtRadius: 48 });
+    { mode: 'free', unitsPerTile: 240, maxUnitsPerTick: 144, colliderRadius: 90, nudgeReach: 90, move2Fallback: true, hurtRadius: 48 });
   assert.deepEqual(free.game.settings.movement, free.a.last('match_start').movement);
   for (const player of free.a.last().players) {
     assert.equal(player.px, player.x * 240);
@@ -83,9 +83,9 @@ test('match_start.movement and the JSON position fields appear only in free move
     assert.equal(player.pushing, false);
   }
 
-  const tuned = setup({ movement: { mode: 'free', maxUnitsPerTick: 100, nudgeReach: 144, move2Fallback: false, hurtRadius: 0 } });
+  const tuned = setup({ movement: { mode: 'free', maxUnitsPerTick: 100, colliderRadius: 80, nudgeReach: 100, move2Fallback: false, hurtRadius: 0 } });
   assert.deepEqual(tuned.b.last('match_start').movement,
-    { mode: 'free', unitsPerTile: 240, maxUnitsPerTick: 100, nudgeReach: 144, move2Fallback: false, hurtRadius: 0 });
+    { mode: 'free', unitsPerTile: 240, maxUnitsPerTick: 100, colliderRadius: 80, nudgeReach: 100, move2Fallback: false, hurtRadius: 0 });
 
   const grid = setup({ movement: null });
   assert.equal('movement' in grid.a.last('match_start'), false);
@@ -96,7 +96,8 @@ test('match_start.movement and the JSON position fields appear only in free move
   // Every player still has px and py on the server, derived from the tile on the grid.
   assert.ok(grid.room.players.every(player => player.px === player.x * 240 && player.py === player.y * 240));
 
-  assert.throws(() => new Game({ movement: { mode: 'free', nudgeReach: 100 } }), RangeError);
+  assert.throws(() => new Game({ movement: { mode: 'free', nudgeReach: 121 } }), RangeError);
+  assert.throws(() => new Game({ movement: { mode: 'free', colliderRadius: 0 } }), RangeError);
   assert.throws(() => new Game({ movement: { mode: 'diagonal' } }), RangeError);
   assert.equal(new Game({ movement: { mode: 'grid' } }).settings.movement, undefined);
 });
@@ -128,7 +129,7 @@ test('the admin API switches the next match between grid and free movement', () 
   assert.equal(game.configure({ movement: { mode: 'grid', bogus: 123 } }), false);
   assert.equal(game.configure({ movement: { mode: 'free', hurtRadius: 60 } }), true);
   assert.deepEqual(game.settings.movement,
-    { mode: 'free', unitsPerTile: 240, maxUnitsPerTick: 144, nudgeReach: 120, move2Fallback: true, hurtRadius: 60 });
+    { mode: 'free', unitsPerTile: 240, maxUnitsPerTick: 144, colliderRadius: 90, nudgeReach: 90, move2Fallback: true, hurtRadius: 60 });
   assert.ok(Object.isFrozen(game.settings.movement));
   assert.equal(game.configure({ movement: { mode: 'grid' } }), true);
   assert.equal('movement' in game.settings, false);
@@ -158,15 +159,18 @@ test('walls and the map edge stop the collider, and only they count as pushing',
   const s = setup({ map: MAP });
   setPlayerTile(s.A, 1, 1);
   s.input({ move: 'right' });
-  s.tick(32);
-  // The arena's row 1 is open up to the wall at x = 10.
-  assert.deepEqual([s.A.px, s.A.moving, s.A.pushing], [9 * 240, true, false]);
+  s.tick(33);
+  // The arena's row 1 is open up to the wall at x = 10; with colliderRadius 90 the flush stop is 10*240 - 210 = 2190.
+  assert.deepEqual([s.A.px, s.A.moving, s.A.pushing], [2190, true, false]);
   s.tick();
-  assert.deepEqual([s.A.px, s.A.moving, s.A.pushing], [9 * 240, false, true]);
+  assert.deepEqual([s.A.px, s.A.moving, s.A.pushing], [2190, false, true]);
   assert.equal(shown(s.a, s.A).pushing, true);
   s.input({ move: 'up' });
   s.tick();
-  assert.deepEqual([s.A.py, s.A.facing, s.A.pushing], [240, 'up', true]);
+  // Moves 30 units up from y=240 to 210 flush against the wall at row 0, then pushes on the next tick.
+  assert.deepEqual([s.A.py, s.A.facing, s.A.moving, s.A.pushing], [210, 'up', true, false]);
+  s.tick();
+  assert.deepEqual([s.A.py, s.A.facing, s.A.moving, s.A.pushing], [210, 'up', false, true]);
 
   const edge = setup();
   setPlayerTile(edge.A, 0, 20);
@@ -223,11 +227,14 @@ test('a player walks off a bomb they overlap, can turn back, and is blocked once
   assert.equal(s.A.px, 720);
   s.input({ move: 'left' });
   s.tick();
+  // With colliderRadius 90, the bomb at col 2 (x = 480) stops a left move at 480 + 210 = 690.
+  assert.deepEqual([s.A.px, s.A.facing, s.A.moving, s.A.pushing], [690, 'left', true, false]);
+  s.tick();
   // A bomb blocks without counting as pushing.
-  assert.deepEqual([s.A.px, s.A.facing, s.A.moving, s.A.pushing], [720, 'left', false, false]);
+  assert.deepEqual([s.A.px, s.A.facing, s.A.moving, s.A.pushing], [690, 'left', false, false]);
   s.A.bombPass = true;
   s.tick();
-  assert.equal(s.A.px, 660, 'a living player with Bomb Pass enters the bomb tile');
+  assert.equal(s.A.px, 630, 'a living player with Bomb Pass enters the bomb tile');
   assert.equal(s.room.activity.get(s.A).uses.bombPass, 1);
 });
 
@@ -240,20 +247,21 @@ test('Kick starts a resting bomb sliding and wins over move2; without Kick move2
     setPlayerTile(s.A, 4, 3);
     s.A.kick = kick;
     s.input({ move: 'right', move2: 'up' });
-    s.tick(4);
-    assert.equal(s.A.px, 1200);
+    // Four ticks reach 1200; tick 5 moves 30 units flush against the bomb at 1230; tick 6 hits the bomb at start.
+    s.tick(5);
+    assert.equal(s.A.px, 1230);
     s.tick();
     const bomb = s.room.combat.bombs.get(3 * 30 + 6);
     if (kick) {
       assert.ok(bomb.slide, 'the bomb slides');
-      assert.deepEqual([s.A.px, s.A.py, s.A.facing, s.A.moving, s.A.pushing], [1200, 720, 'right', false, false]);
+      assert.deepEqual([s.A.px, s.A.py, s.A.facing, s.A.moving, s.A.pushing], [1230, 720, 'right', false, false]);
       s.input({ move: 'none' });
       s.tick(2);
       assert.equal(s.room.combat.bombs.get(3 * 30 + 7), bomb);
       assert.equal(s.room.activity.get(s.A).uses.kick, 1);
     } else {
       assert.equal(bomb.slide, undefined);
-      assert.deepEqual([s.A.px, s.A.py, s.A.facing, s.A.moving], [1200, 660, 'up', true]);
+      assert.deepEqual([s.A.px, s.A.py, s.A.facing, s.A.moving], [1230, 660, 'up', true]);
     }
   }
 });
@@ -261,12 +269,14 @@ test('Kick starts a resting bomb sliding and wins over move2; without Kick move2
 test('a blocked move falls back to move2 unless the match turns move2Fallback off', () => {
   for (const move2Fallback of [true, false]) {
     const s = setup({ movement: { mode: 'free', move2Fallback } });
-    setPlayerTile(s.A, 5, 10);
+    // Flush against the wall at column 6 (x = 1440 - 210 = 1230).
+    Object.assign(s.A, { px: 1230, py: 2400 });
+    syncTile(s.A);
     s.tick();
     s.input({ move: 'right', move2: 'down' });
     s.tick();
     assert.deepEqual([s.A.px, s.A.py, s.A.facing, s.A.moving, s.A.pushing],
-      move2Fallback ? [1200, 2460, 'down', true, false] : [1200, 2400, 'right', false, true]);
+      move2Fallback ? [1230, 2460, 'down', true, false] : [1230, 2400, 'right', false, true]);
   }
 });
 
@@ -348,11 +358,11 @@ test('ghosts land on a tile centre, move at 4/5 speed and kick without the power
   s.input({ move: 'right' });
   s.tick();
   assert.deepEqual([s.A.px, s.A.moving], [768, true]);
-  s.tick(9);
-  assert.equal(s.A.px, 1200);
+  s.tick(10);
+  assert.equal(s.A.px, 1230);
   s.tick();
   assert.ok(s.room.combat.bombs.get(3 * 30 + 6).slide, 'a ghost kicks without Kick');
-  assert.equal(s.A.px, 1200);
+  assert.equal(s.A.px, 1230);
 });
 
 test('a spectator returning beside a player is moving on that tick and still the next', () => {
@@ -517,13 +527,14 @@ test('a resumed seat keeps its position and gets match_start.movement again', ()
   assert.deepEqual([player.px, player.py], [600, 720]);
   // The new connection starts its own sequence numbers and input queue.
   resumed.send({ type: 'input', seq: 1, move: 'down', placeBomb: false });
-  // Off its lane, the player first nudges onto the nearest one (column 3), then goes down.
+  // True 2D free movement: turning down while between columns goes straight down through the four-tile intersection.
+  resumed.send({ type: 'input', seq: 1, move: 'down', placeBomb: false });
   const path = [];
   for (let i = 0; i < 3; i++) {
     s.tick();
     path.push([s.A.px, s.A.py]);
   }
-  assert.deepEqual(path, [[660, 720], [720, 720], [720, 780]]);
+  assert.deepEqual(path, [[600, 780], [600, 840], [600, 900]]);
 });
 
 test('merged free-movement combat wires hurtRadius and stops sliding bombs on both collider tiles', () => {

@@ -348,8 +348,7 @@ static func _decode_player_record(
 	if free_move:
 		var max_px := (map_size.x - 1) * UNITS_PER_TILE
 		var max_py := (map_size.y - 1) * UNITS_PER_TILE
-		if (raw_flags & ~FREE_MOVE_ALLOWED_FLAGS) != 0 or raw_x > max_px or raw_y > max_py \
-				or (raw_x % UNITS_PER_TILE != 0 and raw_y % UNITS_PER_TILE != 0):
+		if (raw_flags & ~FREE_MOVE_ALLOWED_FLAGS) != 0 or raw_x > max_px or raw_y > max_py:
 			return {}
 		return {
 			"playerId": roster[slot].playerId,

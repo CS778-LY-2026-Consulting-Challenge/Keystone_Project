@@ -52,7 +52,7 @@ Version 8 has the same sections, in the same order, as version 7. Only the playe
 
 - Tile `(x, y)` has its centre at `(x * 240, y * 240)`, and a player's centre tile is `(floor((px + 120) / 240), floor((py + 120) / 240))`. [Free movement](protocol-v0.md#free-movement-360) defines the units, `moving` and `pushing`.
 - A `u16` holds positions on maps up to 273 tiles wide and high (`272 * 240 = 65,280`). The server does not run free movement on a larger map.
-- A decoder rejects a frame with a position outside the map ranges above or a reserved bit set. At least one axis must be on a lane centre (a multiple of 240).
+- A decoder rejects a frame with a position outside the map ranges above or a reserved bit set. Any integer `(px, py)` inside `[0, (width - 1) * 240] × [0, (height - 1) * 240]` is valid, including off-lane positions such as four-tile intersections.
 - Bomb, explosion, heal and tile positions stay in whole tiles.
 
 ## Version 9: only what is near each player (#366)

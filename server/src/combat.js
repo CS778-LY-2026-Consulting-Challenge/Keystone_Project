@@ -1,5 +1,7 @@
 import { directions } from './protocol.js';
-import { colliderTiles, DEFAULT_HURT_RADIUS, hurtTiles, tileOf, UNITS_PER_TILE } from './geometry.js';
+import {
+  colliderTiles, DEFAULT_COLLIDER_RADIUS, DEFAULT_HURT_RADIUS, hurtTiles, tileOf, UNITS_PER_TILE,
+} from './geometry.js';
 import {
   applyPowerUp, DEFAULT_ENABLED_POWER_UPS, hasEnabledPowerUps, isPowerUp, pickPowerUp, SLIDE_TICKS, START, THROW_DISTANCE,
 } from './power-ups.js';
@@ -261,11 +263,14 @@ function playerTile({ px, py, x, y }) {
 export class Combat {
   constructor({ width, height, tiles, name }, tickMs, { coastlineCollapse = false, symmetricFinal = false, powerUpShare = 0,
     enabledPowerUps = DEFAULT_ENABLED_POWER_UPS, random = Math.random, fuseMs = FUSE_MS,
-    fastFuseMs = Math.min(FAST_FUSE_MS, fuseMs), defaultRange = START.range, hurtRadius = DEFAULT_HURT_RADIUS } = {}) {
+    fastFuseMs = Math.min(FAST_FUSE_MS, fuseMs), defaultRange = START.range,
+    colliderRadius = DEFAULT_COLLIDER_RADIUS, hurtRadius = DEFAULT_HURT_RADIUS } = {}) {
     // How long a fuse burns (normally and with Fast Fuse), and the blast range of a player with no blastRange of their own.
     this.fuseMs = fuseMs;
     this.fastFuseMs = fastFuseMs;
     this.defaultRange = defaultRange;
+    // Half-width of the square movement collider (match_start.movement.colliderRadius) for blocking sliding/thrown bombs.
+    this.colliderRadius = colliderRadius;
     // Half-width of the hurtbox that blasts and erupting vents hit (match_start.movement.hurtRadius); 0 means the centre
     // tile only. On the grid every player stands on a tile centre, where every allowed value (0-120) hits that tile alone.
     this.hurtRadius = hurtRadius;
@@ -384,7 +389,7 @@ export class Combat {
     for (const player of players) {
       if (player.hp > 0) {
         const { px, py } = playerUnits(player);
-        for (const { x, y } of colliderTiles(px, py)) {
+        for (const { x, y } of colliderTiles(px, py, this.colliderRadius)) {
           if (this.inBounds(x, y)) occupied.add(y * this.width + x);
         }
         if (player.stepEndsAtTick > tick) occupied.add(player.stepFromTile);

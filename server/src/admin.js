@@ -24,7 +24,7 @@ export function adminRouter({ game, metrics, eventLog, saveGhostConfig, token, a
             + 'botMix (null, or whole percentages for beginner, regular and advanced that add up to 100), '
             + `enabledPowerUps (non-empty object of booleans for ${POWER_UP_KINDS.join(', ')}) and `
             + 'movement (null for grid movement, or { mode: "free" } with optional maxUnitsPerTick 1-239, '
-            + 'nudgeReach 120-239, move2Fallback boolean and hurtRadius 0-120, on maps up to 273 tiles wide and high)'
+            + 'colliderRadius 1-120, nudgeReach 0-120, move2Fallback boolean and hurtRadius 0-120, on maps up to 273 tiles wide and high)'
         });
       }
       res.json({ nextMatchSettings: game.settings });

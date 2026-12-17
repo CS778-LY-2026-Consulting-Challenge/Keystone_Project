@@ -18,13 +18,15 @@ const CURSE_TYPES := ["reverse", "slow", "no_bomb", "auto_bomb"]
 const FREE_MOVE_UNITS_PER_TILE := 240
 const FREE_MOVE_DEFAULTS := {
 	"maxUnitsPerTick": 144,
-	"nudgeReach": 120,
+	"colliderRadius": 90,
+	"nudgeReach": 90,
 	"move2Fallback": true,
 	"hurtRadius": 48,
 }
 const FREE_MOVE_RANGES := {
 	"maxUnitsPerTick": [1, 239],
-	"nudgeReach": [120, 239],
+	"colliderRadius": [1, 120],
+	"nudgeReach": [0, 120],
 	"hurtRadius": [0, 120],
 }
 
@@ -402,8 +404,7 @@ static func _read_player(player: Variant, map_size: Vector2i) -> bool:
 			return false
 		var max_px := (map_size.x - 1) * FREE_MOVE_UNITS_PER_TILE
 		var max_py := (map_size.y - 1) * FREE_MOVE_UNITS_PER_TILE
-		if player.px > max_px or player.py > max_py \
-				or (player.px % FREE_MOVE_UNITS_PER_TILE != 0 and player.py % FREE_MOVE_UNITS_PER_TILE != 0):
+		if player.px > max_px or player.py > max_py:
 			return false
 	if player.has("moving") and not (player.moving is bool):
 		return false

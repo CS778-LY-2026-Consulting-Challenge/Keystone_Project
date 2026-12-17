@@ -1402,8 +1402,9 @@ func _apply_entities(snapshot: Dictionary, ghost_play_ended: bool, pending: Snap
 				_place_at(player_id, player, latest if latest != null else Vector2(tile), facing)
 			if not knocked_out or is_ghost:
 				var track: Dictionary = _remote_interpolator._players[player_id]
-				if not track.slides.is_empty() or not track.turns.is_empty() or player.is_sliding() \
-						or _followers[player_id].position != Vector2(track.position) or player.get_facing() != facing:
+				if not track.slides.is_empty() or not track.turns.is_empty() or track.samples.size() > 1 \
+						or player.is_sliding() or _followers[player_id].position != Vector2(track.position) \
+						or player.get_facing() != facing:
 					_active_remote_ids.append(player_id)
 
 		if knocked_out and player.is_knocked_out():
@@ -1496,9 +1497,46 @@ func _move_players(delta: float) -> bool:
 		moved = _move_player(_local_player_id, me, _local_predictor.update(now, _can_enter_tile), delta)
 	for player_id in _active_remote_ids:
 		var where := _remote_interpolator.sample(player_id, now)
-		if not where.is_empty() and _move_player(player_id, _player_views[player_id], where, delta):
+		if where.is_empty():
+			continue
+		if _free_movement:
+			if _move_remote_free(player_id, _player_views[player_id], where, delta):
+				moved = true
+		elif _move_player(player_id, _player_views[player_id], where, delta):
 			moved = true
 	return moved
+
+
+## Moves a remote player directly in 2D toward where.position (in tiles) without snapping to tile lanes (#363).
+func _move_remote_free(player_id: int, player: PlayerView, where: Dictionary, delta: float) -> bool:
+	var follower: GridFollower = _followers.get(player_id)
+	if follower == null:
+		follower = GridFollower.new()
+		_followers[player_id] = follower
+	var target: Vector2 = where.position
+	var facing := str(where.facing)
+	if facing != player.get_facing():
+		player.set_facing(facing)
+	if not follower.placed:
+		follower.place(target)
+		player.place_at(_tile_point(target))
+		return false
+	var offset := target - follower.position
+	var distance := offset.length()
+	if distance <= GridFollower.EPSILON:
+		follower.position = target
+		if player.is_sliding():
+			player.show_motion(_tile_point(target), facing, false)
+		return false
+	if distance > GridFollower.SNAP_TILES:
+		follower.place(target)
+		player.place_at(_tile_point(target))
+		return true
+	var step := maxf(float(where.speed), 1.0) * GridFollower.CATCH_UP * maxf(delta, 0.0)
+	var direction := offset / distance
+	follower.position = target if step >= distance else follower.position + direction * step
+	player.show_motion(_tile_point(follower.position), _facing_of(direction), true)
+	return true
 
 
 ## Walks one player's sprite towards where = {position (in tiles), facing, speed (tiles a second)}.

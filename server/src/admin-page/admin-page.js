@@ -222,8 +222,8 @@ const STRINGS = {
 		off: 'off',
 		'setting.map': 'Map',
 		'setting.movement': 'Movement mode',
-		freeMovement: ({ maxUnitsPerTick, nudgeReach, move2Fallback, hurtRadius }) =>
-			`Free · ${maxUnitsPerTick}/tick · nudge ${nudgeReach} · move2 ${t(move2Fallback ? 'on' : 'off')} · hurt radius ${hurtRadius}`,
+		freeMovement: ({ maxUnitsPerTick, colliderRadius = 90, nudgeReach, move2Fallback, hurtRadius }) =>
+			`Free · ${maxUnitsPerTick}/tick · collider ${colliderRadius} · nudge ${nudgeReach} · move2 ${t(move2Fallback ? 'on' : 'off')} · hurt radius ${hurtRadius}`,
 		'setting.movementSpeed': 'Movement speed (tiles/s)',
 		'setting.countdownMs': 'Lobby countdown',
 		'setting.matchDurationMs': 'Match length',
@@ -477,8 +477,8 @@ const STRINGS = {
 		off: '关',
 		'setting.map': '地图',
 		'setting.movement': '移动模式',
-		freeMovement: ({ maxUnitsPerTick, nudgeReach, move2Fallback, hurtRadius }) =>
-			`自由移动 · 每刻 ${maxUnitsPerTick} · 转角辅助 ${nudgeReach} · 备用方向${t(move2Fallback ? 'on' : 'off')} · 受击半径 ${hurtRadius}`,
+		freeMovement: ({ maxUnitsPerTick, colliderRadius = 90, nudgeReach, move2Fallback, hurtRadius }) =>
+			`自由移动 · 每刻 ${maxUnitsPerTick} · 碰撞半径 ${colliderRadius} · 转角辅助 ${nudgeReach} · 备用方向${t(move2Fallback ? 'on' : 'off')} · 受击半径 ${hurtRadius}`,
 		'setting.movementSpeed': '移动速度（格/秒）',
 		'setting.countdownMs': '大厅倒计时',
 		'setting.matchDurationMs': '对局时长',

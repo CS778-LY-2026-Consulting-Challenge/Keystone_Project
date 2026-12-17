@@ -14,7 +14,8 @@ if (movementMode === 'free' && move2Fallback && !['true', 'false'].includes(move
   throw new Error('MOVE2_FALLBACK must be true or false');
 }
 const movementOverrides = Object.entries({
-  maxUnitsPerTick: optInt('MOVE_MAX_UNITS_PER_TICK'), nudgeReach: optInt('MOVE_NUDGE_REACH'),
+  maxUnitsPerTick: optInt('MOVE_MAX_UNITS_PER_TICK'), colliderRadius: optInt('MOVE_COLLIDER_RADIUS'),
+  nudgeReach: optInt('MOVE_NUDGE_REACH'),
   move2Fallback: move2Fallback ? move2Fallback === 'true' : undefined, hurtRadius: optInt('HURT_RADIUS'),
 }).filter(([, value]) => value !== undefined);
 // Throws a RangeError that names the setting when a value is out of range. The overrides only apply to free movement.

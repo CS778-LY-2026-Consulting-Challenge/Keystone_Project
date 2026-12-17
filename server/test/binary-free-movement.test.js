@@ -82,7 +82,14 @@ for (const version of [8, 9]) {
     };
     invalid(1, (map.width - 1) * 240 + 1);
     invalid(3, (map.height - 1) * 240 + 1);
-    invalid(3, 721); // Neither coordinate is on a lane.
+    // Off-lane positions (including four-tile intersections) are valid in 2D free movement.
+    const offLane = Buffer.from(frame);
+    offLane.writeUInt16LE(1320, start + 1);
+    offLane.writeUInt16LE(840, start + 3);
+    const decodedOffLane = read(offLane);
+    assert.ok(decodedOffLane);
+    assert.deepEqual([decodedOffLane.players[0].px, decodedOffLane.players[0].py, decodedOffLane.players[0].x, decodedOffLane.players[0].y],
+      [1320, 840, 6, 4]);
     for (const bit of [16, 32, 64, 128]) {
       const copy = Buffer.from(frame);
       copy[start + 5] |= bit;

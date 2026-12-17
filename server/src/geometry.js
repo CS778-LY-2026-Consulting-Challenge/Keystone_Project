@@ -4,6 +4,7 @@
 
 export const UNITS_PER_TILE = 240;
 export const HALF_TILE = UNITS_PER_TILE / 2;
+export const DEFAULT_COLLIDER_RADIUS = 90;
 export const DEFAULT_HURT_RADIUS = 48;
 
 // The tile a coordinate belongs to. A coordinate exactly half way between two tiles belongs to the one towards +x or +y.
@@ -19,15 +20,16 @@ export function centerTile(px, py) {
   return { x: tileOf(px), y: tileOf(py) };
 }
 
-// Whether the one-tile collider at (px, py) overlaps tile (tx, ty).
-export function overlaps(px, py, tx, ty) {
-  return Math.abs(px - tx * UNITS_PER_TILE) < UNITS_PER_TILE && Math.abs(py - ty * UNITS_PER_TILE) < UNITS_PER_TILE;
+// Whether the player's square movement collider at (px, py) overlaps tile (tx, ty).
+export function overlaps(px, py, tx, ty, colliderRadius = DEFAULT_COLLIDER_RADIUS) {
+  const reach = HALF_TILE + colliderRadius;
+  return Math.abs(px - tx * UNITS_PER_TILE) < reach && Math.abs(py - ty * UNITS_PER_TILE) < reach;
 }
 
-// The one or two tiles the collider overlaps. At least one axis is always on a lane, so it is never more than two.
-export function colliderTiles(px, py) {
-  const xs = axisTiles(px, HALF_TILE);
-  const ys = axisTiles(py, HALF_TILE);
+// The 1, 2 or 4 tiles the player's movement collider overlaps, sorted by y then x.
+export function colliderTiles(px, py, colliderRadius = DEFAULT_COLLIDER_RADIUS) {
+  const xs = axisTiles(px, colliderRadius);
+  const ys = axisTiles(py, colliderRadius);
   const tiles = [];
   for (const y of ys) for (const x of xs) tiles.push({ x, y });
   return tiles;

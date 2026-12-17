@@ -33,11 +33,12 @@ These optional variables tune free movement and do nothing on the grid. A value 
 | Variable | `movement` field | Default | Meaning |
 |---|---|---|---|
 | `MOVE_MAX_UNITS_PER_TICK` | `maxUnitsPerTick` | `144` | Speed cap per tick, `1` to `239` units (a tile is 240) |
-| `MOVE_NUDGE_REACH` | `nudgeReach` | `120` | How far corner nudging moves a player sideways, `120` to `239` units |
+| `MOVE_COLLIDER_RADIUS` | `colliderRadius` | `90` | Half-width of the player's square movement collider, `1` to `120` units (`90` = `0.75 × 0.75` tile) |
+| `MOVE_NUDGE_REACH` | `nudgeReach` | `90` | Maximum sideways corner-assist distance into an adjacent opening, `0` to `120` units (`0` disables it) |
 | `MOVE2_FALLBACK` | `move2Fallback` | `true` | `true` or `false`: whether a blocked direction falls back to the other held key |
 | `HURT_RADIUS` | `hurtRadius` | `48` | Half-width of the blast and vent hurtbox, `0` to `120` units. `0` hits the centre tile only |
 
-For example, `MOVEMENT_MODE=free MOVE_NUDGE_REACH=144 npm start --workspace=server`. Free movement needs a map at most 273 tiles wide and high, because binary snapshots send positions as 16-bit units. Larger maps play on the grid only: the server refuses to start or to switch to free movement on them.
+For example, `MOVE_COLLIDER_RADIUS=84 MOVE_NUDGE_REACH=100 npm start --workspace=server`. Free movement needs a map at most 273 tiles wide and high, because binary snapshots send positions as 16-bit units. Larger maps play on the grid only: the server refuses to start or to switch to free movement on them.
 
 - [`src/free-movement.js`](src/free-movement.js) has one tick of movement (`stepPlayer`) and the settings, [`src/geometry.js`](src/geometry.js) the position helpers that combat shares, and [`src/input-queue.js`](src/input-queue.js) the queue that files each input under its tick ([Input timing](../shared/protocol-v0.md#input-timing)). `Game.stepFree()` moves one player: humans in ascending playerId order, then bots, before bombs slide or are placed.
 - Every player has `px` and `py` in units and `x` and `y`, the centre tile. Place a player with `setPlayerTile()`, or change `px` and `py` and call `syncTile()`; combat trusts `x` and `y` when they disagree. On the grid each tick derives `px` and `py` from `x` and `y`.
