@@ -240,10 +240,10 @@ test('a bot crosses the warned ring before collapse and can replace a bomb lost 
   for (const player of room.players) Object.assign(player, { x: 8, y: 8 });
   Object.assign(bot, { x: 1, y: 1 });
   controller.nextBombTick = Infinity;
-  room.tick = 1099;
+  room.tick = 499;
   game.tick();
   assert.equal(messages.at(-1).collapseWarning.nextInset, 5);
-  while (room.tick < 1199) game.tick();
+  while (room.tick < 599) game.tick();
   assert.ok(room.combat.isSafeAtInset(bot.x, bot.y, 5));
 
   const { x, y } = bot;
@@ -306,8 +306,8 @@ test('a bot escapes a coastline collapse wave on the island map', () => {
   Object.assign(bot, start);
   controller.nextTurnTick = 10000;
   controller.nextBombTick = Infinity;
-  room.tick = 1099;
-  while (room.tick < 1200) game.tick();
+  room.tick = 499;
+  while (room.tick < 600) game.tick();
   assert.equal(bot.hp, 3);
   assert.ok(room.combat.isSafeAtInset(bot.x, bot.y, 5));
 });

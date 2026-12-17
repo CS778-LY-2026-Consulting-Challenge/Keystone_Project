@@ -25,6 +25,7 @@ const MAP_TILES_TEX := preload("res://assets/map/map_tiles.png")
 const COLLAPSE_WARNING_SCENE := preload("res://match/map/collapse_warning.tscn")
 const CollapseWarningView = preload("res://match/map/collapse_warning.gd")
 const Island = preload("res://match/map/island.gd")
+const IslandPillars = preload("res://match/map/island_pillars.gd")
 const HealingTiles = preload("res://match/map/healing_tiles.gd")
 const VolcanicVents = preload("res://match/map/volcanic_vents.gd")
 ## Above players (0 to 2) and below bombs (4), so nobody can hide a bomb behind a tree.
@@ -107,6 +108,7 @@ var _symmetric_final := false
 var _island_dist_sq := PackedInt32Array()
 var _island_solid := PackedByteArray()
 var _default_tile_set: TileSet
+var _island_tile_texture: ImageTexture
 ## The upper part of the object over each tile, and those with a player behind them.
 var _overhangs: Dictionary[Vector2i, Sprite2D] = {}
 var _faded: Dictionary[Sprite2D, bool] = {}
@@ -317,6 +319,7 @@ func _show_picture(shown: bool) -> void:
 		_faded.clear()
 		_fade_tweens.clear()
 		_tiles.tile_set = _default_tile_set
+		_island_tile_texture = null
 		return
 	_picture = Sprite2D.new()
 	_picture.texture = Island.GROUND
@@ -330,9 +333,8 @@ func _show_picture(shown: bool) -> void:
 	_add_overhangs()
 	# Change a copy, so map_tiles.tres and other maps keep their own look.
 	_default_tile_set = _tiles.tile_set
-	var tile_set := _default_tile_set.duplicate(true) as TileSet
-	(tile_set.get_source(SOURCE_ID) as TileSetAtlasSource).texture = Island.TILES
-	_tiles.tile_set = tile_set
+	_island_tile_texture = IslandPillars.build_texture()
+	_tiles.tile_set = IslandPillars.configure_tile_set(_default_tile_set, SOURCE_ID, _island_tile_texture)
 
 
 func _sync_coastline_shape() -> void:
@@ -629,11 +631,19 @@ func _draw_collapse() -> void:
 			var uv := Vector2(_fall_x[i], _fall_y[i]) * ground_tile
 			_collapse_overlay.draw_texture_rect_region(Island.GROUND, rects[j], _slice_region(Rect2(uv, ground_tile), slices[j]), colors[j])
 
+		var pillar_tex: Texture2D = _island_tile_texture if _island_tile_texture != null else Island.TILES
 		var atlas_tile := Island.TILES.get_size() / Vector2(4, 1)
 		var crate_src := Rect2(Vector2(atlas_tile.x * 3, 0), atlas_tile)
 		for j in walls:
-			if _fall_kind[active[j]] == 2:
+			var i := active[j]
+			if _fall_kind[i] == 2:
 				_collapse_overlay.draw_texture_rect_region(Island.TILES, rects[j], _slice_region(crate_src, slices[j]), colors[j])
+			elif _fall_kind[i] == 1:
+				var cell := Vector2i(_fall_x[i], _fall_y[i])
+				if Island.drawn_tile(cell) != "#":
+					var col := IslandPillars.pillar_atlas_coords(cell).x
+					var pillar_src := Rect2(Vector2(atlas_tile.x * col, 0), atlas_tile)
+					_collapse_overlay.draw_texture_rect_region(pillar_tex, rects[j], _slice_region(pillar_src, slices[j]), colors[j])
 	else:
 		var atlas_tile := MAP_TILES_TEX.get_size() / Vector2(4, 1)
 		for j in range(active.size()):
@@ -1035,7 +1045,7 @@ func _set_cell_byte(layer: TileMapLayer, tile: Vector2i, tile_byte: int) -> void
 		if (tile.x + tile.y) % 2 == 1:
 			atlas = FLOOR_ALT
 	elif tile_byte == BYTE_SOLID:
-		atlas = SOLID_WALL
+		atlas = IslandPillars.pillar_atlas_coords(tile) if _picture != null else SOLID_WALL
 	else:
 		atlas = BREAKABLE_WALL
 	layer.set_cell(tile, SOURCE_ID, atlas)

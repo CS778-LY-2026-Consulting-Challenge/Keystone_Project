@@ -9,6 +9,7 @@ import {
   activeCurse, droppedPowerUps, hasDefaultPowerUps, isSkull, powerUpState, reverseMove,
 } from './power-ups.js';
 import { directions } from './protocol.js';
+import { squadSpawns, withZones, zoneSchedule, zoneTiles } from './zones.js';
 import { fillBots, randomCharacter, shuffle, uniqueDisplayName, unusedId } from './roster.js';
 import { encodePlayers, encodeSnapshot, encodeCombat } from './snapshot-codec.js';
 import { activitySummary, countUse, positions, startActivity, trackActivity } from './playtest.js';
@@ -43,9 +44,10 @@ const MAP_WIDTH = 100;
 const MAP_HEIGHT = 100;
 const ARENA_BLOCK_SIZE = 10;
 export const COLLAPSE_WARNING_MS = 5_000;
-const COLLAPSE_START_MS = 60_000;
+const COLLAPSE_START_MS = 30_000;
 const COLLAPSE_INTERVAL_MS = 15_000;
-const MATCH_DURATION_MS = 300_000;
+const MATCH_DURATION_MS = 180_000;
+const ACCELERATED_ISLAND_WAVES_MS = [30_000, 42_000, 54_000, 66_000, 78_000, 92_000, 108_000, 128_000, 150_000];
 const GHOST_FREE_FINAL_MS = 60_000;
 const BOT_GHOST_EVERY_N = 4;
 const FINAL_STAGE_MAX_BOT_GHOSTS = 5;
@@ -105,8 +107,10 @@ function validCollapseTiming(collapseStartMs, collapseIntervalMs, matchDurationM
 }
 
 function buildCollapseWaves(map, collapseStartMs, collapseIntervalMs) {
+  const useAccelerated = map.name === 'island' && collapseStartMs === COLLAPSE_START_MS &&
+    collapseIntervalMs === COLLAPSE_INTERVAL_MS;
   return Array.from({ length: COLLAPSE_WAVE_COUNT }, (_, index) => ({
-    atMs: collapseStartMs + index * collapseIntervalMs,
+    atMs: useAccelerated ? ACCELERATED_ISLAND_WAVES_MS[index] : collapseStartMs + index * collapseIntervalMs,
     inset: Math.floor((index + 1) * COLLAPSE_STEP * Math.min(map.width, map.height) / MAP_WIDTH)
   })).filter((wave, index, waves) => wave.inset > (waves[index - 1]?.inset ?? 0));
 }
@@ -202,7 +206,7 @@ function arenaCells(cell) {
   return Array.from({ length: MAP_WIDTH * MAP_HEIGHT }, (_, i) => cell(i % MAP_WIDTH, Math.floor(i / MAP_WIDTH))).join('');
 }
 
-export const MAP = Object.freeze({
+export const MAP = withZones({
   width: MAP_WIDTH,
   height: MAP_HEIGHT,
   tiles: arenaCells((x, y) => {
@@ -323,7 +327,7 @@ function ensureGhostFloor(player, combat) {
   let nearest = -1;
   let distance = Infinity;
   for (let index = 0; index < tiles.length; index++) {
-    if (!combat.isFloor(index) || combat.bombs.has(index)) continue;
+    if (!combat.isFloor(index) || combat.bombs.has(index) || !combat.zoneReachable(player, index)) continue;
     const steps = Math.abs(index % width - player.x) + Math.abs(Math.floor(index / width) - player.y);
     if (steps < distance) { // Keep the first tile in map order when distances tie.
       nearest = index;
@@ -335,9 +339,9 @@ function ensureGhostFloor(player, combat) {
   return true;
 }
 
-function findGhostLandingBeside(room, targetId) {
+function findGhostLandingBeside(room, ghost, targetId) {
   const target = room.players.find(player => player.playerId === targetId && player.hp > 0);
-  if (!target) return null;
+  if (!target || !room.combat.zoneReachable(ghost, target.y * room.combat.width + target.x)) return null;
   for (const [dx, dy] of GHOST_LANDING_OFFSETS) {
     const x = target.x + dx, y = target.y + dy;
     if (room.combat.isOpenFloor(x, y)) return { x, y };
@@ -406,7 +410,8 @@ export class Game {
     matchmakingWaitMs = MATCHMAKING_WAIT_MS, matchmakingLobbyCountdownMs = MATCHMAKING_LOBBY_COUNTDOWN_MS,
     inviteBaseUrl = INVITE_BASE_URL, roomCapacity = ROOM_CAPACITY,
     collapseStartMs = COLLAPSE_START_MS, collapseIntervalMs = COLLAPSE_INTERVAL_MS,
-    matchDurationMs = MATCH_DURATION_MS, map = MAP, now = () => performance.now(), botRandom = Math.random,
+    matchDurationMs = MATCH_DURATION_MS, map = MAP, zonesEnabled, zoneWarningMs, outerZoneOpenMs, centerZoneOpenMs,
+    now = () => performance.now(), botRandom = Math.random,
     powerUpShare = POWER_UP_SHARE, powerUpRandom = Math.random, curseRandom = powerUpRandom,
     curseDurationMs = CURSE_DURATION_MS, curseTransferCooldownMs = CURSE_TRANSFER_COOLDOWN_MS,
     fuseMs = FUSE_MS, startRange = START.range, onEvent } = {}) {
@@ -475,8 +480,11 @@ export class Game {
     if (map.terrain !== undefined && (typeof map.terrain !== 'string' || map.terrain.length !== map.tiles.length)) {
       throw new Error('Invalid match map');
     }
+    this.zoneLayout = map.zones;
+    this.zoneSchedule = zoneSchedule(map.zones, { zonesEnabled, zoneWarningMs, outerZoneOpenMs, centerZoneOpenMs });
+    const initialTiles = zoneTiles(map, this.zoneSchedule.length > 0);
     // name and terrain are optional. Clients use name to pick the art.
-    this.map = { width: map.width, height: map.height, tiles: map.tiles,
+    this.map = { width: map.width, height: map.height, tiles: initialTiles,
       ...(map.name && { name: map.name }), ...(map.terrain && { terrain: map.terrain }) };
     this.collapseWaves = buildCollapseWaves(map, collapseStartMs, collapseIntervalMs);
     this.finalStageMs = finalStageAt(this.collapseWaves, matchDurationMs);
@@ -492,15 +500,21 @@ export class Game {
       powerUpShare,
       enabledPowerUps: DEFAULT_ENABLED_POWER_UPS
     });
-    this.spawnTiles = Array.from(map.tiles).flatMap((tile, index) => {
-      if (tile !== '.') return [];
+    this.spawnTiles = Array.from(initialTiles).flatMap((tile, index) => {
+      if (tile !== '.' || map.zones?.roles[index] === 0 || map.zones?.inner?.[index]) return [];
       const x = index % map.width;
       const neighbors = [index - map.width, index + map.width];
       if (x > 0) neighbors.push(index - 1);
       if (x + 1 < map.width) neighbors.push(index + 1);
-      return neighbors.filter(neighbor => map.tiles[neighbor] === '.').length >= 2 ? [index] : [];
+      return neighbors.filter(neighbor => initialTiles[neighbor] === '.').length >= 2 ? [index] : [];
     });
     if (this.spawnTiles.length < MAX_SEATS) throw new Error('Invalid match map');
+    if (map.zones) {
+      const zoneCount = Math.max(...map.zones.roles);
+      this.spawnPools = Array.from({ length: zoneCount }, (_, i) => i + 1)
+        .map(role => this.spawnTiles.filter(i => map.zones.roles[i] === role));
+      if (this.spawnPools.some(pool => pool.length < MAX_SEATS / this.spawnPools.length)) throw new Error('Insufficient zone spawns');
+    }
     this.ventTiles = [];
     if (this.map.terrain) {
       for (let i = 0; i < this.map.terrain.length; i++) {
@@ -1113,9 +1127,11 @@ export class Game {
       && members.length > 0
       && members.every(member => member.coastlineCollapse);
     room.combat = new Combat(this.map, TICK_MS, { coastlineCollapse: useCoastline,
+      layout: this.zoneLayout, zoneSchedule: this.zoneSchedule,
       symmetricFinal: useCoastline && members.every(member => member.symmetricFinal),
       powerUpShare: this.powerUpShare, enabledPowerUps: room.settings.enabledPowerUps,
-      random: this.powerUpRandom, fuseMs: this.fuseMs, defaultRange: this.startRange });
+      random: this.powerUpRandom, fuseMs: this.fuseMs, defaultRange: this.startRange,
+      finalStageMs: this.map.name === 'island' ? (room.collapseWaves.at(-1)?.atMs ?? Infinity) : Infinity });
     room.collapseShape = room.combat.islandDistSq ? 'coastline' : 'rectangle';
     // Hold tick 0 for the start countdown only when every human can show it, so an older client never stands still
     // without knowing why.
@@ -1134,6 +1150,7 @@ export class Game {
     room.squadRanks = new Map();
     room.squadStandings = [];
     // Tile index -> elapsedMs when that healing tile works again.
+    room.healingDisabled = false;
     room.healReadyAtMs = new Map();
     const humans = members.map(client => {
       const { playerId, squadId, displayName, requestedDisplayName, chosenCharacter } = client.player;
@@ -1154,7 +1171,7 @@ export class Game {
     // Only human seats receive personal results. Keep their ledgers across reconnects.
     room.combatReports = new Map(humans.map(({ playerId }) => [playerId, { targets: new Map(), sources: new Map() }]));
     room.spectatorStatsRevision = 0;
-    const tiles = shuffle([...this.spawnTiles]);
+    const tiles = this.spawnPools ? squadSpawns(players, this.spawnPools, this.map.width) : shuffle([...this.spawnTiles]);
     players.forEach((player, index) => {
       const tile = tiles[index];
       Object.assign(player, { x: tile % this.map.width, y: Math.floor(tile / this.map.width), facing: 'down',
@@ -1210,6 +1227,7 @@ export class Game {
     const now = this.now();
     const startCountdownMs = this.startCountingDown(room, now) ? Math.ceil(room.startCountdownEndsAt - now) : 0;
     client.send('match_start', { matchId: room.matchId, tick: room.tick, map, roster: room.roster, clientSamples: true,
+      ...(this.zoneSchedule.length && { zones: this.zoneSchedule }),
       movementSpeed, matchDurationMs, finalStageAtMs, ghostsEnabled, ghostBombCooldownMs, healCooldownMs: HEAL_COOLDOWN_MS,
       ...(client.startCountdown && startCountdownMs > 0 && { startCountdownMs }),
       ...(client.ghostDeadline && { ghostPlayEndsAtMs }),
@@ -1294,7 +1312,7 @@ export class Game {
         // combat so a return can't briefly teleport a spectator on the result tick.
         if (!ghostPlayOpen(room)) return this.error(client, 'INVALID_ACTION');
         this.recordPlayerEvent(room, 'ghost_choice', player, { choice: 'ghost', from: 'spectating' });
-        return becomeGhost(client, findGhostLandingBeside(room, returnTargetId));
+        return becomeGhost(client, findGhostLandingBeside(room, player, returnTargetId));
       }
     }
 
@@ -1708,6 +1726,7 @@ export class Game {
   // Players heal only on the tick they step onto a ready healing tile, so standing still does nothing.
   // When several arrive together, the lowest playerId gets the heart. Full-health players leave the tile ready.
   heal(room, arrivals, elapsedMs) {
+    if (room.healingDisabled) return;
     arrivals.sort((a, b) => a.playerId - b.playerId);
     for (const player of arrivals) {
       if (player.hp === 0 || player.hp >= MAX_HEARTS || this.terrainAt(player.x, player.y) !== 'h') continue;
@@ -1726,7 +1745,8 @@ export class Game {
         room.healReadyAtMs.delete(index);
         continue;
       }
-      cooldowns.push({ x: index % this.map.width, y: Math.floor(index / this.map.width), remainingMs: readyAtMs - elapsedMs });
+      cooldowns.push({ x: index % this.map.width, y: Math.floor(index / this.map.width),
+        remainingMs: Math.min(HEAL_COOLDOWN_MS, readyAtMs - elapsedMs) });
     }
     return cooldowns.sort((a, b) => a.y - b.y || a.x - b.x);
   }
@@ -1780,6 +1800,20 @@ export class Game {
         tileChanges.set(index, { x: index % this.map.width, y: Math.floor(index / this.map.width), tile });
       }
       room.pendingTiles.clear();
+      const finalWaveAtMs = room.collapseWaves.at(-1)?.atMs;
+      if (this.map.name === 'island' && !room.healingDisabled && finalWaveAtMs !== undefined && elapsedMs >= finalWaveAtMs) {
+        room.healingDisabled = true;
+        const { tiles, hiddenPowerUps } = room.combat;
+        for (let i = 0; i < tiles.length; i++) {
+          if (this.map.terrain?.[i] === 'h') room.healReadyAtMs.set(i, room.settings.matchDurationMs + TICK_MS);
+          if (hiddenPowerUps.get(i) === 'h') hiddenPowerUps.delete(i);
+          if (tiles[i] !== 'h') continue;
+          tiles[i] = '.';
+          tileChanges.set(i, { ...room.combat.coordinates(i), tile: '.' });
+        }
+      }
+      // Open before movement. A wave later in this tick overwrites the same entry with '~'.
+      room.combat.openZones(elapsedMs, tileChanges);
       const bombPlacements = [];
       const bombThrows = [];
       const detonations = [];

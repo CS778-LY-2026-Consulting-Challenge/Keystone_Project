@@ -35,6 +35,14 @@ The server listens on `127.0.0.1:3000`: WebSocket at `/ws`, HTTP health check at
 - **Volcanic vents (#290)** are `v` in `terrain` (16 tiles in the island's Volcano biome). Vents follow a deterministic 12 s cycle from `elapsedMs` (`8 s` calm → `2 s` warning → `2 s` erupting). While erupting, intact vents immediately detonate bombs resting on them and damage living non-invulnerable players on them (1 heart, or shield break, with 1 s invulnerability). `forecastDanger()` includes warned and erupting vents so bots avoid or escape them. Collapsed vents (`~`) stop erupting.
 - **Terrain helpers.** `Game.terrainAt(x, y)` gives the ground under a tile, and `Game.ticksPerStep(x, y, speed, combat)` is the one place that decides how long a step takes.
 
+### Locked zones (#388)
+
+Both built-in maps use [zone layouts](src/zones.js). On the `island` map, the outer board is partitioned into 11 sectors across three concentric rings plus the locked center arena; teammates spawn in distinct outer sectors (9 players from 9 squads per sector at full capacity). The middle ring opens at `0:30`, the inner ring opens and sectors merge into 3 mid-game super-regions at `0:45`, and the remaining dividers plus center arena open at `1:15`. The `arena` map keeps three outer zones opening at `0:45` and a center opening at `1:30`. Clients get the [optional warning schedule](../shared/protocol-v0.md#locked-zones-388) at match start, and the ordinary map and tile updates enforce every stage even for clients that ignore the schedule.
+
+Island matches run 3 minutes (`180 s`) with 9 accelerated coastline collapse waves (`0:30` through `2:30`), progressive power-up loot (`15%` basic start, unlocking Kick/Fast Fuse at `0:30` and Rare offensive power-ups at `0:45`, plus 6 mid-game and 4 center golden supply caches), Bomberman-style stone pillar lanes (`src/maps/island_lanes.json`), and a 37-tile irregular final arena (`src/maps/island_final_layout.json`) with healing disabled and heightened bomb lethality from `2:30`.
+
+For local tests, `createGameServer` and `Game` accept `zonesEnabled`, `zoneWarningMs`, `outerZoneOpenMs` and `centerZoneOpenMs`. Equal opening times remove barriers together. Disabling zones starts all barrier tiles as floor. Custom maps without zone data keep the original spawn and movement rules.
+
 ## Deployment
 
 The [Deploy server](../.github/workflows/deploy-server.yml) workflow runs when a merge to `main` changes `server/`, a workspace manifest, the root lockfile or the workflow. It installs and tests from the repository root, then copies the server build files to `/srv/keystone` on the VPS and rebuilds the container with `server/compose.yaml`. To build the image locally, run `docker compose -f server/compose.yaml build` from the repository root. The deployed server uses the default `MOVEMENT_SPEED`.

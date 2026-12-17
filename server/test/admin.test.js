@@ -353,10 +353,10 @@ test('admin state reports settings, metrics, lobbies and matches', async t => {
   assert.ok(Number.isInteger(empty.uptimeSeconds));
   assert.deepEqual(empty.nextMatchSettings, {
     map: { name: null, width: 100, height: 100 }, movementSpeed: 5, countdownMs: 150, matchDurationMs: 210_000,
-    collapseStartMs: 60_000, collapseIntervalMs: 15_000, finalStageAtMs: server.game.finalStageMs,
+    collapseStartMs: 30_000, collapseIntervalMs: 15_000, finalStageAtMs: server.game.finalStageMs,
     ghostsEnabled: false, ghostBombCooldownMs: 5_000, ghostPlayEndsAtMs: 150_000,
     botFillEnabled: true, maxBots: 98, botMix: null,
-    powerUpShare: 0.8,
+    powerUpShare: 0.15,
     enabledPowerUps: DEFAULT_ENABLED_POWER_UPS
   });
   // The settings page uses these slot indexes to preview the same waves a new match will run.
@@ -574,7 +574,7 @@ test('admin collapse timing updates next matches without altering running matche
   const rooms = [...server.game.rooms.values()];
   const firstRoom = rooms.find(room => room.matchId === first.matchId);
   const secondRoom = rooms.find(room => room.matchId === second.matchId);
-  assert.equal(firstRoom.collapseWaves[0].atMs, 60_000);
+  assert.equal(firstRoom.collapseWaves[0].atMs, 30_000);
   assert.equal(secondRoom.collapseWaves[0].atMs, 10_000);
 
   // Advance both rooms to 10 s (tick 200): only the second room collapses wave 0.
@@ -584,8 +584,8 @@ test('admin collapse timing updates next matches without altering running matche
   assert.equal(firstRoom.collapseWave, 0);
   assert.equal(secondRoom.collapseWave, 1);
 
-  // Advance the first room to 60 s (tick 1200): it collapses on its original schedule.
-  firstRoom.tick = 1199;
+  // Advance the first room to 30 s (tick 600): it collapses on its original schedule.
+  firstRoom.tick = 599;
   server.game.tick();
   assert.equal(firstRoom.collapseWave, 1);
 

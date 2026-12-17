@@ -24,7 +24,7 @@ export const DEFAULT_ENABLED_POWER_UPS = Object.freeze(
   Object.fromEntries(POWER_UP_KINDS.map(kind => [kind, kind !== 'throwGlove']))
 );
 // Share of breakable walls that hide a power-up when a match starts.
-export const POWER_UP_SHARE = 0.8;
+export const POWER_UP_SHARE = 0.15;
 // How often each kind turns up, relative to the others.
 export const POWER_UP_WEIGHTS = Object.freeze({ b: 24, r: 24, s: 14, k: 10, p: 12, h: 16, d: 4, x: 4, t: 4, w: 4, f: 8, c: 6 });
 export const START = Object.freeze({

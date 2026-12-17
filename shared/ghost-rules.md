@@ -74,17 +74,17 @@ confirms that ghost controls are active and shows the remaining bomb cooldown.
 1. The client sends the watched player's ID with the return request. The server
    waits for the next simulation tick to settle movement, collapse, explosions
    and the match result.
-2. If the target is alive in the same match, the server checks the tile above,
+2. If the target is alive in the same match and reachable under the [zone locks](zone-plan.md#barrier-and-server-rules-for-388), the server checks the tile above,
    to the left, to the right and below the target's `centerTile`, in that order.
    The ghost lands at the exact integer tile center `(tx * 240, ty * 240)` of the
    first in-bounds floor tile with no bomb. Exposed power-ups and other
    players on that tile do not block landing. The ghost appears immediately
    at the server's tile center.
-3. If there is no target, it was knocked out, or all four tiles are blocked,
+3. If the target is absent, knocked out, in a sealed-off zone, or surrounded by blocked tiles,
    the ghost returns at the center of its previous `centerTile` if it still has
    floor. This is also how **Become a ghost** places a player after the initial
    knockout. If that floor has collapsed, the server uses the center of the
-   nearest open floor by Manhattan distance. Ties go to the topmost tile, then
+   nearest open floor in a reachable zone by Manhattan distance. Ties go to the topmost tile, then
    to the leftmost. If no floor is available, the player spectates.
 4. If the ghost deadline is reached or the match ends on that tick, the server
    rejects the return. The spectator's tile and ghost history stay as they were.
