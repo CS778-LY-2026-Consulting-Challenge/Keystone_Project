@@ -301,6 +301,7 @@ func _freeze() -> void:
 	_freeze_viewport.disable_3d = true
 	_freeze_viewport.render_target_update_mode = SubViewport.UPDATE_ONCE
 	var copy := TextureRect.new()
+	copy.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	copy.texture = screen
 	copy.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 	copy.size = Vector2(size)
