@@ -7,8 +7,9 @@
 	loading screen differs: a title, a bar and a percentage in place of the Godot
 	logo, and a line at the bottom that credits the Godot logo and links to the
 	licence notices, licences.txt, which deploy-web.yml writes next to the build
-	(#222). It also caps the canvas resolution on high-DPI screens (#429). Godot
-	fills in the $GODOT_... placeholders when it exports.
+	(#222). It also caps the canvas pixel ratio and total pixel count on high-DPI
+	and large screens (#429). Godot fills in the $GODOT_... placeholders when it
+	exports.
 -->
 <html lang="en">
 	<head>
@@ -140,13 +141,16 @@ body {
 
 		<script src="$GODOT_URL"></script>
 		<script>
-// Caps the canvas resolution on high-DPI screens (#429). With canvas_resize_policy=2 Godot sizes the canvas to the
-// window times window.devicePixelRatio, so a 1920×1080 window at a ratio of 2 draws 8.3 million pixels a frame.
-// Godot reads the ratio from window.devicePixelRatio and offers no limit of its own, so the page caps what that
-// returns. Screens at a ratio of 1.5 or less, such as most Windows laptops, keep their full resolution; the browser
-// scales the canvas up on sharper screens. Godot maps the mouse with the canvas's real size against its size on the
-// page, so clicks still land where they should. window.keystoneScreenPixelRatio keeps the screen's own ratio.
+// Caps the canvas resolution on high-DPI and large screens (#429). With canvas_resize_policy=2 Godot sizes the
+// canvas to the window times window.devicePixelRatio, so a 1920×1080 window at a ratio of 2 or a 4K window at 1.5
+// draws 8.3 million pixels a frame. Godot reads the ratio from window.devicePixelRatio and offers no limit of its own,
+// so the page caps what that returns by both MAX_PIXEL_RATIO and MAX_CANVAS_PIXELS (2560×1440, ~3.7M pixels).
+// Standard 1080p and 1440p screens at up to 1.5× scaling keep their sharpness; the browser scales the canvas up on
+// sharper or larger screens such as 4K and 5K displays. Godot maps the mouse with the canvas's real size against its
+// size on the page, so clicks still land where they should. window.keystoneScreenPixelRatio keeps the screen's own ratio.
 const MAX_PIXEL_RATIO = 1.5;
+const MAX_CANVAS_PIXELS = 2560 * 1440;
+const MIN_PIXEL_RATIO = 0.25;
 (function () {
 	const owner = [window, Window.prototype].find((o) => Object.getOwnPropertyDescriptor(o, 'devicePixelRatio')?.get);
 	if (!owner) {
@@ -154,10 +158,19 @@ const MAX_PIXEL_RATIO = 1.5;
 	}
 	const screenRatio = Object.getOwnPropertyDescriptor(owner, 'devicePixelRatio').get;
 	const read = () => screenRatio.call(window) || 1;
+	const capped = () => {
+		let ratio = Math.min(read(), MAX_PIXEL_RATIO);
+		const area = window.innerWidth * window.innerHeight;
+		if (area > 0) {
+			const pixelCap = Math.max(MIN_PIXEL_RATIO, Math.sqrt(MAX_CANVAS_PIXELS / area));
+			ratio = Math.min(ratio, pixelCap);
+		}
+		return ratio;
+	};
 	try {
 		Object.defineProperty(window, 'devicePixelRatio', {
 			configurable: true,
-			get: () => Math.min(read(), MAX_PIXEL_RATIO),
+			get: capped,
 		});
 		Object.defineProperty(window, 'keystoneScreenPixelRatio', { configurable: true, get: read });
 	} catch (err) {
