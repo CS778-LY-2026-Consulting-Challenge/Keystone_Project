@@ -378,6 +378,20 @@ func _check_touch_callout() -> void:
 	lobby.get_node("%Settings").pressed.emit()
 	await process_frame
 	_check(not callout.visible, "touch callout: opening Settings dismisses callout")
+	lobby.get_node("%SettingsWindow").dismiss()
+
+	# Closing the lobby mid-touch resets touch tracking so future taps still work after reopening.
+	_push_touch(viewport, seat2_pos, true)
+	lobby.close()
+	lobby.open("ABC123", "https://example.test/?invite=ABC123")
+	lobby.apply_state(_state(ready_squads, SQUAD_IDS[1]), ME)
+	for i in 2:
+		await process_frame
+	_push_touch(viewport, seat2_pos, true)
+	_push_touch(viewport, seat2_pos, false)
+	await process_frame
+	_check(callout.visible and callout_label.text == "WWWWWWWWWWWWWWWWWWWW (2)",
+		"touch callout: closing mid-touch resets active touch state on reopen")
 	viewport.free()
 
 

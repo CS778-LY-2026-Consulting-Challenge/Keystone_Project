@@ -43,13 +43,13 @@ func _ready() -> void:
 	squads_changed.connect(_show_squads)
 	visibility_changed.connect(_on_pinned_visibility_changed)
 	_scroll.get_v_scroll_bar().value_changed.connect(_on_scroll_changed)
-	_settings_button.pressed.connect(_hide_callout)
+	_settings_button.pressed.connect(_reset_touch_callout)
 
 
 func set_tutorial_open(open: bool) -> void:
 	super(open)
 	if open:
-		_hide_callout()
+		_reset_touch_callout()
 
 
 func _build_callout() -> void:
@@ -85,7 +85,14 @@ func _build_callout() -> void:
 
 func _on_pinned_visibility_changed() -> void:
 	if not visible:
-		_hide_callout()
+		_reset_touch_callout()
+
+
+func _reset_touch_callout() -> void:
+	_cancel_press()
+	_hide_callout()
+	_touch_active = false
+	_press_touch_index = -1
 
 
 func _on_scroll_changed(_value: float) -> void:
