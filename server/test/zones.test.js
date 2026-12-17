@@ -88,22 +88,22 @@ test('island splits squads across 9 outer sectors, merges into 3 mid-game region
   }
   for (const set of sectorCounts) assert.equal(set.size, 11);
   assert.deepEqual(start.zones, [
-    { group: 'outer_barrier', tiles: early, openMs: 40000, warningMs: 5000 },
-    { group: 'outer_barrier', tiles: middle, openMs: 70000, warningMs: 5000 },
-    { group: 'outer_barrier', tiles: minorOuter, openMs: 70000, warningMs: 5000 },
-    { group: 'center_barrier', tiles: [...majorOuter, ...center], openMs: 115000, warningMs: 5000 },
+    { group: 'outer_barrier', tiles: early, openMs: 25000, warningMs: 5000 },
+    { group: 'outer_barrier', tiles: middle, openMs: 79000, warningMs: 5000 },
+    { group: 'outer_barrier', tiles: minorOuter, openMs: 79000, warningMs: 5000 },
+    { group: 'center_barrier', tiles: [...majorOuter, ...center], openMs: 118000, warningMs: 5000 },
   ]);
   assert.equal(components(combat), 28);
   const changes = new Map();
-  combat.openZones(39999, changes);
+  combat.openZones(24999, changes);
   assert.equal(changes.size, 0);
-  combat.openZones(40000, changes);
+  combat.openZones(25000, changes);
   assert.equal(components(combat), 19);
-  combat.openZones(70000, changes);
+  combat.openZones(79000, changes);
   assert.equal(components(combat), 4);
-  combat.openZones(114999, changes);
+  combat.openZones(117999, changes);
   assert.ok([...majorOuter, ...center].every(i => combat.tiles[i] === '#'));
-  combat.openZones(115000, changes);
+  combat.openZones(118000, changes);
   assert.ok([...early, ...middle, ...minorOuter, ...majorOuter, ...center].every(i => combat.tiles[i] === '.'));
   assert.equal(components(combat), 1);
 });

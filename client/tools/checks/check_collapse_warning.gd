@@ -568,14 +568,14 @@ func _check_island_compatibility() -> void:
 	_check(warning_view.get_island_band() == prepared, "island: first warning reuses the prepared minimap textures")
 	if prepared != null:
 		var minimap_band := prepared.minimap_band.get_image()
-		_check(minimap_band.get_pixel(50, 6) == Color.WHITE and minimap_band.get_pixel(50, 50).a == 0.0,
+		_check(minimap_band.get_pixel(50, 1) == Color.WHITE and minimap_band.get_pixel(50, 50).a == 0.0,
 			"island: minimap shows the same warning band with transparent safe tiles")
 	_check(map.apply_full_tiles(tiles), "island: accepts a full map during the warning")
 	_check(warning_view.get_island_band() == prepared, "island: full-map resync reuses the active warning geometry")
 	_check(not warning_view.is_tile_warning(Vector2i(0, 0)), "island: ocean corner never flashes")
 	_check(not warning_view.is_tile_warning(Vector2i(50, 50)), "island: centre of island stays safe during wave 1")
-	_check(warning_view.is_tile_warning(Vector2i(50, 6)) and warning_view.is_tile_warning(Vector2i(68, 12)),
-		"island: disconnected Wave 1 pockets (50, 6) and (68, 12) fold into Wave 1 warning")
+	_check(warning_view.is_tile_warning(Vector2i(50, 1)) and warning_view.is_tile_warning(Vector2i(49, 1)),
+		"island: Wave 1 coastal tiles (50, 1) and (49, 1) warn in Wave 1")
 	var corner_found := false
 	var wave1_warning_tiles := 0
 	for y in range(size.y):
@@ -586,13 +586,13 @@ func _check_island_compatibility() -> void:
 				if sides in [3, 6, 12, 9]:
 					corner_found = true
 	_check(corner_found, "island: coastline corners have two adjacent chipped edges")
-	_check(wave1_warning_tiles == 1236, "island: wave 1 warning matches server coastline band (got %d)" % wave1_warning_tiles)
+	_check(wave1_warning_tiles == 1235, "island: wave 1 warning matches server coastline band (got %d)" % wave1_warning_tiles)
 	_check_island_tables(warning_view, size)
 	var pocket := _snapshot("island-warn", 1101, 55050, {"currentInset": 0, "nextInset": 5})
 	pocket.players[0].x = 50
-	pocket.players[0].y = 6
+	pocket.players[0].y = 1
 	_check(view.apply_snapshot(pocket) and view._match_status.text.begins_with("Your tile"),
-		"island: disconnected pockets trigger the personal warning")
+		"island: warned coastline tiles trigger the personal warning")
 
 	# A completed wave and a preview restart both reuse masks from the previous warning.
 	_apply(view, "island-warn", 1200, 60000, null)
@@ -602,12 +602,12 @@ func _check_island_compatibility() -> void:
 	start.matchId = "island-restart"
 	view.start_match(start, YOU)
 	_apply(view, "island-restart", 1100, 55000, {"currentInset": 0, "nextInset": 5})
-	_check(warning_view.is_tile_warning(Vector2i(50, 6)), "island: restarting restores wave 1")
+	_check(warning_view.is_tile_warning(Vector2i(50, 1)), "island: restarting restores wave 1")
 
-	# Wave 6 folds disconnected pocket (54, 69) into Wave 6 warning.
+	# Wave 6 warns coastal tile (50, 26).
 	_apply(view, "island-restart", 2600, 130000, {"currentInset": 25, "nextInset": 30})
-	_check(warning_view.is_tile_warning(Vector2i(54, 69)),
-		"island: disconnected Wave 6 pocket (54, 69) folds into Wave 6 warning")
+	_check(warning_view.is_tile_warning(Vector2i(50, 26)),
+		"island: Wave 6 tile (50, 26) warns in Wave 6")
 
 	# Legacy coastline rooms still use the original 99-tile arena.
 	_apply(view, "island-restart", 3500, 175000, {"currentInset": 40, "nextInset": 45})

@@ -724,7 +724,7 @@ test('an active ghost can stand in its own and a rival blast without losing cont
 test('a ghost knocked out by a collapse gets a playable tile, plays through the last collapse and stops at one minute left', () => {
   const { game, room, first, second, knockOut } = match({ matchDurationMs: 240_000 });
   Object.assign(first.client.player, { x: 1, y: 1 });
-  room.tick = 599;
+  room.tick = 899;
   game.tick(); // First collapse.
   assert.equal(first.client.player.knockout.cause, 'collapse');
   choose(first, 'ghost');

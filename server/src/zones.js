@@ -60,7 +60,7 @@ export function withZones(map) {
 }
 
 export function zoneSchedule(layout, { zonesEnabled = true, zoneWarningMs = 5000,
-  outerZoneOpenMs = layout?.early ? 70000 : 45000, centerZoneOpenMs = layout?.early ? 115000 : 90000 }) {
+  outerZoneOpenMs = layout?.early ? 79000 : 45000, centerZoneOpenMs = layout?.early ? 118000 : 90000 }) {
   if (typeof zonesEnabled !== 'boolean' ||
       ![zoneWarningMs, outerZoneOpenMs, centerZoneOpenMs].every(Number.isSafeInteger) ||
       zoneWarningMs < 1000 || outerZoneOpenMs < zoneWarningMs || centerZoneOpenMs < outerZoneOpenMs) {
@@ -68,7 +68,7 @@ export function zoneSchedule(layout, { zonesEnabled = true, zoneWarningMs = 5000
   }
   if (!layout || !zonesEnabled) return [];
   if (layout.early) {
-    const earlyOpenMs = Math.min(40000, outerZoneOpenMs);
+    const earlyOpenMs = Math.min(25000, outerZoneOpenMs);
     return [
       { group: 'outer_barrier', tiles: layout.early, openMs: earlyOpenMs, warningMs: Math.min(zoneWarningMs, earlyOpenMs) },
       { group: 'outer_barrier', tiles: layout.middle, openMs: outerZoneOpenMs, warningMs: zoneWarningMs },
