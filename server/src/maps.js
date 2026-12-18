@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs';
+import { withZones } from './zones.js';
 import { MAP } from './game.js';
 
 // Special ground in map.terrain, one character per tile. '.' is plain floor.
@@ -11,7 +12,7 @@ function readRows(file) {
 
 function loadMap(name) {
   const rows = readRows(`${name}.txt`);
-  return Object.freeze({ name, width: rows[0].length, height: rows.length, tiles: rows.join(''),
+  return withZones({ name, width: rows[0].length, height: rows.length, tiles: rows.join(''),
     terrain: readRows(`${name}_terrain.txt`).join('') });
 }
 

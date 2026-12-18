@@ -250,12 +250,12 @@ The server runs many rooms at once: each invite link has its own room of up to 9
   },
   "nextMatchSettings": {
     "map": { "name": "island", "width": 100, "height": 100 },
-    "movementSpeed": 5, "countdownMs": 10000, "matchDurationMs": 300000,
-    "collapseStartMs": 60000, "collapseIntervalMs": 15000, "finalStageAtMs": 175000,
-    "ghostPlayEndsAtMs": 240000,
+    "movementSpeed": 5, "countdownMs": 10000, "matchDurationMs": 180000,
+    "collapseStartMs": 45000, "collapseIntervalMs": 13000, "finalStageAtMs": 144000,
+    "ghostPlayEndsAtMs": 120000,
     "ghostsEnabled": false, "ghostBombCooldownMs": 5000,
     "botFillEnabled": true, "maxBots": 98, "botMix": null,
-    "powerUpShare": 0.8,
+    "powerUpShare": 0.15,
     "enabledPowerUps": {
       "bomb": true, "range": true, "speed": true, "kick": true, "shield": true,
       "heal": true, "remote": true, "pierce": true, "throwGlove": false, "bombPass": true, "fastFuse": true, "skull": true

@@ -17,6 +17,12 @@ const AREA_FONT_SIZE := 40
 const AREA_TOP := 100.0
 const AREA_TIME := 2.0
 const AREA_FADE_TIME := 0.5
+const ZONE_BANNER_TOP := 152.0
+const ZONE_BANNER_FONT_SIZE := 32
+const ZONE_OUTER_BG := Color(0.05, 0.24, 0.36, 0.90)
+const ZONE_OUTER_BORDER := Color("59eeff")
+const ZONE_CENTER_BG := Color(0.32, 0.12, 0.18, 0.92)
+const ZONE_CENTER_BORDER := Color("ffc947")
 
 var _map: MapView
 var _area := ""
@@ -34,6 +40,9 @@ var _frame := ColorRect.new()
 var _picture := TextureRect.new()
 var _marks := Control.new()
 var _label := Label.new()
+var _zone_banner := PanelContainer.new()
+var _zone_banner_label := Label.new()
+var _zone_banner_style := StyleBoxFlat.new()
 
 
 func _ready() -> void:
@@ -65,11 +74,37 @@ func _ready() -> void:
 	_label.add_theme_constant_override("outline_size", 12)
 	_label.hide()
 	add_child(_label)
+
+	_zone_banner.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_zone_banner.set_anchors_preset(Control.PRESET_CENTER_TOP)
+	_zone_banner.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	_zone_banner.offset_top = ZONE_BANNER_TOP
+	_zone_banner_style.bg_color = ZONE_OUTER_BG
+	_zone_banner_style.border_color = ZONE_OUTER_BORDER
+	_zone_banner_style.set_border_width_all(3)
+	_zone_banner_style.set_corner_radius_all(8)
+	_zone_banner_style.content_margin_left = 22.0
+	_zone_banner_style.content_margin_right = 22.0
+	_zone_banner_style.content_margin_top = 8.0
+	_zone_banner_style.content_margin_bottom = 8.0
+	_zone_banner.add_theme_stylebox_override("panel", _zone_banner_style)
+	_zone_banner_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_zone_banner_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_zone_banner_label.add_theme_font_size_override("font_size", ZONE_BANNER_FONT_SIZE)
+	_zone_banner_label.add_theme_color_override("font_color", Color("ffffff"))
+	_zone_banner_label.add_theme_color_override("font_outline_color", ArtStyle.MARKER_OUTLINE_COLOR)
+	_zone_banner_label.add_theme_constant_override("outline_size", 8)
+	_zone_banner.add_child(_zone_banner_label)
+	_zone_banner.hide()
+	add_child(_zone_banner)
 	set_process(false)
 
 
 func _process(_delta: float) -> void:
-	if not _warning_active or _map == null or not _map.is_collapse_warning_active():
+	var has_collapse := _warning_active and _map != null and _map.is_collapse_warning_active()
+	var barriers := _map.get_zone_barriers() if _map != null else null
+	var has_zone_warning := barriers != null and barriers.has_active_warning()
+	if not has_collapse and not has_zone_warning:
 		_warning_active = false
 		set_process(false)
 		_marks.queue_redraw()
@@ -89,9 +124,40 @@ func start(map: MapView) -> void:
 	_spectator_tile = NO_SPECTATOR_TILE
 	_marks.queue_redraw()
 	_label.hide()
+	_zone_banner.hide()
 	_image = map.minimap()
 	_texture = ImageTexture.create_from_image(_image)
 	_picture.texture = _texture
+	if _map.get_zone_barriers() != null and _map.get_zone_barriers().has_active_warning():
+		set_process(true)
+	_marks.queue_redraw()
+
+
+## Shows the prominent 5-second countdown banner before a zone barrier unlocks, or a brief open banner right after.
+func show_zone_unlock_status(elapsed_ms: int) -> void:
+	if _map == null or _map.get_zone_barriers() == null:
+		_zone_banner.hide()
+		return
+	var barriers := _map.get_zone_barriers()
+	var warn := barriers.get_active_warning(elapsed_ms)
+	if not warn.is_empty():
+		set_process(true)
+		var is_center: bool = warn.is_center
+		var secs := maxi(1, ceili(float(warn.remaining_ms) / 1000.0))
+		_zone_banner_style.bg_color = ZONE_CENTER_BG if is_center else ZONE_OUTER_BG
+		_zone_banner_style.border_color = ZONE_CENTER_BORDER if is_center else ZONE_OUTER_BORDER
+		_zone_banner_label.text = "%s IN %ds" % [str(warn.label), secs]
+		_zone_banner.show()
+		return
+	var opened := barriers.get_recent_unlock(elapsed_ms, 2000)
+	if not opened.is_empty():
+		var is_center: bool = opened.is_center
+		_zone_banner_style.bg_color = ZONE_CENTER_BG if is_center else ZONE_OUTER_BG
+		_zone_banner_style.border_color = ZONE_CENTER_BORDER if is_center else ZONE_OUTER_BORDER
+		_zone_banner_label.text = str(opened.open_label)
+		_zone_banner.show()
+		return
+	_zone_banner.hide()
 
 
 ## Shows or clears the flashing collapse-warning band on the minimap (#108).
@@ -100,13 +166,16 @@ func show_collapse_warning(warning: Variant) -> void:
 	if active == _warning_active and not active:
 		return
 	_warning_active = active
-	set_process(_warning_active)
+	var barriers := _map.get_zone_barriers() if _map != null else null
+	set_process(_warning_active or (barriers != null and barriers.has_active_warning()))
 	_marks.queue_redraw()
 
 
 ## Keeps the minimap in step with the board: blown-up crates and holes, and a full map after a resync. tiles is
 ## empty after a full map.
 func _on_tiles_changed(tiles: Array[Vector2i]) -> void:
+	if _map.get_zone_barriers() != null:
+		_marks.queue_redraw()
 	if tiles.is_empty():
 		_image = _map.minimap()
 	else:
@@ -233,6 +302,8 @@ func _draw_dots() -> void:
 			_marks.draw_rect(Rect2(outer.position.x, inner.position.y, band, inner.size.y), tint)
 			_marks.draw_rect(Rect2(inner.end.x, inner.position.y, band, inner.size.y), tint)
 			_marks.draw_rect(inner, border, false, 1.5)
+	if _map.get_zone_barriers() != null:
+		_map.get_zone_barriers().draw_minimap(_marks, corner, tile_size)
 	for dot in _dots:
 		var at := corner + (Vector2(dot.tile) + Vector2.ONE / 2.0) * tile_size
 		_marks.draw_circle(at, DOT_RADIUS + 2.0, ArtStyle.MARKER_OUTLINE_COLOR)

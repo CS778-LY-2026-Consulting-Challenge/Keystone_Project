@@ -7,10 +7,10 @@ import { Game, HEAL_COOLDOWN_MS, TICK_RATE } from '../src/game.js';
 import { decode } from '../src/protocol.js';
 
 function match({ enabled = true, movementSpeed = 5, ghostControls = true, guestGhostDeadline = true,
-  opponents = false, binary = false, ghostDelta = false, terrain, onEvent } = {}) {
+  opponents = false, binary = false, ghostDelta = false, terrain, onEvent, matchDurationMs } = {}) {
   let now = 0;
   const map = { width: 100, height: 100, tiles: '.'.repeat(10_000), terrain };
-  const game = new Game({ map, now: () => now, movementSpeed, onEvent });
+  const game = new Game({ map, now: () => now, movementSpeed, onEvent, ...(matchDurationMs ? { matchDurationMs } : {}) });
   game.configureGhosts({ ghostsEnabled: enabled });
   const connect = (options) => {
     const messages = [];
@@ -432,7 +432,7 @@ test('mixed ghost clients use the same final-warning deadline for the whole room
 test('a downgrade can resume a modern match as a spectator without changing its deadline', () => {
   const { game, room, first, second, knockOut, connect } = match({ binary: true });
   const { ghostPlayEndsAtMs, resumeToken } = first.last('match_start');
-  assert.equal(ghostPlayEndsAtMs, 240_000);
+  assert.equal(ghostPlayEndsAtMs, 120_000);
   knockOut(first);
   choose(first, 'ghost');
 
@@ -722,9 +722,9 @@ test('an active ghost can stand in its own and a rival blast without losing cont
 });
 
 test('a ghost knocked out by a collapse gets a playable tile, plays through the last collapse and stops at one minute left', () => {
-  const { game, room, first, second, knockOut } = match();
+  const { game, room, first, second, knockOut } = match({ matchDurationMs: 240_000 });
   Object.assign(first.client.player, { x: 1, y: 1 });
-  room.tick = 1199;
+  room.tick = 899;
   game.tick(); // First collapse.
   assert.equal(first.client.player.knockout.cause, 'collapse');
   choose(first, 'ghost');
