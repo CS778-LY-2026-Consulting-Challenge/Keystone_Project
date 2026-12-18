@@ -54,7 +54,11 @@ var _sheets := {}
 var _land := PackedByteArray()
 var _zone := PackedByteArray()
 var _tiles := PackedStringArray()
-var _keep := PackedByteArray()  # 1: no big object. 2: nothing at all (gates, roads and bridges).
+var _keep := PackedByteArray()  # 1: no big object. 2: nothing at all (locked-zone barriers & their perimeter lanes).
+var _zone_role := PackedInt32Array()
+var _zone_inner := PackedByteArray()
+var _zone_deep := PackedByteArray()
+var _zone_barrier := PackedByteArray()
 var _terrain := PackedStringArray()
 var _crates: Array[Vector2i] = []
 ## How many rows of an object stand on the ground, counted from the bottom. Objects not in here are solid all over.
@@ -76,8 +80,9 @@ func _init() -> void:
 	_out = Image.create(SIZE * T, SIZE * T, false, Image.FORMAT_RGBA8)
 	_out.fill(VOID)
 	_overhang = Image.create(SIZE * T, SIZE * T, false, Image.FORMAT_RGBA8)
-	for array in [_land, _zone, _keep]:
+	for array in [_land, _zone, _keep, _zone_inner, _zone_deep, _zone_barrier]:
 		array.resize(SIZE * SIZE)
+	_zone_role.resize(SIZE * SIZE)
 	_tiles.resize(SIZE * SIZE)
 	_terrain.resize(SIZE * SIZE)
 	_terrain.fill(".")
@@ -287,41 +292,99 @@ func _in_ray(point: Vector2, length: float, width: float) -> bool:
 	return minf(absf(point.x), absf(point.y)) < width * (1.0 - along / length)
 
 
-# ---- Barriers and gates ------------------------------------------------------------------------
+# ---- Locked-zone reservations (aligned with server/src/zones.js 9-sector 3-ring layout) --------
 
-var _lines: Array = []  # [from, to, gate middle], in tiles.
+var _lines: Array = []  # Kept for optional BARRIERS debug drawing.
 var _barrier_cells: Array[Vector2i] = []
-var _gates: Array = []  # [post, middle, post] tiles.
+var _gates: Array = []
 
 
 func _place_barriers() -> void:
-	var corner := ARENA / cos(PI / 8)
-	for k in 8:
-		var a := Vector2.from_angle(PI / 8 + k * PI / 4)
-		var b := Vector2.from_angle(PI / 8 + (k + 1) * PI / 4)
-		_lines.append([CENTER + a * corner, CENTER + b * corner, CENTER + (a + b) * corner / 2])
-		_lines.append([CENTER + a * corner, CENTER + a * 54.0, CENTER + a * ROAD_RADIUS])
-	for i in SIZE * SIZE:
-		if _is_road(Vector2(i % SIZE, i / SIZE)):
-			_keep[i] = 2
-	for line in _lines:
-		var cells := _cells_on(line[0], line[1])
-		var gate := 0
-		for i in cells.size():
-			if Vector2(cells[i]).distance_to(line[2]) < Vector2(cells[gate]).distance_to(line[2]):
-				gate = i
-		for i in cells.size():
-			if not _is_land(cells[i]):
+	# Mirror server/src/zones.js exact 9-sector + 3-ring + center geometry so environmental props,
+	# pillars and crates leave wide, smooth Bomberman highways beside every locked-zone barrier.
+	for y in SIZE:
+		for x in SIZE:
+			var i := y * SIZE + x
+			var ox := x - CENTER.x
+			var oy := y - CENTER.y
+			var dx := absf(ox)
+			var dy := absf(oy)
+			if maxf(dx, dy) < 12.0 and dx + dy < 17.0:
+				_zone_role[i] = 0
+			else:
+				_zone_role[i] = 1 + int(floor(fposmod(atan2(ox, -oy) * 9.0 / TAU + 9.5 + 343.0 / 360.0, 9.0)))
+			var dist := Vector2(ox, oy).length()
+			_zone_inner[i] = 1 if (_zone_role[i] > 0 and dist < 33.25) else 0
+			_zone_deep[i] = 1 if (_zone_role[i] > 0 and dist < 24.25) else 0
+
+	var radial_or_center := PackedByteArray()
+	radial_or_center.resize(SIZE * SIZE)
+	for y in SIZE:
+		for x in SIZE:
+			var i := y * SIZE + x
+			if _zone_role[i] == 0 or not _land[i]:
 				continue
-			_barrier_cells.append(cells[i])
-			_tiles[_index(cells[i])] = "+" if absi(i - gate) <= 1 else "#"
+			var r := _zone_role[i]
+			var has_center := false
+			var has_higher := false
+			for side in [Vector2i.UP, Vector2i.DOWN, Vector2i.LEFT, Vector2i.RIGHT]:
+				var nx: int = x + side.x
+				var ny: int = y + side.y
+				if nx < 0 or ny < 0 or nx >= SIZE or ny >= SIZE:
+					continue
+				var nr := _zone_role[ny * SIZE + nx]
+				if nr == 0:
+					has_center = true
+				elif nr > r:
+					has_higher = true
+			if has_center or has_higher:
+				radial_or_center[i] = 1
+				_zone_barrier[i] = 1
+
+	for y in SIZE:
+		for x in SIZE:
+			var i := y * SIZE + x
+			if _zone_role[i] == 0 or not _land[i] or radial_or_center[i]:
+				continue
+			var touches_inner := false
+			var touches_deep := false
+			for side in [Vector2i.UP, Vector2i.DOWN, Vector2i.LEFT, Vector2i.RIGHT]:
+				var nx: int = x + side.x
+				var ny: int = y + side.y
+				if nx < 0 or ny < 0 or nx >= SIZE or ny >= SIZE:
+					continue
+				var ni := ny * SIZE + nx
+				if _zone_inner[ni]:
+					touches_inner = true
+				if _zone_deep[ni]:
+					touches_deep = true
+			if (not _zone_inner[i] and touches_inner) or (not _zone_deep[i] and touches_deep):
+				_zone_barrier[i] = 1
+
+	# Reserve clear Bomberman lanes along every locked-zone barrier, coastline margin and biome road.
+	for y in SIZE:
+		for x in SIZE:
+			var cell := Vector2i(x, y)
+			var i := y * SIZE + x
+			if not _land[i]:
+				continue
+			if _is_road(Vector2(x, y)):
+				_reserve(cell, 1)
+			var coast := false
 			for dy in range(-1, 2):
 				for dx in range(-1, 2):
-					_reserve(cells[i] + Vector2i(dx, dy))
-		for dy in range(-4, 5):
-			for dx in range(-4, 5):
-				_reserve(cells[gate] + Vector2i(dx, dy), 2 if maxi(absi(dx), absi(dy)) <= 2 else 1)
-		_gates.append([cells[gate - 2], cells[gate], cells[gate + 2]])
+					if not _is_land(cell + Vector2i(dx, dy)):
+						coast = true
+			if coast:
+				_reserve(cell, 1)
+			if _zone_barrier[i]:
+				_reserve(cell, 2)
+				for dy in range(-1, 2):
+					for dx in range(-1, 2):
+						_reserve(cell + Vector2i(dx, dy), 2)
+				for dy in range(-2, 3):
+					for dx in range(-2, 3):
+						_reserve(cell + Vector2i(dx, dy), 1)
 
 
 func _reserve(cell: Vector2i, level := 1) -> void:
@@ -413,27 +476,27 @@ func _place_objects() -> void:
 	var grey := [_cut("Nature", 15, 14, 2, 2), _cut("Nature", 16, 8, 2, 2), _cut("Nature", 18, 9), _cut("Nature", 17, 17)]
 	var brown := [_cut("Nature", 15, 10, 2, 2), _cut("Nature", 13, 8, 2, 2), _cut("Nature", 17, 13)]
 
-	_scatter(N, 9, [_stands(_cut("Nature", 8, 5, 4, 3), 2), _stands(_cut("Nature", 10, 0, 2, 2)), _stands(_cut("Nature", 8, 0, 2, 2)),
+	_scatter(N, 6, [_stands(_cut("Nature", 8, 5, 4, 3), 2), _stands(_cut("Nature", 10, 0, 2, 2)), _stands(_cut("Nature", 8, 0, 2, 2)),
 		_stands(_cut("Nature", 4, 5, 4, 3), 2), _cut("Nature", 2, 12, 2, 2)])
 
 	var lava := _pool(0.45, 0.65, [Color("d9541e"), Color("f08a24"), Color("f7b032")], NE)
-	_pools(NE, 4, lava)
-	_scatter(NE, 8, [_stands(_volcano(), 2), _dark(_cut("Nature", 15, 14, 2, 2)), _stands(_volcano(), 2), _stands(_dark(_cut("Nature", 21, 14, 2, 3)), 2)])
+	_pools(NE, 3, lava)
+	_scatter(NE, 5, [_stands(_volcano(), 2), _dark(_cut("Nature", 15, 14, 2, 2)), _stands(_volcano(), 2), _stands(_dark(_cut("Nature", 21, 14, 2, 3)), 2)])
 
 	_scatter(E, 2, [_stands(_cut("Desert", 0, 0, 3, 3), 2), _stands(_cut("Desert", 0, 9, 2, 3), 2)])
-	_scatter(E, 14, [_stands(_cactus()), _stands(_cut("Desert", 10, 10, 2, 2)), _stands(_cactus()), _stands(_cut("Desert", 12, 10, 2, 2)), brown[0]])
+	_scatter(E, 9, [_stands(_cactus()), _stands(_cut("Desert", 10, 10, 2, 2)), _stands(_cactus()), _stands(_cut("Desert", 12, 10, 2, 2)), brown[0]])
 
-	_scatter(SE, 12, [_stands(_mushroom(48)), _stands(_mushroom(32)), _cut("Nature", 7, 16, 2, 2)])
+	_scatter(SE, 8, [_stands(_mushroom(48)), _stands(_mushroom(32)), _cut("Nature", 7, 16, 2, 2)])
 
-	_pools(S, 5, _pool(0.13, 0.4, [], S))
-	_scatter(S, 11, [_stands(_reeds()), _stands(_reeds()), _stands(_cut("Nature", 0, 12, 2, 2)), _stands(_reeds()), _cut("Nature", 4, 0, 2, 2)])
+	_pools(S, 3, _pool(0.13, 0.4, [], S))
+	_scatter(S, 7, [_stands(_reeds()), _stands(_reeds()), _stands(_cut("Nature", 0, 12, 2, 2)), _stands(_reeds()), _cut("Nature", 4, 0, 2, 2)])
 
-	_scatter(SW, 18, [_stands(_bamboo(1)), _stands(_bamboo(3)), _stands(_bamboo(1)), _stands(_bamboo(2))])
+	_scatter(SW, 11, [_stands(_bamboo(1)), _stands(_bamboo(3)), _stands(_bamboo(1)), _stands(_bamboo(2))])
 
-	_scatter(W, 13, [_stands(_tint(big_tree, green[0], green[1], red)), _stands(_cut("Nature", 9, 18, 3, 3)),
+	_scatter(W, 8, [_stands(_tint(big_tree, green[0], green[1], red)), _stands(_cut("Nature", 9, 18, 3, 3)),
 		_stands(_tint(tree, green[0], green[1], amber)), _stands(_tint(tree, green[0], green[1], red))])
 
-	_scatter(NW, 10, [_ruin(8, 0, 3, 3, 2), _ruin(2, 3, 1, 3, 1), _ruin(11, 0, 3, 3, 2), _ruin(3, 3, 1, 2, 1), _ruin(14, 0, 3, 5, 2),
+	_scatter(NW, 7, [_ruin(8, 0, 3, 3, 2), _ruin(2, 3, 1, 3, 1), _ruin(11, 0, 3, 3, 2), _ruin(3, 3, 1, 2, 1), _ruin(14, 0, 3, 5, 2),
 		_ruin(9, 5, 2, 2, 2), grey[0]])
 
 
@@ -459,45 +522,95 @@ func _ruin(x: int, y: int, w: int, h: int, rows: int) -> Image:
 	return _stands(result, rows)
 
 
-## One-tile solid blocks on every other row and column, as in Bomberman: they cut blasts short and
-## turn open ground into corridors. A pillar never touches another solid tile, so it closes nothing off.
+## Organic Poisson-disc 1x1 biome props across all tile parities (no visible even/even grid!).
+## Keeping dx^2 + dy^2 >= 5 forbids orthogonal/diagonal contact AND 2-tile straight-line alignment,
+## creating natural knight's-move cover clusters with smooth movement lanes in every direction.
 func _place_pillars() -> void:
-	for y in range(2, SIZE - 2, 2):
-		for x in range(2, SIZE - 2, 2):
+	# Stamp the 37 irregular final-arena cover walls from island_final_layout.json directly into
+	# ground.png, island.txt and island_rows.gd so server collision and client art always match.
+	var final_layout: Variant = JSON.parse_string(FileAccess.get_file_as_string(SERVER_OUT + "island_final_layout.json"))
+	assert(final_layout is Dictionary, "Expected valid JSON in island_final_layout.json")
+	var ox := int(final_layout.origin[0])
+	var oy := int(final_layout.origin[1])
+	for group in final_layout.wallGroups:
+		for pt in group:
+			var cell := Vector2i(ox + int(pt[0]), oy + int(pt[1]))
+			_add_pillar(cell)
+
+	var candidates: Array[Vector2i] = []
+	for y in range(2, SIZE - 2):
+		for x in range(2, SIZE - 2):
 			var cell := Vector2i(x, y)
-			# The compass stays readable: one pillar in four.
-			if _zone[_index(cell)] == MID and Vector2(cell).distance_to(CENTER) < 10.5 and (x % 4 or y % 4):
+			var idx := _index(cell)
+			if _tiles[idx] != "." or _keep[idx] >= 2:
 				continue
-			# Mirror the four central rows and columns about the compass (49.5, 49.5).
-			# Keep the same placement order and random draws for the rest of the island.
-			if Rect2i(44, 44, 13, 13).has_point(cell):
-				if x > CENTER.x:
-					cell.x -= 1
-				if y > CENTER.y:
-					cell.y -= 1
-			if _keep[_index(cell)] != 2 and _is_clear_around(cell):
-				_add_pillar(cell)
+			if _zone[idx] == MID and Vector2(cell).distance_to(CENTER) < 10.5:
+				continue
+			candidates.append(cell)
+
+	# Deterministic Fisher-Yates shuffle so placement is completely free of scanline/grid bias.
+	for j in range(candidates.size() - 1, 0, -1):
+		var k := _rng.randi_range(0, j)
+		var tmp := candidates[j]
+		candidates[j] = candidates[k]
+		candidates[k] = tmp
+
+	for cell in candidates:
+		if not _is_clear_around(cell):
+			continue
+		if not _is_clear_poisson(cell):
+			continue
+		var cluster := _noise.get_noise_2d(cell.x * 6.0 + 310.0, cell.y * 6.0 - 240.0)
+		if _rng.randf() > clampf(0.55 + cluster * 0.45, 0.22, 0.85):
+			continue
+		_add_pillar(cell)
+
+
+## True when no other solid tile lies within Euclidean squared distance < 5 (dx^2 + dy^2 <= 4),
+## preventing both contact and 2-tile straight row/column alignment.
+func _is_clear_poisson(cell: Vector2i) -> bool:
+	for dy in range(-2, 3):
+		for dx in range(-2, 3):
+			if dx * dx + dy * dy > 4:
+				continue
+			var n := cell + Vector2i(dx, dy)
+			if not Rect2i(0, 0, SIZE, SIZE).has_point(n) or _tiles[_index(n)] == "#":
+				return false
+	return true
 
 
 func _add_pillar(cell: Vector2i) -> void:
 	var rock := _cut("Nature", 18, 9)
 	var boulder := _cut("Nature", 17, 17)
+	var moss_rock := _cut("Nature", 18, 17)
+	var green := [0.13, 0.5]
+	var snow_boulder := _tint(boulder, 0.0, 1.0, [Color("6d869c"), Color("9ab5c9"), Color("cde0ec"), Color("eef4f8")], 0.0)
+	var mush_boulder := _tint(boulder, 0.0, 1.0, [Color("4a2a6b"), Color("6d3a98"), Color("9962c2"), Color("c692e5")], 0.0)
+	var swamp_boulder := _tint(boulder, 0.0, 1.0, [Color("23544f"), Color("2c7b6c"), Color("4ea88e"), Color("82c9ad")], 0.0)
+	var bamboo_rock := _tint(rock, 0.0, 1.0, [Color("2c4f2b"), Color("3b7334"), Color("5ca048"), Color("92c46b")], 0.0)
+	var autumn_boulder := _tint(boulder, 0.0, 1.0, [Color("6b3220"), Color("9e4b26"), Color("cf6e32"), Color("f09c4d")], 0.0)
+	var autumn_stump := _tint(_cut("Nature", 4, 8), green[0], green[1], [Color("85402a"), Color("cc6526"), Color("ee8a3c"), Color("f7c04d")])
+	var ruins_boulder := _tint(boulder, 0.0, 1.0, [Color("4a5734"), Color("6c7a4e"), Color("93a371"), Color("bcc99b")], 0.0)
+	var ruins_moss := _tint(moss_rock, 0.0, 1.0, [Color("4a5734"), Color("6c7a4e"), Color("93a371"), Color("bcc99b")], 0.0)
+	var sand_boulder := _tint(boulder, 0.0, 1.0, [Color("7a5239"), Color("a87754"), Color("d4a478"), Color("f0cfa8")], 0.0)
+	var sand_rock := _tint(rock, 0.0, 1.0, [Color("7a5239"), Color("a87754"), Color("d4a478"), Color("f0cfa8")], 0.0)
 	var kinds := [
-		[_cut("Nature", 1, 16), _cut("Nature", 4, 12), _cut("Nature", 1, 16)],
-		[_dark(boulder), _dark(_cut("Nature", 18, 17)), _dark(rock)],
-		[_cut("Nature", 15, 9), _cut("Nature", 17, 13), _cut("Nature", 18, 13)],
-		[_mushroom(16), _cut("Nature", 2, 16), _mushroom(16)],
-		[_cut("Nature", 8, 12), _cut("Nature", 7, 12), rock],
-		[_cut("Nature", 4, 8), _cut("Nature", 10, 8), _cut("Nature", 10, 8)],
-		[rock, boulder, rock],
-		[rock, boulder, _cut("Nature", 18, 17)],
-		[rock, boulder, rock],
+		[_cut("Nature", 1, 16), _cut("Nature", 4, 12), snow_boulder],                  # N Snowfield
+		[_dark(boulder), _dark(moss_rock), _dark(rock)],                               # NE Volcano
+		[_cut("Nature", 15, 9), _cut("Nature", 17, 13), _cut("Nature", 18, 13)],       # E Desert
+		[_mushroom(16), mush_boulder, _mushroom(16)],                                  # SE Mushroom Grove
+		[_cut("Nature", 8, 12), _cut("Nature", 7, 12), swamp_boulder],                 # S Swamp
+		[_cut("Nature", 4, 8), _cut("Nature", 10, 8), bamboo_rock],                    # SW Bamboo Forest
+		[autumn_stump, autumn_boulder, _cut("Nature", 15, 9)],                         # W Autumn Woods
+		[ruins_boulder, ruins_moss, _cut("Nature", 8, 12)],                            # NW Ruins
+		[sand_rock, sand_boulder, sand_rock],                                          # MID Compass Arena
 	]
 	_tiles[_index(cell)] = "#"
-	var sprite: Image = kinds[_zone[_index(cell)]][_rng.randi() % 3]
+	var biome := _ground_at(Vector2(cell))
+	var sprite: Image = kinds[biome][_rng.randi() % 3]
 	if Rect2i(44, 44, 12, 12).has_point(cell):
 		var offset := (Vector2(cell) - CENTER).abs()
-		sprite = boulder if maxf(offset.x, offset.y) < 2 else rock
+		sprite = sand_boulder if maxf(offset.x, offset.y) < 2 else sand_rock
 	_props.append([sprite, cell * T])
 
 
@@ -531,19 +644,33 @@ func _can_hold_crate(i: int) -> bool:
 	return _terrain[i] != "v"
 
 
-## Patches of special ground. Crates can stand on them, except vents.
+## Patches of special ground. Crates can stand on them, except vents and cover bushes.
 func _place_terrain() -> void:
 	const KINDS := ["i", "v", "q", "m", "m", "g", "g", ".", "."]
+	var vent_candidates: Array[Vector2i] = []
 	for i in SIZE * SIZE:
 		var kind: String = KINDS[_zone[i]]
-		if _tiles[i] != "." or _keep[i] == 2 or kind == ".":
+		if _tiles[i] != "." or kind == ".":
 			continue
 		var cell := Vector2i(i % SIZE, i / SIZE)
 		if kind == "v":
-			if _rng.randf() < 0.07 and _is_clear_of_vents(cell):
-				_terrain[i] = kind
-		elif _noise.get_noise_2d(cell.x * 2.4 + 900, cell.y * 2.4 - 300) > 0.16:
+			if _zone_barrier[i] == 0:
+				vent_candidates.append(cell)
+		elif _keep[i] < 2 and _noise.get_noise_2d(cell.x * 2.4 + 900, cell.y * 2.4 - 300) > 0.16:
 			_terrain[i] = kind
+	# Place exactly 16 well-spaced volcanic vents in the Volcano biome away from locked barriers.
+	for j in range(vent_candidates.size() - 1, 0, -1):
+		var k := _rng.randi_range(0, j)
+		var tmp := vent_candidates[j]
+		vent_candidates[j] = vent_candidates[k]
+		vent_candidates[k] = tmp
+	var placed_vents := 0
+	for cell in vent_candidates:
+		if placed_vents >= 16:
+			break
+		if _is_clear_of_vents(cell):
+			_terrain[_index(cell)] = "v"
+			placed_vents += 1
 	for i in SIZE * SIZE:
 		if _terrain[i] != ".":
 			_draw_terrain(Vector2i(i % SIZE, i / SIZE))
@@ -625,10 +752,12 @@ func _place_healing() -> void:
 
 
 func _can_heal_at(cell: Vector2i) -> bool:
-	if _tiles[_index(cell)] != "." or _terrain[_index(cell)] != ".":
+	var idx := _index(cell)
+	if _tiles[idx] != "." or _terrain[idx] != "." or _keep[idx] >= 2:
 		return false
 	for side in [Vector2i.UP, Vector2i.DOWN, Vector2i.LEFT, Vector2i.RIGHT]:
-		if _tiles[_index(cell + side)] != "." or _terrain[_index(cell + side)] == "h":
+		var ni := _index(cell + side)
+		if _tiles[ni] != "." or _terrain[ni] == "h":
 			return false
 	for rect in _overhang_rects:
 		if rect.grow(1).has_point(cell):
@@ -636,37 +765,107 @@ func _can_heal_at(cell: Vector2i) -> bool:
 	return true
 
 
-## Crates in clumps, thinner in the arena. Then every open tile gets a way out of a bomb placed on it:
-## the server can spawn a player on almost any of them.
+## Classic Bomberman breakable crate lattice: inter-pillar bridges first, sparse highway junctions,
+## no 2x2 crate blobs, and completely open orthogonal perimeter lanes along every locked-zone barrier.
+func _is_ortho_barrier(cell: Vector2i) -> bool:
+	if _zone_barrier[_index(cell)] != 0:
+		return true
+	for side in [Vector2i.UP, Vector2i.DOWN, Vector2i.LEFT, Vector2i.RIGHT]:
+		var n: Vector2i = cell + side
+		if Rect2i(0, 0, SIZE, SIZE).has_point(n) and _zone_barrier[_index(n)] != 0:
+			return true
+	return false
+
+
 func _place_crates() -> void:
 	var crates := {}
-	for i in SIZE * SIZE:
-		var cell := Vector2i(i % SIZE, i / SIZE)
-		if _tiles[i] != "." or _keep[i] == 2 or not _can_hold_crate(i):
+	var cells: Array[Vector2i] = []
+	for y in range(1, SIZE - 1):
+		for x in range(1, SIZE - 1):
+			var i := y * SIZE + x
+			var cell := Vector2i(x, y)
+			if _tiles[i] != "." or _is_ortho_barrier(cell) or not _can_hold_crate(i) or _terrain[i] == "g":
+				continue
+			if _zone[i] == MID and Vector2(cell).distance_to(CENTER) < 8.5:
+				continue
+			cells.append(cell)
+
+	# Shuffle candidate cells so crates form organic Bomberman pockets without row/column bias.
+	for j in range(cells.size() - 1, 0, -1):
+		var k := _rng.randi_range(0, j)
+		var tmp := cells[j]
+		cells[j] = cells[k]
+		cells[k] = tmp
+
+	for cell in cells:
+		var i := _index(cell)
+		var near_cover := false
+		for side in [Vector2i.UP, Vector2i.DOWN, Vector2i.LEFT, Vector2i.RIGHT]:
+			if _tiles[_index(cell + side)] == "#":
+				near_cover = true
+				break
+		var prob := 0.0
+		if _zone_role[i] == 0:
+			prob = 0.46 if near_cover else 0.30
+		elif _zone_deep[i]:
+			prob = 0.56 if near_cover else 0.38
+		elif _zone_inner[i]:
+			prob = 0.70 if near_cover else 0.52
+		else:
+			prob = 0.84 if near_cover else 0.66
+		if _rng.randf() >= prob:
 			continue
-		if _zone[i] == MID and Vector2(cell).distance_to(CENTER) < 10.5:
+		if _makes_2x2_crate(cell):
 			continue
-		var clump := _noise.get_noise_2d(cell.x * 3.5 - 700, cell.y * 3.5 + 100) * 0.7
-		if _rng.randf() < (CRATE_SHARE if _zone[i] != MID else CRATE_SHARE * 0.6) + clump:
-			_tiles[i] = "+"
-			crates[cell] = true
-	if not BARRIERS:
-		_open_barriers(crates)
+		var h_run := int(_tiles[_index(cell + Vector2i.LEFT)] == "+") + int(_tiles[_index(cell + Vector2i.RIGHT)] == "+")
+		var v_run := int(_tiles[_index(cell + Vector2i.UP)] == "+") + int(_tiles[_index(cell + Vector2i.DOWN)] == "+")
+		if h_run == 2 and v_run == 2:
+			continue
+		_tiles[i] = "+"
+		crates[cell] = true
+
+	var golden_caches: Array[Vector2i] = [
+		Vector2i(49, 42), Vector2i(57, 49), Vector2i(50, 57), Vector2i(42, 50),
+		Vector2i(57, 22), Vector2i(44, 30), Vector2i(72, 67), Vector2i(68, 59), Vector2i(23, 60), Vector2i(30, 54),
+	]
+	for cell in golden_caches:
+		var idx := _index(cell)
+		if _tiles[idx] == ".":
+			_tiles[idx] = "+"
+		crates.erase(cell)
+
 	_open_behind_objects()
 	var changed := true
 	while changed:
 		changed = false
 		for i in SIZE * SIZE:
 			var cell := Vector2i(i % SIZE, i / SIZE)
-			while _tiles[i] == "." and not _can_escape(cell):
+			while _tiles[i] == "." and _zone_barrier[i] == 0 and not _can_escape(cell):
 				var next := _crate_near(cell, crates)
 				if next == Vector2i.ZERO:
 					break
 				crates.erase(next)
 				_tiles[_index(next)] = "."
 				changed = true
+	for cell in golden_caches:
+		if _tiles[_index(cell)] == "+":
+			crates[cell] = true
 	for cell: Vector2i in crates:
 		_crates.append(cell)
+
+
+func _makes_2x2_crate(cell: Vector2i) -> bool:
+	for dy in range(-1, 1):
+		for dx in range(-1, 1):
+			var cnt := 0
+			for oy in 2:
+				for ox in 2:
+					var c := Vector2i(cell.x + dx + ox, cell.y + dy + oy)
+					if c == cell or _tiles[_index(c)] == "+":
+						cnt += 1
+			if cnt == 4:
+				return true
+	return false
 
 
 ## Objects are placed as solid rectangles. This opens the tiles where nothing touches the ground: the upper
@@ -695,14 +894,17 @@ func _is_almost_empty(tile: Image) -> bool:
 	return filled < T * T * EMPTY_SHARE
 
 
-## Whether a player who puts a bomb on this tile can walk to one its blast (one tile each way) misses.
+## Whether a player who puts a bomb on this tile can walk to one its blast (one tile each way) misses,
+## even while locked-zone barriers are closed.
 func _can_escape(bomb: Vector2i) -> bool:
 	for side in [Vector2i.UP, Vector2i.DOWN, Vector2i.LEFT, Vector2i.RIGHT]:
 		var first: Vector2i = bomb + side
-		if _tiles[_index(first)] != ".":
+		var fi := _index(first)
+		if _tiles[fi] != "." or _zone_barrier[fi] != 0:
 			continue
 		for turn in [Vector2i.UP, Vector2i.DOWN, Vector2i.LEFT, Vector2i.RIGHT]:
-			if first + turn != bomb and _tiles[_index(first + turn)] == ".":
+			var second: Vector2i = first + turn
+			if second != bomb and _tiles[_index(second)] == "." and _zone_barrier[_index(second)] == 0:
 				return true
 	return false
 
@@ -738,10 +940,11 @@ func _scatter(zone: int, count: int, kinds: Array) -> Vector2i:
 
 
 func _fits(at: Vector2i, size: Vector2i, zone: int) -> bool:
-	for y in range(at.y - 1, at.y + size.y + 1):
-		for x in range(at.x - 1, at.x + size.x + 1):
+	# Keep a 2-tile open clearance around every environmental landmark so corridors never pinch.
+	for y in range(at.y - 2, at.y + size.y + 2):
+		for x in range(at.x - 2, at.x + size.x + 2):
 			var cell := Vector2i(x, y)
-			if not _is_land(cell) or _tiles[_index(cell)] != ".":
+			if not _is_land(cell) or _tiles[_index(cell)] != "." or _zone_barrier[_index(cell)] != 0:
 				return false
 			if Rect2i(at, size).has_point(cell) and (_keep[_index(cell)] > 0 or _zone[_index(cell)] != zone):
 				return false
@@ -769,8 +972,8 @@ func _pool(from: float, to: float, ramp: Array, zone: int) -> Image:
 
 func _pools(zone: int, count: int, pond: Image) -> void:
 	for n in count:
-		var size: Vector2i = [Vector2i(7, 3), Vector2i(5, 3), Vector2i(3, 5), Vector2i(7, 5), Vector2i(3, 3)][n % 5]
-		var bridge := size.x / 2 if size.x == 7 else -1
+		var size := Vector2i(3, 3)
+		var bridge := -1
 		var image := Image.create(size.x * T, size.y * T, false, Image.FORMAT_RGBA8)
 		for y in size.y:
 			for x in size.x:
@@ -931,7 +1134,8 @@ func _check() -> bool:
 		for side in [Vector2i.UP, Vector2i.DOWN, Vector2i.LEFT, Vector2i.RIGHT]:
 			beside += int(_tiles[_index(cell + side)] == ".")
 		spawns += int(beside >= 2)
-		trapped += int(not _can_escape(cell))
+		if _zone_barrier[i] == 0:
+			trapped += int(not _can_escape(cell))
 	var terrain := {}
 	for kind: String in TERRAIN:
 		terrain[TERRAIN[kind]] = _terrain.count(kind)

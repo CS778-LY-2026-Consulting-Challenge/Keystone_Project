@@ -92,7 +92,7 @@ test('burst folds to one pending input; stale seq does not overwrite or refresh 
 });
 
 test('collapse warns five seconds early, applies tile deltas and preserves the final arena', () => {
-  const s = setup();
+  const s = setup({ zonesEnabled: false });
   s.start();
   const { client, messages } = s.clients[0];
   const room = client.room;
@@ -105,28 +105,28 @@ test('collapse warns five seconds early, applies tile deltas and preserves the f
   const [outerPlayer, ...innerPlayers] = room.players;
   Object.assign(outerPlayer, { x: 1, y: 1 });
   for (const player of innerPlayers) Object.assign(player, { x: 49, y: 49 });
-  room.combat.placeBomb(outerPlayer, 1199);
+  room.combat.placeBomb(outerPlayer, 899);
 
-  assert.equal(stepAt(54_950).collapseWarning, null);
-  assert.deepEqual(stepAt(55_000).collapseWarning, { currentInset: 0, nextInset: 5 });
-  assert.equal(stepAt(59_950).tileChanges.length, 0);
-  const firstWave = stepAt(60_000);
+  assert.equal(stepAt(39_950).collapseWarning, null);
+  assert.deepEqual(stepAt(40_000).collapseWarning, { currentInset: 0, nextInset: 5 });
+  assert.equal(stepAt(44_950).tileChanges.length, 0);
+  const firstWave = stepAt(45_000);
   assert.equal(firstWave.collapseWarning, null);
   assert.equal(firstWave.tileChanges.length, 1900);
   assert.ok(firstWave.tileChanges.every(change => change.tile === '~'));
   assert.equal(firstWave.bombs.length, 0);
   assert.equal(room.combat.isOpenFloor(1, 1), false);
-  assert.deepEqual(outerPlayer.knockout, { cause: 'collapse', tick: 1200 });
-  assert.equal(stepAt(60_050).tileChanges.length, 0);
+  assert.deepEqual(outerPlayer.knockout, { cause: 'collapse', tick: 900 });
+  assert.equal(stepAt(45_050).tileChanges.length, 0);
 
-  for (let ms = 75_000; ms <= 165_000; ms += 15_000) stepAt(ms);
-  const finalWarning = stepAt(175_000);
+  for (let ms = 58_000; ms <= 136_000; ms += 13_000) stepAt(ms);
+  const finalWarning = stepAt(144_000);
   assert.equal(finalWarning.finalStage, true);
   assert.deepEqual(finalWarning.collapseWarning, { currentInset: 40, nextInset: 45 });
-  assert.equal(stepAt(180_000).tileChanges.length, 300);
+  assert.equal(stepAt(149_000).tileChanges.length, 300);
   assert.equal(room.combat.tiles.filter(tile => tile !== '~').length, 100);
-  assert.equal(stepAt(299_950).result, null);
-  assert.deepEqual(stepAt(300_000).result, { winnerSquadId: null, reason: 'time_limit' });
+  assert.equal(stepAt(179_950).result, null);
+  assert.deepEqual(stepAt(180_000).result, { winnerSquadId: null, reason: 'time_limit' });
 });
 
 test('all surviving squads share first place at the time limit regardless of hearts', () => {
@@ -166,7 +166,7 @@ test('collapse settles both surviving squads together and freezes the match', ()
     for (const player of room.players) Object.assign(player, { hp: 0 });
     Object.assign(first, { hp: 3, x: 1, y: 1 });
     Object.assign(other, { hp: 3, x: survivorEscapes ? 11 : 1, y: survivorEscapes ? 11 : 1 });
-    room.tick = 1199;
+    room.tick = 899;
     s.game.tick();
     assert.deepEqual(messages.at(-1).result, survivorEscapes
       ? { winnerSquadId: other.squadId, reason: 'last_squad' }
@@ -1066,8 +1066,10 @@ test('the island map loads, and match_start carries its name and terrain', () =>
     send: (type, message) => sent.push(message) };
   game.sendMatchStart(client);
   game.sendMatchStart({ ...client, binarySnapshots: true });
-  assert.deepEqual(sent[0].map, { ...island });
-  const { tiles, ...withoutTiles } = island;
+  const { zones, tiles, ...withoutTiles } = island;
+  const locked = [...tiles];
+  for (const index of [...zones.outer, ...zones.center]) locked[index] = '#';
+  assert.deepEqual(sent[0].map, { ...withoutTiles, tiles: locked.join('') });
   assert.deepEqual(sent[1].map, withoutTiles);
 });
 
@@ -1178,6 +1180,8 @@ test('island collapse follows the island coastline, keeps every surviving tile c
   for (const player of room.players) Object.assign(player, { x: 50, y: 50, hp: 3 });
 
   const assertAllWalkableConnected = (waveNumber) => {
+    // Static connectivity counts the still-sealed center boundary as passable (#388).
+    const temporary = new Set(room.combat.lockedZones.flatMap(group => group.tiles));
     const visited = new Uint8Array(island.width * island.height);
     const queue = [centerIdx];
     visited[centerIdx] = 1;
@@ -1191,7 +1195,7 @@ test('island collapse follows the island coastline, keeps every surviving tile c
         if (nx < 0 || ny < 0 || nx >= island.width || ny >= island.height) continue;
         const ni = ny * island.width + nx;
         const tile = room.combat.tiles[ni];
-        if (!visited[ni] && tile !== '#' && tile !== '~') {
+        if (!visited[ni] && (tile !== '#' || temporary.has(ni)) && tile !== '~') {
           visited[ni] = 1;
           queue.push(ni);
         }
@@ -1207,9 +1211,9 @@ test('island collapse follows the island coastline, keeps every surviving tile c
     assert.deepEqual(stranded, [], `wave ${waveNumber} left disconnected walkable tiles: ${stranded.join(', ')}`);
   };
 
-  // Step through every single collapse wave (Waves 1..9 at 60 s..180 s) and assert full connectivity.
+  // Step through every single collapse wave (Waves 1..9) and assert full connectivity.
   for (let wave = 1; wave <= 9; wave++) {
-    const targetTick = (60 + (wave - 1) * 15) * 20;
+    const targetTick = room.collapseWaves[wave - 1].atMs / 50;
     while (room.tick < targetTick) {
       s.advance(50);
       s.game.tick();
@@ -1218,12 +1222,12 @@ test('island collapse follows the island coastline, keeps every surviving tile c
     assert.equal(room.combat.tiles[centerIdx], '.', `center stays open after wave ${wave}`);
     assertAllWalkableConnected(wave);
     if (wave === 1) {
-      assert.equal(room.combat.tiles[6 * island.width + 50], '~', '(50, 6) pocket folds into Wave 1');
-      assert.equal(room.combat.tiles[12 * island.width + 68], '~', '(68, 12) pocket folds into Wave 1');
-      assert.equal(room.combat.tiles.filter(t => t === '~').length, 1236, 'Wave 1 collapses 1236 coastal tiles');
+      assert.equal(room.combat.tiles[1 * island.width + 50], '~', '(50, 1) coastline collapses in Wave 1');
+      assert.equal(room.combat.tiles[1 * island.width + 49], '~', '(49, 1) coastline collapses in Wave 1');
+      assert.equal(room.combat.tiles.filter(t => t === '~').length, 1235, 'Wave 1 collapses 1235 coastal tiles');
     }
     if (wave === 6) {
-      assert.equal(room.combat.tiles[69 * island.width + 54], '~', '(54, 69) pocket folds into Wave 6');
+      assert.equal(room.combat.tiles[26 * island.width + 50], '~', '(50, 26) collapses in Wave 6');
     }
   }
   const remainingLand = room.combat.tiles.reduce((acc, tile, i) => acc + (tile !== '~' && room.combat.islandDistSq[i] > 0 ? 1 : 0), 0);
@@ -1234,12 +1238,7 @@ test('island collapse follows the island coastline, keeps every surviving tile c
       if (room.combat.tiles[y * 100 + x] === '#') pillars.push([x, y]);
     }
   }
-  assert.equal(pillars.length, 12);
-  for (const [x, y] of pillars) {
-    assert.equal(room.combat.tiles[y * 100 + (99 - x)], '#');
-    assert.equal(room.combat.tiles[(99 - y) * 100 + x], '#');
-    assert.equal(room.combat.tiles[x * 100 + y], '#');
-  }
+  assert.equal(pillars.length, 37);
   for (let i = 0; i < island.tiles.length; i++) {
     if (!room.combat.islandDistSq[i]) continue;
     const dx = Math.abs(i % 100 - 49.5), dy = Math.abs(Math.floor(i / 100) - 49.5);
@@ -1251,7 +1250,7 @@ test('island collapse follows the island coastline, keeps every surviving tile c
   const oldStart = legacy.clients[0].messages.find(m => m.type === 'match_start');
   assert.equal(oldStart.symmetricFinal, undefined);
   const oldCombat = legacy.clients[0].client.room.combat;
-  assert.equal(oldCombat.collapseSafeMask(45).reduce((a, b) => a + b), 99);
+  assert.equal(oldCombat.collapseSafeMask(45).reduce((a, b) => a + b), 98);
   for (let inset = 0; inset <= 40; inset += 5) {
     assert.deepEqual(room.combat.collapseSafeMask(inset), oldCombat.collapseSafeMask(inset));
   }

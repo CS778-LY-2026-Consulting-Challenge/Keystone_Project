@@ -39,7 +39,7 @@ See [Protocol v0](protocol-v0.md#combat-fields-101) for the message fields and c
 The server ticks every 50 ms (20 Hz).
 
 1. Expire finished curses (`expiresAtMs <= elapsedMs`).
-2. Apply player free movement (`stepPlayer` + Kick) in ascending `playerId` order using the active bombs and walls at the start of the tick.
+2. Open any [zone barriers](zone-plan.md#barrier-and-server-rules-for-388) due this tick. Locked barriers block movement, kicks and all blasts including piercing blasts. Apply player free movement (`stepPlayer` + Kick) in ascending `playerId` order using the active bombs and walls at the start of the tick.
 3. Apply bot movement.
 4. Move sliding bombs (blocked by `occupiedTiles()`, the union of living players' `colliderTiles`), transfer eligible curses on contact (`dx² + dy² <= 240²`), and pick up power-ups on `centerTile` ([Power-ups](power-ups.md#tick-order)).
 5. Process bomb placement requests on `centerTile` in ascending `playerId` order, then Throw Glove throws, then Remote detonations.

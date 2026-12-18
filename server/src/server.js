@@ -10,6 +10,7 @@ import { createTickScheduler } from './tick-scheduler.js';
 
 export function createGameServer({ movementSpeed = 5, countdownMs, playAgainCountdownMs, startCountdownMs,
   matchmakingWaitMs, matchmakingLobbyCountdownMs, inviteBaseUrl, roomCapacity,
+  zonesEnabled, zoneWarningMs, outerZoneOpenMs, centerZoneOpenMs,
   collapseStartMs, collapseIntervalMs, matchDurationMs, map, powerUpShare, adminToken, adminGithub, adminGithubFetch, eventLogPath, ghostConfigPath,
   admissionMs = 30000, pingMs = 30000, maxCatchUpTicks, autoTick = true,
   burst = 240, rate = 60, maxPayload = 4096, maxBuffered = 262144, onError = (error) => console.error('Server error:', error) } = {}) {
@@ -34,7 +35,7 @@ export function createGameServer({ movementSpeed = 5, countdownMs, playAgainCoun
   });
   game = new Game({ movementSpeed, countdownMs, playAgainCountdownMs, startCountdownMs, matchmakingWaitMs,
     matchmakingLobbyCountdownMs, inviteBaseUrl, roomCapacity, collapseStartMs, collapseIntervalMs, matchDurationMs, map,
-    powerUpShare });
+    zonesEnabled, zoneWarningMs, outerZoneOpenMs, centerZoneOpenMs, powerUpShare });
   let saveGhostConfig;
   if (ghostConfigPath) {
     try {
