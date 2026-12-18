@@ -18,10 +18,10 @@ godot --headless --script client/tools/sprites/make_sprites.gd
 
 It writes two versions of each file:
 
-- `map_tiles.png`, `collapse_stages.png`, `bomb.png`, `explosion.png`, `power_ups.png`, `player_local.png`, `player_remote.png` and the player characters in `characters/` (#236) here, at 16 px. Look at or edit these.
+- `map_tiles.png`, `collapse_stages.png`, `bomb.png`, `explosion.png`, `power_ups.png`, `player_local.png`, `player_remote.png` and the player characters and classes in `characters/` (#236, #378) here, at 16 px. Look at or edit these.
 - The same files in `assets/map/`, `assets/bomb/`, `assets/power_ups/` and `assets/player/`, scaled up 6 times. The game uses these.
 
-The player characters are every Ninja Adventure character with the usual sheet layout, except `Spirit`, which looks like a ghost. The script also writes their names to `server/src/characters.json`, which the server picks from. To add one, put its sheet in `ninja/`, add it to `CHARACTERS` in `make_sprites.gd`, run the script and add a row to the asset register.
+The player characters are every Ninja Adventure character with the usual sheet layout, except `Spirit`, which looks like a ghost. They walk on the menu island, and players can pick any of them. The five classes with a skill (#378, #430) have the `Villager` body and walk cycle, recoloured, under a head drawn in the script: `CLASS_ART` in `make_sprites.gd` has a front, side and back head for each as letter grids, and `_class_sheet()` puts them on the body, the right facing mirrored and the head moving down with the body as it walks. They are written to `characters/` like the others. The script writes every name to `server/src/characters.json`, the classes first, which the server accepts and picks from. To add a character, put its sheet in `ninja/`, add it to `CHARACTERS` (or a class to `CLASS_ART`, and to `CLASS_NAMES` in `screens/ui/ui_art.gd`), run the script and add a row to the asset register.
 
 The script moves every pixel to the nearest palette colour, so source art with a few other colours still fits. To change a sprite, change `make_sprites.gd` and run it again. Then update the asset register in `assets/README.md` if the change is new.
 

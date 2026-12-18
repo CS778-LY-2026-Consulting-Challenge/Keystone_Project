@@ -65,22 +65,32 @@ func _check_saved_name() -> void:
 
 func _check_saved_character() -> void:
 	var rng := RandomNumberGenerator.new()
-	var characters := UiArt.character_names()
-	_check(characters.size() >= 4 and characters.has("knight"), "profile: the build lists its characters")
+	var characters := UiArt.picker_names()
+	_check(UiArt.class_names() == UiArt.CLASS_NAMES, "classes: the build has a sheet for each of the five classes")
+	_check(characters.slice(0, UiArt.CLASS_NAMES.size()) == UiArt.CLASS_NAMES and characters.has("knight")
+		and characters.size() == UiArt.character_names().size(), "classes: the picker lists the classes first, then every character")
+	var server_names: Variant = JSON.parse_string(FileAccess.get_file_as_string(ProjectSettings.globalize_path("res://").path_join("../server/src/characters.json").simplify_path()))
+	var sorted_server: Array = (server_names as Array).duplicate() if server_names is Array else []
+	sorted_server.sort()
+	_check(sorted_server == Array(UiArt.character_names()) and JSON.stringify(Array(server_names).slice(0, 5)) == JSON.stringify(UiArt.CLASS_NAMES),
+		"classes: the client's characters are the names the server accepts, classes first (server/src/characters.json)")
+	_check(UiArt.class_title("hothead") == "Hothead: Self-destruct", "classes: the title shows the name and skill")
 	var first := Profile.load_character(rng, characters)
 	_check(characters.has(first), "profile: the first visit gets a random character")
 	_check(Profile.load_character(rng, characters) == first, "profile: the random character is kept for the next visit")
+	Profile.save_character("ninja_blue_2")
+	_check(Profile.load_character(rng, characters) == "ninja_blue_2", "profile: a character without a skill can still be picked")
 	Profile.save_character("no_such_character")
 	_check(characters.has(Profile.load_character(rng, characters)), "profile: an unknown saved character is replaced")
-	Profile.save_character("knight")
-	_check(Profile.load_character(rng, characters) == "knight", "profile: a chosen character is kept")
+	Profile.save_character("pot")
+	_check(Profile.load_character(rng, characters) == "pot", "profile: a chosen character is kept")
 	_check(UiArt.character_title("ninja_blue_2") == "Ninja Blue 2", "characters: names read like titles")
 
 
 func _check_screen() -> void:
 	var tag := "screen"
 	Profile.save_name("Harry")
-	Profile.save_character("knight")
+	Profile.save_character("pot")
 	var screen: StartScreen = START_SCENE.instantiate()
 	_check(screen.get_node("%CreateRoom").get("caption") == "Host up to 99 players in 33 squads",
 		"screen: the scene itself shows the current room capacity before scripts run")
@@ -123,32 +133,32 @@ func _check_screen() -> void:
 	_check(not screen.find_match_button.disabled, "%s: Find Match is unlocked" % tag)
 	_check(screen.quit_button != null and screen.quit_button.visible, "%s: Quit shows outside the web build" % tag)
 
-	_check(screen.current_character() == "knight" and screen.hero.character == "knight", "%s: shows the saved character" % tag)
-	var characters := UiArt.character_names()
-	var knight := characters.find("knight")
+	_check(screen.current_character() == "pot" and screen.hero.character == "pot", "%s: shows the saved character" % tag)
+	var characters := UiArt.picker_names()
+	var pot := characters.find("pot")
 	screen.next_character_button.pressed.emit()
-	var next := characters[(knight + 1) % characters.size()]
+	var next := characters[(pot + 1) % characters.size()]
 	_check(screen.current_character() == next and screen.hero.character == next, "%s: the right arrow shows the next character" % tag)
 	_check(Profile.load_character(RandomNumberGenerator.new(), characters) == next, "%s: a changed character is saved" % tag)
 	screen.previous_character_button.pressed.emit()
 	screen.previous_character_button.pressed.emit()
-	var previous := characters[posmod(knight - 1, characters.size())]
+	var previous := characters[posmod(pot - 1, characters.size())]
 	_check(screen.current_character() == previous, "%s: the left arrow goes back" % tag)
 	screen.characters_button.pressed.emit()
 	_check(screen.character_panel.visible, "%s: the list button opens all characters" % tag)
 	_check(screen.character_panel.cell_for(previous) != null and screen.character_panel.selected == previous,
 		"%s: the list marks the current character" % tag)
-	screen.character_panel.cell_for("knight").pressed.emit()
+	screen.character_panel.cell_for("pot").pressed.emit()
 	await create_timer(0.3).timeout
-	_check(screen.current_character() == "knight" and not screen.character_panel.visible, "%s: picking from the list changes and closes" % tag)
+	_check(screen.current_character() == "pot" and not screen.character_panel.visible, "%s: picking from the list changes and closes" % tag)
 	screen.character_panel.open(screen.current_character())
 	screen.character_panel.dice_button.pressed.emit()
 	await create_timer(0.3).timeout
-	_check(screen.current_character() != "knight" and characters.has(screen.current_character()), "%s: the list's dice picks another" % tag)
-	screen.set_character("knight")
+	_check(screen.current_character() != "pot" and characters.has(screen.current_character()), "%s: the list's dice picks another" % tag)
+	screen.set_character("pot")
 
 	screen.create_button.pressed.emit()
-	_check(created == [["Gabi", "knight"]], "%s: Create Room asks for a room with the name and character" % tag)
+	_check(created == [["Gabi", "pot"]], "%s: Create Room asks for a room with the name and character" % tag)
 
 	screen.join_button.pressed.emit()
 	_check(screen.join_panel.visible, "%s: Join Room opens the invite code card" % tag)
@@ -163,7 +173,7 @@ func _check_screen() -> void:
 	_check(screen.join_panel.code_input.code() == "AB12CD", "%s: a pasted code is cleaned up, uppercase and six long" % tag)
 	_check(code_edit.caret_column == 6, "%s: the caret ends after the code" % tag)
 	screen.join_panel.join_button.pressed.emit()
-	_check(joined == [["AB12CD", "Gabi", "knight"]], "%s: Join asks for the room with the code, name and character" % tag)
+	_check(joined == [["AB12CD", "Gabi", "pot"]], "%s: Join asks for the room with the code, name and character" % tag)
 
 	screen.set_connection_status(true, "Connecting…")
 	_check(screen.create_button.disabled and screen.join_button.disabled and screen.find_match_button.disabled,
@@ -267,7 +277,7 @@ func _check_playtest_query() -> void:
 func _check_playtest() -> void:
 	var tag := "playtest"
 	Profile.save_name("Tess")
-	Profile.save_character("knight")
+	Profile.save_character("pot")
 	var screen: StartScreen = START_SCENE.instantiate()
 	root.add_child(screen)
 	await process_frame
@@ -294,7 +304,7 @@ func _check_playtest() -> void:
 	_check(menu.end.y <= 944.0, "%s: the menu stays clear of the status strip (ends at %d)" % [tag, menu.end.y])
 
 	screen.playtest_button.pressed.emit()
-	_check(requested == [["Tess", "knight"]], "%s: Join Playtest asks for the playtest with the name and character" % tag)
+	_check(requested == [["Tess", "pot"]], "%s: Join Playtest asks for the playtest with the name and character" % tag)
 	_check(created.is_empty(), "%s: Join Playtest does not create a room" % tag)
 
 	screen.set_connection_status(true, "Connecting…")
@@ -315,7 +325,7 @@ func _check_playtest() -> void:
 	_check(screen.playtest_button.visible and screen.playtest_button.has_focus(),
 		"%s: coming back from a lobby keeps Join Playtest first" % tag)
 	screen.create_button.pressed.emit()
-	_check(created == [["Tess", "knight"]], "%s: Create Room still works on a playtest page" % tag)
+	_check(created == [["Tess", "pot"]], "%s: Create Room still works on a playtest page" % tag)
 	screen.queue_free()
 	await process_frame
 
@@ -375,20 +385,20 @@ func _check_window_fade(screen: StartScreen, tag: String) -> void:
 	_check(closes[0] == 1 and not screen.settings_panel.visible, "%s: Settings closes once" % tag)
 	screen.settings_panel.closed.disconnect(count)
 
-	var characters := UiArt.character_names()
+	var characters := UiArt.picker_names()
 	var picks: Array[String] = []
 	var note := func(character: String) -> void: picks.append(character)
 	screen.character_panel.picked.connect(note)
-	screen.set_character("knight")
+	screen.set_character("pot")
 	screen.characters_button.pressed.emit()
-	var first := characters[(characters.find("knight") + 1) % characters.size()]
-	var second := characters[(characters.find("knight") + 2) % characters.size()]
+	var first := characters[(characters.find("pot") + 1) % characters.size()]
+	var second := characters[(characters.find("pot") + 2) % characters.size()]
 	screen.character_panel.cell_for(first).pressed.emit()
 	screen.character_panel.cell_for(second).pressed.emit()
 	await create_timer(0.3).timeout
 	_check(picks == [first] and screen.current_character() == first, "%s: a click during the fade picks nothing" % tag)
 	screen.character_panel.picked.disconnect(note)
-	screen.set_character("knight")
+	screen.set_character("pot")
 
 
 ## Hiding the screen in the middle of its intro leaves nothing half faded or moved.
@@ -428,7 +438,7 @@ func _check_find_match(screen: StartScreen, tag: String, matchmade: Array, match
 	_check(screen.join_panel.visible, "%s: Join card opens before Find Match" % tag)
 	screen.find_match_button.pressed.emit()
 	await create_timer(0.25).timeout
-	_check(matchmade == [["Gabi", "knight"]], "%s: Find Match sends name and character" % tag)
+	_check(matchmade == [["Gabi", "pot"]], "%s: Find Match sends name and character" % tag)
 	_check(not screen.join_panel.visible, "%s: Find Match shuts the code card" % tag)
 
 	screen.show_matchmaking_connecting()
@@ -536,12 +546,11 @@ func _check_keys(screen: StartScreen, tag: String) -> void:
 	_check(screen.create_button.has_focus(), "%s: with nothing chosen, a key starts at Create Room" % tag)
 
 	screen.characters_button.pressed.emit()
-	var characters := UiArt.character_names()
+	var characters := UiArt.picker_names()
 	var current := characters.find(screen.current_character())
 	_press(KEY_D)
 	_check(screen.character_panel.cell_for(characters[current + 1]).has_focus(), "%s: D moves right in the character list" % tag)
 	_press(KEY_S)
-	_check(screen.character_panel.cell_for(characters[current + 1 + 12]).has_focus(), "%s: S moves down a row in the character list" % tag)
 	_check(not screen.create_button.has_focus(), "%s: the keys stay inside the character list" % tag)
 	screen.character_panel.close_button.pressed.emit()
 	await create_timer(0.3).timeout

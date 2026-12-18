@@ -25,10 +25,10 @@ const WALK_FRAMES := 4
 ## They stay as the sprites for a player whose roster entry has no known character (older servers).
 const LOCAL_CHARACTER := "NinjaGreen"
 const REMOTE_CHARACTER := "NinjaBlue"
-## The characters the server picks from at match start (#236): every Ninja Adventure character whose sheet has the
-## usual 4x7 layout, except Spirit, which looks like a ghost. Each is ninja/<Name>.png. Its name in the roster is
-## <Name> in snake_case, for example ninja_blue_2. This script also writes the list of names to CHARACTERS_JSON
-## for the server, so the two never drift apart.
+## The characters (#236): every Ninja Adventure character whose sheet has the usual 4x7 layout, except Spirit,
+## which looks like a ghost. Each is ninja/<Name>.png, written as characters/<name>.png, with <Name> in snake_case,
+## for example ninja_blue_2. Since #378 players pick a class instead (CLASSES); the characters still walk on the
+## menu island and show for a name the client knows from an older server.
 const CHARACTERS: Array[String] = [
 	"Boy", "CamouflageGreen", "CamouflageRed", "CaveLion", "CaveLion2", "Cavegirl", "Cavegirl2", "Caveman",
 	"Caveman2", "DemonGreen", "DemonRed", "EggBoy", "EggGirl", "Eskimo", "FighterRed", "FighterWhite", "Flam",
@@ -42,7 +42,243 @@ const CHARACTERS: Array[String] = [
 	"SorcererOrange", "Statue", "Sultan", "Sultan2", "Tengu", "Tengu2", "Vampire", "Village6", "Villager",
 	"Villager2", "Villager3", "Villager4", "Villager5", "Villager6", "Woman",
 ]
-## Read by server/src/roster.js.
+## The five classes (#377, #378), after proposal 2 on #377, drawn to match the Ninja Adventure characters: each has
+## the body and walk cycle of CLASS_BODY, recoloured with "body" (keys are the sheet's colours, values the class's),
+## under a head drawn here as 16 x CLASS_HEAD_ROWS letters of CLASS_COLOURS (. for clear): a front, a side (facing
+## left) and a back. _class_sheet() mirrors the side for the right and moves the head down with the body as it walks.
+## Nugget is drawn to match the other four. A class sheet is written to characters/<class>.png like the characters
+## above. The order is the order players see, before the characters.
+const CLASS_BODY := "Villager"
+const CLASS_HEAD_ROWS := 12
+const CLASS_COLOURS := {"B": "79b8ce", "C": "fce2ca", "D": "543c52", "F": "e46d3a", "G": "abc2bc", "H": "965340", "K": "1b1826", "O": "d78b4a", "P": "a5608b", "R": "e0394c", "S": "ef914f", "W": "f2eaf1", "Y": "f1c471", "b": "4a5270", "c": "eecf9b", "l": "b8dce5", "o": "ff9554", "p": "d3a2c0", "r": "d14b34", "s": "f2ad7d", "t": "2d697b", "w": "ffffff", "y": "ffe18d"}
+const CLASS_ART := {
+	"hothead": {
+		"body": {"548789": "8f3e56", "79b8ce": "543c52", "4e484a": "543c52", "ef914f": "e0394c", "d14b34": "8f3e56", "2e3939": "3b3643"},
+		"front": [
+			".....K....K.....",
+			"....KoK..KoK.K..",
+			"...KooK.KyoKKoK.",
+			"..KoyoKKoyyoKoK.",
+			".KFoyyooyyyyoFK.",
+			".KFFoyyyyyyoFFK.",
+			".KrFFoooooooFrK.",
+			".KrRRFFFFFFRRrK.",
+			".KrRKKRRRRKKRrK.",
+			".KrRRKRRRRKRRrK.",
+			".KrrRRRKKRRRrrK.",
+			"..KrrrrrrrrrrK..",
+		],
+		"side": [
+			"......K...K.....",
+			".....KoK.KoK.K..",
+			"....KyoKKooKKoK.",
+			"...KoyyoKoyooK..",
+			"..KFoyyyyyyyoFK.",
+			".KFFoyyyyyyoFFK.",
+			".KFFFooooooFFrK.",
+			".KRRRFFFFFFFrrK.",
+			".KRKKRRRFFrrrrK.",
+			".KRRKRRRRrrrrrK.",
+			".KRRRRRRrrrrrK..",
+			"..KKRRrrrrrrK...",
+		],
+		"back": [
+			".....K....K.....",
+			"....KoK..KoK.K..",
+			"...KooK.KooKKoK.",
+			"..KooFKKoooFKoK.",
+			".KFooooooooooFK.",
+			".KFFooooooooFFK.",
+			".KrFFFooooFFFrK.",
+			".KrFFFFFFFFFFrK.",
+			".KrrFFFFFFFFrrK.",
+			".KrrrFFFFFFrrrK.",
+			".KrrrrrrrrrrrrK.",
+			"..KrrrrrrrrrrK..",
+		],
+	},
+	"nugget": {
+		"body": {"548789": "f1c471", "79b8ce": "ffe18d", "4e484a": "e46d3a", "ef914f": "f1c471", "d14b34": "d78b4a", "2e3939": "d78b4a"},
+		"front": [
+			"......K..K......",
+			".....KRKKRK.....",
+			"....KKRRRRKK....",
+			"..KKyyyyyyyyKK..",
+			".KYyyyyyyyyyyYK.",
+			".KYyyyyyyyyyyYK.",
+			".KYYyyyyyyyyYYK.",
+			".KYYyKyyyyKyYYK.",
+			".KYYyKyFFyKyYYK.",
+			".KOYYyyFFyyYYOK.",
+			".KOOYYyRRyYYOOK.",
+			"..KOOYYRRYYOOK..",
+		],
+		"side": [
+			"......K.K.......",
+			".....KRKRK......",
+			"....KKRRRKK.....",
+			"...KyyyyyyyKK...",
+			"..KyyyyyyyyyYK..",
+			".KyyyyyyyyyyYK..",
+			".KyyKyyyyyyYYK..",
+			"KFFKyyyyyyyYYK..",
+			"KFFKyyyyyyYYOK..",
+			".KRKyyyyyYYYOK..",
+			".KRKYyyyYYYOOK..",
+			"..KKOYYYYOOOK...",
+		],
+		"back": [
+			"......K..K......",
+			".....KRKKRK.....",
+			"....KKRRRRKK....",
+			"..KKyyyyyyyyKK..",
+			".KYyyyyyyyyyyYK.",
+			".KYyyyyyyyyyyYK.",
+			".KYYyyyyyyyyYYK.",
+			".KYYYyyyyyyYYYK.",
+			".KOYYYyyyyYYYOK.",
+			".KOYYYYYYYYYYOK.",
+			".KOOYYYYYYYYOOK.",
+			"..KOOOYYYYOOOK..",
+		],
+	},
+	"pot": {
+		"body": {"548789": "4a5270", "4e484a": "2d697b", "d14b34": "4a5270", "2e3939": "3b3643"},
+		"front": [
+			"................",
+			"...KKKKKKKKKK...",
+			"..KlwBBBBBBBtK..",
+			"..KlBBBBBBBBtK..",
+			"KKKBBBBBBBBBtKKK",
+			"KBKBBBBBBBBBtKBK",
+			"KKKbbbbbbbbbbKKK",
+			".KllllllllllllK.",
+			".KbbbbbbbbbbbbK.",
+			"..KssKssssKssK..",
+			"..KSsKssssKsSK..",
+			"...KSSssssSSK...",
+		],
+		"side": [
+			"................",
+			"....KKKKKKKKK...",
+			"...KlwBBBBBBtK..",
+			"...KlBBBBBBBtK..",
+			"...KBBBBBBBBtKKK",
+			"...KBBBBBBBBtKBK",
+			"...KbbbbbbbbbKKK",
+			".KllllllllllllK.",
+			".KbbbbbbbbbbbbK.",
+			".KsKsssssSSSK...",
+			".KssssssSSSSK...",
+			"..KKsssSSSSK....",
+		],
+		"back": [
+			"................",
+			"...KKKKKKKKKK...",
+			"..KlBBBBBBBBtK..",
+			"..KlBBBBBBBBtK..",
+			"KKKBBBBBBBBBtKKK",
+			"KBKBBBBBBBBBtKBK",
+			"KKKbbbbbbbbbbKKK",
+			".KllllllllllllK.",
+			".KbbbbbbbbbbbbK.",
+			"..KHHHHHHHHHHK..",
+			"..KHHHHHHHHHHK..",
+			"...KHHHHHHHHK...",
+		],
+	},
+	"mushy": {
+		"body": {"548789": "a5608b", "79b8ce": "d3a2c0", "4e484a": "543c52", "ef914f": "fce2ca", "d14b34": "8f3e56", "2e3939": "543c52"},
+		"front": [
+			"....KKKKKKKK....",
+			"..KKPPPpWPPPKK..",
+			".KPPWWPPPPPWPPK.",
+			"KPPPWWPPPPPPPPPK",
+			"KPPPPPPPWWPPWWPK",
+			"KDPPPPPPWWPPPPDK",
+			"KDDPPPPPPPPPPDDK",
+			".KKKKKKKKKKKKKK.",
+			"..KCCCCCCCCCCK..",
+			"..KCCKCCCCKCCK..",
+			"..KCCKCCCCKCCK..",
+			"...KccCCCCccK...",
+		],
+		"side": [
+			"....KKKKKKKK....",
+			"..KKPPPWWPPPKK..",
+			".KPPPPPWWPPPPPK.",
+			"KPWWPPPPPPPPWWPK",
+			"KPWWPPPPPPPPWWPK",
+			"KDPPPPPWWPPPPDDK",
+			"KDDPPPPPPPPPDDDK",
+			".KKKKKKKKKKKKKK.",
+			"..KCCCCCCCcccK..",
+			"..KCKCCCCcccK...",
+			"..KCKCCCCcccK...",
+			"...KCCCCcccK....",
+		],
+		"back": [
+			"....KKKKKKKK....",
+			"..KKPPPPPWWPKK..",
+			".KPPWWPPPWWPPPK.",
+			"KPPPWWPPPPPPPPPK",
+			"KPPPPPPPPPPWWPPK",
+			"KDPWPPPPWPPWWPDK",
+			"KDDPPPPPPPPPPDDK",
+			".KKKKKKKKKKKKKK.",
+			"..KccccccccccK..",
+			"..KccccccccccK..",
+			"..KccccccccccK..",
+			"...KccccccccK...",
+		],
+	},
+	"magnet": {
+		"body": {"548789": "abc2bc", "79b8ce": "8d977f", "4e484a": "5f7160", "ef914f": "f2eaf1", "d14b34": "8d977f", "2e3939": "5f7160"},
+		"front": [
+			"..KKKK....KKKK..",
+			"..KWWK.yy.KWWK..",
+			"..KRRK.y..KRRK..",
+			"..KRRKKKKKKRRK..",
+			"..KRRRRRRRRRRK..",
+			"...KKrrrrrrKK...",
+			".KKKKKKKKKKKKKK.",
+			".KWWWWWWWWWWWGK.",
+			".KWWWKWWWWKWWGK.",
+			".KWWWKWWWWKWWGK.",
+			".KGWWWWKKWWWGGK.",
+			"..KKGGGGGGGGKK..",
+		],
+		"side": [
+			".....KKKK.......",
+			".....KWWK.y.....",
+			".....KRRK..y....",
+			".....KRRK.......",
+			"....KRRRRK......",
+			"....KrrrrK......",
+			".KKKKKKKKKKKKKK.",
+			".KWWWWWWWWWWGGK.",
+			".KWKWWWWWWWWGGK.",
+			".KWKWWWWWWWGGGK.",
+			".KWWWWWWWWWGGGK.",
+			"..KKGGGGGGGGKK..",
+		],
+		"back": [
+			"..KKKK....KKKK..",
+			"..KWWK.yy.KWWK..",
+			"..KRRK.y..KRRK..",
+			"..KRRKKKKKKRRK..",
+			"..KRRRRRRRRRRK..",
+			"...KKrrrrrrKK...",
+			".KKKKKKKKKKKKKK.",
+			".KWWWWWWWWWWWGK.",
+			".KWWWWWWWWWWWGK.",
+			".KWWGGGGGGWWWGK.",
+			".KGWWWWWWWWWGGK.",
+			"..KKGGGGGGGGKK..",
+		],
+	},
+}
+## Read by server/src/roster.js: the names the server accepts and picks from, the classes first, then the characters.
 const CHARACTERS_JSON := "../../../server/src/characters.json"
 ## Where the 12x13 bomb sits in its tile, and where its fuse ends.
 const BOMB_AT := Vector2i(2, 3)
@@ -320,10 +556,12 @@ func _init() -> void:
 	DirAccess.make_dir_recursive_absolute(_here.path_join("characters"))
 	DirAccess.make_dir_recursive_absolute(assets.path_join("player/characters"))
 	var names: Array[String] = []
+	for player_class: String in CLASS_ART:
+		names.append(player_class)
+		_save(_class_sheet(CLASS_ART[player_class]), "characters/%s.png" % player_class, assets.path_join("player"))
 	for source: String in CHARACTERS:
-		var character := character_name(source)
-		names.append(character)
-		_save(_darkest_to_outline(_character(source)), "characters/%s.png" % character, assets.path_join("player"))
+		names.append(character_name(source))
+		_save(_darkest_to_outline(_character(source)), "characters/%s.png" % character_name(source), assets.path_join("player"))
 	var json := FileAccess.open(_here.path_join(CHARACTERS_JSON).simplify_path(), FileAccess.WRITE)
 	json.store_string(JSON.stringify(names, "  ") + "\n")
 	print("saved characters.json")
@@ -368,6 +606,45 @@ func _character(character: String) -> Image:
 	for row in WALK_FRAMES:
 		for i in CHARACTER_COLUMNS.size():
 			out.blit_rect(sheet, Rect2i(CHARACTER_COLUMNS[i] * TILE, row * TILE, TILE, TILE), Vector2i(i * TILE, row * TILE))
+	return out
+
+
+## A class's walk sheet, in the layout of _character(): a column for each facing (down, left, right, up) and a row for
+## each walk frame. The body comes from CLASS_BODY; the head replaces everything above it, one row lower in the frames
+## where the body bobs down.
+func _class_sheet(art: Dictionary) -> Image:
+	var out := _darkest_to_outline(_swap(_character(CLASS_BODY), art.body))
+	var mirrored: Array[String] = []
+	for row: String in art.side:
+		mirrored.append(_mirror(row))
+	var heads: Array = [art.front, art.side, mirrored, art.back]
+	for i in heads.size():
+		var standing_top := _top_row(out, i, 0)
+		for frame in WALK_FRAMES:
+			var dy := _top_row(out, i, frame) - standing_top
+			var at := Vector2i(i * TILE, frame * TILE)
+			out.fill_rect(Rect2i(at, Vector2i(TILE, CLASS_HEAD_ROWS + dy)), Color.TRANSPARENT)
+			for y in CLASS_HEAD_ROWS:
+				for x in TILE:
+					var key: String = heads[i][y][x]
+					if key != ".":
+						out.set_pixel(at.x + x, at.y + y + dy, Color(CLASS_COLOURS[key]))
+	return out
+
+
+## The first row with a pixel in the tile at column col, row row of a sheet.
+func _top_row(sheet: Image, col: int, row: int) -> int:
+	for y in TILE:
+		for x in TILE:
+			if sheet.get_pixel(col * TILE + x, row * TILE + y).a > 0:
+				return y
+	return 0
+
+
+func _mirror(row: String) -> String:
+	var out := ""
+	for i in range(row.length() - 1, -1, -1):
+		out += row[i]
 	return out
 
 

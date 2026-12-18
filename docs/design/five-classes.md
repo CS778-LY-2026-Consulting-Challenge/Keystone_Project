@@ -1,6 +1,6 @@
 # Five classes (#377)
 
-Each player picks one of five classes. A class has its own colour, so players are easier to tell apart in a 99-player match, and its own skill, on **Q**. Everything else is the same for every class: 3 hearts, the same speed, the same bombs and power-ups.
+Five of the characters a player can pick are classes. A class has its own colour, so players are easier to tell apart in a 99-player match, and its own skill, on **Q**. Everything else is the same for every class: 3 hearts, the same speed, the same bombs and power-ups. The other characters stay in the game with no skill.
 
 ![The five classes, their colours and skills](five-classes.png)
 
@@ -55,4 +55,4 @@ Magnet catches up to 2 bombs within 4 tiles, including rivals' bombs and bombs b
 
 ## Art
 
-The sprites on the sheet are placeholders in the game's 16 px style and palette, drawn in code for the prototype. They are not in `client/assets/`. The final walk sprites are #378.
+The sprites on the sheet above were recoloured from the Ninja Adventure pack for the proposal. The walk sprites in the game (#378) follow proposal 2 instead, the 16 px designs an AI coding assistant drew for #377, redrawn to match the other characters: each class has the pack's Villager body and walk cycle in its colours, under a head with its feature, Hothead's flame, Pot's pot, Mushy's cap and Magnet's magnet, and Nugget's chicken head drawn to match. The heads are drawn in `client/tools/sprites/make_sprites.gd`, and the [asset register](../../client/assets/README.md) marks them as AI-generated.

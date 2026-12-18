@@ -130,7 +130,7 @@ func _ready() -> void:
 	previous_character_button.pressed.connect(step_character.bind(-1))
 	next_character_button.pressed.connect(step_character.bind(1))
 
-	set_character(Profile.load_character(_rng, UiArt.character_names()), false)
+	set_character(Profile.load_character(_rng, UiArt.picker_names()), false)
 	set_connection_status(false, "")
 	visibility_changed.connect(_on_visibility_changed)
 	_play_intro.call_deferred()
@@ -227,21 +227,21 @@ func current_character() -> String:
 ## Shows this character and, unless `save` is false, saves it. It is sent with the next Create Room or
 ## Join Room.
 func set_character(character: String, save := true) -> void:
-	if character.is_empty() or not UiArt.character_names().has(character):
+	if character.is_empty() or not UiArt.picker_names().has(character):
 		return
 	_character = character
 	if save:
 		hero.set_character(character)
 	else:
 		hero.character = character
-	_character_title.text = UiArt.character_title(character)
+	_character_title.text = UiArt.class_title(character)
 	if save:
 		Profile.save_character(character)
 
 
-## The next (1) or previous (-1) character in the list.
+## The next (1) or previous (-1) character in the list, the classes first (#378).
 func step_character(step: int) -> void:
-	var characters := UiArt.character_names()
+	var characters := UiArt.picker_names()
 	if characters.is_empty():
 		return
 	set_character(characters[posmod(characters.find(_character) + step, characters.size())])
