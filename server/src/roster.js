@@ -14,9 +14,9 @@ const names = [...firstNames, ...nicknames, ...firstNames.flatMap(first => [
   ...lastNames.map(last => `${first}${last}`),
 ])];
 
-// Player characters (#236). client/tools/sprites/make_sprites.gd writes characters.json along with the sprites,
-// and the client draws each name from client/assets/player/characters/<name>.png. A client that doesn't know a
-// name keeps its old sprites.
+// Player characters (#236): the five classes with a skill first (#378, docs/design/five-classes.md), then the others.
+// client/tools/sprites/make_sprites.gd writes characters.json along with the sprites, and the client draws each
+// name from client/assets/player/characters/<name>.png. A client that doesn't know a name keeps its old sprites.
 export const CHARACTERS = Object.freeze(characterNames);
 export const MAX_DISPLAY_NAME_LENGTH = 24;
 

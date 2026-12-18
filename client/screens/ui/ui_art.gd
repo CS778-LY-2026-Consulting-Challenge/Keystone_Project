@@ -238,6 +238,36 @@ static func character_names() -> Array[String]:
 	return _character_names
 
 
+## The five classes (#377, #378), the characters with a skill (#430), in the order they show on the start screen,
+## before the other characters. Each has a sheet in assets/player/characters/ like any character, and the server
+## accepts them along with the others (server/src/characters.json, written by tools/sprites/make_sprites.gd).
+const CLASS_NAMES: Array[String] = ["hothead", "nugget", "pot", "mushy", "magnet"]
+## Each class's skill, shown with its name (#430).
+const CLASS_SKILLS := {
+	"hothead": "Self-destruct", "nugget": "Head throw", "pot": "Lid down", "mushy": "Parasite", "magnet": "Catch",
+}
+
+
+## The classes the build has a sheet for.
+static func class_names() -> Array[String]:
+	return CLASS_NAMES.filter(func(player_class: String) -> bool: return character_names().has(player_class))
+
+
+## Everything a player can pick on the start screen: the classes first, then the other characters (#378).
+static func picker_names() -> Array[String]:
+	var names := class_names()
+	for character in character_names():
+		if not names.has(character):
+			names.append(character)
+	return names
+
+
+## "hothead" -> "Hothead: Self-destruct"; a character with no skill keeps its plain title.
+static func class_title(player_class: String) -> String:
+	var title := character_title(player_class)
+	return "%s: %s" % [title, CLASS_SKILLS[player_class]] if CLASS_SKILLS.has(player_class) else title
+
+
 ## "ninja_blue_2" -> "Ninja Blue 2".
 static func character_title(character: String) -> String:
 	return character.capitalize()

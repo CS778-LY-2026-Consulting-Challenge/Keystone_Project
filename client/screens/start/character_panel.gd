@@ -1,7 +1,7 @@
 extends "res://screens/start/modal_window.gd"
-## The window that lists every character. The one under the mouse or the keys walks on the spot and
-## its name shows at the top. Clicking one picks it, and the dice picks one at random. The window is laid
-## out in character_panel.tscn, but its cells are added from here the first time it opens, so a player
+## The window that lists every character, the five classes with a skill first (#378). The one under the mouse or
+## the keys walks on the spot and its name, and a class's skill, show at the top. Clicking one picks it, and the dice
+## picks one at random. The window is laid out in character_panel.tscn, but its cells are added from here the first time it opens, so a player
 ## who never opens it does not load every character sheet.
 
 signal picked(character: String)
@@ -32,13 +32,13 @@ func _ready() -> void:
 	_rng.randomize()
 	# As many rows as there are characters, up to MAX_VISIBLE_ROWS; the rest scroll.
 	var columns := _grid.columns
-	var rows := mini(ceili(UiArt.character_names().size() / float(columns)), MAX_VISIBLE_ROWS)
+	var rows := mini(ceili(UiArt.picker_names().size() / float(columns)), MAX_VISIBLE_ROWS)
 	_scroll.custom_minimum_size = Vector2(
 		columns * (CELL.x + GAP) - GAP,
 		rows * (CELL.y + CELL_DEPTH + GAP) - GAP)
 	close_button.pressed.connect(close)
 	dice_button.pressed.connect(func() -> void:
-		var characters := UiArt.character_names()
+		var characters := UiArt.picker_names()
 		var character := selected
 		while characters.size() > 1 and character == selected:
 			character = characters[_rng.randi_range(0, characters.size() - 1)]
@@ -47,11 +47,11 @@ func _ready() -> void:
 
 func open(current: String) -> void:
 	if _cells.is_empty():
-		for character in UiArt.character_names():
+		for character in UiArt.picker_names():
 			_grid.add_child(_make_cell(character))
 	_select(current)
 	_pop_in()
-	_hovered_name.text = UiArt.character_title(current)
+	_hovered_name.text = UiArt.class_title(current)
 	focus_default()
 
 
@@ -73,7 +73,7 @@ func _make_cell(character: String) -> ActionButton:
 	cell.mouse_default_cursor_shape = CURSOR_POINTING_HAND
 	cell.name = character
 	cell.custom_minimum_size = CELL + Vector2(0, CELL_DEPTH)
-	cell.tooltip_text = UiArt.character_title(character)
+	cell.tooltip_text = UiArt.class_title(character)
 	var sprite := AnimatedSprite2D.new()
 	sprite.sprite_frames = UiArt.character_frames(character)
 	sprite.scale = Vector2.ONE * SPRITE_SCALE
@@ -82,7 +82,7 @@ func _make_cell(character: String) -> ActionButton:
 	cell.add_child(sprite)
 	var walk := func() -> void:
 		sprite.play("walk_down")
-		_hovered_name.text = UiArt.character_title(character)
+		_hovered_name.text = UiArt.class_title(character)
 	var stand := func() -> void:
 		if not cell.has_focus() and not cell.is_hovered():
 			sprite.play("idle_down")
