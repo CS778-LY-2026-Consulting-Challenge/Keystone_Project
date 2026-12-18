@@ -212,7 +212,8 @@ test('collapse and bomb eliminations on the same tick settle together and honor 
   assert.equal(fastStart.matchDurationMs, 90_000);
   assert.equal(fastStart.finalStageAtMs, 69_000);
   const fastRoom = fast.clients[0].client.room;
-  for (const player of fastRoom.players) Object.assign(player, { x: 49, y: 49 });
+  // No class skills (#430): a Hothead bot going off would break a crate and add a tile change.
+  for (const player of fastRoom.players) Object.assign(player, { x: 49, y: 49, skillReadyAtMs: Infinity });
   fastRoom.tick = 99; // 5_000 ms
   fast.game.tick();
   assert.deepEqual(fast.clients[0].messages.at(-1).collapseWarning, { currentInset: 0, nextInset: 5 });

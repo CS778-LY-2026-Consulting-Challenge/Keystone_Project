@@ -13,6 +13,8 @@ function mergeInto(folded, entry) {
       placeBomb: entry.placeBomb,
       detonate: entry.detonate,
       throwBomb: entry.throwBomb,
+      // Only present when Q was pressed (#430), so folded inputs from older clients look as before.
+      ...(entry.skill && { skill: true }),
       lastSeq: entry.seq,
     };
   }
@@ -21,6 +23,7 @@ function mergeInto(folded, entry) {
   folded.placeBomb ||= entry.placeBomb;
   folded.detonate ||= entry.detonate;
   folded.throwBomb ||= entry.throwBomb;
+  if (entry.skill) folded.skill = true;
   folded.lastSeq = entry.seq;
   return folded;
 }
@@ -75,6 +78,7 @@ export class InputQueue {
       placeBomb: Boolean(input.placeBomb),
       detonate: Boolean(input.detonate),
       throwBomb: Boolean(input.throwBomb),
+      ...(input.skill && { skill: true }),
     };
     this.#count++;
   }

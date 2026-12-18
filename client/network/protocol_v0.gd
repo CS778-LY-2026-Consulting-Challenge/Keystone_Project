@@ -42,9 +42,11 @@ static func is_safe_int(value: Variant, minimum := 0) -> bool:
 ## Builds a client->server `input` message. Optional fields are omitted when unset so grid-mode payloads stay unchanged.
 static func build_input(
 		seq: int, move: String, place_bomb: bool, detonate := false, throw_bomb := false,
-		move2 := "", tick := -1
+		move2 := "", tick := -1, skill := false
 ) -> Dictionary:
 	var message := {"type": "input", "seq": seq, "move": move, "placeBomb": place_bomb}
+	if skill:
+		message["skill"] = true
 	if detonate:
 		message["detonate"] = true
 	if throw_bomb:
@@ -80,6 +82,8 @@ static func decode_fields(message: Dictionary, map_size: Vector2i) -> bool:
 			valid = _read_ghost_state(message)
 		"bomb_hits":
 			valid = _read_bomb_hits(message)
+		"skill_hit":
+			valid = _read_skill_hit(message)
 		"combat_stats":
 			valid = _read_combat_stats(message)
 		"spectator_stats":
@@ -292,6 +296,18 @@ static func _read_bomb_hits(message: Dictionary) -> bool:
 				or not _read_ints(hit, ["hp"]):
 			return false
 		seen[hit.playerId] = true
+	return true
+
+
+## `skill_hit` (#430): a rival's class skill took hearts from you on one tick. Each hit names the skill, whose it was
+## and the hearts you have left.
+static func _read_skill_hit(message: Dictionary) -> bool:
+	if not _non_empty_string(message.get("matchId")) or not _read_ints(message, ["tick"]) or not message.get("hits") is Array:
+		return false
+	for hit: Variant in message.hits:
+		if not hit is Dictionary or not _non_empty_string(hit.get("skill")) or not _read_ints(hit, ["attackerPlayerId"], 1) \
+				or not _read_ints(hit, ["hp"]):
+			return false
 	return true
 
 

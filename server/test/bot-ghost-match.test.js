@@ -25,7 +25,8 @@ async function openMatch(t, guestSupportsGhosts = true) {
   await snapshotsAt(0);
 
   // Put the test bot in a clear lane. Hold the other bots away from its blast.
-  for (const player of room.players) Object.assign(player, { x: 25, y: 25 });
+  // Class skills (#430) are held too, so the test bot can not get out of its blast with one.
+  for (const player of room.players) Object.assign(player, { x: 25, y: 25, skillReadyAtMs: Infinity });
   for (const controller of room.botControllers.values()) controller.nextMoveTick = Infinity;
   const [bot] = room.bots;
   const controller = room.botControllers.get(bot);

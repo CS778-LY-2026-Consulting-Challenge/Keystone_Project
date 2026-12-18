@@ -195,6 +195,9 @@ func _on_message_received(message: Dictionary) -> void:
 		"bomb_hits":
 			if _match_view != null:
 				_match_view.apply_bomb_hits(message)
+		"skill_hit":
+			if _match_view != null:
+				_match_view.apply_skill_hit(message)
 
 
 func _on_queue_status_changed(queue_status: Dictionary) -> void:

@@ -1,6 +1,6 @@
 extends Node
-## Plays open-source bomb and danger warning sound effects (#143), the power-up, heal, hit and knockout sounds, the
-## start countdown's beeps and the lobby and match music. Remembers the volume and mute between visits. The volume
+## Plays open-source bomb and danger warning sound effects (#143), the power-up, heal, hit and knockout sounds, a
+## sound for each class skill (#430), the start countdown's beeps and the lobby and match music. Remembers the volume and mute between visits. The volume
 ## control in Settings and in the match menu (screens/ui/volume_control.tscn) changes them, and M mutes and unmutes on
 ## every screen.
 ##
@@ -28,6 +28,11 @@ enum Sound {
 	COLLAPSE_TICK,
 	COLLAPSE_FALL,
 	COLLAPSE_SAFE,
+	SKILL_SELF_DESTRUCT,
+	SKILL_HEAD_THROW,
+	SKILL_LID_DOWN,
+	SKILL_PARASITE,
+	SKILL_CATCH,
 }
 
 const POOL_SIZE := 8
@@ -78,6 +83,20 @@ const _STREAM_PATHS: Dictionary[Sound, String] = {
 	Sound.COLLAPSE_TICK: "res://assets/sounds/collapse_tick.wav",
 	Sound.COLLAPSE_FALL: "res://assets/sounds/collapse_fall.wav",
 	Sound.COLLAPSE_SAFE: "res://assets/sounds/collapse_safe.wav",
+	Sound.SKILL_SELF_DESTRUCT: "res://assets/sounds/skill_self_destruct.wav",
+	Sound.SKILL_HEAD_THROW: "res://assets/sounds/skill_head_throw.wav",
+	Sound.SKILL_LID_DOWN: "res://assets/sounds/skill_lid_down.wav",
+	Sound.SKILL_PARASITE: "res://assets/sounds/skill_parasite.wav",
+	Sound.SKILL_CATCH: "res://assets/sounds/skill_catch.wav",
+}
+
+## The sound for each class skill (#430), by the state the skill puts its player in.
+const SKILL_SOUNDS: Dictionary[String, Sound] = {
+	"armed": Sound.SKILL_SELF_DESTRUCT,
+	"flying": Sound.SKILL_HEAD_THROW,
+	"hidden": Sound.SKILL_LID_DOWN,
+	"riding": Sound.SKILL_PARASITE,
+	"holding": Sound.SKILL_CATCH,
 }
 
 const _BASE_VOLUME_DB: Dictionary[Sound, float] = {
@@ -96,6 +115,11 @@ const _BASE_VOLUME_DB: Dictionary[Sound, float] = {
 	Sound.COLLAPSE_TICK: -8.0,
 	Sound.COLLAPSE_FALL: -3.5,
 	Sound.COLLAPSE_SAFE: -9.0,
+	Sound.SKILL_SELF_DESTRUCT: -6.0,
+	Sound.SKILL_HEAD_THROW: -6.0,
+	Sound.SKILL_LID_DOWN: -7.0,
+	Sound.SKILL_PARASITE: -5.0,
+	Sound.SKILL_CATCH: -6.0,
 }
 
 ## Minimum time between two plays of the same sound so bursts in a 99-player
@@ -115,6 +139,11 @@ const _MIN_INTERVAL_MSEC: Dictionary[Sound, int] = {
 	Sound.COLLAPSE_TICK: 250,
 	Sound.COLLAPSE_FALL: 250,
 	Sound.COLLAPSE_SAFE: 250,
+	Sound.SKILL_SELF_DESTRUCT: 120,
+	Sound.SKILL_HEAD_THROW: 120,
+	Sound.SKILL_LID_DOWN: 120,
+	Sound.SKILL_PARASITE: 120,
+	Sound.SKILL_CATCH: 120,
 }
 
 var _streams: Dictionary[Sound, AudioStream] = {}
@@ -244,6 +273,14 @@ func play_collapse_fall(attenuation_db := 0.0) -> bool:
 ## Subtle ascending confirmation chime when stepping from collapsing ground onto safe ground.
 func play_collapse_safe() -> bool:
 	return play(Sound.COLLAPSE_SAFE)
+
+
+## A class skill starting (#430): state is the skill state it puts the player in, as in shared/skill-rules.md. A
+## rival's is quieter by attenuation_db. Unknown states play nothing.
+func play_skill(state: String, attenuation_db := 0.0) -> bool:
+	if not SKILL_SOUNDS.has(state):
+		return false
+	return play(SKILL_SOUNDS[state], attenuation_db)
 
 
 ## Starts the lobby track, looping, unless it is already playing. Fades out the match music first.

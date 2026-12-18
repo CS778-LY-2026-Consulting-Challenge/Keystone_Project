@@ -1,0 +1,85 @@
+[gd_scene format=3]
+
+[ext_resource type="Theme" path="res://screens/ui/ui_theme.tres" id="1_theme"]
+[ext_resource type="Script" path="res://match/hud/skill_button.gd" id="2_skill_button"]
+[ext_resource type="Texture2D" path="res://assets/player/characters/hothead.png" id="3_hothead"]
+
+[sub_resource type="AtlasTexture" id="Portrait"]
+atlas = ExtResource("3_hothead")
+region = Rect2(0, 0, 32, 32)
+
+[node name="SkillButton" type="PanelContainer"]
+anchors_preset = 7
+anchor_left = 0.5
+anchor_top = 1.0
+anchor_right = 0.5
+anchor_bottom = 1.0
+offset_left = -190.0
+offset_top = -136.0
+offset_right = 190.0
+offset_bottom = -32.0
+grow_horizontal = 2
+grow_vertical = 0
+mouse_filter = 2
+theme = ExtResource("1_theme")
+theme_type_variation = &"ControlsHint"
+script = ExtResource("2_skill_button")
+
+[node name="Row" type="HBoxContainer" parent="."]
+layout_mode = 2
+mouse_filter = 2
+theme_override_constants/separation = 14
+alignment = 2
+
+[node name="Portrait" type="TextureRect" parent="Row"]
+unique_name_in_owner = true
+texture_filter = 1
+custom_minimum_size = Vector2(64, 64)
+layout_mode = 2
+size_flags_vertical = 4
+mouse_filter = 2
+texture = SubResource("Portrait")
+expand_mode = 1
+stretch_mode = 5
+
+[node name="Text" type="VBoxContainer" parent="Row"]
+layout_mode = 2
+size_flags_horizontal = 3
+size_flags_vertical = 4
+mouse_filter = 2
+theme_override_constants/separation = 2
+
+[node name="SkillName" type="Label" parent="Row/Text"]
+unique_name_in_owner = true
+layout_mode = 2
+mouse_filter = 2
+theme_type_variation = &"HudKeyAction"
+text = "Self-destruct"
+
+[node name="Status" type="Label" parent="Row/Text"]
+unique_name_in_owner = true
+layout_mode = 2
+mouse_filter = 2
+theme_type_variation = &"HudKeyAction"
+theme_override_font_sizes/font_size = 17
+text = "Ready"
+
+[node name="Cooldown" type="ProgressBar" parent="Row/Text"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 8)
+layout_mode = 2
+mouse_filter = 2
+max_value = 1.0
+value = 1.0
+show_percentage = false
+
+[node name="KeyCap" type="Label" parent="Row"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(40, 0)
+layout_mode = 2
+size_flags_vertical = 4
+mouse_filter = 2
+theme_type_variation = &"HudKeyCap"
+text = "Q"
+horizontal_alignment = 1
+vertical_alignment = 1

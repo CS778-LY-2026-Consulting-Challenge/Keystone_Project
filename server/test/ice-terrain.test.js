@@ -183,6 +183,8 @@ test('bots move faster across ice tiles than plain floor and use ice speed in es
   function measureBotSteps(row, speed = 0, totalTicks = 16) {
     const { game, room, client } = startMatch({ map, movementSpeed: 5 });
     const [bot, controller] = [...room.botControllers].find(([, c]) => c.difficulty === 'advanced');
+    // No class skill (#430): the bot has to walk.
+    bot.skillReadyAtMs = Infinity;
     room.botControllers.clear();
     room.botControllers.set(bot, controller);
     for (const player of room.players) Object.assign(player, { x: 19, y: 9 });
@@ -213,6 +215,8 @@ test('bots move faster across ice tiles than plain floor and use ice speed in es
   corridorRows[5] = 'i'.repeat(20);
   const { game, room, client } = startMatch({ map: makeMap(20, 10, corridorRows), movementSpeed: 5 });
   const [bot, controller] = [...room.botControllers].find(([, c]) => c.difficulty === 'advanced');
+  // No class skill (#430): the bot has to walk.
+  bot.skillReadyAtMs = Infinity;
   room.botControllers.clear();
   room.botControllers.set(bot, controller);
   for (const player of room.players) Object.assign(player, { x: 19, y: 9 });

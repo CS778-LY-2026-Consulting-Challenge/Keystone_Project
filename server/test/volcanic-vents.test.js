@@ -220,6 +220,8 @@ test('forecastDanger propagates early vent detonation ticks through blast cells 
   room.botControllers.clear();
   for (const other of room.bots) Object.assign(other, { x: 19, y: 9 });
   room.botControllers.set(bot, controller);
+  // No class skill (#430): the bot has to walk out of danger.
+  bot.skillReadyAtMs = Infinity;
 
   // Bomb on vent (5, 5) has fuse at tick 230, chained bomb at (6, 5) has fuse at tick 220; eruption is at tick 200.
   room.combat.placeBomb({ playerId: 999998, squadId: 999998, x: 5, y: 5, maxBombs: 1, blastRange: 1 }, 190);
@@ -257,6 +259,8 @@ test('advanced and regular bots treat warned and erupting vents as danger tiles 
   room.botControllers.clear();
   for (const other of room.bots) Object.assign(other, { x: 19, y: 9 });
   room.botControllers.set(bot, controller);
+  // No class skill (#430): the bot has to walk out of danger.
+  bot.skillReadyAtMs = Infinity;
 
   // Advanced bot on (5, 5) during warning (tick 170 -> 8500 ms) immediately chooses a move off the vent.
   controller.difficulty = 'advanced';
@@ -282,4 +286,19 @@ test('island map contains 16 volcanic vents while arena map contains none', () =
 
   const arenaGame = new Game({ map: MAP, movementSpeed: 5 });
   assert.equal(arenaGame.ventTiles.length, 0);
+});
+
+test('an erupting vent does not hurt Pot in the pot or a Mushy riding a head, and knocks the rider off its hurt host (#430)', () => {
+  const map = ventMap(20, 10, [[5, 5]]);
+  const { game, room } = startMatch({ map });
+  const [pot, rider, plain] = room.players;
+  for (const player of [pot, rider, plain]) Object.assign(player, { x: 5, y: 5, px: 5 * 240, py: 5 * 240, hp: 3, invulnerableUntilMs: 0, shield: false });
+  pot.hiddenUntilMs = Infinity;
+  rider.ride = { hostId: plain.playerId, startedAtMs: 0, endsAtMs: Infinity };
+  plain.riderId = rider.playerId;
+  const eruptingMs = VENT_CALM_MS + VENT_WARNING_MS;
+  assert.equal(ventPhaseAt(eruptingMs), 'erupting');
+  game.applyVentDamage(room, eruptingMs);
+  assert.deepEqual([pot.hp, rider.hp, plain.hp], [3, 3, 2]);
+  assert.equal(rider.ride, null, 'the vent hurt the host, so Mushy drops off');
 });

@@ -301,6 +301,12 @@ export class Combat {
     this.activeBombs = new Map();
     this.explosions = [];
     this.nextBombId = 1;
+    // Blasts that are not bombs on the map (#430): Hothead's Self-destruct and Pot's bounce. Each is like a bomb record
+    // with `detonateAtMs`, and may list its own `cells` (tile indexes) instead of a range. They go off in advance().
+    this.extraBlasts = [];
+    // Skill rules for hits (#430), from skills.js createSkillHooks(): immune(player, bomb), absorb(player, bomb, elapsedMs)
+    // and afterHit(player, elapsedMs). Null when the match has no skills.
+    this.skillHooks = null;
   }
 
   inBounds(x, y) {
@@ -524,7 +530,8 @@ export class Combat {
   }
 
   // The tiles a bomb's blast covers. A player stands in for a bomb they might place.
-  blastTiles({ x, y, range, blastRange, pierce }) {
+  blastTiles({ x, y, range, blastRange, pierce, cells }) {
+    if (cells) return cells;
     const reach = range ?? blastRange ?? this.defaultRange;
     const tiles = [y * this.width + x];
     for (const [dx, dy] of blastDirections) {
@@ -627,6 +634,13 @@ export class Combat {
       if (bomb.detonateAtMs > elapsedMs) continue;
       queue.push(this.removeBomb(tile));
     }
+    if (this.extraBlasts.length) {
+      this.extraBlasts = this.extraBlasts.filter(blast => {
+        if (blast.detonateAtMs > elapsedMs) return true;
+        queue.push(blast);
+        return false;
+      });
+    }
     if (queue.length === 0) return [];
 
     const hits = new Map();
@@ -667,6 +681,7 @@ export class Combat {
         if (!nearbyBombs) continue;
         for (const bomb of nearbyBombs) {
           if (bomb.ownerPlayerId !== player.playerId && bomb.ownerSquadId === player.squadId) continue;
+          if (this.skillHooks?.immune(player, bomb)) continue;
           if (!source || bomb.bombId < source.bombId) source = bomb;
         }
       }
@@ -678,10 +693,16 @@ export class Combat {
         ownerPlayerId: source.lastKicker?.playerId ?? source.ownerPlayerId,
         ownerSquadId: source.lastKicker?.squadId ?? source.ownerSquadId };
       const kickedOtherBomb = attribution.ownerPlayerId !== source.ownerPlayerId;
+      if (this.skillHooks?.absorb(player, source, elapsedMs)) {
+        onHit?.(player, attribution, 0, kickedOtherBomb);
+        this.skillHooks.afterHit(player, elapsedMs);
+        continue;
+      }
       if (player.shield) {
         player.shield = false;
         player.invulnerableUntilMs = elapsedMs + INVULNERABILITY_MS;
         onHit?.(player, attribution, 0, kickedOtherBomb);
+        this.skillHooks?.afterHit(player, elapsedMs);
         continue;
       }
       player.hp--;
@@ -691,7 +712,9 @@ export class Combat {
       } else {
         player.invulnerableUntilMs = elapsedMs + INVULNERABILITY_MS;
       }
-      onHit?.(player, attribution, 1, kickedOtherBomb);
+      // The last argument names the class skill whose blast this was (#430), if any.
+      onHit?.(player, attribution, 1, kickedOtherBomb, source.skill);
+      this.skillHooks?.afterHit(player, elapsedMs);
     }
     return changed.map(tile => ({ ...this.coordinates(tile), tile: this.tiles[tile] }));
   }

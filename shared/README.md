@@ -30,6 +30,10 @@ See [Ghost rules](ghost-rules.md) for choices after knockout, ghost movement and
 
 See [Power-ups (#145)](power-ups.md) for the power-ups hidden in breakable walls, what each one does and when players pick them up.
 
+## Class skills (#430)
+
+See [Skill rules](skill-rules.md) for what each class's skill on Q does, its default values, how bots use skills and what clients see, and [Class skills](protocol-v0.md#class-skills-430) for the `skill` input, the snapshot field and `skill_hit`.
+
 ## Matchmaking rules (#369)
 
 See [Matchmaking rules (#369)](matchmaking-rules.md) for the Find Match queue wait cap, bot filling, solo vs. squad rules and matchmade lobby flow.

@@ -49,6 +49,13 @@ const AOI_FULL_ENTITY_STATE := 1
 const AOI_HAS_RESULT := 2
 ## Flags bit 2 (#360): player records use the version 8 free-movement layout instead of whole tiles.
 const AOI_FREE_MOVE := 4
+## Header flag of a version 9 frame: it ends with the class skills section (#430), for a client that sent skills=1.
+const AOI_SKILLS := 8
+## Class skills entry: slot u8, state u8 (bit 0x80 a squadmate shield from Mushy), readyInMs u16, stateMs u16, two
+## more bytes (the host's slot when riding, the bomb count when holding, the landing tile offset when flying).
+const SKILL_ENTRY_BYTES := 8
+const SKILL_SHIELD := 0x80
+const SKILL_STATES: Array[String] = ["", "armed", "flying", "hidden", "riding", "holding"]
 ## Maps of up to this many cells use a u16 tile count and 3-byte delta entries in version 9.
 const AOI_SMALL_MAP_CELLS := 0xffff
 ## Bomb rangeAndFlags: bits 0 to 5 are the blast range, bit 6 is pierce and bit 7 is reserved.
@@ -166,9 +173,14 @@ static func _decode_aoi(packet: PackedByteArray, roster: Array[Dictionary], map_
 	var minimum := header_bytes + map_header_bytes + ENTITY_COUNT_BYTES
 	if packet.size() < minimum + MATCH_STATE_BYTES + 2 + 1 + 2 + 1:
 		return {}
-	# As in version 7, the sections after the combat states are read from the end.
-	var curse_count := packet[packet.size() - 1]
-	var curses_start := packet.size() - 1 - curse_count * CURSE_ENTRY_BYTES
+	# As in version 7, the sections after the combat states are read from the end. Class skills come last (#430).
+	var has_skills := packet[13] & AOI_SKILLS != 0
+	var skill_count := packet[packet.size() - 1] if has_skills else 0
+	var skills_start := packet.size() - (1 + skill_count * SKILL_ENTRY_BYTES if has_skills else 0)
+	if skills_start < minimum + 3:
+		return {}
+	var curse_count := packet[skills_start - 1]
+	var curses_start := skills_start - 1 - curse_count * CURSE_ENTRY_BYTES
 	if curses_start < minimum + 2:
 		return {}
 	var heal_count := packet.decode_u16(curses_start - 2)
@@ -187,7 +199,7 @@ static func _decode_aoi(packet: PackedByteArray, roster: Array[Dictionary], map_
 	var player_count := packet[14]
 	var tick := packet.decode_u32(1)
 	var ack_seq := packet.decode_u64(5)
-	if flags & ~(AOI_FULL_ENTITY_STATE | AOI_HAS_RESULT | AOI_FREE_MOVE) != 0 or player_count == 0 \
+	if flags & ~(AOI_FULL_ENTITY_STATE | AOI_HAS_RESULT | AOI_FREE_MOVE | AOI_SKILLS) != 0 or player_count == 0 \
 			or player_count > roster.size() or ack_seq < 0 or ack_seq > 9007199254740991:
 		return {}
 	var free_move := flags & AOI_FREE_MOVE != 0
@@ -254,6 +266,8 @@ static func _decode_aoi(packet: PackedByteArray, roster: Array[Dictionary], map_
 		return {}
 	if not _read_curses(packet, curses_start, curse_count, players_by_slot):
 		return {}
+	if has_skills and not _read_skills(packet, skills_start, skill_count, players_by_slot, roster):
+		return {}
 	return snapshot
 
 
@@ -301,6 +315,10 @@ static func keep_aoi_entities(kept: Dictionary, snapshot: Dictionary, squad_id: 
 		if not keep:
 			kept_players.erase(player_id)
 			continue
+		if record.has("skill"):
+			# A skill only shows on players in the frame (#430): a kept one would be out of date.
+			record = record.duplicate()
+			record.erase("skill")
 		var curse: Variant = record.get("curse")
 		if curse is Dictionary:
 			# A kept curse keeps counting down.
@@ -523,6 +541,41 @@ static func _read_aoi_player_states(
 				return false
 			offset += KNOCKOUT_BYTES
 	return offset == end
+
+
+## Sets "skill" on each listed player, as in JSON snapshots (#430): {readyInMs, state?, stateMs?, hostPlayerId?,
+## held?, x?, y?, shield?}. Players not listed have their skill ready and nothing going on.
+static func _read_skills(
+		packet: PackedByteArray, offset: int, count: int, players_by_slot: Dictionary, roster: Array[Dictionary]
+) -> bool:
+	var seen := {}
+	for i in range(count):
+		var at := offset + i * SKILL_ENTRY_BYTES
+		var slot := packet[at]
+		var state_id := packet[at + 1] & ~SKILL_SHIELD
+		if not players_by_slot.has(slot) or seen.has(slot) or state_id >= SKILL_STATES.size():
+			return false
+		seen[slot] = true
+		var player: Dictionary = players_by_slot[slot]
+		var skill := {"readyInMs": packet.decode_u16(at + 2)}
+		var state := SKILL_STATES[state_id]
+		if not state.is_empty():
+			skill["state"] = state
+			skill["stateMs"] = packet.decode_u16(at + 4)
+			match state:
+				"riding":
+					var host_slot := packet[at + 6]
+					if host_slot < roster.size():
+						skill["hostPlayerId"] = roster[host_slot].get("playerId", 0)
+				"holding":
+					skill["held"] = packet[at + 6]
+				"flying":
+					skill["x"] = int(player.get("x", 0)) + packet.decode_s8(at + 6)
+					skill["y"] = int(player.get("y", 0)) + packet.decode_s8(at + 7)
+		if packet[at + 1] & SKILL_SHIELD != 0:
+			skill["shield"] = true
+		player["skill"] = skill
+	return true
 
 
 ## Sets "curse" on each listed player: {type, remainingMs}. Players not listed have no active curse.

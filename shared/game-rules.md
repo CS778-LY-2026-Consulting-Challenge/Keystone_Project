@@ -6,6 +6,7 @@ Each match starts with a **3, 2, 1** countdown over the island, so you can see w
 
 Bombs explode **2 seconds** after you plant them (or **1.2 seconds** with **Fast Fuse**). A chain reaction or Remote can set them off sooner.
 
+- [Classes and skills](#classes-and-skills)
 - [Free movement](#free-movement)
 - [Winning and ranking](#winning-and-ranking)
 - [Island terrain](#island-terrain)
@@ -13,6 +14,18 @@ Bombs explode **2 seconds** after you plant them (or **1.2 seconds** with **Fast
 - [What each item does](#what-each-item-does)
 - [Ghosts and spectating](#ghosts-and-spectating)
 - [Bot difficulty](#bot-difficulty)
+
+## Classes and skills
+
+The first five characters on the start screen are classes, and each class has one skill. Press **Q** to use it. The other characters have no skill. The button at the bottom of the screen shows your skill, whether it is ready and what to press next. [Full skill rules](skill-rules.md)
+
+| Class | Skill | What happens |
+|---|---|---|
+| **Hothead** | Self-destruct | Half a second after you press Q you blow up wherever you are, 3 tiles out. Rivals in it lose a heart; your squad is safe. It costs you **1 heart**, so on your last heart it knocks you out. Cooldown 10 s. |
+| **Nugget** | Head throw | Your head flies 3 tiles ahead, over walls and bombs, and you land there. Cooldown 8 s. |
+| **Pot** | Lid down | You hide in your pot for 2 s and nothing can hurt you. The first blast that hits the pot bounces out 4 tiles. You can't move while hidden; press Q again to come out. Cooldown 8 s, or 3 s if nothing hit you. |
+| **Mushy** | Parasite | You jump onto the head of the nearest player within 2 tiles and ride along until they get hurt, safe from blasts. On a rival, they can only see 1 tile around them while you ride. On a squadmate you give them a shield. When they are hurt, or their shield takes a hit, you drop off. Press Q again to get off. Cooldown 10 s. |
+| **Magnet** | Catch | You grab up to 2 bombs within 4 tiles, anyone's. Their fuses stop while you hold them. Press Q again to throw them ahead; after 3 s they drop at your feet. Bombs you throw or drop are yours and can't hurt you. Cooldown 6 s. |
 
 ## Free movement
 

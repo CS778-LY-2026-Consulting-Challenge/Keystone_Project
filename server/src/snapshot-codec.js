@@ -1,4 +1,5 @@
 import { CURSE_TYPES } from './power-ups.js';
+import { SKILL_STATES } from './skills.js';
 
 const FACINGS = ['up', 'down', 'left', 'right'];
 const PLAYER_BYTES = 6;
@@ -206,6 +207,32 @@ export function encodeSnapshot(snapshot, rosterSlots, map,
 
 // Version 9 (#366): each client gets the players, bombs, explosions and healing tiles near its focal point.
 export const AOI_VERSION = 9;
+// Header flag 8 of a version 9 frame: the frame ends with the class skills section.
+export const AOI_SKILLS = 8;
+// Class skills (#430), at the very end of a version 9 frame for clients that sent skills=1: an 8-byte entry for each
+// carried player whose skill is cooling down, busy or giving a shield, then the count as the last byte.
+// Entry: slot u8, state u8 (0 none, else 1 + index in SKILL_STATES; bit 0x80 a shield from Mushy), readyInMs u16,
+// stateMs u16, then two bytes: riding the host's slot and 0, holding the bomb count and 0, flying the landing tile
+// relative to the player's tile as two signed bytes, otherwise 0 and 0.
+export const SKILL_BYTES = 8;
+const SKILL_SHIELD = 0x80;
+
+export function writeSkill(bytes, offset, slot, skill, rosterSlots, player) {
+  bytes[offset] = slot;
+  const state = skill.state ? SKILL_STATES.indexOf(skill.state) + 1 : 0;
+  bytes[offset + 1] = state | (skill.shield ? SKILL_SHIELD : 0);
+  bytes.writeUInt16LE(skill.readyInMs ?? 0, offset + 2);
+  bytes.writeUInt16LE(skill.stateMs ?? 0, offset + 4);
+  let a = 0, b = 0;
+  if (skill.state === 'riding') a = rosterSlots.get(skill.hostPlayerId) ?? 255;
+  else if (skill.state === 'holding') a = skill.held;
+  else if (skill.state === 'flying') {
+    a = (skill.x - player.x) & 0xff;
+    b = (skill.y - player.y) & 0xff;
+  }
+  bytes[offset + 6] = a;
+  bytes[offset + 7] = b;
+}
 // Half-widths, in tiles, of the area around the focal point. Players count within AOI_PLAYERS, bombs, explosions and
 // healing tiles within the larger AOI_ENTITIES, so a blast reaching the edge of the screen arrives before it does.
 export const AOI_PLAYERS = Object.freeze({ x: 22, y: 15 });
@@ -298,7 +325,7 @@ export function encodeAoiTick(players, rosterSlots, bombs, explosions, elapsedMs
 // cells is the map's width * height. matchSections can pass encodeMatchSections(snapshot, rosterSlots, AOI_VERSION)
 // when several frames share them.
 export function encodeAoiSnapshot(snapshot, rosterSlots, map, cells, shared,
-  { fullEntityState, freeMove = false, slots, knockoutSlots, bombIndexes, explosionIndexes,
+  { fullEntityState, freeMove = false, slots, knockoutSlots, bombIndexes, explosionIndexes, skills = false,
     matchSections = encodeMatchSections(snapshot, rosterSlots, AOI_VERSION) }) {
   const { tick, ackSeq, players, healCooldowns } = snapshot;
   const { stateSlots, knockoutFlags } = shared;
@@ -315,7 +342,7 @@ export function encodeAoiSnapshot(snapshot, rosterSlots, map, cells, shared,
   // Reserve the upper bound for sparse combat and trailer entries. Reuse the scratch area
   // across clients, then copy only the written prefix so queued socket writes own their bytes.
   const capacity = AOI_HEADER_BYTES + shared.alive.length + slots.length * (PLAYER_BYTES + AOI_STATE_BYTES +
-    KNOCKOUT_BYTES + POWER_UP_BYTES + CURSE_BYTES) + 9 + tileCount * (full ? 1 : entryBytes) +
+    KNOCKOUT_BYTES + POWER_UP_BYTES + CURSE_BYTES + (skills ? SKILL_BYTES : 0)) + 10 + tileCount * (full ? 1 : entryBytes) +
     6 + bombIndexes.length * AOI_BOMB_BYTES + 4 + healCooldowns.length * 6;
   let required = capacity;
   for (const index of explosionIndexes) required += shared.explosionRecords[index].length;
@@ -325,7 +352,7 @@ export function encodeAoiSnapshot(snapshot, rosterSlots, map, cells, shared,
   bytes[0] = AOI_VERSION;
   bytes.writeUInt32LE(tick, 1);
   bytes.writeBigUInt64LE(BigInt(ackSeq), 5);
-  bytes[13] = (fullEntityState ? 1 : 0) | (snapshot.result ? 2 : 0) | (freeMove ? 4 : 0);
+  bytes[13] = (fullEntityState ? 1 : 0) | (snapshot.result ? 2 : 0) | (freeMove ? 4 : 0) | (skills ? AOI_SKILLS : 0);
   bytes[14] = slots.length;
   let offset = AOI_HEADER_BYTES + shared.alive.copy(bytes, AOI_HEADER_BYTES);
   // Both layouts can be requested in one tick. Share each across all its recipients.
@@ -386,5 +413,15 @@ export function encodeAoiSnapshot(snapshot, rosterSlots, map, cells, shared,
     count++;
   }
   bytes[offset++] = count;
+  if (skills) {
+    count = 0;
+    for (const slot of slots) {
+      if (!players[slot].skill) continue;
+      writeSkill(bytes, offset, slot, players[slot].skill, rosterSlots, players[slot]);
+      offset += SKILL_BYTES;
+      count++;
+    }
+    bytes[offset++] = count;
+  }
   return Buffer.from(bytes.subarray(0, offset));
 }

@@ -18,6 +18,10 @@ import { activitySummary, countUse, positions, startActivity, trackActivity } fr
 import { DEFAULT_MOVEMENT, normalizeMovement, setPlayerTile, stepPlayer, syncTile, unitsPerTick } from './free-movement.js';
 import { colliderTiles, overlaps, UNITS_PER_TILE } from './geometry.js';
 import { InputQueue } from './input-queue.js';
+import {
+  armedDanger, botWantsSkill, canPlaceBomb, createSkillHooks, DEFAULT_SKILL_SETTINGS, isFrozen, normalizeSkillSettings, resetSkill, skillSnapshot,
+  syncRiders, updateSkills,
+} from './skills.js';
 
 export const TICK_RATE = 20;
 export const RECENT_RESULT_LIMIT = 10;
@@ -225,7 +229,9 @@ function validEnabledPowerUps(config) {
 // usual split between bot tiers (#269), or the percentage of bots in each tier, adding up to 100.
 function validMatchConfig(config, currentSettings) {
   if (!config || typeof config !== 'object' || Array.isArray(config)) return false;
-  const { botMix, botFillEnabled, maxBots, collapseStartMs, collapseIntervalMs, enabledPowerUps, movement, ...ghostConfig } = config;
+  const { botMix, botFillEnabled, maxBots, collapseStartMs, collapseIntervalMs, enabledPowerUps, movement, skills,
+    ...ghostConfig } = config;
+  const hasSkills = Object.hasOwn(config, 'skills');
   const hasBotMix = Object.hasOwn(config, 'botMix');
   const hasBotFill = Object.hasOwn(config, 'botFillEnabled');
   const hasMaxBots = Object.hasOwn(config, 'maxBots');
@@ -235,7 +241,7 @@ function validMatchConfig(config, currentSettings) {
   const hasMovement = Object.hasOwn(config, 'movement');
   const hasGhost = Object.keys(ghostConfig).length > 0;
   if (!hasBotMix && !hasBotFill && !hasMaxBots && !hasCollapseStart && !hasCollapseInterval && !hasEnabledPowerUps && !hasMovement &&
-      !hasGhost) {
+      !hasGhost && !hasSkills) {
     return false;
   }
   if (hasMovement) {
@@ -244,6 +250,9 @@ function validMatchConfig(config, currentSettings) {
     let free;
     try { free = movementSetting(movement); } catch { return false; }
     if (free && !fitsFreeMovement(currentSettings.map)) return false;
+  }
+  if (hasSkills) {
+    try { normalizeSkillSettings(skills, currentSettings.skills ?? DEFAULT_SKILL_SETTINGS); } catch { return false; }
   }
   if (hasBotMix && botMix !== null && !validBotMix(botMix, 100)) return false;
   if (hasBotFill && typeof botFillEnabled !== 'boolean') return false;
@@ -528,6 +537,7 @@ function resetSnapshotRate(client) {
   client.rateHealthySince = null;
   client.rateHealthyBaselineTicks = null;
   client.pendingBombHits = null;
+  client.pendingSkillHits = null;
   client.pendingTileChanges = null;
 }
 
@@ -636,6 +646,8 @@ export class Game {
       ...ghostDefaults, botFillEnabled: true, maxBots: MAX_BOTS, botMix: null,
       powerUpShare,
       enabledPowerUps: DEFAULT_ENABLED_POWER_UPS,
+      // Class skill values (#430), changed through the admin API.
+      skills: DEFAULT_SKILL_SETTINGS,
       // Absent on the grid, so grid settings look exactly as before #361.
       ...(movementSettings && { movement: movementSettings })
     });
@@ -722,6 +734,7 @@ export class Game {
     const finalStageAtMs = collapseChanged ? finalStageAt(collapseWaves, this.settings.matchDurationMs) : this.settings.finalStageAtMs;
     const nextSettings = {
       ...this.settings, ...config,
+      ...(Object.hasOwn(config, 'skills') && { skills: normalizeSkillSettings(config.skills, this.settings.skills) }),
       ...(botMix !== undefined && { botMix }),
       ...(enabledPowerUps !== undefined && { enabledPowerUps }),
       finalStageAtMs
@@ -775,7 +788,8 @@ export class Game {
     powerUpSnapshots = false, bombPassSnapshots = false, fastFuseSnapshots = false, healSnapshots = false,
     curseSnapshots = false, coastlineCollapse = false, symmetricFinal = false, ghostControls = false, shortGhostCooldown = false,
     ghostDeadline = false, hitFeedback = false, combatStats = false, spectatorStats = false, startCountdown = false,
-    aoiSnapshots = false, freeMoveSnapshots = false, ghostDelta = false, bufferedAmount = () => 0, close } = {}) {
+    aoiSnapshots = false, freeMoveSnapshots = false, ghostDelta = false, skillSnapshots = false, bufferedAmount = () => 0,
+    close } = {}) {
     const canSeeBombPass = powerUpSnapshots && bombPassSnapshots;
     const canSeeFastFuse = powerUpSnapshots && fastFuseSnapshots;
     const client = { send, close, bufferedAmount, binarySnapshots, collapseSnapshots, rankedSnapshots, standingsSnapshots, powerUpSnapshots,
@@ -786,6 +800,8 @@ export class Game {
       // Binary version 8, or version 9 with the freeMove flag, in a free movement match (#361). Needs the version 7 options.
       freeMoveSnapshots: freeMoveSnapshots && binarySnapshots && collapseSnapshots && curseSnapshots,
       spectateTarget: null, ghostDelta,
+      // Class skills (#430): JSON clients, or binary clients on version 9.
+      skillSnapshots: skillSnapshots && (!binarySnapshots || (aoiSnapshots && collapseSnapshots && curseSnapshots)),
       ghostControls, shortGhostCooldown, ghostDeadline, hitFeedback, lastGhostRevision: -1, combatStats, lastCombatDamage: -1,
       spectatorStats, lastSpectatorStatsRevision: -1,
       room: null, queueEntry: null, player: null, ready: false, startPending: false, highestSeq: 0, ackSeq: 0,
@@ -877,13 +893,16 @@ export class Game {
         // Free movement (#361): every input joins the queue for its tick. The next tick to run is room.tick + 1.
         client.inputQueue.push({ seq: message.seq, move: message.move, move2: message.move2,
           placeBomb: actions && message.placeBomb, detonate: actions && message.detonate === true,
-          throwBomb: actions && message.throwBomb === true, tick: message.tick }, client.room.tick + 1);
+          throwBomb: actions && message.throwBomb === true, skill: actions && message.skill === true, tick: message.tick },
+        client.room.tick + 1);
         return;
       }
       client.pending = { move: message.move,
         placeBomb: (client.pending?.placeBomb ?? false) || (actions && message.placeBomb),
         detonate: (client.pending?.detonate ?? false) || (actions && message.detonate === true),
-        throwBomb: (client.pending?.throwBomb ?? false) || (actions && message.throwBomb === true), lastSeq: message.seq };
+        throwBomb: (client.pending?.throwBomb ?? false) || (actions && message.throwBomb === true),
+        // Only present when Q was pressed (#430).
+        ...((client.pending?.skill || (actions && message.skill === true)) && { skill: true }), lastSeq: message.seq };
       return;
     }
     if (type === 'start_match') {
@@ -1311,6 +1330,9 @@ export class Game {
       random: this.powerUpRandom, fuseMs: this.fuseMs, defaultRange: this.startRange,
       ...(room.movement && { colliderRadius: room.movement.colliderRadius, hurtRadius: room.movement.hurtRadius }) });
     room.moveWorld = room.movement ? movementWorld(room.combat) : null;
+    // Class skills (#430): each match keeps the values it started with.
+    room.skillSettings = room.settings.skills ?? DEFAULT_SKILL_SETTINGS;
+    room.combat.skillHooks = createSkillHooks(room);
     room.collapseShape = room.combat.islandDistSq ? 'coastline' : 'rectangle';
     // Hold tick 0 for the start countdown only when every human can show it, so an older client never stands still
     // without knowing why.
@@ -1358,6 +1380,7 @@ export class Game {
         blastRange: this.startRange, speed: START.speed, kick: START.kick, shield: START.shield, remote: START.remote,
         pierce: START.pierce, bombPass: START.bombPass, throwGlove: START.throwGlove, fastFuse: START.fastFuse,
         curse: null, droppedPowerUps: false });
+      resetSkill(player);
     });
     // Keep participant IDs and wire order independent of human or bot status.
     room.players = shuffle(players);
@@ -1419,6 +1442,9 @@ export class Game {
       ...(room.combat?.symmetricFinal && { symmetricFinal: true }),
       // Only free movement matches send movement, so a grid match looks the same to every client (#361).
       ...(room.movement && { movement: room.movement }),
+      // Parasite view blocking, unless the admin turned it off; only skills clients can draw it (#430).
+      ...(client.skillSnapshots && room.skillSettings?.parasiteViewTiles > 0 &&
+        { parasiteViewTiles: room.skillSettings.parasiteViewTiles }),
       ...(client.resumeToken && { resumeToken: client.resumeToken }) });
   }
   resumeMatch(client, token) {
@@ -1616,6 +1642,14 @@ export class Game {
       : null;
     const startPowerUps = { ...START, range: this.startRange };
     const free = Boolean(room.movement);
+    // Class skills (#430), only for clients that asked for them (skills=1).
+    const skills = new Map();
+    if (room.skillSettings) {
+      for (const player of room.players) {
+        const skill = skillSnapshot(player, elapsedMs, room);
+        if (skill) skills.set(player.playerId, skill);
+      }
+    }
     const players = room.players.map(player => {
       const { playerId, squadId, x, y, facing, hp, invulnerableUntilMs, knockout } = player;
       const curse = activeCurse(player, elapsedMs);
@@ -1627,7 +1661,8 @@ export class Game {
         ...(knockout && { knockout: knockout.cause === 'disconnect' || knockout.cause === 'vent'
           ? { ...knockout, cause: 'collapse' } : knockout }),
         ...(!hasDefaultPowerUps(player, startPowerUps) && { powerUps: powerUpState(player) }),
-        ...(curse && { curse }) };
+        ...(curse && { curse }),
+        ...(skills.get(playerId) && { skill: skills.get(playerId) }) };
     });
     // Mask power-ups, Bomb Pass (#318), Fast Fuse (#320), and Mischief Skull curses (#322) by negotiated capability.
     const stripCurse = ({ curse, ...player }) => player;
@@ -1644,11 +1679,15 @@ export class Game {
     const playerViews = new Map();
     const playersForClient = client => {
       const key = (client.powerUpSnapshots ? 1 : 0) | (client.bombPassSnapshots ? 2 : 0) |
-        (client.fastFuseSnapshots ? 4 : 0) | (client.curseSnapshots ? 8 : 0);
+        (client.fastFuseSnapshots ? 4 : 0) | (client.curseSnapshots ? 8 : 0) | (client.skillSnapshots ? 16 : 0);
       let view = playerViews.get(key);
       if (!view) {
         view = players.map(player => {
           let next = client.curseSnapshots ? player : stripCurse(player);
+          if (!client.skillSnapshots && next.skill) {
+            const { skill, ...withoutSkill } = next;
+            next = withoutSkill;
+          }
           if (!client.powerUpSnapshots) {
             const { powerUps, ...withoutPowerUps } = next;
             next = withoutPowerUps;
@@ -1849,6 +1888,13 @@ export class Game {
           hits: [...mergedHits].map(([playerId, hp]) => ({ playerId, hp })) });
         if (!client.connected) continue;
       }
+      // Hits on this player by a rival's class skill (#430), only to clients that sent skills=1.
+      if (client.pendingSkillHits) {
+        const hits = client.pendingSkillHits;
+        client.pendingSkillHits = null;
+        client.send('skill_hit', { matchId: room.matchId, tick: room.tick, hits });
+        if (!client.connected) continue;
+      }
       const shown = playersForClient(client);
       const snapshot = {
         matchId: room.matchId,
@@ -2030,7 +2076,7 @@ export class Game {
     const healCooldowns = everything ? snapshot.healCooldowns : snapshot.healCooldowns.filter(near);
     return encodeAoiSnapshot({ ...snapshot, healCooldowns }, room.rosterSlots, map, this.map.width * this.map.height, shared,
       { fullEntityState, slots, knockoutSlots, bombIndexes, explosionIndexes,
-        freeMove: Boolean(room.movement) && client.freeMoveSnapshots,
+        freeMove: Boolean(room.movement) && client.freeMoveSnapshots, skills: client.skillSnapshots,
         matchSections: shared.matchSections.get(snapshot.squadRank ?? 0) });
   }
   // The special ground at a tile: a key of TERRAIN in maps.js, or '.' (also off the map).
@@ -2094,9 +2140,15 @@ export class Game {
     const onVent = tile => this.isIntactVent(tile % combat.width, Math.floor(tile / combat.width), combat);
     for (const player of room.players) {
       if (player.hp === 0 || player.invulnerableUntilMs > elapsedMs) continue;
+      // Pot in the pot and a Mushy riding a head are safe from vents too (#430).
+      if (player.hiddenUntilMs || player.ride) continue;
       if (!combat.playerHurtTiles(player).some(onVent)) continue;
-      if (player.shield) {
-        player.shield = false;
+      // A vent that hurts a host, or that a shield takes, knocks a riding Mushy off, as a blast does (#430).
+      const mushyShield = player.skillShield;
+      combat.skillHooks?.afterHit(player, elapsedMs);
+      if (mushyShield || player.shield) {
+        if (mushyShield) player.skillShield = false;
+        else player.shield = false;
         player.invulnerableUntilMs = elapsedMs + INVULNERABILITY_MS;
         this.recordPlayerEvent(room, 'hit', player, { cause: 'vent', damage: 0, hp: player.hp });
         continue;
@@ -2189,6 +2241,7 @@ export class Game {
   // Returns true when the player stepped onto a new tile this tick.
   movePlayer(player, movement, move, room) {
     const elapsedMs = room.tick * TICK_MS;
+    if (player.hp > 0 && isFrozen(player)) return false;
     const curseType = this.activeCurseType(player, elapsedMs);
     const effectiveMove = curseType === 'reverse' ? reverseMove(move) : move;
     // Idle ticks expire old cooldowns without shortening a future one.
@@ -2232,6 +2285,12 @@ export class Game {
   stepFree(room, player, move, move2, budgetCap = Infinity) {
     const { movement, combat } = room;
     const alive = player.hp > 0;
+    // Pot in the pot, Nugget while the head flies and Mushy on a head can't move (#430).
+    if (alive && isFrozen(player)) {
+      player.moving = false;
+      player.pushing = false;
+      return false;
+    }
     const ghost = player.ghostMode === 'ghost';
     const curseType = alive ? this.activeCurseType(player, room.tick * TICK_MS) : null;
     // The speed comes from the ground under the centre tile at the start of the tick.
@@ -2275,7 +2334,7 @@ export class Game {
   }
   // Human players with free movement (#361): fold each connection's queued inputs for this tick, then step every
   // player who can move in ascending playerId order, before bombs slide or are placed.
-  moveFreePlayers(room, now, bombPlacements, bombThrows, detonations, arrivals) {
+  moveFreePlayers(room, now, bombPlacements, bombThrows, detonations, arrivals, skillPresses = []) {
     for (const player of room.players) {
       player.moving = false;
       player.pushing = false;
@@ -2304,6 +2363,7 @@ export class Game {
       // Throw Glove and Remote are checked after pick-ups, so a player who steps onto one can use it the same tick.
       if (pending?.throwBomb && player.hp > 0) bombThrows.push(player);
       if (pending?.detonate) detonations.push(player);
+      if (pending?.skill) skillPresses.push(player);
     }
   }
   // moving says whether the position changed since the last tick, so it also covers ghost landings, returns beside a
@@ -2361,6 +2421,10 @@ export class Game {
     }
   }
   stepFreeBot(room, bot, controller, reversed) {
+    // A frozen bot (#430) forgets where it was going. Left between two centres (Mushy dropping off a host), it walks
+    // back to a centre along its lane and decides again there.
+    if (isFrozen(bot)) controller.freeMove = 'none';
+    else if (controller.freeMove === 'none' && !onTileCentre(bot)) controller.freeMove = towardsCentre(bot);
     const move = controller.freeMove;
     if (move === 'none') return this.stepFree(room, bot, 'none', 'none');
     const arrived = this.stepFree(room, bot, reversed ? reverseMove(move) : move, 'none', distanceToCentre(bot, move));
@@ -2460,8 +2524,10 @@ export class Game {
       const bombThrows = [];
       const detonations = [];
       const arrivals = [];
+      // Players who pressed Q this tick (#430).
+      const skillPresses = [];
       if (room.movement) {
-        this.moveFreePlayers(room, now, bombPlacements, bombThrows, detonations, arrivals);
+        this.moveFreePlayers(room, now, bombPlacements, bombThrows, detonations, arrivals, skillPresses);
       } else for (const client of room.members) {
         const pending = client.pending;
         if (pending) {
@@ -2478,10 +2544,17 @@ export class Game {
         // Throw Glove and Remote are checked after pick-ups below, so a player who steps onto one can use it the same tick.
         if (pending?.throwBomb && client.player.hp > 0) bombThrows.push(client.player);
         if (pending?.detonate) detonations.push(client.player);
+        if (pending?.skill) skillPresses.push(client.player);
       }
       const nextWave = room.collapseWaves[room.collapseWave];
       const warnedWave = nextWave && elapsedMs >= nextWave.atMs - COLLAPSE_WARNING_MS ? nextWave : null;
-      const dangerAt = forecastDanger(room.combat, warnedWave, this.ventDangerForBots(room, elapsedMs));
+      const forecast = forecastDanger(room.combat, warnedWave, this.ventDangerForBots(room, elapsedMs));
+      // Bots also run from a Hothead about to go off (#430), as if the blast came next tick.
+      const armed = armedDanger(room);
+      const dangerAt = armed.size === 0 ? forecast : (x, y) => {
+        const at = forecast(x, y);
+        return armed.has(y * this.map.width + x) ? Math.min(at ?? Infinity, room.tick + 1) : at;
+      };
       const activeBots = [];
       if (room.movement) {
         this.moveFreeBots(room, dangerAt, elapsedMs, arrivals, activeBots);
@@ -2504,6 +2577,8 @@ export class Game {
         if (this.movePlayer(bot, controller, move, room)) arrivals.push(bot);
         activeBots.push([bot, controller]);
       }
+      // A rider goes where the host went, before bombs are placed (#430).
+      syncRiders(room);
       room.combat.slideBombs(room.tick, room.players);
       const bombPassHumans = new Set();
       const fastFuseHumans = new Set();
@@ -2546,6 +2621,12 @@ export class Game {
           : this.ticksPerStep(bot.x, bot.y, bot.speed, room.combat, curseType === 'slow');
         if (controller.wantsBomb(bot, room, dangerAt, moveInterval, canSeeOpponent)) bombPlacements.push(bot);
       }
+      // Class skills for bots (#430), checked every tick so a bot can use one to get out of danger between tiles.
+      if (room.skillSettings) {
+        for (const bot of room.botControllers.keys()) {
+          if (botWantsSkill(bot, room, dangerAt, elapsedMs)) skillPresses.push(bot);
+        }
+      }
       const placementSet = new Set(bombPlacements);
       for (const player of room.players) {
         if (player.hp > 0 && this.activeCurseType(player, elapsedMs) === 'auto_bomb') placementSet.add(player);
@@ -2556,6 +2637,7 @@ export class Game {
         const isGhost = player.ghostMode === 'ghost';
         if (!isGhost && this.activeCurseType(player, elapsedMs) === 'no_bomb') continue;
         if (isGhost && !ghostBombReady(player, room)) continue;
+        if (!isGhost && !canPlaceBomb(player)) continue;
         // Recheck in placement order: an earlier bomb may have closed another exit.
         if (isGhost && room.botControllers.has(player) && blocksTeammate(player, player.x, player.y, room)) continue;
         if (!room.combat.placeBomb(player, room.tick)) continue;
@@ -2575,7 +2657,7 @@ export class Game {
       }
       bombThrows.sort((a, b) => a.playerId - b.playerId);
       for (const player of bombThrows) {
-        if (player.hp > 0 && player.throwGlove && room.combat.throwBomb(player, room.tick, room.players)) {
+        if (player.hp > 0 && player.throwGlove && canPlaceBomb(player) && room.combat.throwBomb(player, room.tick, room.players)) {
           countUse(room, player, 'throwGlove');
         }
       }
@@ -2598,11 +2680,26 @@ export class Game {
       this.heal(room, arrivals, elapsedMs);
       // After collapse and before combat.advance(), so erupting vents detonate bombs on intact vents this tick.
       this.triggerVentBombs(room, elapsedMs);
+      // Class skills (#430) after bombs are placed and before blasts go off, so Hothead's blast and Pot's bounce go
+      // off this tick. Hothead's cost is not a hit by anyone, so it only counts in the event log.
+      for (const [player, event] of updateSkills(room, skillPresses, elapsedMs, (player, attribution, damage) => {
+        this.recordPlayerEvent(room, 'hit', player, { ...attribution, damage, hp: player.hp, skill: 'self_destruct' });
+        if (player.hp === 0) this.recordPlayerEvent(room, 'knockout', player, attribution);
+      })) {
+        this.recordPlayerEvent(room, 'skill', player, { skill: player.character, event });
+      }
       // Combat resolves the attacker for each hit. Use the same attribution in the
       // scoreboard, hit feedback and knockout log, even if that attacker has since left.
       const hitsByAttacker = new Map();
-      for (const change of room.combat.advance(room.tick, room.players, (player, source, damage, kickedOtherBomb) => {
+      for (const change of room.combat.advance(room.tick, room.players, (player, source, damage, kickedOtherBomb, skill) => {
         const { ownerPlayerId: attackerId } = source;
+        // A rival's class skill hit this player (#430): their client says so (skill_hit).
+        if (skill && damage > 0 && player.playerId !== attackerId) {
+          for (const client of room.members) {
+            if (client.player !== player || !client.skillSnapshots) continue;
+            (client.pendingSkillHits ??= []).push({ skill, attackerPlayerId: attackerId, hp: player.hp });
+          }
+        }
         if (damage > 0 && player.playerId !== attackerId) {
           const killed = player.hp === 0;
           const stats = room.combatStats.get(attackerId);

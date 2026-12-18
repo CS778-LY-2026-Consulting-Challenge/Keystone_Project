@@ -22,7 +22,8 @@ function setup(width = 16, difficulty = 'advanced', ghostsEnabled = false) {
   room.botControllers.clear();
   room.botControllers.set(bot, controller);
   for (const player of room.players) Object.assign(player, { x: 15, y: 15 });
-  Object.assign(bot, { x: 4, y: 4 });
+  // These tests are about movement and bombs, so the bot's class skill (#430) stays out of the way.
+  Object.assign(bot, { x: 4, y: 4, skillReadyAtMs: Infinity });
   controller.nextTurnTick = 1000;
   controller.nextBombTick = 1;
   return { bot, client, controller, game, room, messages, tile: (x, y) => y * width + x };
