@@ -79,6 +79,7 @@ func _run() -> void:
 	view.start_match(_start("small", {"width": 3, "height": 1, "tiles": "...", "name": Island.NAME}), 1)
 	_check(layer.get_used_cells().size() == 3, "an island of another size shows the default tiles")
 	_check_power_up_icons(view, map)
+	_check_zone_barriers(view, map)
 
 	if _failures == 0:
 		print("All %d island checks passed." % _checks)
@@ -266,6 +267,51 @@ func _is_overhang_open(tiles: String, size: Vector2i) -> bool:
 			if tiles[y * size.x + x] != "." or not Island.Rows.OVERHANGS.any(func(rect: Rect2i) -> bool: return rect.has_point(Vector2i(x, y))):
 				return false
 	return found > 0
+
+
+func _check_zone_barriers(view: Node2D, map: Node2D) -> void:
+	var raw_tiles := ".#..#."
+	var zones := [
+		{"group": "outer_barrier", "tiles": [1], "openMs": 25000, "warningMs": 5000},
+		{"group": "center_barrier", "tiles": [4], "openMs": 118000, "warningMs": 5000},
+	]
+	var start := _start("zones-check", {"width": 3, "height": 2, "tiles": raw_tiles})
+	start["zones"] = zones
+	var msg: Dictionary = JSON.parse_string(JSON.stringify(start))
+	msg["type"] = "match_start"
+	_check(ProtocolV0.decode_fields(msg, Vector2i.ZERO), "zones: valid match_start.zones decodes cleanly")
+	var bad: Dictionary = JSON.parse_string(JSON.stringify(start))
+	bad["type"] = "match_start"
+	bad.zones[0]["tiles"] = [99]
+	_check(not ProtocolV0.decode_fields(bad, Vector2i.ZERO), "zones: out-of-range barrier index is rejected")
+
+	view.start_match(start, 1)
+	var barriers = map.get_zone_barriers()
+	var overlay: CanvasLayer = view._map_overlay
+	_check(barriers != null and barriers.has_active_barriers(), "zones: barriers activate on start_match")
+	_check(barriers.is_locked_barrier_tile(Vector2i(1, 0)) and barriers.is_locked_barrier_tile(Vector2i(1, 1)),
+		"zones: both outer and center barrier tiles report locked")
+	_check(not overlay.is_processing(), "zones: minimap overlay does not run _process outside warning windows")
+
+	view.apply_snapshot({"matchId": "zones-check", "tick": 420, "elapsedMs": 21000, "tileChanges": [], "players": [], "bombs": [], "explosions": []})
+	_check(barriers.has_active_warning(21000) and overlay._zone_banner.visible,
+		"zones: warning window enables active warning and HUD banner")
+	_check(overlay.is_processing(), "zones: minimap overlay animates during active zone warning")
+
+	# Normal tileChanges unlock clears outer barrier while keeping center barrier intact.
+	view.apply_snapshot({"matchId": "zones-check", "tick": 500, "elapsedMs": 25000,
+		"tileChanges": [{"x": 1, "y": 0, "tile": "."}], "players": [], "bombs": [], "explosions": []})
+	_check(not barriers.is_locked_barrier_tile(Vector2i(1, 0)) and barriers.is_locked_barrier_tile(Vector2i(1, 1)),
+		"zones: tileChanges unlock clears only the unlocked barrier")
+	_check(barriers.has_active_barriers() and overlay._zone_banner.visible,
+		"zones: center barrier stays active and open banner displays briefly")
+
+	# Full-map resync (e.g. reconnect) must also sync ZoneBarriers._tile_bytes and deactivate cleared barriers.
+	view.apply_snapshot({"matchId": "zones-check", "tick": 2400, "elapsedMs": 120000,
+		"fullTiles": "......", "players": [], "bombs": [], "explosions": []})
+	_check(not barriers.is_locked_barrier_tile(Vector2i(1, 1)) and not barriers.has_active_barriers(),
+		"zones: apply_full_tiles resync clears unlocked barriers from ZoneBarriers")
+	_check(not overlay._zone_banner.visible, "zones: unlock banner hides after hold window")
 
 
 func _start(id: String, map: Dictionary) -> Dictionary:

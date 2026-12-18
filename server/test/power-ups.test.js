@@ -78,9 +78,9 @@ test('enabledPowerUps restricts hidden power-ups while keeping powerUpShare and 
   assert.equal(DEFAULT_ENABLED_POWER_UPS.bomb, true);
 });
 
-test('new matches hide a power-up when a wall roll is below the default 80% threshold', () => {
+test('new matches hide a power-up when a wall roll is below the default 15% threshold', () => {
   const map = makeMap(['++' + '.'.repeat(14), ...Array(15).fill('.'.repeat(16))]);
-  const rolls = [0.799, 0, 0.8];
+  const rolls = [0.149, 0, 0.15];
   const game = new Game({ map, now: () => 0, powerUpRandom: () => rolls.shift() });
   const host = game.connect(() => {});
   game.handle(host, { type: 'create_room', requestId: 1, displayName: 'Host' });

@@ -3,8 +3,9 @@ import {
   colliderTiles, DEFAULT_COLLIDER_RADIUS, DEFAULT_HURT_RADIUS, hurtTiles, tileOf, UNITS_PER_TILE,
 } from './geometry.js';
 import {
-  applyPowerUp, DEFAULT_ENABLED_POWER_UPS, hasEnabledPowerUps, isPowerUp, pickPowerUp, SLIDE_TICKS, START, THROW_DISTANCE,
+  POWER_UPS, applyPowerUp, DEFAULT_ENABLED_POWER_UPS, hasEnabledPowerUps, isPowerUp, pickPowerUp, SLIDE_TICKS, START, THROW_DISTANCE,
 } from './power-ups.js';
+import { regionOfRole } from './zones.js';
 
 export const FUSE_MS = 2000;
 export const FAST_FUSE_MS = 1200;
@@ -121,9 +122,9 @@ export function buildIslandDistSq(width, height, tiles) {
 }
 
 // Returns a 0/1 mask of island land tiles that remain safe after a wave at `inset`.
-// Prunes any walkable/breakable pockets (and detached solid walls) cut off from the center (50, 50)
+// Prunes any walkable/breakable pockets (and detached solid walls) cut off from the map anchor
 // by static '#' walls and collapsed tiles. Matches CollapseWarningView.build_island_safe_mask().
-export function buildIslandSafeMask(width, height, solid, distSq, inset, symmetricFinal = false) {
+export function buildIslandSafeMask(width, height, solid, distSq, inset, symmetricFinal = false, anchor) {
   const size = width * height;
   const thresholdSq = (inset * ISLAND_INSET_SCALE) * (inset * ISLAND_INSET_SCALE);
   const provSafe = new Uint8Array(size);
@@ -139,7 +140,7 @@ export function buildIslandSafeMask(width, height, solid, distSq, inset, symmetr
     }
   }
   const safe = new Uint8Array(size);
-  const center = (height >> 1) * width + (width >> 1);
+  const center = anchor ?? (height >> 1) * width + (width >> 1);
   const queue = [];
   if (provSafe[center] && !solid[center]) {
     safe[center] = 1;
@@ -203,18 +204,19 @@ const ISLAND_COLLAPSE_CACHE = new Map();
 // The read-only coastline collapse geometry for an island map: distance from the ocean, the starting '#' walls, and per
 // standard inset the safe-land mask and the land tiles that a wave at that inset sinks, in ascending tile order.
 // Returns null for maps that collapse as a rectangle. Builds both the symmetric and the legacy final wave on first use.
-export function islandCollapseGeometry({ width, height, tiles, name }, symmetricFinal = false) {
+export function islandCollapseGeometry({ width, height, tiles, name }, symmetricFinal = false, anchor) {
   if (name !== 'island' || width !== ISLAND_MAP_SIZE || height !== ISLAND_MAP_SIZE) return null;
-  const key = typeof tiles === 'string' ? tiles : Array.from(tiles).join('');
+  const raw = typeof tiles === 'string' ? tiles : Array.from(tiles).join('');
+  const key = anchor === undefined ? raw : `${anchor}:${raw}`;
   let entry = ISLAND_COLLAPSE_CACHE.get(key);
   if (entry === undefined) {
-    entry = buildIslandCollapseGeometry(width, height, key);
+    entry = buildIslandCollapseGeometry(width, height, raw, anchor);
     ISLAND_COLLAPSE_CACHE.set(key, entry);
   }
   return entry && (symmetricFinal ? entry.symmetric : entry.legacy);
 }
 
-function buildIslandCollapseGeometry(width, height, tiles) {
+function buildIslandCollapseGeometry(width, height, tiles, anchor) {
   const distSq = buildIslandDistSq(width, height, tiles);
   if (!distSq) return null;
   const initialSolid = Uint8Array.from(tiles, tile => (tile === '#' ? 1 : 0));
@@ -228,7 +230,7 @@ function buildIslandCollapseGeometry(width, height, tiles) {
         waveTiles.set(inset, shared.waveTiles.get(inset));
         continue;
       }
-      const mask = buildIslandSafeMask(width, height, initialSolid, distSq, inset, symmetricFinal);
+      const mask = buildIslandSafeMask(width, height, initialSolid, distSq, inset, symmetricFinal, anchor);
       safeMasks.set(inset, mask);
       const sunk = [];
       for (let i = 0; i < mask.length; i++) {
@@ -261,14 +263,15 @@ function playerTile({ px, py, x, y }) {
 }
 
 export class Combat {
-  constructor({ width, height, tiles, name }, tickMs, { coastlineCollapse = false, symmetricFinal = false, powerUpShare = 0,
+  constructor({ width, height, tiles, name }, tickMs, { layout, zoneSchedule = [], coastlineCollapse = false, symmetricFinal = false, powerUpShare = 0,
     enabledPowerUps = DEFAULT_ENABLED_POWER_UPS, random = Math.random, fuseMs = FUSE_MS,
-    fastFuseMs = Math.min(FAST_FUSE_MS, fuseMs), defaultRange = START.range,
+    fastFuseMs = Math.min(FAST_FUSE_MS, fuseMs), defaultRange = START.range, finalStageMs = Infinity,
     colliderRadius = DEFAULT_COLLIDER_RADIUS, hurtRadius = DEFAULT_HURT_RADIUS } = {}) {
     // How long a fuse burns (normally and with Fast Fuse), and the blast range of a player with no blastRange of their own.
     this.fuseMs = fuseMs;
     this.fastFuseMs = fastFuseMs;
     this.defaultRange = defaultRange;
+    this.finalStageMs = finalStageMs;
     // Half-width of the square movement collider (match_start.movement.colliderRadius) for blocking sliding/thrown bombs.
     this.colliderRadius = colliderRadius;
     // Half-width of the hurtbox that blasts and erupting vents hit (match_start.movement.hurtRadius); 0 means the centre
@@ -279,7 +282,42 @@ export class Combat {
     this.tiles = Array.from(tiles);
     // Breakable walls that hide a power-up: tile index to its tile character (#145).
     this.hiddenPowerUps = new Map();
-    if (powerUpShare > 0 && hasEnabledPowerUps(enabledPowerUps)) {
+    const isIslandProgressive = name === 'island' && width === ISLAND_MAP_SIZE && height === ISLAND_MAP_SIZE &&
+      powerUpShare > 0 && hasEnabledPowerUps(enabledPowerUps);
+    if (isIslandProgressive) {
+      const pool = chars => Object.fromEntries(
+        Object.entries(POWER_UPS).map(([c, k]) => [k, chars.includes(c) && enabledPowerUps[k] !== false])
+      );
+      const fallback = pool('brskphdxtwfc');
+      const noHealFallback = pool('brskpdxtwfc');
+      const pools = [
+        pool('brs'),
+        pool('brskphfc'),
+        pool('brskphdxtwfc'),
+        pool('brskpdxtwfc'),
+        pool('dxtw'),
+        pool('kfdxw'),
+      ];
+      const pick = (preferred, elapsedMs) => {
+        const allowHeal = elapsedMs < this.finalStageMs;
+        const active = allowHeal ? preferred : { ...preferred, heal: false };
+        return pickPowerUp(random(), hasEnabledPowerUps(active) ? active : (allowHeal ? fallback : noHealFallback)) ?? '.';
+      };
+      const [earlyAtMs, midAtMs, centerAtMs] = zoneSchedule.length >= 4
+        ? [zoneSchedule[0].openMs, zoneSchedule[1].openMs, zoneSchedule[3].openMs]
+        : [25_000, 79_000, 118_000];
+      const centerCaches = new Set([4249, 4957, 5750, 5042]);
+      const midCaches = new Set([2257, 3044, 6772, 5968, 6023, 5430]);
+      const shares = [1, 0.32 / 0.15, 0.40 / 0.15, 0.45 / 0.15].map(m => Math.min(1, powerUpShare * m));
+      this.progressiveLoot = (tile, elapsedMs) => {
+        if (centerCaches.has(tile) && elapsedMs >= centerAtMs) return pick(pools[4], elapsedMs);
+        if (midCaches.has(tile) && elapsedMs >= earlyAtMs) return pick(pools[5], elapsedMs);
+        const stage = elapsedMs < earlyAtMs ? 0 : elapsedMs < midAtMs ? 1 : elapsedMs < centerAtMs ? 2 : 3;
+        if (random() >= shares[stage]) return '.';
+        const stagePool = elapsedMs >= this.finalStageMs ? pools[3] : pools[Math.min(stage, 2)];
+        return pick(stagePool, elapsedMs);
+      };
+    } else if (powerUpShare > 0 && hasEnabledPowerUps(enabledPowerUps)) {
       this.tiles.forEach((tile, index) => {
         if (tile === '+' && random() < powerUpShare) {
           const picked = pickPowerUp(random(), enabledPowerUps);
@@ -287,8 +325,15 @@ export class Combat {
         }
       });
     }
+    this.layout = layout;
+    this.lockedZones = [...zoneSchedule];
+    // Temporary walls must neither extend the ocean nor split the coastline flood fill.
+    const staticTiles = zoneSchedule.length ? [...this.tiles] : this.tiles;
+    for (const group of zoneSchedule) for (const i of group.tiles) staticTiles[i] = '.';
     // Shared, read-only island geometry: built once per process, so neither match start nor a wave rebuilds it (#446).
-    const island = coastlineCollapse ? islandCollapseGeometry({ width, height, tiles, name }, symmetricFinal) : null;
+    const island = coastlineCollapse
+      ? islandCollapseGeometry({ width, height, tiles: staticTiles, name }, symmetricFinal, layout?.anchor)
+      : null;
     this.islandDistSq = island?.distSq ?? null;
     this.initialSolid = island?.initialSolid ?? null;
     this.symmetricFinal = Boolean(island && symmetricFinal);
@@ -341,10 +386,12 @@ export class Combat {
     const { x, y } = playerTile(player);
     if (!this.hasBombLeft(player) || !this.isOpenFloor(x, y)) return false;
     const tile = y * this.width + x;
-    const fuseMs = this.fuseFor(player);
+    const finalStage = tick * this.tickMs >= this.finalStageMs;
+    const fuseMs = finalStage ? this.fastFuseMs : this.fuseFor(player);
+    const baseRange = player.blastRange ?? this.defaultRange;
     this.bombs.set(tile, {
       bombId: this.nextBombId++, x, y, ownerPlayerId: player.playerId, ownerSquadId: player.squadId,
-      range: player.blastRange ?? this.defaultRange, pierce: Boolean(player.pierce),
+      range: finalStage ? Math.max(3, baseRange) : baseRange, pierce: Boolean(player.pierce),
       fuseMs, detonateAtMs: tick * this.tickMs + fuseMs
     });
     this.activeBombs.set(player.playerId, (this.activeBombs.get(player.playerId) ?? 0) + 1);
@@ -452,7 +499,8 @@ export class Combat {
     while (true) {
       const nextX = fromX + (maxStep + 1) * dx;
       const nextY = fromY + (maxStep + 1) * dy;
-      if (!this.inBounds(nextX, nextY) || this.tiles[nextY * this.width + nextX] === '~') break;
+      const index = nextY * this.width + nextX;
+      if (!this.inBounds(nextX, nextY) || this.tiles[index] === '~' || !this.zoneReachable(player, index)) break;
       maxStep++;
     }
     if (maxStep === 0) return false;
@@ -545,6 +593,33 @@ export class Combat {
     return { x: tile % this.width, y: Math.floor(tile / this.width) };
   }
 
+  openZones(elapsedMs, changes) {
+    while (this.lockedZones[0]?.openMs <= elapsedMs) {
+      for (const i of this.lockedZones.shift().tiles) {
+        if (this.tiles[i] !== '#') continue;
+        this.tiles[i] = '.';
+        changes.set(i, { ...this.coordinates(i), tile: '.' });
+      }
+    }
+  }
+
+  zoneReachable(from, index) {
+    if (!this.lockedZones.length) return true;
+    const { roles, inner, deep, majorOuter } = this.layout;
+    const source = from.y * this.width + from.x;
+    const origin = roles[source];
+    const target = roles[index];
+    if (!inner) {
+      return origin === target || (this.lockedZones.length === 1 && origin !== 0 && target !== 0);
+    }
+    if (this.lockedZones.length === 1) {
+      if (majorOuter?.length) return regionOfRole(origin) === regionOfRole(target);
+      return (origin === 0) === (target === 0);
+    }
+    if (this.lockedZones.length >= 3 && deep[index] !== deep[source]) return false;
+    return origin === target && (this.lockedZones.length < 4 || inner[index] === inner[source]);
+  }
+
   // The tiles on the map where a blast or an erupting vent hits the player (#362): their centre tile, plus the tile
   // next to it while their hurtbox reaches into it. Testing these few against the burning tiles is cheaper than
   // testing every burning tile against every player.
@@ -561,7 +636,7 @@ export class Combat {
     if (!this.islandDistSq) return null;
     let mask = this.safeMasks.get(inset);
     if (!mask) {
-      mask = buildIslandSafeMask(this.width, this.height, this.initialSolid, this.islandDistSq, inset, this.symmetricFinal);
+      mask = buildIslandSafeMask(this.width, this.height, this.initialSolid, this.islandDistSq, inset, this.symmetricFinal, this.layout?.anchor);
       this.safeMasks.set(inset, mask);
     }
     return mask;
@@ -653,7 +728,7 @@ export class Combat {
       changed.push(tile);
     }
     for (const tile of brokenWalls) {
-      this.tiles[tile] = this.hiddenPowerUps.get(tile) ?? '.';
+      this.tiles[tile] = this.progressiveLoot ? this.progressiveLoot(tile, elapsedMs) : (this.hiddenPowerUps.get(tile) ?? '.');
       this.hiddenPowerUps.delete(tile);
       changed.push(tile);
     }
@@ -684,14 +759,16 @@ export class Combat {
         onHit?.(player, attribution, 0, kickedOtherBomb);
         continue;
       }
-      player.hp--;
+      const rawDamage = elapsedMs >= this.finalStageMs + 10_000 ? 3 : elapsedMs >= this.finalStageMs ? 2 : 1;
+      const damage = Math.min(player.hp, rawDamage);
+      player.hp -= damage;
       if (player.hp === 0) {
         player.curse = null;
         player.knockout = { ...attribution, tick };
       } else {
         player.invulnerableUntilMs = elapsedMs + INVULNERABILITY_MS;
       }
-      onHit?.(player, attribution, 1, kickedOtherBomb);
+      onHit?.(player, attribution, damage, kickedOtherBomb);
     }
     return changed.map(tile => ({ ...this.coordinates(tile), tile: this.tiles[tile] }));
   }

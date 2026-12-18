@@ -9,6 +9,8 @@ test('scripted players join by invite and receive the result of a bot match', { 
 
   const { server, connect } = await fixture(t, {
     map: getMap('island'),
+    outerZoneOpenMs: 5_000,
+    centerZoneOpenMs: 10_000,
     collapseStartMs: 5_000,
     collapseIntervalMs: 5_000,
     matchDurationMs: 45_000,
@@ -63,5 +65,11 @@ test('scripted players join by invite and receive the result of a bot match', { 
 
   for (const peer of [host, client]) {
     assert.deepEqual(peer.messages.filter(m => m.type === 'error'), []);
+    for (const { tiles, openMs } of start.zones) {
+      const update = peer.messages.find(m => m.type === 'snapshot' && m.elapsedMs === openMs);
+      const changes = new Map(update.tileChanges.map(({ x, y, tile }) => [y * start.map.width + x, tile]));
+      assert.ok(tiles.every(i => start.map.tiles[i] === '#'));
+      assert.ok(tiles.some(i => changes.get(i) === '.'), 'each unlock opens a path on both clients');
+    }
   }
 });

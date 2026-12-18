@@ -48,7 +48,7 @@ export function forecastDanger(combat, warnedWave, ventDanger = null) {
     if (!seen.has(bomb)) markBlast(combat, bomb, tick, blastTicks, seen);
   }
   const safeMask = warnedWave ? combat.collapseSafeMask(warnedWave.inset) : null;
-  return (x, y) => {
+  const forecast = (x, y) => {
     const index = y * combat.width + x;
     let earliest = blastTicks.get(index);
     if (warnedWave && !combat.isSafeAtInset(x, y, warnedWave.inset, safeMask)) {
@@ -59,6 +59,8 @@ export function forecastDanger(combat, warnedWave, ventDanger = null) {
     }
     return earliest;
   };
+  forecast.unsafe = (x, y) => Boolean(warnedWave && !combat.isSafeAtInset(x, y, warnedWave.inset, safeMask));
+  return forecast;
 }
 
 function findEscape(combat, player, dangerAt, firstMoveTick, moveInterval, maxSteps, avoidSkulls = true) {
@@ -178,10 +180,10 @@ export class BotController {
     const commandFor = move => (reversed ? reverseMove(move) : move);
     const advanced = this.difficulty === 'advanced';
     const regular = this.difficulty === 'regular';
-    const reactsToDanger = (x, y) => advanced ? dangerAt(x, y) !== undefined
+    const reactsToDanger = (x, y) => (dangerAt.unsafe?.(x, y) || advanced) ? dangerAt(x, y) !== undefined
       : regular && dangerAt(x, y) <= tick + REGULAR_REACTION_TICKS;
     if (reactsToDanger(player.x, player.y)) {
-      const maxSteps = advanced ? ADVANCED_ESCAPE_STEPS : REGULAR_ESCAPE_STEPS;
+      const maxSteps = (advanced || dangerAt.unsafe?.(player.x, player.y)) ? ADVANCED_ESCAPE_STEPS : REGULAR_ESCAPE_STEPS;
       const escapeMove = findEscape(combat, player, dangerAt, tick, moveInterval, maxSteps);
       if (advanced || escapeMove !== 'none') {
         this.move = escapeMove;
@@ -231,13 +233,15 @@ export class BotController {
       return combat.isOpenFloor(x, y);
     }
 
-    this.nextBombTick = tick + 8 + Math.floor(this.random() * 28);
+    const finalStage = tick * combat.tickMs >= combat.finalStageMs;
+    this.nextBombTick = finalStage ? tick + 5 : tick + 8 + Math.floor(this.random() * 28);
     if (dangerAt(x, y) !== undefined || !combat.isOpenFloor(x, y)) return false;
-    if (!hasBombTarget(player, combat, players, canSeeOpponent)) return false;
+    const projected = finalStage ? { ...player, blastRange: Math.max(3, player.blastRange), fastFuse: true } : player;
+    if (!hasBombTarget(projected, combat, players, canSeeOpponent)) return false;
     if (this.difficulty === 'regular') return true;
 
     const additionalBlastTicks = new Map();
-    markBlast(combat, player, tick + combat.fuseFor(player) / combat.tickMs, additionalBlastTicks, new Set());
+    markBlast(combat, projected, tick + combat.fuseFor(projected) / combat.tickMs, additionalBlastTicks, new Set());
     const dangerWithBombAt = (x, y) => {
       const existing = dangerAt(x, y);
       const additional = additionalBlastTicks.get(y * combat.width + x);
