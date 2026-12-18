@@ -2478,7 +2478,9 @@ export class Game {
         room.healingDisabled = true;
         const { tiles, hiddenPowerUps } = room.combat;
         for (let i = 0; i < tiles.length; i++) {
-          if (this.map.terrain?.[i] === 'h') room.healReadyAtMs.set(i, room.settings.matchDurationMs + TICK_MS);
+          if (this.map.terrain?.[i] === 'h' && tiles[i] !== '~') {
+            room.healReadyAtMs.set(i, room.settings.matchDurationMs + TICK_MS);
+          }
           if (hiddenPowerUps.get(i) === 'h') hiddenPowerUps.delete(i);
           if (tiles[i] !== 'h') continue;
           tiles[i] = '.';

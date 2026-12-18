@@ -220,13 +220,15 @@ test('island progressive loot covers shield, heal, skull, custom powerUpShare, a
 test('island final stage enforces fast fuse, minimum range 3, 2-to-3 damage at 2:29/2:39, and disables healing', () => {
   const map = MAPS.island;
   const { room, combat, at } = match({ map });
-  const [attacker, target] = room.players;
+  const attacker = room.players[0];
+  const target = room.players.find(p => p.squadId !== attacker.squadId);
   const finalAtMs = room.collapseWaves.at(-1).atMs;
   assert.equal(finalAtMs, 149_000);
 
   // Trigger final stage at 2:29 and verify healing is disabled.
   at(finalAtMs);
   assert.equal(room.healingDisabled, true);
+  assert.ok([...room.healReadyAtMs.keys()].every(i => combat.tiles[i] !== '~'));
 
   // Place a bomb at 2:29: fast fuse (1200 ms) and minimum blast range 3.
   Object.assign(attacker, { x: 49, y: 50, px: 49 * 240, py: 50 * 240, hp: 3, blastRange: 1, fastFuse: false, invulnerableUntilMs: 0 });
