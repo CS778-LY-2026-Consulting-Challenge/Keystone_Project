@@ -175,9 +175,14 @@ function decodeBinarySnapshot(bytes, match, localPlayerId = match.localPlayerId)
   const hasStandings = version >= 4;
   const hasPowerUps = version >= 5;
   const hasCurses = version >= 7;
+  // A version 9 frame with header flag 8 ends with class skills (#430): 8 bytes a player, then a u8 count.
+  const hasSkills = aoi && (view.getUint8(13) & 8) !== 0;
+  const skillCount = hasSkills ? view.getUint8(view.byteLength - 1) : 0;
+  const skillStart = view.byteLength - (hasSkills ? 1 + skillCount * 8 : 0);
+  if (skillStart < 1) return null;
   // Version 7 ends with active Mischief Skull curses (#322): 4 bytes a player, then a u8 count.
-  const curseCount = hasCurses ? view.getUint8(view.byteLength - 1) : 0;
-  const curseStart = view.byteLength - (hasCurses ? 1 + curseCount * 4 : 0);
+  const curseCount = hasCurses ? view.getUint8(skillStart - 1) : 0;
+  const curseStart = skillStart - (hasCurses ? 1 + curseCount * 4 : 0);
   if (curseStart < (version >= 6 ? 2 : 1)) return null;
   // Before that, version 6 ends with the healing tile cooldowns (#144): 6 bytes a tile, then a u16 count.
   const healCount = version >= 6 ? view.getUint16(curseStart - 2, true) : 0;
@@ -203,7 +208,7 @@ function decodeBinarySnapshot(bytes, match, localPlayerId = match.localPlayerId)
   const aliveIds = [], aliveSlots = new Set();
   if (aoi) {
     // Only fullEntityState, hasResult and freeMove are defined.
-    if (!count || flags & ~7) return null;
+    if (!count || flags & ~15) return null;
     for (let slot = 0; slot < maskBytes * 8; slot++) {
       if (!(view.getUint8(15 + (slot >> 3)) & (1 << (slot & 7)))) continue;
       if (slot >= roster.length) return null;
@@ -340,6 +345,32 @@ function decodeBinarySnapshot(bytes, match, localPlayerId = match.localPlayerId)
       player.curse = { type: curseType, remainingMs };
     }
   }
+  if (hasSkills) {
+    const states = [null, 'armed', 'flying', 'hidden', 'riding', 'holding'];
+    const seen = new Set();
+    for (let i = 0; i < skillCount; i++) {
+      const offset = skillStart + i * 8;
+      const player = playersBySlot.get(view.getUint8(offset));
+      const flags = view.getUint8(offset + 1);
+      const state = states[flags & 0x7f];
+      if (!player || seen.has(player) || state === undefined) return null;
+      seen.add(player);
+      const skill = { readyInMs: view.getUint16(offset + 2, true) };
+      if (state) {
+        skill.state = state;
+        skill.stateMs = view.getUint16(offset + 4, true);
+        const a = view.getUint8(offset + 6), b = view.getUint8(offset + 7);
+        if (state === 'riding') skill.hostPlayerId = roster[a]?.playerId ?? 0;
+        if (state === 'holding') skill.held = a;
+        if (state === 'flying') {
+          skill.x = player.x + view.getInt8(offset + 6);
+          skill.y = player.y + view.getInt8(offset + 7);
+        }
+      }
+      if (flags & 0x80) skill.shield = true;
+      player.skill = skill;
+    }
+  }
   return snapshot;
 }
 
@@ -387,7 +418,8 @@ function keepAoiEntities(kept, snapshot, { localPlayerId, squadId, ghostModes = 
       kept.players.delete(playerId);
       continue;
     }
-    const { keptAtMs, ...player } = record;
+    // A skill only shows on players in the frame (#430): a kept one would be out of date.
+    const { keptAtMs, skill, ...player } = record;
     // A kept curse keeps counting down.
     if (player.curse) {
       const remainingMs = player.curse.remainingMs - (nowMs - keptAtMs);

@@ -19,6 +19,12 @@ const ACTIONS: Array[String] = ["move_up", "move_down", "move_left", "move_right
 const DETONATE_KEY := KEY_E
 ## Lobs a bomb when you have the throw glove power-up (#319). A physical key, so project.godot keeps its input map.
 const THROW_BOMB_KEY := KEY_F
+## Uses your class skill (#430). A physical key, so project.godot keeps its input map.
+const SKILL_KEY := KEY_Q
+
+## True while your class skill holds you still (#430): in the pot, riding, or while your head flies. The keys stay held
+## but send "none", so the prediction stands still with the server; letting go of the skill sends them again.
+var _frozen := false
 
 ## Held direction keys: physical keycode -> direction, oldest press first.
 ## Dictionaries keep insertion order, so the last entry is the newest press.
@@ -41,6 +47,8 @@ signal move_input_changed(move: String, seq: int)
 ## Free movement only (#363): emitted with every input sent, heartbeats too. tick is the tick sent with it, or -1 when
 ## none was (the heartbeat, used on the server's next tick), and seq is 0 when the input could not be sent.
 signal free_input_sent(move: String, move2: String, place_bomb: bool, seq: int, tick: int)
+## Emitted when Q sends a class skill press (#430).
+signal skill_sent
 
 
 func _ready() -> void:
@@ -70,6 +78,19 @@ func start(sample_held: bool = true) -> void:
 		return
 	_pending_start = true
 	_start_input.call_deferred()
+
+
+## Freezes or frees your movement for your class skill (#430).
+func set_frozen(frozen: bool) -> void:
+	if frozen == _frozen:
+		return
+	_frozen = frozen
+	if _in_match:
+		_send_current(false)
+
+
+func is_frozen() -> bool:
+	return _frozen
 
 
 ## Call before start() while something over the match takes the keys, such as the screen transition
@@ -162,8 +183,9 @@ func _unhandled_input(event: InputEvent) -> void:
 	var bomb_pressed := key.pressed and key.is_action("place_bomb")
 	var detonate_pressed := key.pressed and key.physical_keycode == DETONATE_KEY
 	var throw_pressed := key.pressed and key.physical_keycode == THROW_BOMB_KEY
-	if changed or bomb_pressed or detonate_pressed or throw_pressed:
-		_send_current(bomb_pressed, detonate_pressed, throw_pressed)
+	var skill_pressed := key.pressed and not key.echo and key.physical_keycode == SKILL_KEY
+	if changed or bomb_pressed or detonate_pressed or throw_pressed or skill_pressed:
+		_send_current(bomb_pressed, detonate_pressed, throw_pressed, skill_pressed)
 
 
 func _notification(what: int) -> void:
@@ -185,9 +207,11 @@ func _on_heartbeat() -> void:
 
 
 ## Sends the current direction and starts or stops the heartbeat to match.
-func _send_current(place_bomb: bool, detonate := false, throw_bomb := false) -> void:
+func _send_current(place_bomb: bool, detonate := false, throw_bomb := false, skill := false) -> void:
 	var move := _current_move()
-	var seq := _dispatch_input(move, place_bomb, detonate, throw_bomb)
+	var seq := _dispatch_input(move, place_bomb, detonate, throw_bomb, false, skill)
+	if skill and seq > 0:
+		skill_sent.emit()
 	input_sent.emit(move, place_bomb, detonate, throw_bomb)
 	move_input_changed.emit(move, seq)
 	if _held_keys.is_empty():
@@ -199,27 +223,33 @@ func _send_current(place_bomb: bool, detonate := false, throw_bomb := false) -> 
 ## Sends one input. Returns its sequence number, or 0 if it could not be sent. With free movement the input carries
 ## move2 and, except for the heartbeat, the tick the prediction files it under. The heartbeat goes without one: it
 ## changes nothing, and the tick the server uses it in measures the lead.
-func _dispatch_input(move: String, place_bomb: bool, detonate: bool, throw_bomb: bool, heartbeat := false) -> int:
+func _dispatch_input(
+		move: String, place_bomb: bool, detonate: bool, throw_bomb: bool, heartbeat := false, skill := false
+) -> int:
 	if not _free_movement:
-		return Connection.get_input_seq() if Connection.send_input(move, place_bomb, detonate, throw_bomb) else 0
+		var sent := Connection.send_input(move, place_bomb, detonate, throw_bomb, "", -1, skill)
+		return Connection.get_input_seq() if sent else 0
 	var move2 := _current_move2()
 	var tick := -1
 	if not heartbeat and _file_tick.is_valid():
 		tick = int(_file_tick.call(move, move2))
-	var seq := Connection.get_input_seq() if Connection.send_input(move, place_bomb, detonate, throw_bomb, move2, tick) else 0
+	var sent := Connection.send_input(move, place_bomb, detonate, throw_bomb, move2, tick, skill)
+	var seq := Connection.get_input_seq() if sent else 0
 	free_input_sent.emit(move, move2, place_bomb, seq, tick)
 	return seq
 
 
 ## The newest held key that is still held: Last-Key-Wins.
 func _current_move() -> String:
-	if _held_keys.is_empty():
+	if _held_keys.is_empty() or _frozen:
 		return "none"
 	return _held_keys.values().back()
 
 
 ## The newest held key on the other axis from _current_move(), or "none".
 func _current_move2() -> String:
+	if _frozen:
+		return "none"
 	var move := _current_move()
 	var keys := _held_keys.values()
 	for i in range(keys.size() - 1, -1, -1):

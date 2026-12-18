@@ -1183,3 +1183,23 @@ tr.down td {
 	background: var(--warn-soft);
 	color: var(--warn);
 }
+
+/* Class skills (#430): one box of fields for each class. */
+.skill-list {
+	display: grid;
+	grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+	gap: 12px;
+	margin: 12px 0;
+}
+
+.skill-group {
+	border: 1px solid var(--line);
+	border-radius: 8px;
+	padding: 8px 12px 12px;
+	margin: 0;
+}
+
+.skill-group legend {
+	font-weight: 600;
+	padding: 0 4px;
+}

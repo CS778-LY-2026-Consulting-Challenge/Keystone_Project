@@ -167,6 +167,8 @@ export function createGameServer({ movementSpeed = 5, countdownMs, playAgainCoun
     const freeMoveSnapshots = binarySnapshots && curseSnapshots && query.get('freeMove') === '1';
     // Binary version 9 sends each client only what is near its player (#366). It builds on version 7.
     const aoiSnapshots = binarySnapshots && curseSnapshots && query.get('aoi') === '1';
+    // Class skills (#430): a skill field on JSON snapshot players, or a trailing section in binary version 9.
+    const skillSnapshots = query.get('skills') === '1' && (aoiSnapshots || !binarySnapshots);
     // ghost_state carries only the changed entries after the first one (#366).
     const ghostDelta = query.get('ghostDelta') === '1';
     const coastlineCollapse = query.get('collapseShape') === '1';
@@ -207,7 +209,7 @@ export function createGameServer({ movementSpeed = 5, countdownMs, playAgainCoun
     }, { binarySnapshots, collapseSnapshots, rankedSnapshots, standingsSnapshots, powerUpSnapshots, bombPassSnapshots,
       fastFuseSnapshots, healSnapshots, curseSnapshots, coastlineCollapse, symmetricFinal, ghostControls, shortGhostCooldown,
       ghostDeadline, hitFeedback, combatStats, spectatorStats, startCountdown, freeMoveSnapshots, aoiSnapshots, ghostDelta,
-      bufferedAmount: () => socket.bufferedAmount, close });
+      skillSnapshots, bufferedAmount: () => socket.bufferedAmount, close });
     const armAdmission = () => {
       if (stopping || admission !== null) return;
       admission = setTimeout(() => {

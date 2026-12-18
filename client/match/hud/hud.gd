@@ -101,6 +101,7 @@ const POWER_UP_HINT_ROWS := [
 
 ## Prominent pickup callout scene for Remote Detonator (#432), instantiated here so hud.tscn stays untouched.
 const REMOTE_PROMPT_SCENE := preload("res://match/hud/remote_prompt.tscn")
+const SKILL_BUTTON_SCENE := preload("res://match/hud/skill_button.tscn")
 
 ## match_start.matchDurationMs and match_start.finalStageAtMs, or -1 when match_start had none.
 var _match_duration_ms := -1
@@ -112,6 +113,8 @@ var _last_timer_text := ""
 var _notice_tween: Tween
 var _start_tween: Tween
 var _remote_prompt: RemotePrompt
+## Your class skill and its cooldown (#430), in its own scene so hud.tscn stays as it is.
+var _skill_button: SkillButton
 ## The start countdown number on screen, or 0 when none is.
 var _start_seconds := 0
 ## The controls hint rows for power-ups you hold, by key in POWER_UP_HINT_ROWS.
@@ -150,6 +153,29 @@ func _ready() -> void:
 	_player_count.hide()
 	_remote_prompt = REMOTE_PROMPT_SCENE.instantiate() as RemotePrompt
 	add_child(_remote_prompt)
+	_skill_button = SKILL_BUTTON_SCENE.instantiate() as SkillButton
+	add_child(_skill_button)
+
+
+## Shows the skill button for your class (#430), or hides it ("" or a character that is not a class).
+func set_player_class(player_class: String) -> void:
+	if _skill_button != null:
+		_skill_button.set_player_class(player_class)
+
+
+## Your skill as the latest snapshot has it (#430).
+func set_skill(skill: Dictionary) -> void:
+	if _skill_button != null:
+		_skill_button.set_skill(skill)
+
+
+func flash_skill() -> void:
+	if _skill_button != null:
+		_skill_button.flash()
+
+
+func skill_button() -> SkillButton:
+	return _skill_button
 
 
 ## Shows a clear HUD callout telling the player that E sets off Remote Detonator bombs (#432).
@@ -217,13 +243,15 @@ func set_combat_stats(stats: Dictionary, animate := true) -> void:
 
 func set_controls_visible(active: bool) -> void:
 	_controls_hint.visible = active
+	if _skill_button != null:
+		_skill_button.set_active(active)
 	if not active:
 		hide_remote_pickup_hint()
 
 
 ## The panels at the edges of the screen, which the squad markers keep clear of (match.gd).
 func screen_panels() -> Array[Control]:
-	return [_hearts, _power_ups, _timer, $MatchCounters, _feedback, _controls_hint]
+	return [_hearts, _power_ups, _timer, $MatchCounters, _feedback, _controls_hint, _skill_button]
 
 
 ## Resets the HUD for a new match. Pass -1 for a time match_start does not give: without matchDurationMs the timer

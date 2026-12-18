@@ -8,6 +8,7 @@ import { WebSocket } from 'ws';
 import snapshotReader from '../../shared/snapshot-reader.js';
 import { getMap } from '../src/maps.js';
 import { DEFAULT_ENABLED_POWER_UPS, POWER_UP_KINDS } from '../src/power-ups.js';
+import { DEFAULT_SKILL_SETTINGS } from '../src/skills.js';
 import { createGameServer } from '../src/server.js';
 
 const TOKEN = 'test-admin-token';
@@ -357,7 +358,8 @@ test('admin state reports settings, metrics, lobbies and matches', async t => {
     ghostsEnabled: false, ghostBombCooldownMs: 5_000, ghostPlayEndsAtMs: 150_000,
     botFillEnabled: true, maxBots: 98, botMix: null,
     powerUpShare: 0.15,
-    enabledPowerUps: DEFAULT_ENABLED_POWER_UPS
+    enabledPowerUps: DEFAULT_ENABLED_POWER_UPS,
+    skills: DEFAULT_SKILL_SETTINGS
   });
   // The settings page uses these slot indexes to preview the same waves a new match will run.
   assert.deepEqual(empty.collapseWaveOffsets, server.game.collapseWaves.map(wave =>

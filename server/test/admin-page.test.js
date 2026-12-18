@@ -808,3 +808,10 @@ test('first collapse combines minutes and seconds and preserves precision across
   await getPending();
   assert.deepEqual(writes[0].body, { collapseStartMs: 135125 });
 });
+
+test('every admin tab and panel is a view the page can open', () => {
+  const views = JSON.parse(source.match(/const VIEWS = (\[[^\]]*\]);/)[1].replaceAll("'", '"'));
+  const named = [...html.matchAll(/data-view="([^"]+)"/g)].map(match => match[1]);
+  assert.ok(named.includes('skills'));
+  for (const view of named) assert.ok(views.includes(view), `VIEWS is missing ${view}`);
+});

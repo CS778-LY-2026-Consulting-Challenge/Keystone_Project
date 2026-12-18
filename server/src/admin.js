@@ -4,6 +4,7 @@ import { EVENT_LIMIT } from './event-log.js';
 import { BOT_DIFFICULTIES } from './bots.js';
 import { COLLAPSE_WARNING_MS, MAX_BOTS, MIN_GHOST_BOMB_COOLDOWN_MS, playerCounts, TICK_RATE } from './game.js';
 import { POWER_UP_KINDS } from './power-ups.js';
+import { SELF_DESTRUCT_SHAPES, SKILL_LIMITS } from './skills.js';
 
 // The admin API, mounted at /admin/api. server/ADMIN.md describes it.
 export function adminRouter({ game, metrics, eventLog, saveGhostConfig, token, authorize }) {
@@ -22,7 +23,9 @@ export function adminRouter({ game, metrics, eventLog, saveGhostConfig, token, a
             + `collapseStartMs (integer >= ${COLLAPSE_WARNING_MS}), collapseIntervalMs (integer >= ${COLLAPSE_WARNING_MS}, `
             + `last wave <= ${game.settings.matchDurationMs} ms), `
             + 'botMix (null, or whole percentages for beginner, regular and advanced that add up to 100), '
-            + `enabledPowerUps (non-empty object of booleans for ${POWER_UP_KINDS.join(', ')}) and `
+            + `enabledPowerUps (non-empty object of booleans for ${POWER_UP_KINDS.join(', ')}), `
+            + `skills (any of ${Object.keys(SKILL_LIMITS).join(', ')} as whole numbers within skillLimits from `
+            + `GET /admin/api/state, and selfDestructShape: ${SELF_DESTRUCT_SHAPES.join(', ')}) and `
             + 'movement (null for grid movement, or { mode: "free" } with optional maxUnitsPerTick 1-239, '
             + 'colliderRadius 1-120, nudgeReach 0-120, move2Fallback boolean and hurtRadius 0-120, on maps up to 273 tiles wide and high)'
         });
@@ -157,6 +160,8 @@ export function adminState(game, metrics) {
     },
     metricHistory: metrics.history,
     nextMatchSettings: game.settings,
+    // The range of each class skill value (#430), for the Skills tab.
+    skillLimits: SKILL_LIMITS,
     // A small map can skip slots whose inset did not grow. Keep the original
     // interval offsets so a draft schedule can be previewed without saving it.
     collapseWaveOffsets: game.collapseWaves.map(wave =>

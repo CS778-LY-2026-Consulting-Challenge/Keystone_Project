@@ -25,6 +25,7 @@
 				<button type="button" role="tab" data-view="rooms"><span data-i18n="tab.rooms">Rooms</span> <span id="rooms-count" class="count">0</span></button>
 				<button type="button" role="tab" data-view="bots" data-i18n="tab.bots">Bots</button>
 				<button type="button" role="tab" data-view="powerups" data-i18n="tab.powerups">Power-ups</button>
+				<button type="button" role="tab" data-view="skills" data-i18n="tab.skills">Skills</button>
 				<button type="button" role="tab" data-view="settings" data-i18n="tab.settings">Settings</button>
 				<button type="button" role="tab" data-view="events" data-i18n="tab.events">Events</button>
 			</nav>
@@ -231,6 +232,23 @@
 						</div>
 					</div>
 				</div>
+			</section>
+
+			<!-- Class skills (#430) -->
+			<section data-view="skills" role="tabpanel" hidden>
+				<form id="skills-form" class="panel">
+					<div class="panel-title">
+						<h2 data-i18n="skillsNext">Class skills in next match</h2>
+					</div>
+					<p class="muted" data-i18n="skillsHelp">Matches that have started keep the values they started with.</p>
+					<div id="skills-list" class="skill-list"></div>
+					<p id="skills-note" class="form-note muted"></p>
+					<div class="buttons">
+						<button id="skills-save" type="submit" class="primary" data-i18n="save">Save</button>
+						<button id="skills-revert" type="button" data-i18n="undo">Undo</button>
+						<button id="skills-defaults" type="button" data-i18n="skillsDefaults">Defaults</button>
+					</div>
+				</form>
 			</section>
 
 			<!-- Settings -->

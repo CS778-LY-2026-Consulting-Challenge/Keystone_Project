@@ -23,6 +23,7 @@ const SquadMarkers = preload("res://match/squad_markers/squad_markers.gd")
 const SquadMarker = preload("res://match/squad_markers/squad_marker.gd")
 const HudView = preload("res://match/hud/hud.gd")
 const HealEffect = preload("res://match/player/heal_effect.gd")
+const ParasiteBlindScript = preload("res://match/player/parasite_blind.gd")
 const KnockoutEffect = preload("res://match/knockout/knockout_effect.gd")
 const PowerUpDropEffect = preload("res://match/knockout/power_up_drop_effect.gd")
 const MatchMenu = preload("res://match/match_menu.gd")
@@ -99,6 +100,14 @@ var _display_names: Dictionary[int, String] = {}
 var _squad_ids: Dictionary[int, int] = {}
 ## playerId -> character name from the roster (#236). Players missing here keep the default sprites.
 var _characters: Dictionary[int, String] = {}
+## Players riding on your head (#430), so the notice shows once per ride.
+var _riders_on_me: Dictionary[int, bool] = {}
+## Each riding Mushy and the player it rides (#430): the rider is drawn where its host is drawn, every frame.
+var _rides: Dictionary[int, int] = {}
+## How far you can see while a rival's Mushy rides you, from match_start.parasiteViewTiles; 0 leaves your view alone.
+var _parasite_view_tiles := 0
+## The darkness that shows it, on your own player once a rival first rides you.
+var _parasite_blind: ParasiteBlindScript
 var _player_views: Dictionary[int, PlayerView] = {}
 var _bomb_views: Dictionary[int, BombView] = {}
 var _bomb_cells: Dictionary[Vector2i, bool] = {}
@@ -214,6 +223,7 @@ func _ready() -> void:
 	add_child(_input_handler)
 	_input_handler.move_input_changed.connect(_on_move_input_changed)
 	_input_handler.free_input_sent.connect(_on_free_input_sent)
+	_input_handler.skill_sent.connect(func() -> void: _hud.flash_skill())
 	Connection.match_input_suspended.connect(_local_predictor.suspend_input)
 	Connection.match_input_suspended.connect(_free_predictor.suspend_input)
 	_overlap_badges = OverlapBadges.new()
@@ -644,6 +654,15 @@ func start_match(match_start: Dictionary, local_player_id: int) -> void:
 	_shown_stats = {}
 	_final_stage_at_ms = _optional_ms(match_start, "finalStageAtMs", 0)
 	_hud.start(_optional_ms(match_start, "matchDurationMs", 1), _final_stage_at_ms)
+	_riders_on_me.clear()
+	_rides.clear()
+	var view_tiles: Variant = match_start.get("parasiteViewTiles")
+	_parasite_view_tiles = int(view_tiles) if (view_tiles is int or view_tiles is float) and view_tiles == int(view_tiles) \
+			and view_tiles >= 1 else 0
+	if is_instance_valid(_parasite_blind):
+		_parasite_blind.queue_free()
+	_parasite_blind = null
+	_hud.set_player_class(_characters.get(_local_player_id, ""))
 	_hud.set_player_count(_display_names.size(), _display_names.size())
 	# The server holds tick 0 for startCountdownMs (shared/protocol-v0.md): 3, 2, 1, GO!, and the keys wait for GO.
 	var start_countdown_ms := _optional_ms(match_start, "startCountdownMs", 1)
@@ -1159,6 +1178,88 @@ func apply_bomb_hits(message: Dictionary) -> void:
 			_hud.show_feedback("You hit %s" % _display_names.get(player_id, "a player"))
 
 
+## Shows a player's class skill on their view (#430), and tells you when a Mushy climbs onto your head.
+func _show_skill(player_id: int, player: PlayerView, state: Dictionary) -> void:
+	var skill: Dictionary = state.skill if state.get("skill") is Dictionary else {}
+	var landing := Vector2.ZERO
+	if skill.get("state") == "flying":
+		landing = Vector2(int(skill.get("x", state.x)) - int(state.x), int(skill.get("y", state.y)) - int(state.y))
+	var was := player.get_skill_state()
+	player.set_skill(skill, landing)
+	_play_skill_sound(player_id, player, was, player.get_skill_state())
+	var on_me: bool = skill.get("state") == "riding" and int(skill.get("hostPlayerId", 0)) == _local_player_id \
+			and player_id != _local_player_id
+	if on_me and not _riders_on_me.has(player_id) and not _results.is_spectating():
+		var name: String = _display_names.get(player_id, "A Mushy")
+		_hud.show_feedback(("%s shields you" if player_id in _squadmate_ids else "%s is riding on your head") % name)
+	if on_me:
+		_riders_on_me[player_id] = true
+	else:
+		_riders_on_me.erase(player_id)
+	if skill.get("state") == "riding":
+		_rides[player_id] = int(skill.get("hostPlayerId", 0))
+	else:
+		_rides.erase(player_id)
+	if player_id == _local_player_id:
+		_hud.set_skill(skill)
+		_input_handler.set_frozen(skill.get("state") in ["hidden", "riding", "flying"])
+
+
+## How much quieter a skill sounds when someone else uses it, in dB (#430).
+const OTHER_SKILL_ATTENUATION_DB := 6.0
+
+
+## Plays a skill's sound when it starts (#430): yours always, anyone else's only if they are on screen.
+func _play_skill_sound(player_id: int, player: PlayerView, was: String, now: String) -> void:
+	if now.is_empty() or now == was or _match_finished:
+		return
+	var mine := player_id == _local_player_id
+	if not mine and not visible_world_rect().has_point(player.position):
+		return
+	_play_sfx(&"play_skill", [now, 0.0 if mine else OTHER_SKILL_ATTENUATION_DB])
+
+
+## Darkens all but the tiles around you while a rival's Mushy rides your head, if the match blocks the view (#430).
+func _update_parasite_blind() -> void:
+	var blind := false
+	for rider_id: int in _riders_on_me.keys():
+		if not _hud_players.has(rider_id):
+			_riders_on_me.erase(rider_id)
+		elif rider_id not in _squadmate_ids:
+			blind = true
+	blind = blind and _parasite_view_tiles > 0 and not _results.is_spectating()
+	if not is_instance_valid(_parasite_blind):
+		var me: PlayerView = _player_views.get(_local_player_id)
+		if not blind or me == null:
+			return
+		_parasite_blind = ParasiteBlindScript.new()
+		_parasite_blind.name = "ParasiteBlind"
+		me.add_child(_parasite_blind, false, INTERNAL_MODE_BACK)
+		_parasite_blind.set_view(_parasite_view_tiles, float(_map.tile_size().x))
+	_parasite_blind.set_blind(blind)
+
+
+## Whether your view is darkened by a rival's Mushy, for the checks.
+func is_parasite_blind() -> bool:
+	return is_instance_valid(_parasite_blind) and _parasite_blind.is_blind()
+
+
+## What a rival's class skill did to you, for skill_hit (#430). The hit itself already shows: hearts, sound, shake.
+const SKILL_HIT_WORDS := {
+	"self_destruct": "%s blew up on you",
+	"lid_down": "%s's lid bounced it",
+}
+
+
+## `skill_hit` (#430): a notice naming the rival and the skill that hit you.
+func apply_skill_hit(message: Dictionary) -> void:
+	if message.get("matchId") != _match_id or _match_finished or _results.is_spectating():
+		return
+	for hit: Dictionary in message.hits:
+		var words: String = SKILL_HIT_WORDS.get(str(hit.skill), "%s's skill hit")
+		_hud.show_feedback(words % _display_names.get(int(hit.attackerPlayerId), "A player"))
+
+
 ## Feedback for what just happened to you (#145, #322): a word over your head and a sound for each power-up or curse,
 ## and a hit sound and a shake of the camera when you are hit, cursed, or your shield breaks.
 func _react_to_local_changes(
@@ -1441,6 +1542,7 @@ func _apply_entities(snapshot: Dictionary, ghost_play_ended: bool, pending: Snap
 			# The knocked-out go first among the players, so living players on the same z_index draw over them.
 			_players.move_child(player, 0 if knocked_out else -1)
 		player.set_curse(curse_type, curse_remaining_ms)
+		_show_skill(player_id, player, state)
 		var invulnerable_ms := 0.0
 		if snapshot.has("elapsedMs"):
 			invulnerable_ms = float(state.get("invulnerableUntilMs", 0)) - float(snapshot.elapsedMs)
@@ -1455,8 +1557,10 @@ func _apply_entities(snapshot: Dictionary, ghost_play_ended: bool, pending: Snap
 				player.queue_free()
 				_player_views.erase(player_id)
 				_followers.erase(player_id)
+				_rides.erase(player_id)
 				_remote_interpolator.remove_player(player_id)
 
+	_update_parasite_blind()
 	if _free_movement:
 		_adopt_confirmed_bombs()
 	apply_bombs(snapshot.get("bombs", []), pending.audible_bomb)
@@ -1516,6 +1620,25 @@ func _move_players(delta: float) -> bool:
 				_active_remote_ids.remove_at(index)
 		elif _move_player(player_id, _player_views[player_id], where, delta):
 			moved = true
+	if _stick_riders():
+		moved = true
+	return moved
+
+
+## Draws each riding Mushy on its host (#430). The two come in separate snapshot records and are interpolated (or
+## predicted) apart, so the rider would trail its host. Returns true if a rider moved.
+func _stick_riders() -> bool:
+	var moved := false
+	for rider_id: int in _rides:
+		var rider: PlayerView = _player_views.get(rider_id)
+		var host: PlayerView = _player_views.get(_rides[rider_id])
+		if rider == null or host == null:
+			continue
+		if rider.position != host.position:
+			rider.place_at(host.position)
+			moved = true
+		if rider.get_facing() != host.get_facing():
+			rider.set_facing(host.get_facing())
 	return moved
 
 
@@ -2465,6 +2588,10 @@ func _update_overlaps() -> void:
 		var player := _player_views[player_id]
 		if player.is_hidden_in_cover():
 			player.visible = false
+			continue
+		# A riding Mushy always shows, on top of its host: it shares the host's spot but is not hidden by it (#430).
+		if player.get_skill_state() == "riding" and not player.is_knocked_out():
+			player.visible = true
 			continue
 		# PlayerView handles a former ghost's fade and visibility.
 		if player.is_ghost_gone():

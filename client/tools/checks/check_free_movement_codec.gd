@@ -422,7 +422,7 @@ func _check_connection_free_movement() -> void:
 	_check(ConnectionScript.REQUEST_FREE_MOVEMENT == true,
 		"connection: REQUEST_FREE_MOVEMENT defaults to true")
 	var default_url := ConnectionScript._build_socket_url("ws://127.0.0.1:3000/ws")
-	_check(default_url.contains("snapshot=binary-v2") and default_url.contains("&aoi=1&freeMove=1"),
+	_check(default_url.contains("snapshot=binary-v2") and default_url.contains("&aoi=1&skills=1&freeMove=1"),
 		"connection: default socket URL includes freeMove=1 when REQUEST_FREE_MOVEMENT is true")
 	var disabled_url := ConnectionScript._build_socket_url("ws://127.0.0.1:3000/ws", false)
 	_check(not disabled_url.contains("freeMove=1") and disabled_url.contains("aoi=1"),

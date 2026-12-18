@@ -364,15 +364,16 @@ func send(message: Dictionary) -> bool:
 
 
 ## Sends an `input` message with the next `seq`. `seq` starts at 1 on each connection. Optional fields (`detonate`,
-## `throwBomb`, `move2`, `tick`) are only included when set, so grid-mode messages and older servers stay unchanged.
+## `throwBomb`, `move2`, `tick`, `skill`) are only included when set, so grid-mode messages and older servers stay
+## unchanged.
 func send_input(
 		move: String, place_bomb: bool, detonate := false, throw_bomb := false,
-		move2 := "", tick := -1
+		move2 := "", tick := -1, skill := false
 ) -> bool:
 	if _socket == null or _socket.get_ready_state() != WebSocketPeer.STATE_OPEN:
 		return false
 	_input_seq += 1
-	return send(ProtocolV0.build_input(_input_seq, move, place_bomb, detonate, throw_bomb, move2, tick))
+	return send(ProtocolV0.build_input(_input_seq, move, place_bomb, detonate, throw_bomb, move2, tick, skill))
 
 
 func get_input_seq() -> int:
@@ -734,7 +735,7 @@ func _open_socket() -> void:
 static func _build_socket_url(base_url: String, request_free_move := REQUEST_FREE_MOVEMENT) -> String:
 	var url := base_url
 	if not url.contains("snapshot="):
-		var snapshot_query := "snapshot=binary-v2&squadRank=1&standings=1&collapseShape=1&symmetricFinal=1&powerUps=1&heal=1&bombPass=1&fastFuse=1&curses=1&aoi=1"
+		var snapshot_query := "snapshot=binary-v2&squadRank=1&standings=1&collapseShape=1&symmetricFinal=1&powerUps=1&heal=1&bombPass=1&fastFuse=1&curses=1&aoi=1&skills=1"
 		if request_free_move:
 			snapshot_query += "&freeMove=1"
 		url += ("&" if url.contains("?") else "?") + snapshot_query
@@ -849,8 +850,8 @@ func _handle_text(text: String, read_now: int = Time.get_ticks_msec()) -> void:
 			_ghost_states = states
 			_ghost_state_tick = message.tick
 		return
-	if type == "bomb_hits":
-		# Feedback only (#238): dropped outside this match and while the page is hidden, and it doesn't count as
+	if type == "bomb_hits" or type == "skill_hit":
+		# Feedback only (#238, #430): dropped outside this match and while the page is hidden, and it doesn't count as
 		# traffic for the stall check, which waits for snapshots.
 		if _in_match and message.matchId == _match_id and _page_visible:
 			message_received.emit(message)

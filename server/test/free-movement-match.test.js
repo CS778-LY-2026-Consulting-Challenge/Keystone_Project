@@ -5,6 +5,7 @@ import { Game, MAP } from '../src/game.js';
 import { getMap } from '../src/maps.js';
 import { setPlayerTile, syncTile } from '../src/free-movement.js';
 import { colliderTiles } from '../src/geometry.js';
+import { isFrozen } from '../src/skills.js';
 import snapshotReader from '../../shared/snapshot-reader.js';
 
 const FREE = { mode: 'free' };
@@ -480,7 +481,8 @@ test('a bot-filled free match: bots move tile to tile on lanes and nobody overla
       if (player.hp > 0) assert.notEqual(room.combat.tiles[player.y * width + player.x], '~');
       if (room.botControllers.has(player)) {
         botSamples++;
-        if (!player.moving && (px % 240 || py % 240)) stoppedBetweenTiles++;
+        // Pot in the pot and Mushy on a head stop wherever they are (#430).
+        if (!player.moving && (px % 240 || py % 240) && !isFrozen(player)) stoppedBetweenTiles++;
       }
     }
   }

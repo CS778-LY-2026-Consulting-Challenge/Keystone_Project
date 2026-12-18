@@ -3,6 +3,7 @@ extends Node2D
 
 const ArtStyle = preload("res://match/art_style.gd")
 const SELF_ARROW_SCENE := preload("res://match/player/self_arrow.tscn")
+const SkillEffectScript = preload("res://match/player/skill_effect.gd")
 const POWER_UPS_TEX := preload("res://assets/power_ups/power_ups.png")
 ## Mischief Skull frame index in assets/power_ups/power_ups.png (#322).
 const SKULL_ICON_INDEX := 11
@@ -124,6 +125,14 @@ var _curse_type := ""
 var _curse_remaining_ms := 0
 var _curse_duration_ms := CURSE_DEFAULT_DURATION_MS
 var _curse_time := 0.0
+## What this player's class skill is doing (#430), drawn in code so player.tscn stays untouched.
+var _skill_effect: SkillEffectScript
+## Extra lift, in art pixels, for a Mushy riding on someone's head (#430).
+var _skill_lift := 0.0
+## The skill state from the latest snapshot ("" when none).
+var _skill_state := ""
+## Mushy on a head draws this far above the host, in art pixels.
+const RIDE_LIFT := 9.0
 
 @onready var _body: AnimatedSprite2D = $Body
 @onready var _name_label: Label = $NameLabel
@@ -315,6 +324,38 @@ func is_dimmed() -> bool:
 	return _invulnerable_left > 0.0 and fmod(_blink_time, ArtStyle.BLINK_PERIOD) < ArtStyle.BLINK_PERIOD / 2.0
 
 
+## Shows what this player's class skill is doing (#430): skill is the snapshot's skill field, or {}. landing is
+## where a flying Nugget's head lands, in tiles from the player's tile.
+func set_skill(skill: Dictionary, landing := Vector2.ZERO) -> void:
+	var playing := not _knocked_out and not _ghost and not _ghost_gone
+	var state := str(skill.get("state", "")) if playing else ""
+	var shield := bool(skill.get("shield", false)) and playing
+	_skill_state = state
+	var lift := RIDE_LIFT if state == "riding" else 0.0
+	if lift != _skill_lift:
+		_skill_lift = lift
+		_update_body_position()
+		_update_z_index()
+	if _skill_effect == null:
+		if state.is_empty() and not shield:
+			return
+		_skill_effect = SkillEffectScript.new()
+		_skill_effect.name = "SkillEffect"
+		_skill_effect.z_index = 3
+		add_child(_skill_effect, false, INTERNAL_MODE_BACK)
+	_skill_effect.art_scale = _art_scale
+	_skill_effect.show_skill(state, shield, int(skill.get("held", 0)), landing * ArtStyle.TILE_SIZE * _art_scale,
+		int(skill.get("stateMs", 0)))
+
+
+func get_skill_state() -> String:
+	return _skill_state
+
+
+func has_skill_effect_visible() -> bool:
+	return _skill_effect != null and _skill_effect.visible
+
+
 ## Shows or clears the Mischief Skull curse indicator above a living player (#322).
 func set_curse(curse_type: String, remaining_ms: int, duration_ms: int = CURSE_DEFAULT_DURATION_MS) -> void:
 	var active := not curse_type.is_empty() and remaining_ms > 0 and not _knocked_out and not _ghost and not _ghost_gone
@@ -462,7 +503,7 @@ func _process(delta: float) -> void:
 func _update_body_position() -> void:
 	if _body == null:
 		return
-	var lift := BODY_LIFT
+	var lift := BODY_LIFT + _skill_lift
 	if _ghost:
 		lift += (sin(_ghost_bob_time * GHOST_BOB_SPEED) * 0.5 + 0.5) * GHOST_BOB_AMPLITUDE
 	_body.position.y = -lift * _art_scale
@@ -522,6 +563,9 @@ func _update_z_index() -> void:
 			z_index = 1
 		_:
 			z_index = 0
+	# A rider draws on top of the head it rides (#430).
+	if _skill_lift > 0.0:
+		z_index += 3
 
 
 ## Plays walk_<facing> while the player is walking, and idle_<facing> when they stand still.

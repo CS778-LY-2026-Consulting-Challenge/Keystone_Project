@@ -278,6 +278,47 @@ const CLASS_ART := {
 		],
 	},
 }
+## Pot's Lid down (#430): the pot a hiding Pot sits under, in CLASS_COLOURS like Pot's own head. Two frames: the lid
+## down, then the lid rattling up with steam; skill_effect.gd plays them in turn.
+const POT_LID: Array[Array] = [
+	[
+		"................",
+		"................",
+		"................",
+		".......KK.......",
+		"......KlwK......",
+		"....KKKKKKKK....",
+		"...KlwBBBBBtK...",
+		"..KKKKKKKKKKKK..",
+		"..KllllllllltK..",
+		"KKKlBBBBBBBBtKKK",
+		"KBKlBBBBBBBBtKBK",
+		"KKKbBBBBBBBBtKKK",
+		"..KbbBBBBBBttK..",
+		"..KbbbbbbbbttK..",
+		"...KbbbbbbbtK...",
+		"....KKKKKKKK....",
+	],
+	[
+		"................",
+		".W............W.",
+		"W.W....KK....W.W",
+		".W....KlwK....W.",
+		"....KKKKKKKK....",
+		"...KlwBBBBBtK...",
+		"..KKKKKKKKKKKK..",
+		".W............W.",
+		"..KllllllllltK..",
+		"KKKlBBBBBBBBtKKK",
+		"KBKlBBBBBBBBtKBK",
+		"KKKbBBBBBBBBtKKK",
+		"..KbbBBBBBBttK..",
+		"..KbbbbbbbbttK..",
+		"...KbbbbbbbtK...",
+		"....KKKKKKKK....",
+	],
+]
+
 ## Read by server/src/roster.js: the names the server accepts and picks from, the classes first, then the characters.
 const CHARACTERS_JSON := "../../../server/src/characters.json"
 ## Where the 12x13 bomb sits in its tile, and where its fuse ends.
@@ -562,6 +603,10 @@ func _init() -> void:
 	for source: String in CHARACTERS:
 		names.append(character_name(source))
 		_save(_darkest_to_outline(_character(source)), "characters/%s.png" % character_name(source), assets.path_join("player"))
+	var pot_frames: Array[Image] = []
+	for rows: Array in POT_LID:
+		pot_frames.append(_class_picture(rows))
+	_save(_strip(pot_frames), "pot_lid.png", assets.path_join("player"))
 	var json := FileAccess.open(_here.path_join(CHARACTERS_JSON).simplify_path(), FileAccess.WRITE)
 	json.store_string(JSON.stringify(names, "  ") + "\n")
 	print("saved characters.json")
@@ -630,6 +675,17 @@ func _class_sheet(art: Dictionary) -> Image:
 					if key != ".":
 						out.set_pixel(at.x + x, at.y + y + dy, Color(CLASS_COLOURS[key]))
 	return out
+
+
+## A 16 x 16 picture of CLASS_COLOURS letters (. for clear).
+func _class_picture(rows: Array) -> Image:
+	var img := Image.create(TILE, TILE, false, Image.FORMAT_RGBA8)
+	for y in rows.size():
+		for x in TILE:
+			var key: String = rows[y][x]
+			if key != ".":
+				img.set_pixel(x, y, Color(CLASS_COLOURS[key]))
+	return img
 
 
 ## The first row with a pixel in the tile at column col, row row of a sheet.

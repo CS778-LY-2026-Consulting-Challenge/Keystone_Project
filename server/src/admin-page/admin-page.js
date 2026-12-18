@@ -20,7 +20,7 @@ const EVENTS_SHOWN = 50;
 const EVENTS_READ = 200;
 const TOKEN_KEY = 'keystone-admin-token';
 const LANGUAGE_KEY = 'keystone-admin-language';
-const VIEWS = ['overview', 'rooms', 'bots', 'powerups', 'settings', 'events'];
+const VIEWS = ['overview', 'rooms', 'bots', 'powerups', 'skills', 'settings', 'events'];
 const BOT_TIERS = ['beginner', 'regular', 'advanced'];
 const POWER_UP_SPECS = [
 	{ key: 'bomb', tile: 'b', weight: 24, rare: false },
@@ -244,6 +244,43 @@ const STRINGS = {
 		'setting.powerUpShare': 'Wall drop chance',
 		'setting.enabledPowerUps': 'Power-ups',
 		'tab.powerups': 'Power-ups',
+		'tab.skills': 'Skills',
+		skillsNext: 'Class skills in next match',
+		skillsHelp: 'Matches that have started keep the values they started with.',
+		skillsDefaults: 'Defaults',
+		'skillClass.hothead': 'Hothead: Self-destruct',
+		'skillClass.nugget': 'Nugget: Head throw',
+		'skillClass.pot': 'Pot: Lid down',
+		'skillClass.mushy': 'Mushy: Parasite',
+		'skillClass.magnet': 'Magnet: Catch',
+		'skill.selfDestructDelayMs': 'Delay before it goes off',
+		'skill.selfDestructRange': 'Range',
+		'skill.selfDestructHearts': 'Hearts it costs Hothead',
+		'skill.selfDestructShape': 'Shape',
+		'skill.selfDestructCooldownMs': 'Cooldown',
+		'skill.headThrowDistance': 'Throw distance',
+		'skill.headThrowFlightMs': 'Flight time',
+		'skill.headThrowCooldownMs': 'Cooldown',
+		'skill.lidDownMs': 'Time in the pot',
+		'skill.lidBounceRange': 'Bounce range',
+		'skill.lidDownCooldownMs': 'Cooldown after blocking a hit',
+		'skill.lidDownMissCooldownMs': 'Cooldown when nothing hit',
+		'skill.parasiteReach': 'Reach',
+		'skill.parasiteMs': 'Ride time limit (0 = until the host is hurt)',
+		'skill.parasiteCooldownMs': 'Cooldown',
+		'skill.parasiteViewTiles': 'Rival can see (0: no limit)',
+		'skill.catchReach': 'Reach',
+		'skill.catchMax': 'Bombs caught at once',
+		'skill.catchHoldMs': 'Hold time',
+		'skill.catchCooldownMs': 'Cooldown',
+		'shape.diamond': 'Diamond',
+		'shape.square': 'Square',
+		'shape.spread': 'Spreading rings',
+		unitTiles: 'tiles',
+		unitHearts: 'hearts',
+		unitBombs: 'bombs',
+		skillsOutOfRange: (name, min, max) => `${name} must be from ${min} to ${max}.`,
+		'done.skills': 'Saved. The next match uses these skill values.',
 		powerUpsNext: 'Power-ups in next match',
 		powerUpsHelp: (chance) => `Toggle which power-ups can appear inside breakable walls in matches that start after you save. Breakable walls currently have a ${chance} drop chance (POWER_UP_SHARE); percentages show each enabled item's share among actual drops. These toggles return to their defaults after a server restart. Throw Glove is off by default.`,
 		powerUpsHelpZero: 'Toggle which power-ups are enabled for matches that start after you save. This server has POWER_UP_SHARE set to 0%, so breakable walls will not hide any power-ups even when items are enabled. Percentages show each enabled item\'s share among actual drops. These toggles return to their defaults after a server restart. Throw Glove is off by default.',
@@ -505,6 +542,43 @@ const STRINGS = {
 		'setting.powerUpShare': '墙内道具掉落率',
 		'setting.enabledPowerUps': '道具',
 		'tab.powerups': '道具',
+		'tab.skills': '技能',
+		skillsNext: '下一局的职业技能',
+		skillsHelp: '已经开始的比赛继续用开局时的数值。',
+		skillsDefaults: '恢复默认',
+		'skillClass.hothead': '火人：自爆',
+		'skillClass.nugget': '金块：扔头',
+		'skillClass.pot': '锅：盖锅',
+		'skillClass.mushy': '蘑菇：寄生',
+		'skillClass.magnet': '磁铁：吸弹',
+		'skill.selfDestructDelayMs': '爆炸前的延迟',
+		'skill.selfDestructRange': '范围',
+		'skill.selfDestructHearts': '火人自己扣的血',
+		'skill.selfDestructShape': '形状',
+		'skill.selfDestructCooldownMs': '冷却',
+		'skill.headThrowDistance': '扔出距离',
+		'skill.headThrowFlightMs': '飞行时间',
+		'skill.headThrowCooldownMs': '冷却',
+		'skill.lidDownMs': '躲在锅里的时间',
+		'skill.lidBounceRange': '反弹范围',
+		'skill.lidDownCooldownMs': '挡住攻击后的冷却',
+		'skill.lidDownMissCooldownMs': '没被打中时的冷却',
+		'skill.parasiteReach': '距离',
+		'skill.parasiteMs': '寄生时间上限（0 = 直到宿主受伤）',
+		'skill.parasiteCooldownMs': '冷却',
+		'skill.parasiteViewTiles': '被寄生对手的视野（0 为不遮挡）',
+		'skill.catchReach': '距离',
+		'skill.catchMax': '一次吸几个炸弹',
+		'skill.catchHoldMs': '拿住的时间',
+		'skill.catchCooldownMs': '冷却',
+		'shape.diamond': '菱形',
+		'shape.square': '方形',
+		'shape.spread': '一圈圈扩散',
+		unitTiles: '格',
+		unitHearts: '颗心',
+		unitBombs: '个',
+		skillsOutOfRange: (name, min, max) => `${name}必须在 ${min} 到 ${max} 之间。`,
+		'done.skills': '已保存，下一局会使用这些技能数值。',
 		powerUpsNext: '下一局道具',
 		powerUpsHelp: (chance) => `控制保存后新开对局中可从可破坏墙掉落的道具。当前服务器墙内掉落率（POWER_UP_SHARE）为 ${chance}，右侧百分比表示各已开启道具在实际掉落中的占比；重启服务器后会恢复默认设置，投掷手套默认关闭。`,
 		powerUpsHelpZero: '控制保存后新开对局中启用的道具。当前服务器墙内掉落率（POWER_UP_SHARE）为 0%，即使开启道具，可破坏墙也不会生成隐藏道具。右侧百分比表示各已开启道具在实际掉落中的占比；重启服务器后会恢复默认设置，投掷手套默认关闭。',
@@ -754,6 +828,7 @@ function render() {
 	showBots(lastState);
 	showMix(lastState);
 	showPowerUps(lastState);
+	showSkills(lastState);
 	showSettings(lastState);
 	showResults(lastState.recentResults ?? []);
 	if (lastEvents) showEvents(lastEvents);
@@ -1168,6 +1243,175 @@ function buildPowerUpList(container) {
 		rowItem.append(info, control);
 		container.append(rowItem);
 	}
+}
+
+// --- Class skills (#430) --------------------------------------------------------
+
+// The fields of each class, in the order the form shows them. Times are kept in ms and shown in seconds.
+const SKILL_FIELDS = [
+	['hothead', ['selfDestructDelayMs', 'selfDestructRange', 'selfDestructHearts', 'selfDestructShape', 'selfDestructCooldownMs']],
+	['nugget', ['headThrowDistance', 'headThrowFlightMs', 'headThrowCooldownMs']],
+	['pot', ['lidDownMs', 'lidBounceRange', 'lidDownCooldownMs', 'lidDownMissCooldownMs']],
+	['mushy', ['parasiteReach', 'parasiteMs', 'parasiteCooldownMs', 'parasiteViewTiles']],
+	['magnet', ['catchReach', 'catchMax', 'catchHoldMs', 'catchCooldownMs']],
+];
+const SKILL_SHAPES = ['diamond', 'square', 'spread'];
+let shownSkills = null; // The nextMatchSettings.skills the Skills form was last filled from.
+let skillSavesInFlight = 0;
+
+const isSkillTime = (key) => key.endsWith('Ms');
+
+function skillUnit(key) {
+	if (isSkillTime(key)) return t('seconds');
+	if (key === 'selfDestructHearts') return t('unitHearts');
+	if (key === 'catchMax') return t('unitBombs');
+	return t('unitTiles');
+}
+
+function buildSkillList(container, limits) {
+	if (container.childElementCount === SKILL_FIELDS.length && container.dataset.language === language) return;
+	const existing = container.childElementCount === SKILL_FIELDS.length ? skillFormValues() : null;
+	container.dataset.language = language;
+	container.replaceChildren();
+	for (const [name, keys] of SKILL_FIELDS) {
+		const group = element('fieldset', 'skill-group');
+		group.append(element('legend', null, t(`skillClass.${name}`)));
+		for (const key of keys) {
+			const field = element('div', 'field');
+			const label = element('label', null, t(`skill.${key}`));
+			label.htmlFor = `skill-${key}`;
+			let input;
+			if (key === 'selfDestructShape') {
+				input = document.createElement('select');
+				for (const shape of SKILL_SHAPES) {
+					const option = element('option', null, t(`shape.${shape}`));
+					option.value = shape;
+					input.append(option);
+				}
+				field.append(label, input);
+			} else {
+				input = document.createElement('input');
+				input.type = 'number';
+				input.required = true;
+				const limit = limits?.[key];
+				const scale = isSkillTime(key) ? 1000 : 1;
+				if (limit) {
+					input.min = String(limit.min / scale);
+					input.max = String(limit.max / scale);
+				}
+				input.step = isSkillTime(key) ? '0.05' : '1';
+				const withUnit = element('span', 'with-unit');
+				withUnit.append(input, element('span', null, skillUnit(key)));
+				field.append(label, withUnit);
+			}
+			input.id = `skill-${key}`;
+			input.name = key;
+			group.append(field);
+		}
+		container.append(group);
+	}
+	if (existing) setSkillControls(existing);
+}
+
+function setSkillControls(values) {
+	for (const [key, value] of Object.entries(values)) {
+		const input = $(`skill-${key}`);
+		if (!input) continue;
+		input.value = typeof value === 'number' && isSkillTime(key) ? String(value / 1000) : String(value);
+	}
+}
+
+function skillFormValues() {
+	const values = {};
+	for (const [, keys] of SKILL_FIELDS) {
+		for (const key of keys) {
+			const input = $(`skill-${key}`);
+			if (!input) continue;
+			if (key === 'selfDestructShape') {
+				values[key] = input.value;
+			} else {
+				const raw = input.value.trim();
+				values[key] = raw === '' ? NaN : Math.round(Number(raw) * (isSkillTime(key) ? 1000 : 1));
+			}
+		}
+	}
+	return values;
+}
+
+function skillProblem(values) {
+	const limits = lastState?.skillLimits ?? {};
+	for (const [key, value] of Object.entries(values)) {
+		const limit = limits[key];
+		if (!limit) continue;
+		if (!Number.isSafeInteger(value) || value < limit.min || value > limit.max) {
+			const scale = isSkillTime(key) ? 1000 : 1;
+			return t('skillsOutOfRange', t(`skill.${key}`), limit.min / scale, limit.max / scale);
+		}
+	}
+	return '';
+}
+
+function renderSkillsState() {
+	if (!shownSkills) return;
+	const values = skillFormValues();
+	for (const [key, value] of Object.entries(values)) {
+		$(`skill-${key}`)?.classList.toggle('changed', !Object.is(value, shownSkills[key]));
+	}
+	const problem = skillProblem(values);
+	$('skills-note').textContent = problem;
+	$('skills-note').className = problem ? 'form-note warn' : 'form-note muted';
+	$('skills-save').disabled = skillSavesInFlight > 0;
+}
+
+function skillsEdited() {
+	if (!shownSkills) return false;
+	return Object.entries(skillFormValues()).some(([key, value]) => !Object.is(value, shownSkills[key]));
+}
+
+function showSkills(state) {
+	const next = state.nextMatchSettings?.skills;
+	if (!next) return;
+	buildSkillList($('skills-list'), state.skillLimits);
+	// Keep what someone is typing; otherwise follow the server.
+	if (!shownSkills || (!skillsEdited() && skillSavesInFlight === 0)) setSkillControls(next);
+	shownSkills = next;
+	renderSkillsState();
+}
+
+function saveSkills(event) {
+	event.preventDefault();
+	if (!shownSkills || skillSavesInFlight > 0) return;
+	const values = skillFormValues();
+	const problem = skillProblem(values);
+	if (problem) return renderSkillsState();
+	const changed = Object.fromEntries(Object.entries(values).filter(([key, value]) => !Object.is(value, shownSkills[key])));
+	if (Object.keys(changed).length === 0) return;
+	skillSavesInFlight++;
+	renderSkillsState();
+	const mine = session;
+	act(t('done.skills'), async () => {
+		try {
+			const response = await api('POST', '/admin/api/config', { skills: changed });
+			const saved = await response?.json?.();
+			if (mine === session && saved?.nextMatchSettings?.skills) {
+				shownSkills = saved.nextMatchSettings.skills;
+				setSkillControls(shownSkills);
+			}
+		} finally {
+			if (mine === session) {
+				skillSavesInFlight = Math.max(0, skillSavesInFlight - 1);
+				renderSkillsState();
+			}
+		}
+	});
+}
+
+function skillDefaults() {
+	const limits = lastState?.skillLimits;
+	if (!limits) return;
+	setSkillControls({ ...Object.fromEntries(Object.entries(limits).map(([key, limit]) => [key, limit.default])),
+		selfDestructShape: 'diamond' });
+	renderSkillsState();
 }
 
 function showPowerUps(state) {
@@ -2187,7 +2431,10 @@ function clearSession() {
 	botsData = null;
 	mixNowFilledFor = null;
 	shownMix = undefined;
-	for (const id of ['bot-rows', 'bulk-buttons', 'mix-now-rows', 'mix-next-rows', 'powerups-list']) {
+	shownSkills = null;
+	skillSavesInFlight = 0;
+	$('skills-note').textContent = '';
+	for (const id of ['bot-rows', 'bulk-buttons', 'mix-now-rows', 'mix-next-rows', 'powerups-list', 'skills-list']) {
 		$(id).replaceChildren();
 		for (const key of ['key', 'language']) delete $(id).dataset[key];
 	}
@@ -2279,6 +2526,10 @@ $('powerups-revert').addEventListener('click', () => {
 		fillPowerUpsForm(shownPowerUps);
 	}
 });
+$('skills-form').addEventListener('submit', saveSkills);
+$('skills-form').addEventListener('input', renderSkillsState);
+$('skills-revert').addEventListener('click', () => { if (shownSkills) { setSkillControls(shownSkills); renderSkillsState(); } });
+$('skills-defaults').addEventListener('click', skillDefaults);
 $('powerups-room').addEventListener('change', (event) => { powerUpsRoomId = event.target.value; render(); });
 $('settings-form').addEventListener('submit', saveSettings);
 $('settings-form').addEventListener('input', markChanged);
