@@ -26,14 +26,9 @@ static func drawn_tile(tile: Vector2i) -> String:
 	return Rows.ROWS[tile.y][tile.x]
 
 
-static func area_index(tile: Vector2i) -> int:
+static func area_name(tile: Vector2i) -> String:
 	var offset := Vector2(tile) - (Vector2(size()) - Vector2.ONE) / 2.0
 	var across := maxf(absf(offset.x), absf(offset.y))
 	if maxf(across, (absf(offset.x) + absf(offset.y)) / sqrt(2.0)) < ARENA:
-		return AREA_NAMES.size()
-	return posmod(roundi((offset.angle() + PI / 2.0) / (PI / 4.0)), AREA_NAMES.size())
-
-
-static func area_name(tile: Vector2i) -> String:
-	var idx := area_index(tile)
-	return ARENA_NAME if idx == AREA_NAMES.size() else AREA_NAMES[idx]
+		return ARENA_NAME
+	return AREA_NAMES[posmod(roundi((offset.angle() + PI / 2.0) / (PI / 4.0)), AREA_NAMES.size())]

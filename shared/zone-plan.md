@@ -46,6 +46,21 @@ Both barrier groups give a **5-second global warning** (HUD notice, countdown so
 
 Match simulation time (`elapsedMs`) starts after the `3, 2, 1, GO!` countdown ([protocol-v0.md](protocol-v0.md#start-countdown)).
 
+### Implemented `island` schedule (3:00 match, 9-sector × 3-ring layout)
+
+On the default `island` map, the outer board is further subdivided into **9 sectors × 3 concentric rings + 1 sealed Center Arena** (`28 → 19 → 4 → 1` connected components), splitting each 3-player squad across distinct outer sectors (`11` players from `11` squads per sector at full capacity) while keeping `arena` on the 3-outer-zone (`0:45` / `1:30`) layout above:
+
+| Elapsed time | Event | Details |
+|---|---|---|
+| `0:00 – 0:25` | **Outer Ring farming** | 9 isolated outer sectors (`28` total regions); `15%` basic crate loot (`b`, `r`, `s`), collapse-free. |
+| `0:25` (`0:20` warn) | **Middle Ring opens** (`outer_barrier`) | Expands playable area across all 9 sectors `20 s` before Wave 1; unlocks tactical/defense/curse loot (`32%`) and 6 mid-game golden caches. |
+| `0:45 – 2:29` | **Coastline Collapse Waves 1–9** | 9 regular waves every `13 s`, each warned `5 s` early. |
+| `1:19` (`1:14` warn) | **Inner Ring & 3 Regions open** (`outer_barrier`) | Opens `5 s` before Wave 4 (`1:24`), merging into 3 symmetric super-regions (`3` sectors each); unlocks rare loot (`40%`). |
+| `1:58` (`1:53` warn) | **Center Arena & Final Dividers open** (`center_barrier`) | Opens `5 s` before Wave 7 (`2:03`), unifying the map (`1` region); loot ramps to `45%` + 4 center golden caches. |
+| `2:00` | **Ghost cutoff (modern rooms)** | `1:00` remaining (`max(0, matchDurationMs - 60_000)`). |
+| `2:24` | **Final stage warning (`finalStageAtMs`)** | Wave 9 warning switches HUD and music to Final Stage. |
+| `2:29 – 3:00` | **Wave 9 & Final Arena** | Centered 196-tile octagon with 37 irregular cover walls (`island_final_layout.json`); healing disabled, fast fuse, minimum blast range 3, `2` bomb damage (`3` damage sudden death from `2:39`). |
+
 ### Default timeline (5:00 match)
 
 Follows the #387 order: **45s early phase → outer zones open → map shrinks (with Center Arena opening mid-shrink) → final stage**.

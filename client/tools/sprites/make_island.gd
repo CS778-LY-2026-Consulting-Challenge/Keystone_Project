@@ -526,12 +526,16 @@ func _ruin(x: int, y: int, w: int, h: int, rows: int) -> Image:
 ## Keeping dx^2 + dy^2 >= 5 forbids orthogonal/diagonal contact AND 2-tile straight-line alignment,
 ## creating natural knight's-move cover clusters with smooth movement lanes in every direction.
 func _place_pillars() -> void:
-	# Keep the 12 mirrored central compass pillars inside 44..55 (required by symmetric final arena).
-	for y in range(44, 57, 4):
-		for x in range(44, 57, 4):
-			var cell := Vector2i(x - (1 if x > CENTER.x else 0), y - (1 if y > CENTER.y else 0))
-			if _keep[_index(cell)] < 2 and _is_clear_around(cell):
-				_add_pillar(cell)
+	# Stamp the 37 irregular final-arena cover walls from island_final_layout.json directly into
+	# ground.png, island.txt and island_rows.gd so server collision and client art always match.
+	var final_layout: Variant = JSON.parse_string(FileAccess.get_file_as_string(SERVER_OUT + "island_final_layout.json"))
+	assert(final_layout is Dictionary, "Expected valid JSON in island_final_layout.json")
+	var ox := int(final_layout.origin[0])
+	var oy := int(final_layout.origin[1])
+	for group in final_layout.wallGroups:
+		for pt in group:
+			var cell := Vector2i(ox + int(pt[0]), oy + int(pt[1]))
+			_add_pillar(cell)
 
 	var candidates: Array[Vector2i] = []
 	for y in range(2, SIZE - 2):
@@ -820,6 +824,16 @@ func _place_crates() -> void:
 		_tiles[i] = "+"
 		crates[cell] = true
 
+	var golden_caches: Array[Vector2i] = [
+		Vector2i(49, 42), Vector2i(57, 49), Vector2i(50, 57), Vector2i(42, 50),
+		Vector2i(57, 22), Vector2i(44, 30), Vector2i(72, 67), Vector2i(68, 59), Vector2i(23, 60), Vector2i(30, 54),
+	]
+	for cell in golden_caches:
+		var idx := _index(cell)
+		if _tiles[idx] == ".":
+			_tiles[idx] = "+"
+		crates.erase(cell)
+
 	_open_behind_objects()
 	var changed := true
 	while changed:
@@ -833,6 +847,9 @@ func _place_crates() -> void:
 				crates.erase(next)
 				_tiles[_index(next)] = "."
 				changed = true
+	for cell in golden_caches:
+		if _tiles[_index(cell)] == "+":
+			crates[cell] = true
 	for cell: Vector2i in crates:
 		_crates.append(cell)
 

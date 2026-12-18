@@ -17,6 +17,8 @@ const CENTER_SPARK := Color("ff6e96")
 const MINIMAP_OUTER := Color("4aeaff")
 const MINIMAP_CENTER := Color("ffbf36")
 const WARN_FLASH_COLOR := Color("ffffff")
+## Throttle idle/flash canvas redraws like CollapseWarningView (#446) to keep WebGL frame times flat.
+const REDRAW_INTERVAL_SEC := 1.0 / 30.0
 
 ## Each entry: {group: String, tiles: PackedInt32Array, open_ms: int, warning_ms: int, is_center: bool, label: String, open_label: String}
 var _entries: Array[Dictionary] = []
@@ -30,6 +32,8 @@ var _origin := Vector2.ZERO
 var _tile_bytes := PackedByteArray()
 var _elapsed_ms := 0
 var _anim_time := 0.0
+var _since_redraw := 0.0
+var _drawn_bounds := Rect2i()
 var _active := false
 
 
@@ -40,6 +44,8 @@ func clear() -> void:
 	_tile_bytes.clear()
 	_elapsed_ms = 0
 	_anim_time = 0.0
+	_since_redraw = 0.0
+	_drawn_bounds = Rect2i()
 	_active = false
 	hide()
 	set_process(false)
@@ -142,6 +148,10 @@ func has_active_barriers() -> bool:
 	return _active
 
 
+func has_active_warning(elapsed_ms: int = -1) -> bool:
+	return _active and not get_active_warning(elapsed_ms).is_empty()
+
+
 ## Returns the most urgent active unlock warning at elapsed_ms, or {} when none is warning.
 func get_active_warning(elapsed_ms: int = -1) -> Dictionary:
 	var t := elapsed_ms if elapsed_ms >= 0 else _elapsed_ms
@@ -185,7 +195,10 @@ func _process(delta: float) -> void:
 		set_process(false)
 		return
 	_anim_time += delta
-	queue_redraw()
+	_since_redraw += delta
+	if _since_redraw >= REDRAW_INTERVAL_SEC or not _drawn_bounds.encloses(_visible_tile_bounds(0)):
+		_since_redraw = fmod(_since_redraw, REDRAW_INTERVAL_SEC)
+		queue_redraw()
 
 
 func _sync_visibility() -> void:
@@ -210,6 +223,7 @@ func _draw() -> void:
 	if not _active or _map_size == Vector2i.ZERO or _tile_bytes.size() != _tile_kind.size():
 		return
 	var bounds := _visible_tile_bounds(1)
+	_drawn_bounds = bounds
 	var ts := Vector2(_tile_size)
 	var px := ts.x / 16.0
 	var py := ts.y / 16.0

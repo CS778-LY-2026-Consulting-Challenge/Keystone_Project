@@ -288,16 +288,34 @@ export class Combat {
       const pool = chars => Object.fromEntries(
         Object.entries(POWER_UPS).map(([c, k]) => [k, chars.includes(c) && enabledPowerUps[k] !== false])
       );
-      const pools = [pool('brs'), pool('brskf'), pool('brskfdxtw'), pool('dxtw'), pool('kfdxw')];
+      const fallback = pool('brskphdxtwfc');
+      const noHealFallback = pool('brskpdxtwfc');
+      const pools = [
+        pool('brs'),
+        pool('brskphfc'),
+        pool('brskphdxtwfc'),
+        pool('brskpdxtwfc'),
+        pool('dxtw'),
+        pool('kfdxw'),
+      ];
+      const pick = (preferred, elapsedMs) => {
+        const allowHeal = elapsedMs < this.finalStageMs;
+        const active = allowHeal ? preferred : { ...preferred, heal: false };
+        return pickPowerUp(random(), hasEnabledPowerUps(active) ? active : (allowHeal ? fallback : noHealFallback)) ?? '.';
+      };
+      const [earlyAtMs, midAtMs, centerAtMs] = zoneSchedule.length >= 4
+        ? [zoneSchedule[0].openMs, zoneSchedule[1].openMs, zoneSchedule[3].openMs]
+        : [25_000, 79_000, 118_000];
       const centerCaches = new Set([4249, 4957, 5750, 5042]);
       const midCaches = new Set([2257, 3044, 6772, 5968, 6023, 5430]);
+      const shares = [1, 0.32 / 0.15, 0.40 / 0.15, 0.45 / 0.15].map(m => Math.min(1, powerUpShare * m));
       this.progressiveLoot = (tile, elapsedMs) => {
-        if (centerCaches.has(tile) && elapsedMs >= 118_000) return pickPowerUp(random(), pools[3]) ?? '.';
-        if (midCaches.has(tile) && elapsedMs >= 25_000) return pickPowerUp(random(), pools[4]) ?? '.';
-        const stage = elapsedMs < 25_000 ? 0 : elapsedMs < 79_000 ? 1 : elapsedMs < 118_000 ? 2 : 3;
-        const share = [powerUpShare, 0.32, 0.40, 0.45][stage];
-        if (random() >= share) return '.';
-        return pickPowerUp(random(), pools[stage === 3 ? 2 : stage]) ?? '.';
+        if (centerCaches.has(tile) && elapsedMs >= centerAtMs) return pick(pools[4], elapsedMs);
+        if (midCaches.has(tile) && elapsedMs >= earlyAtMs) return pick(pools[5], elapsedMs);
+        const stage = elapsedMs < earlyAtMs ? 0 : elapsedMs < midAtMs ? 1 : elapsedMs < centerAtMs ? 2 : 3;
+        if (random() >= shares[stage]) return '.';
+        const stagePool = elapsedMs >= this.finalStageMs ? pools[3] : pools[Math.min(stage, 2)];
+        return pick(stagePool, elapsedMs);
       };
     } else if (powerUpShare > 0 && hasEnabledPowerUps(enabledPowerUps)) {
       this.tiles.forEach((tile, index) => {
@@ -741,7 +759,7 @@ export class Combat {
         onHit?.(player, attribution, 0, kickedOtherBomb);
         continue;
       }
-      const rawDamage = elapsedMs >= this.finalStageMs + 15_000 ? 3 : elapsedMs >= this.finalStageMs ? 2 : 1;
+      const rawDamage = elapsedMs >= this.finalStageMs + 10_000 ? 3 : elapsedMs >= this.finalStageMs ? 2 : 1;
       const damage = Math.min(player.hp, rawDamage);
       player.hp -= damage;
       if (player.hp === 0) {

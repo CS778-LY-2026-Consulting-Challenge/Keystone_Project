@@ -91,7 +91,7 @@ export function zoneTiles(map, locked) {
   return tiles.join('');
 }
 
-// On the 11-sector island, assign each squad member to a distinct least-populated sector and spread spawns out.
+// On the 9-sector island, assign each squad member to a distinct least-populated sector and spread spawns out.
 // On 3-zone arenas, keep each squad together in one outer zone.
 export function squadSpawns(players, pools, width) {
   if (pools.length <= 3) {

@@ -609,15 +609,15 @@ func _check_island_compatibility() -> void:
 	_check(warning_view.is_tile_warning(Vector2i(50, 26)),
 		"island: Wave 6 tile (50, 26) warns in Wave 6")
 
-	# Legacy coastline rooms still use the original 99-tile arena.
+	# Legacy coastline rooms leave the 98-tile central compass arena (matching server buildIslandSafeMask).
 	_apply(view, "island-restart", 3500, 175000, {"currentInset": 40, "nextInset": 45})
 	var wave9_safe := 0
 	for y in range(size.y):
 		for x in range(size.x):
 			if warning_view.is_tile_safe_after_wave(Vector2i(x, y)):
 				wave9_safe += 1
-	_check(wave9_safe == 99 and warning_view.is_tile_safe_after_wave(Vector2i(50, 50)),
-		"island: wave 9 leaves the exact 99-tile central compass arena (got %d)" % wave9_safe)
+	_check(wave9_safe == 98 and warning_view.is_tile_safe_after_wave(Vector2i(50, 50)),
+		"island: wave 9 leaves the exact 98-tile central compass arena (got %d)" % wave9_safe)
 
 	start.matchId = "octagon"
 	start.symmetricFinal = true
@@ -637,9 +637,7 @@ func _check_island_compatibility() -> void:
 		for x in range(42, 58):
 			if final_mask[y * size.x + x] and map.tile_at(Vector2i(x, y)) == "#":
 				pillars += 1
-				_check(map.tile_at(Vector2i(99 - x, y)) == "#" and map.tile_at(Vector2i(x, 99 - y)) == "#",
-					"island: final pillar at (%d, %d) has both reflections" % [x, y])
-	_check(pillars == 12, "island: twelve pillars survive wave 9")
+	_check(pillars == 37, "island: 37 irregular final cover walls survive wave 9 (got %d)" % pillars)
 	_check(exact and final_mask.count(1) == 196, "island: wave 9 leaves the centered octagon")
 	_check(warning_view.get_current_safe_mask().count(1) == 320, "island: wave 8 is unchanged")
 	_check(map.apply_full_tiles(tiles) and warning_view.get_next_safe_mask() == final_mask,

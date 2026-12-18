@@ -102,8 +102,9 @@ func _ready() -> void:
 
 func _process(_delta: float) -> void:
 	var has_collapse := _warning_active and _map != null and _map.is_collapse_warning_active()
-	var has_barriers := _map != null and _map.get_zone_barriers() != null and _map.get_zone_barriers().has_active_barriers()
-	if not has_collapse and not has_barriers:
+	var barriers := _map.get_zone_barriers() if _map != null else null
+	var has_zone_warning := barriers != null and barriers.has_active_warning()
+	if not has_collapse and not has_zone_warning:
 		_warning_active = false
 		set_process(false)
 		_marks.queue_redraw()
@@ -127,8 +128,9 @@ func start(map: MapView) -> void:
 	_image = map.minimap()
 	_texture = ImageTexture.create_from_image(_image)
 	_picture.texture = _texture
-	if _map.get_zone_barriers() != null and _map.get_zone_barriers().has_active_barriers():
+	if _map.get_zone_barriers() != null and _map.get_zone_barriers().has_active_warning():
 		set_process(true)
+	_marks.queue_redraw()
 
 
 ## Shows the prominent 5-second countdown banner before a zone barrier unlocks, or a brief open banner right after.
@@ -137,10 +139,9 @@ func show_zone_unlock_status(elapsed_ms: int) -> void:
 		_zone_banner.hide()
 		return
 	var barriers := _map.get_zone_barriers()
-	if barriers.has_active_barriers():
-		set_process(true)
 	var warn := barriers.get_active_warning(elapsed_ms)
 	if not warn.is_empty():
+		set_process(true)
 		var is_center: bool = warn.is_center
 		var secs := maxi(1, ceili(float(warn.remaining_ms) / 1000.0))
 		_zone_banner_style.bg_color = ZONE_CENTER_BG if is_center else ZONE_OUTER_BG
@@ -165,13 +166,16 @@ func show_collapse_warning(warning: Variant) -> void:
 	if active == _warning_active and not active:
 		return
 	_warning_active = active
-	set_process(_warning_active)
+	var barriers := _map.get_zone_barriers() if _map != null else null
+	set_process(_warning_active or (barriers != null and barriers.has_active_warning()))
 	_marks.queue_redraw()
 
 
 ## Keeps the minimap in step with the board: blown-up crates and holes, and a full map after a resync. tiles is
 ## empty after a full map.
 func _on_tiles_changed(tiles: Array[Vector2i]) -> void:
+	if _map.get_zone_barriers() != null:
+		_marks.queue_redraw()
 	if tiles.is_empty():
 		_image = _map.minimap()
 	else:

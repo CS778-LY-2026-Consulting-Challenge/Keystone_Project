@@ -175,3 +175,76 @@ test('disabled zones start open and omit warning data', () => {
   assert.equal(start.zones, undefined);
   assert.ok([...MAP.zones.outer, ...MAP.zones.center].every(i => combat.tiles[i] === '.'));
 });
+
+test('island progressive loot covers shield, heal, skull, custom powerUpShare, and disables heal in final stage', () => {
+  const map = MAPS.island;
+  const rolls = [];
+  for (let i = 0; i < 40; i++) rolls.push(0, i / 40);
+  const { combat } = match({ map, powerUpShare: 0.15, powerUpRandom: () => rolls.shift() ?? 0.5 });
+
+  const sampleAt = elapsedMs => {
+    const seen = new Set();
+    for (let i = 0; i < 40; i++) {
+      rolls.push(0, i / 40);
+      seen.add(combat.progressiveLoot(100, elapsedMs));
+    }
+    return seen;
+  };
+
+  const stage0 = sampleAt(10_000);
+  assert.ok(stage0.has('b') && stage0.has('r') && stage0.has('s'));
+  assert.ok(!stage0.has('p') && !stage0.has('h') && !stage0.has('c') && !stage0.has('d'));
+
+  const stage1 = sampleAt(30_000);
+  assert.ok(stage1.has('k') && stage1.has('p') && stage1.has('h') && stage1.has('f') && stage1.has('c'));
+  assert.ok(!stage1.has('d') && !stage1.has('x') && !stage1.has('w'));
+
+  const stage2 = sampleAt(90_000);
+  assert.ok(stage2.has('d') && stage2.has('x') && stage2.has('w') && stage2.has('h'));
+
+  const finalDrops = sampleAt(150_000);
+  assert.ok(!finalDrops.has('h'), 'heal pickups do not drop in final stage');
+  assert.ok(finalDrops.has('p') && finalDrops.has('d') && finalDrops.has('c'));
+
+  // Admin toggling only a non-basic kind still drops that kind on island, and powerUpShare: 1 stays 100%.
+  const s2 = match({ map, powerUpShare: 1, powerUpRandom: () => 0.99 });
+  const onlyShield = Object.fromEntries(Object.keys(s2.room.settings.enabledPowerUps).map(k => [k, k === 'shield']));
+  s2.room.combat = new s2.room.combat.constructor(s2.game.map, 50, {
+    layout: s2.game.zoneLayout, zoneSchedule: s2.game.zoneSchedule, coastlineCollapse: true,
+    powerUpShare: 1, enabledPowerUps: onlyShield, random: () => 0.99, finalStageMs: 149_000
+  });
+  assert.equal(s2.room.combat.progressiveLoot(100, 10_000), 'p');
+  assert.equal(s2.room.combat.progressiveLoot(100, 30_000), 'p');
+});
+
+test('island final stage enforces fast fuse, minimum range 3, 2-to-3 damage at 2:29/2:39, and disables healing', () => {
+  const map = MAPS.island;
+  const { room, combat, at } = match({ map });
+  const [attacker, target] = room.players;
+  const finalAtMs = room.collapseWaves.at(-1).atMs;
+  assert.equal(finalAtMs, 149_000);
+
+  // Trigger final stage at 2:29 and verify healing is disabled.
+  at(finalAtMs);
+  assert.equal(room.healingDisabled, true);
+
+  // Place a bomb at 2:29: fast fuse (1200 ms) and minimum blast range 3.
+  Object.assign(attacker, { x: 49, y: 50, px: 49 * 240, py: 50 * 240, hp: 3, blastRange: 1, fastFuse: false, invulnerableUntilMs: 0 });
+  Object.assign(target, { x: 50, y: 50, px: 50 * 240, py: 50 * 240, hp: 3, shield: false, invulnerableUntilMs: 0 });
+  const tickFinal = finalAtMs / 50;
+  assert.ok(combat.placeBomb(attacker, tickFinal));
+  const bomb = combat.bombs.get(50 * 100 + 49);
+  assert.equal(bomb.range, 3);
+  assert.equal(bomb.fuseMs, 1200);
+
+  // Detonate before 2:39 -> deals 2 damage.
+  combat.advance(tickFinal + 24, [attacker, target]);
+  assert.equal(target.hp, 1);
+
+  // Detonate at 2:39 (finalStageMs + 10_000 = 159_000) -> deals 3 damage sudden death.
+  Object.assign(target, { x: 50, y: 50, px: 50 * 240, py: 50 * 240, hp: 3, shield: false, invulnerableUntilMs: 0 });
+  const tickSudden = (finalAtMs + 10_000) / 50;
+  assert.ok(combat.placeBomb(attacker, tickSudden - 24));
+  combat.advance(tickSudden, [attacker, target]);
+  assert.equal(target.hp, 0);
+});
